@@ -113,7 +113,7 @@ Run `npx ttsc cache paths --json` in each worktree to confirm that they resolve 
 
 ## GitHub Actions
 
-The default cache root is `node_modules/.cache/ttsc`, and you can persist it directly. Source-plugin binaries and Go objects use its `plugins` and `go-build` directories. Temporary ttsx output uses `ttsx` below the same resolved workspace root, but each runtime generation is removed on exit and must not be persisted. A run terminated outright cannot remove its own, so the next `ttsx` or `ttsc/register` run removes it once none of that run's processes is alive. The ordering is the part that matters.
+The default cache root is `node_modules/.cache/ttsc`, and you can persist it directly. Source-plugin binaries and Go objects use its `plugins` and `go-build` directories. Temporary ttsx output uses `ttsx` below the same resolved workspace root, but each runtime generation is removed on exit and must not be persisted. Neither must `temp`, which exists only when no system temp directory qualifies and holds the private state of running processes. A run terminated outright cannot remove its own, so the next `ttsx` or `ttsc/register` run removes it once none of that run's processes is alive. The ordering is the part that matters.
 
 ```yaml
 jobs:
