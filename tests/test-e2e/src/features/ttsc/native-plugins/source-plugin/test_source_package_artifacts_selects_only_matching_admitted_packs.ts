@@ -18,10 +18,13 @@ import { SourcePackageArtifacts } from "../../../../../../../packages/ttsc/src/p
  *    selected cache program.
  * 3. Check disabled, caller-owned cache program, untrusted manifest and
  *    CGO-enabled fallbacks.
+ * 4. Select for a main package inside a repository git refuses, as when the
+ *    scratch lies in the project's installation: the graph query does not
+ *    consult it.
  *
  * @evidence contracts/testing.md#behavioral-verification The production selector probes a shipped native helper and stock Go package graph, prepares one already admitted body, and passes its actual GOCACHEPROG to a successful Go build.
  * @evidence contracts/testing.md#independent-expectations The authored module import path selects the shared candidate, while an unrelated package path must remain absent; an externally computed SHA-256 authenticates the manifest, and explicit caller controls prescribe fallback.
- * @evidence contracts/testing.md#distinguishing-cases Matching, unrelated and same-path/different-module-role packs distinguish graph selection; disabled backend, caller program precedence, digest mismatch and CGO=1 preserve separate decisions without network access.
+ * @evidence contracts/testing.md#distinguishing-cases Matching, unrelated and same-path/different-module-role packs distinguish graph selection; disabled backend, caller program precedence, digest mismatch and CGO=1 preserve separate decisions without network access. A main package below an empty `.git` directory fails Go's VCS query unless the graph query skips it.
  * @evidence contracts/testing.md#execution-ownership This E2E entry owns a private module/cache/manifest tree and uses prebuilt host-platform Go and helper executables. Synchronous children settle before the owned tree is deleted.
  * @evidence contracts/e2e.md#necessary-boundary A direct unit call cannot establish that the prebuilt helper, Go tuple query, package graph, preparation mode and stock Go client agree across process boundaries.
  * @evidence contracts/e2e.md#shared-execution One prebuilt helper and tiny module serve all choices; no duplicate product host or per-case native build is started.
@@ -163,13 +166,13 @@ export function test_source_package_artifacts_selects_only_matching_admitted_pac
     const raw = JSON.stringify(manifest);
     fs.writeFileSync(manifestPath, raw);
     env.TTSC_PACKAGE_ARTIFACT_SHA256 = sha(raw);
-    const choose = (effective: NodeJS.ProcessEnv) =>
+    const choose = (effective: NodeJS.ProcessEnv, cwd = module) =>
       SourceNativeRetirement.run(
         SourceNativeRetirement.createScope("package-selector-e2e"),
         () =>
           SourcePackageArtifacts.prepare({
             artifactRoot: artifacts,
-            cwd: module,
+            cwd,
             entry: ".",
             env: effective,
             goBinary,
@@ -226,6 +229,25 @@ export function test_source_package_artifacts_selects_only_matching_admitted_pac
     const cgo = { ...env, CGO_ENABLED: "1" };
     assert.equal(choose(cgo).reason, "go-tuple-unsupported");
     assert.equal(cgo.CGO_ENABLED, "1");
+
+    // Go takes an empty `.git` directory for a repository that git refuses,
+    // and its default VCS query fails for a main package below it.
+    const refused = path.join(root, "refused repository");
+    const program = path.join(refused, "plugin");
+    fs.mkdirSync(path.join(refused, ".git"), { recursive: true });
+    fs.mkdirSync(program);
+    fs.writeFileSync(
+      path.join(program, "go.mod"),
+      "module example.org/ttsc-package-selector\n\ngo 1.26\n",
+    );
+    fs.writeFileSync(
+      path.join(program, "main.go"),
+      "package main\nfunc main() {}\n",
+    );
+    const inRepository = choose(env, program);
+    assert.equal(inRepository.reason, "selected");
+    assert.deepEqual(inRepository.receipt?.selectedPacks, ["shared"]);
+    SourcePackageArtifacts.reportUsage(inRepository, "tiny", true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

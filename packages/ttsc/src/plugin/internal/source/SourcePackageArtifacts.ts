@@ -358,10 +358,13 @@ export namespace SourcePackageArtifacts {
         ? (reported as { goVersion: unknown }).goVersion
         : undefined;
     if (typeof goVersion !== "string") return ordinary("go-tuple-invalid");
+    // The graph is the build's, so it takes the build's artifact flags, which
+    // also keep Go away from a repository around the scratch.
     const listed = launch(
       opts.goBinary,
       [
         "list",
+        ...GoSourceInputs.BUILD_FLAGS,
         "-deps",
         "-f",
         "{{.ImportPath}}|{{if .Module}}{{.Module.Path}}|{{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}|{{.Module.Main}}{{else}}std||false{{end}}",
