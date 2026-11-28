@@ -8,6 +8,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { spawnGoTool } from "./spawnGoTool";
 
@@ -109,9 +110,11 @@ export namespace SourcePackageArtifacts {
     SourceNativeRetirement.registerSharedRoot(directory);
     const packages = path.join(directory, "packages.json");
     const actionGraph = path.join(directory, "actiongraph.json");
+    // The listing describes the build that follows, so it takes the same
+    // artifact flags, which also keep Go away from an enclosing repository.
     const listed = spawnGoTool(
       opts.goBinary,
-      ["list", "-deps", "-json", opts.entry],
+      ["list", ...GoSourceInputs.BUILD_FLAGS, "-deps", "-json", opts.entry],
       {
         cwd: opts.cwd,
         projectRoot: opts.projectRoot,
