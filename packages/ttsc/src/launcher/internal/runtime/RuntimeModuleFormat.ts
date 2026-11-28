@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
@@ -243,7 +244,9 @@ export namespace RuntimeModuleFormat {
       return null;
     }
     try {
-      const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
+      const parsed = ConfigJsonText.parse(
+        fs.readFileSync(manifestPath, "utf8"),
+      ) as {
         type?: unknown;
       };
       const declaredType =

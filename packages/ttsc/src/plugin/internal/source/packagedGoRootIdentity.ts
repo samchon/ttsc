@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
 
@@ -45,9 +46,9 @@ export function packagedGoRootIdentity(
     PluginBuildEnvironmentWitness.add(witness, packageManifest, manifestStat);
     PluginBuildEnvironmentWitness.add(witness, versionFile, versionStat);
     if (!manifestStat?.isFile() || !versionStat?.isFile()) return undefined;
-    const { name, version } = JSON.parse(
+    const { name, version } = ConfigJsonText.parse(
       filesystem.readFile(packageManifest).toString("utf8"),
-    );
+    ) as { name?: unknown; version?: unknown };
     if (
       name !== `@ttsc/${process.platform}-${process.arch}` ||
       typeof version !== "string" ||

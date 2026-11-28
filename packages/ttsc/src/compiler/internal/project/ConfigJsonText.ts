@@ -52,4 +52,22 @@ export namespace ConfigJsonText {
   export function stripLeadingBom(input: string): string {
     return input.charCodeAt(0) === 0xfeff ? ` ${input.slice(1)}` : input;
   }
+
+  /**
+   * Parse strict JSON text, such as a `package.json`, accepting a leading byte
+   * order mark as Node and TypeScript accept it. Any other malformed text keeps
+   * `JSON.parse`'s error, so each reader keeps its own fallback.
+   *
+   * @evidence contracts/common.md#principled-implementation The leading marker is blanked by stripLeadingBom before the platform's strict parser runs, so offsets and every other failure stay the parser's own.
+   * @evidence contracts/common.md#clear-and-simple-design Every reader of a user-authored or installed manifest shares this one parse instead of repeating the marker rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the declared encoding marker is accepted; no other repair is attempted.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the accepted marker, the precedent and the unchanged failure.
+   * @evidence contracts/performance.md#efficient-algorithms One prefix check and one parse of the supplied text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller parses its current text.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The parsed value belongs to the caller.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation parse computes from its argument only.
+   */
+  export function parse(text: string): unknown {
+    return JSON.parse(stripLeadingBom(text));
+  }
 }

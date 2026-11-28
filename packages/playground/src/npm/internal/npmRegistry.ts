@@ -1,5 +1,7 @@
 import { maxSatisfying, satisfies, valid, validRange } from "semver";
 
+import { parseNodeJson } from "./parseNodeJson";
+
 // Internal npm-registry helpers used by `installPlaygroundDependencies`.
 // Grouped in one file because every helper is privately coupled to the tar
 // + version-resolve + tarball-extract flow; splitting them per the public
@@ -415,7 +417,7 @@ export async function unpackNpmTarball(
     files[rel] = text;
     if (rel === "package.json") {
       try {
-        packageJson = JSON.parse(text) as IPackageJson;
+        packageJson = parseNodeJson(text) as IPackageJson;
       } catch {
         packageJson = {};
       }

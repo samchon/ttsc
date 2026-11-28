@@ -4,6 +4,7 @@ import path from "node:path";
 import { CompilerTarget } from "../../plugin/internal/source/CompilerTarget";
 import { SourcePluginWorkspace } from "../../plugin/internal/source/SourcePluginWorkspace";
 import { buildSourcePlugin } from "../../plugin/internal/source/buildSourcePlugin";
+import { ConfigJsonText } from "./project/ConfigJsonText";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**
@@ -71,7 +72,7 @@ export function buildNativeCompiler(options: {
  */
 function readOwnPackageVersion(packageRoot: string): string {
   try {
-    const pkg = JSON.parse(
+    const pkg = ConfigJsonText.parse(
       fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"),
     ) as { version?: unknown };
     return typeof pkg.version === "string" ? pkg.version : "0.0.0";

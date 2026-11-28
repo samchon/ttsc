@@ -14,6 +14,7 @@
 // Every successful load is cached so cyclic graphs settle. Module evaluation
 // wraps the source text in the standard CJS wrapper:
 //   (function(require, module, exports, __dirname, __filename, console) {...})
+import { parseNodeJson } from "../npm/internal/parseNodeJson";
 
 interface IPackJson {
   name?: string;
@@ -79,7 +80,7 @@ export function createSandboxRequire(
     const key = `${mount}/package.json`;
     if (!has(key)) return null;
     try {
-      const parsed = JSON.parse(pack[key]!) as unknown;
+      const parsed = parseNodeJson(pack[key]!);
       if (
         parsed === null ||
         typeof parsed !== "object" ||
@@ -218,7 +219,7 @@ export function createSandboxRequire(
     cache.set(key, mod);
     try {
       if (key.endsWith(".json")) {
-        mod.exports = JSON.parse(code) as unknown;
+        mod.exports = parseNodeJson(code);
         return mod;
       }
       const localRequire = (specifier: string): unknown => {

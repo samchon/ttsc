@@ -8,6 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveTsgo } from "ttsc/binary";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import { ConfigJsonText } from "ttsc/tsconfig";
 
 import {
   configEvaluatorFailureReason,
@@ -544,7 +545,7 @@ function readConfigPluginEntries(
 function jsonConfigDeclaresNoContributor(configPath: string): boolean {
   if (path.extname(configPath).toLowerCase() !== ".json") return false;
   try {
-    const value: unknown = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    const value = ConfigJsonText.parse(fs.readFileSync(configPath, "utf8"));
     return !configMayDeclareContributor(value);
   } catch {
     // A malformed config is the evaluator's diagnostic to report, not this
@@ -1227,7 +1228,7 @@ function recordPackageRootTopology(
     return { hasExports: false, selected };
   }
   try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
     if (value !== null && typeof value === "object") {
       const metadata = value as Record<string, unknown>;
       const hasExports =
@@ -1527,7 +1528,7 @@ function recordPackageSubpathTopology(
   const manifest = path.join(candidate, "package.json");
   if (!recordOptionalFileDependency(manifest, owners)) return selected;
   try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
     if (value !== null && typeof value === "object") {
       const metadata = value as Record<string, unknown>;
       if (typeof metadata.main === "string") {
@@ -2740,7 +2741,7 @@ function nearestPackageType(configPath: string): "commonjs" | "module" {
     }
     if (raw !== undefined) {
       try {
-        const manifest: unknown = JSON.parse(raw);
+        const manifest = ConfigJsonText.parse(raw);
         const type =
           typeof manifest === "object" && manifest !== null
             ? (manifest as { type?: unknown }).type

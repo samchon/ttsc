@@ -21,6 +21,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -3383,7 +3384,7 @@ function recordPackageRootTopology(
     return { hasExports: false, selected };
   }
   try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
     if (value !== null && typeof value === "object") {
       const hasExports =
         value.exports !== undefined && value.exports !== null;
@@ -3661,7 +3662,7 @@ function recordPackageSubpathTopology(
   const manifest = path.join(candidate, "package.json");
   if (!recordOptionalFileDependency(manifest, owners)) return selected;
   try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
     if (value !== null && typeof value === "object") {
       if (typeof value.main === "string") {
         const main = path.resolve(candidate, value.main);
@@ -4699,7 +4700,7 @@ function recordPackageRootTopology(
     return { hasExports: false, selected };
   }
   try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
     if (value !== null && typeof value === "object") {
       const metadata = value as Record<string, unknown>;
       const hasExports =
@@ -4990,7 +4991,7 @@ function recordPackageSubpathTopology(
   const manifest = path.join(candidate, "package.json");
   if (!recordOptionalFileDependency(manifest, owners)) return selected;
   try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
     if (value !== null && typeof value === "object") {
       const metadata = value as Record<string, unknown>;
       if (typeof metadata.main === "string") {
@@ -5373,44 +5374,11 @@ func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
 func configModuleOption(location string) string {
   switch strings.ToLower(filepath.Ext(location)) {
   case ".ts", ".tsx", ".js":
-    if nearestPackageType(location) == "commonjs" {
+    if packagemanifest.NearestType(location) == "commonjs" {
       return "CommonJS"
     }
   }
   return "ESNext"
-}
-
-// nearestPackageType mirrors Node's package-scope lookup for the nearest
-// package.json above location: the walk stops at the FIRST manifest it finds,
-// and a manifest declaring no "type" means CommonJS rather than a reason to
-// keep climbing. Reaching the filesystem root without any manifest also means
-// CommonJS. The location is made absolute first, so a relative config path
-// cannot end the walk at "." after a single step.
-func nearestPackageType(location string) string {
-  absolute, err := filepath.Abs(location)
-  if err != nil {
-    absolute = location
-  }
-  dir := filepath.Dir(absolute)
-  for {
-    raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
-    if err == nil {
-      var manifest struct {
-        Type string `json:"type"`
-      }
-      // A manifest that does not parse still bounds the package scope; Node
-      // refuses to look past it, and CommonJS is the format it defaults to.
-      if json.Unmarshal(raw, &manifest) == nil && manifest.Type == "module" {
-        return "module"
-      }
-      return "commonjs"
-    }
-    parent := filepath.Dir(dir)
-    if parent == dir {
-      return "commonjs"
-    }
-    dir = parent
-  }
 }
 
 // loaderRootDir returns the widest rootDir that still contains the loader

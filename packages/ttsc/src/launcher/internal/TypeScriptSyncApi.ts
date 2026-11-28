@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
+import { ConfigJsonText } from "../../compiler/internal/project/ConfigJsonText";
+
 /**
  * The synchronous compiler API (`typescript/sync`) of the consuming project's
  * own TypeScript, as far as an in-memory single-root build uses it.
@@ -65,7 +67,9 @@ export namespace TypeScriptSyncApi {
    */
   export function load(packageJson: string): Module | undefined {
     try {
-      const { name } = JSON.parse(fs.readFileSync(packageJson, "utf8")) as {
+      const { name } = ConfigJsonText.parse(
+        fs.readFileSync(packageJson, "utf8"),
+      ) as {
         name?: unknown;
       };
       if (typeof name !== "string") return undefined;

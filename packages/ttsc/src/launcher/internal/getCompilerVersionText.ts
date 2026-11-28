@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { outputText } from "../../compiler/internal/outputText";
+import { ConfigJsonText } from "../../compiler/internal/project/ConfigJsonText";
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { spawnNative } from "../../compiler/internal/spawnNative";
@@ -47,7 +48,7 @@ export function getCompilerVersionText(
 function readOwnPackageVersion(): string {
   try {
     const file = path.resolve(__dirname, "..", "..", "..", "package.json");
-    const pkg = JSON.parse(fs.readFileSync(file, "utf8")) as {
+    const pkg = ConfigJsonText.parse(fs.readFileSync(file, "utf8")) as {
       version?: string;
     };
     return typeof pkg?.version === "string" ? pkg.version : "0.0.0";

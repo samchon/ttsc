@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
+import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { moduleResolutionBaseSelects } from "../../../plugin/internal/load/moduleResolutionBaseSelects";
@@ -556,8 +557,8 @@ function observePluginDescriptorResolutionCandidates(
     }
     if (manifestMissing !== true) {
       try {
-        const manifest = JSON.parse(
-          fs.readFileSync(manifestFile, "utf8").replace(/^\uFEFF/, ""),
+        const manifest = ConfigJsonText.parse(
+          fs.readFileSync(manifestFile, "utf8"),
         ) as Record<string, unknown>;
         recordManifestTargets(manifest.exports, resolvedBase);
         recordManifestTargets(manifest.module, resolvedBase, true);
@@ -1624,7 +1625,7 @@ let runtimeStore:
 function ownPackageVersion(): string {
   if (ownPackageVersionCache === undefined) {
     try {
-      const manifest = JSON.parse(
+      const manifest = ConfigJsonText.parse(
         fs.readFileSync(
           path.resolve(__dirname, "..", "..", "..", "..", "package.json"),
           "utf8",

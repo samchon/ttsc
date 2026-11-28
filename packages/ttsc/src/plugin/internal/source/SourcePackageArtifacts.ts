@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 
+import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
@@ -726,7 +727,7 @@ function resolveManifest(
     const location = require.resolve(
       `@ttsc/${process.platform}-${process.arch}/package.json`,
     );
-    const value: unknown = JSON.parse(fs.readFileSync(location, "utf8"));
+    const value = ConfigJsonText.parse(fs.readFileSync(location, "utf8"));
     if (
       value === null ||
       typeof value !== "object" ||

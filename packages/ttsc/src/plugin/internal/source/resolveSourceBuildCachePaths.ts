@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import type { ITtscSourceBuildCachePaths } from "./ITtscSourceBuildCachePaths";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -233,7 +234,7 @@ function packageJsonDeclaresWorkspaces(packageJsonPath: string): boolean {
     return false;
   }
   try {
-    const workspaces = (JSON.parse(text) as { workspaces?: unknown })
+    const workspaces = (ConfigJsonText.parse(text) as { workspaces?: unknown })
       .workspaces;
     // A real workspace root declares a NON-EMPTY package list (an array, or an
     // object with a `packages` array). Ignore `false`, `[]`, `null`, or `{}` so

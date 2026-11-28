@@ -2,6 +2,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { ConfigJsonText } from "./project/ConfigJsonText";
+
 /**
  * Find native TypeScript from a filename used as a Node resolution anchor.
  *
@@ -97,7 +99,10 @@ export function resolveNativeTypeScriptPackage(
 /** Read current manifest bytes, including after Node cached an older path. */
 function readManifest(file: string): Record<string, unknown> | undefined {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    return ConfigJsonText.parse(fs.readFileSync(file, "utf8")) as Record<
+      string,
+      unknown
+    >;
   } catch (error) {
     if (
       ["ENOENT", "ENOTDIR"].includes(

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../compiler/internal/project/ConfigJsonText";
 import { createNativeProjectContextJson } from "../compiler/internal/project/createNativeProjectContextJson";
 import { projectConsumerRoots } from "../compiler/internal/project/projectConsumerRoots";
 import { resolveProjectIdentity } from "../compiler/internal/project/resolveProjectIdentity";
@@ -452,7 +453,7 @@ const DISCOVERED_CONFIG = "\0discovered";
  */
 const version = ((): string => {
   try {
-    const manifest = JSON.parse(
+    const manifest = ConfigJsonText.parse(
       fs.readFileSync(
         path.resolve(__dirname, "..", "..", "package.json"),
         "utf8",

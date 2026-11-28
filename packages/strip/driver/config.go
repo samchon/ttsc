@@ -16,6 +16,7 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
@@ -650,44 +651,11 @@ func stripTypeScriptLoaderTsconfig(loader, location, outDir string) string {
 func stripConfigModuleOption(location string) string {
   switch strings.ToLower(filepath.Ext(location)) {
   case ".ts", ".tsx", ".js":
-    if stripNearestPackageType(location) == "commonjs" {
+    if packagemanifest.NearestType(location) == "commonjs" {
       return "CommonJS"
     }
   }
   return "ESNext"
-}
-
-// stripNearestPackageType mirrors Node's package-scope lookup for the nearest
-// package.json above location: the walk stops at the FIRST manifest it finds,
-// and a manifest declaring no "type" means CommonJS rather than a reason to
-// keep climbing. Reaching the filesystem root without any manifest also means
-// CommonJS. The location is made absolute first, so a relative config path
-// cannot end the walk at "." after a single step.
-func stripNearestPackageType(location string) string {
-  absolute, err := filepath.Abs(location)
-  if err != nil {
-    absolute = location
-  }
-  dir := filepath.Dir(absolute)
-  for {
-    raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
-    if err == nil {
-      var manifest struct {
-        Type string `json:"type"`
-      }
-      // A manifest that does not parse still bounds the package scope; Node
-      // refuses to look past it, and CommonJS is the format it defaults to.
-      if json.Unmarshal(raw, &manifest) == nil && manifest.Type == "module" {
-        return "module"
-      }
-      return "commonjs"
-    }
-    parent := filepath.Dir(dir)
-    if parent == dir {
-      return "commonjs"
-    }
-    dir = parent
-  }
 }
 
 // stripLoaderRootDir returns the widest rootDir that still contains the
