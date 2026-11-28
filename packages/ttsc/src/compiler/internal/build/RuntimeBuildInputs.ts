@@ -17,6 +17,7 @@ import type { BuildExecution } from "./BuildExecution";
 import { CompilerTraceObservations } from "./CompilerTraceObservations";
 import { PassthroughFlags } from "./PassthroughFlags";
 import type { RunBuildOptions } from "./RunBuildOptions";
+import { RuntimeBuildCache } from "./RuntimeBuildCache";
 import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeInputContents } from "./RuntimeInputContents";
 import { RuntimeInputProof } from "./RuntimeInputProof";
@@ -343,16 +344,18 @@ export namespace RuntimeBuildInputs {
       } catch (error) {
         traced = undefined;
         const marker = pretraceMarker();
+        // The marker shares the publications' store, which no build may have
+        // created yet, and the system cache's guard (samchon/ttsc#1944).
         if (
           error instanceof RuntimeInputContents.UnsettledInput &&
           error.unreferenced &&
           marker !== undefined
         )
-          try {
-            fs.writeFileSync(marker, "");
-          } catch {
-            /* The next build traces in its own run again. */
-          }
+          RuntimeBuildCache.markPretrace(
+            marker,
+            options.canChangeRuntimeBuild,
+            execution.tsconfig,
+          );
       } finally {
         // Only an observation that reached its end witnessed the whole
         // population the compile read.
