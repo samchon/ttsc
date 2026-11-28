@@ -20,7 +20,7 @@ import { refreshProjectRecordFiles } from "./bridge/refreshProjectRecordFiles";
 import { registerProjectRecord } from "./bridge/registerProjectRecord";
 import { createEsbuildOptions } from "./esbuild/createEsbuildOptions";
 import { farmPersistentCacheWithoutRecords } from "./farm/farmPersistentCacheWithoutRecords";
-import { farmRecordToolDirectories } from "./farm/farmRecordToolDirectories";
+import { farmRecordFallback } from "./farm/farmRecordFallback";
 import { isTransformTarget } from "./isTransformTarget";
 import type { TtscUnpluginOptions } from "./options/TtscUnpluginOptions";
 import { resolveOptions } from "./options/resolveOptions";
@@ -119,16 +119,13 @@ const unpluginFactory: UnpluginFactory<
   // their selected root.
   let farmRoot: string | undefined;
   const hostRoot = (): string => selectBuildHostRoot(farmRoot);
-  // Farm's record locations, the one records are written to first: private
-  // storage on its root's drive, else the root's own `.ttsc`
-  // (samchon/ttsc#1942).
-  const farmRecords = (): Iterable<{
-    directory: string;
-    privateStorage: boolean;
-  }> => (farmRoot === undefined ? [] : farmRecordToolDirectories(farmRoot));
   // Where a host that cannot write below its root keeps its records
   // (samchon/ttsc#1480): below this user's temporary directory, which every
-  // host this factory serves accepts but Farm, whose own locations come first.
+  // host this factory serves accepts but Farm on another drive.
+  const recordToolDirectory = (): string | undefined =>
+    farmRoot === undefined
+      ? hostToolDirectory(hostRoot())
+      : farmRecordFallback(farmRoot);
   const recordFallback = (): string | undefined =>
     farmRoot === undefined
       ? fallbackToolDirectoryLocation(hostRoot())
@@ -535,22 +532,14 @@ const unpluginFactory: UnpluginFactory<
           // keeps its records in (samchon/ttsc#1480).
           if (opening || argumentsChanged) {
             recordArgumentsIdentity = undefined;
-            // Farm proves both of its locations, since a previous run may
-            // have written to the one this run no longer selects.
-            for (const { directory, privateStorage } of farmRoot === undefined
-              ? [
-                  {
-                    directory: hostToolDirectory(hostRoot()),
-                    privateStorage: false,
-                  },
-                ]
-              : farmRecords())
+            const primary = recordToolDirectory();
+            if (primary !== undefined)
               refreshProjectRecordFiles(
-                directory,
+                primary,
                 bridge,
                 undefined,
                 identity,
-                privateStorage,
+                farmRoot !== undefined,
               );
             const fallback = recordFallback();
             if (fallback !== undefined)
@@ -603,11 +592,7 @@ const unpluginFactory: UnpluginFactory<
         native,
         file,
       );
-      const [farmRecord] = farmRecords();
-      const toolDirectory =
-        farmRoot === undefined
-          ? hostToolDirectory(hostRoot())
-          : farmRecord?.directory;
+      const toolDirectory = recordToolDirectory();
       const viteServeHooks = createViteServeWatchHooks(
         viteLifecycle.command,
         viteLifecycle.watching,
@@ -637,7 +622,7 @@ const unpluginFactory: UnpluginFactory<
         toolDirectory === undefined
       )
         throw new Error(
-          `@ttsc/unplugin: Farm watch for ${hostRoot()} needs a writable system temporary directory on the same volume or a writable .ttsc directory in its root to track compiler inputs.`,
+          `@ttsc/unplugin: Farm watch for ${hostRoot()} needs a writable system temporary directory on the same volume to track compiler inputs.`,
         );
       // What the delivery was handed, for Rollup's cache to be answered by:
       // the record, or that no cache may serve the module.
@@ -687,11 +672,11 @@ const unpluginFactory: UnpluginFactory<
                         };
                     },
                     toolDirectory,
-                    ...(farmRecord?.privateStorage === true
-                      ? {
+                    ...(farmRoot === undefined
+                      ? {}
+                      : {
                           [MANAGED_PROJECT_RECORDS]: "toolDirectory" as const,
-                        }
-                      : {}),
+                        }),
                     ...(fallback === undefined
                       ? {}
                       : {
