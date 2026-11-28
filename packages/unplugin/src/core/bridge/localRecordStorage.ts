@@ -9,7 +9,9 @@ import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
  * discovery skips `.ttsc` and `ttsc clean` removes it. A present component must
  * be an ordinary directory; a missing one needs a writable parent, and creation
  * mode acquires it after creating the root itself as an explicit record owner's
- * parent always was. Any other directory is not this location.
+ * parent always was. A `.ttsc` this call creates ignores itself in git, so
+ * machine-local records are never committed; an existing one is left as it is.
+ * Any other directory is not this location.
  *
  * @param directory The candidate `<root>/.ttsc/records`.
  * @param create Whether to create the missing components.
@@ -18,7 +20,7 @@ import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the fixed `.ttsc/records` layout qualifies; no other project directory becomes record storage.
  * @evidence contracts/common.md#meaningful-documentation The comment names the layout, why it is project-local yet ttsc-owned, and the refusal rule.
  * @evidence contracts/portability.md#os-neutral-implementation Node's lstat reports a Windows junction and a POSIX symbolic link as links, never as directories.
- * @evidence contracts/performance.md#efficient-algorithms At most two lstat calls, two mkdir calls and one access check.
+ * @evidence contracts/performance.md#efficient-algorithms At most two lstat calls, two mkdir calls, one ignore-file create and one access check.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The directory can change between deliveries, so each call observes it.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Created directories persist as the record store; no handle is retained.
  */
@@ -44,12 +46,22 @@ export function localRecordStorage(
           fs.accessSync(prior, fs.constants.W_OK | fs.constants.X_OK);
           return true;
         }
+        let created = true;
         try {
           fs.mkdirSync(component);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          created = false;
         }
         stat = fs.lstatSync(component);
+        if (created && component === tool && stat.isDirectory())
+          try {
+            fs.writeFileSync(path.join(tool, ".gitignore"), "*\n", {
+              flag: "wx",
+            });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
       }
       if (!stat.isDirectory()) return false;
       prior = component;

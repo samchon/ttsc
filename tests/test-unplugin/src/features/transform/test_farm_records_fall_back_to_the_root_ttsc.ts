@@ -22,7 +22,8 @@ import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
  *
  * 1. With a usable TEMP, list the private storage first and `.ttsc` second.
  * 2. With only the installation directory, list `.ttsc` alone, create it as
- *    ordinary directories, and list it again once it exists.
+ *    ordinary directories that ignore themselves in git, and list it again once
+ *    it exists.
  * 3. Refuse a `.ttsc` that is a file, and a `records` that is a link, without
  *    writing through the link.
  *
@@ -58,6 +59,8 @@ export function test_farm_records_fall_back_to_the_root_ttsc(): void {
     assert.equal(prepareProjectRecordDirectory(records), records);
     assert.equal(fs.lstatSync(ttsc).isDirectory(), true);
     assert.equal(fs.lstatSync(records).isDirectory(), true);
+    // The `.ttsc` this call created ignores itself in git.
+    assert.equal(fs.readFileSync(path.join(ttsc, ".gitignore"), "utf8"), "*\n");
     assert.deepEqual(
       withoutSystemTemp(() => [...farmRecordToolDirectories(local)]),
       [{ directory: ttsc, privateStorage: false }],
