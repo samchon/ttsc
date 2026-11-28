@@ -1283,6 +1283,11 @@ func prepareLSPCommandWorkspace(cwd string, tsconfig string, target string) (str
     tempBase = configloaderscratch.PrivateTempBase(project, configloaderscratch.PlatformTempDir())
   }
   if tempBase == "" {
+    // The copy skips node_modules, so the installation's private directory
+    // cannot receive a copy of itself.
+    tempBase = configloaderscratch.InstallationTemp(project)
+  }
+  if tempBase == "" {
     return "", "", "", nil, fmt.Errorf("@ttsc/lint: no private LSP workspace outside %s", cwd)
   }
   tempRoot, err := os.MkdirTemp(tempBase, "ttsc-lint-lsp-")

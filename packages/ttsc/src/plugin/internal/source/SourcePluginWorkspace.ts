@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
-import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import type { CompilerTarget } from "./CompilerTarget";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
@@ -471,9 +471,7 @@ export namespace SourcePluginWorkspace {
           throw error;
         }
         const cwd = relativeEnvironment
-          ? createProjectTempDirectory.parent(projectRoot ?? resolved, [
-              resolved,
-            ])
+          ? systemTempOutsideProject(projectRoot ?? resolved, [resolved])
           : undefined;
         if (
           toolWitness === undefined ||
@@ -507,7 +505,7 @@ export namespace SourcePluginWorkspace {
               ? GoEnvironmentReading.recorded(
                   goBinary,
                   cwd ??
-                    createProjectTempDirectory.parent(projectRoot ?? resolved, [
+                    systemTempOutsideProject(projectRoot ?? resolved, [
                       resolved,
                     ]),
                   environment,
@@ -631,7 +629,7 @@ export namespace SourcePluginWorkspace {
     pluginName: string,
     env: NodeJS.ProcessEnv,
     projectRoot = dir,
-    cwd = createProjectTempDirectory.parent(projectRoot, [dir]),
+    cwd = systemTempOutsideProject(projectRoot, [dir]),
   ): GoModInfo {
     if (!fs.existsSync(path.join(dir, "go.mod"))) {
       return emptyGoModInfo();

@@ -5,7 +5,6 @@ import (
   "context"
   "crypto/sha256"
   "encoding/json"
-  "errors"
   "fmt"
   "os"
   "os/exec"
@@ -13,7 +12,6 @@ import (
   "runtime"
   "strconv"
   "strings"
-  "syscall"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
@@ -578,31 +576,11 @@ func loadStripTypeScriptConfigFileWithInputs(location, resolutionRoot string) (s
   return loaded, nil
 }
 
-// createStripConfigLoaderTempDir uses this invocation's existing identity
-// directory when it is safe for the config; otherwise it preserves the
-// historical loader base. Expected filesystem refusal of the preferred base
-// also falls back, while unexpected errors remain visible to the caller.
+// createStripConfigLoaderTempDir creates the strip config loader's private
+// scratch directory through the shared allocator, so every native config
+// loader places its scratch by the same rule.
 func createStripConfigLoaderTempDir(location, systemTemp, recordRoot string) (string, error) {
-  preferred := configloaderscratch.IdentityTempBase(location, systemTemp, recordRoot)
-  var tempDir string
-  var err error
-  if preferred != "" {
-    tempDir, err = os.MkdirTemp(preferred, "ttsc-strip-config-")
-  }
-  if preferred == "" || (err != nil &&
-    (os.IsPermission(err) || os.IsNotExist(err) ||
-      errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EROFS))) {
-    base := configloaderscratch.SystemTempBase(location, systemTemp)
-    if base == "" {
-      base = stripLoaderTempBase(location, systemTemp)
-    }
-    if base == "" {
-      err = fmt.Errorf("no writable private temporary directory on the volume of %s", location)
-    } else {
-      tempDir, err = os.MkdirTemp(base, "ttsc-strip-config-")
-    }
-  }
-  return tempDir, err
+  return configloaderscratch.CreateLoaderTempDir(location, systemTemp, recordRoot, "ttsc-strip-config-")
 }
 
 // stripTypeScriptLoaderTsconfig generates the JSON content of the ephemeral
@@ -724,15 +702,6 @@ func stripLoaderRootDir(outDir string) string {
     return "/"
   }
   return filepath.ToSlash(vol + `\`)
-}
-
-// stripLoaderTempBase selects the existing installation's private cache when the
-// system temporary directory cannot support a same-volume config import.
-func stripLoaderTempBase(location, systemTemp string) string {
-  if !filepath.IsAbs(location) || configloaderscratch.SystemTempBase(location, systemTemp) != "" {
-    return ""
-  }
-  return configloaderscratch.CacheTempBase(location, stripFindNearestNodeModules(filepath.Dir(location)))
 }
 
 // stripResolveDirLink chases a directory that is itself a symlink or NTFS junction

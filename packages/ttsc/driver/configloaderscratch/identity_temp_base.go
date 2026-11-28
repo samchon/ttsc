@@ -264,38 +264,89 @@ func samePath(left, right string) bool {
   return left == right
 }
 
-// CacheTempBase selects the physical node_modules cache on the config volume.
-// Its destination is checked before allocation and aliases at .cache are
-// refused. The caller owns the actual temporary child.
+// InstallationTemp returns the private directory node_modules/.cache/ttsc/temp
+// below the nearest installation above the location's physical directory,
+// creating missing components, or "" when no installation can hold it. It is
+// the one directory inside a project that private state may use when no system
+// temporary directory qualifies, and it selects what the JavaScript side's
+// systemTempOutsideProject.installationTemp selects. A linked, misnamed or
+// non-directory component refuses the location.
 //
-// @evidence contracts/common.md#principled-implementation The physical node_modules directory must have its own ignored installation name and the config volume before an ordinary cache child can be created.
-// @evidence contracts/common.md#clear-and-simple-design Three config loaders share the path admission; their callers own nearest-installation discovery and scratch lifetime.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A linked cache or absent installation yields no candidate, without falling back to a directory beside the config.
-// @evidence contracts/common.md#meaningful-documentation The native comment identifies the selected root and child ownership.
-// @evidence contracts/portability.md#os-neutral-implementation Native directory canonicalization observes NTFS junctions as well as POSIX aliases; filepath.VolumeName provides the compiler-volume constraint.
-// @evidence contracts/performance.md#efficient-algorithms A bounded set of canonicalization, stat, link and mkdir calls checks one installation and its cache child without walking their payload.
+// @evidence contracts/common.md#principled-implementation The nearest existing installation above the physical directory is the ignored storage the #1888 policy admits; each component is created or verified as an ordinary directory whose canonical path is its own.
+// @evidence contracts/common.md#clear-and-simple-design One selector serves every native owner's last fallback, and SameVolumeInstallationTemp adds the compiler-volume restriction separately; callers own their children and lifetime.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A linked component or a missing installation yields no directory instead of a location beside the config.
+// @evidence contracts/common.md#meaningful-documentation The comment states the layout, creation effect, refusal cases and the JavaScript counterpart.
+// @evidence contracts/portability.md#os-neutral-implementation Native canonicalization observes NTFS junctions and POSIX links on the walk's start and on every created component.
+// @evidence contracts/performance.md#efficient-algorithms One ancestor walk with a stat per level, then a bounded mkdir, lstat and canonicalization per component.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Mutable path aliases are observed separately on each call.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The ordinary cache directory may remain, while actual scratch allocations belong to the caller.
-func CacheTempBase(location, nodeModules string) string {
-  if nodeModules == "" {
+// @evidence contracts/performance.md#bound-retention-and-release-resources The directory persists as ignored project cache; callers own and remove their children.
+func InstallationTemp(location string) string {
+  absolute, err := filepath.Abs(location)
+  if err != nil {
     return ""
   }
-  modules, err := canonicalDirectory(nodeModules)
-  if err != nil || filepath.Base(modules) != "node_modules" ||
-    !strings.EqualFold(filepath.VolumeName(modules), filepath.VolumeName(location)) {
+  directory, err := canonicalDirectory(filepath.Dir(absolute))
+  if err != nil {
     return ""
   }
-  cache := filepath.Join(modules, ".cache")
-  if err := os.Mkdir(cache, 0o755); err != nil && !os.IsExist(err) {
+  for ; ; directory = filepath.Dir(directory) {
+    candidate := filepath.Join(directory, "node_modules")
+    if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+      return admitInstallationTemp(candidate)
+    }
+    if filepath.Dir(directory) == directory {
+      return ""
+    }
+  }
+}
+
+// SameVolumeInstallationTemp is InstallationTemp restricted to the location's
+// volume, for scratch that a config import must reach by a relative path.
+//
+// @evidence contracts/common.md#principled-implementation The selected directory's volume is compared with the location's own lexical volume, the spelling TypeScript-Go imports the config by.
+// @evidence contracts/common.md#clear-and-simple-design The restriction is added to the shared selector as SystemTempBase adds it to PrivateTempBase.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An installation on another volume yields no directory instead of a cross-volume loader.
+// @evidence contracts/common.md#meaningful-documentation The comment names the restriction and the reason for it.
+// @evidence contracts/portability.md#os-neutral-implementation filepath.VolumeName is empty on POSIX, so the restriction holds there trivially.
+// @evidence contracts/performance.md#efficient-algorithms One InstallationTemp call and a constant volume comparison.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current layout.
+// @evidence contracts/performance.md#bound-retention-and-release-resources InstallationTemp's directory persists as ignored project cache; callers own their children.
+func SameVolumeInstallationTemp(location string) string {
+  absolute, err := filepath.Abs(location)
+  if err != nil {
     return ""
   }
-  entry, err := os.Lstat(cache)
-  if err != nil || !entry.IsDir() || entry.Mode()&os.ModeSymlink != 0 {
+  base := InstallationTemp(absolute)
+  if base == "" || !strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(absolute)) {
     return ""
   }
-  physical, err := canonicalDirectory(cache)
-  if err != nil || physical != cache {
+  return base
+}
+
+// admitInstallationTemp creates and verifies the private directory below one
+// installation.
+func admitInstallationTemp(modules string) string {
+  current, err := canonicalDirectory(modules)
+  if err != nil || !samePath(filepath.Base(current), "node_modules") {
     return ""
   }
-  return physical
+  for _, name := range []string{".cache", "ttsc", "temp"} {
+    current = filepath.Join(current, name)
+    mode := os.FileMode(0o755)
+    if name == "temp" {
+      mode = 0o700
+    }
+    if err := os.Mkdir(current, mode); err != nil && !os.IsExist(err) {
+      return ""
+    }
+    entry, err := os.Lstat(current)
+    if err != nil || !entry.IsDir() || entry.Mode()&os.ModeSymlink != 0 {
+      return ""
+    }
+    physical, err := canonicalDirectory(current)
+    if err != nil || physical != current {
+      return ""
+    }
+  }
+  return current
 }

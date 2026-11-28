@@ -6,7 +6,6 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
-  "errors"
   "fmt"
   "io"
   "net/url"
@@ -18,7 +17,6 @@ import (
   "strconv"
   "strings"
   "sync"
-  "syscall"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
@@ -1994,16 +1992,15 @@ func configCacheDir(location string) string {
   if err != nil {
     return ""
   }
-  for _, candidate := range []string{os.TempDir(), configloaderscratch.PlatformTempDir()} {
-    temporary := configloaderscratch.PrivateTempBase(location, candidate)
-    // An unmarked invocation directory is not a project. One inside a project
-    // is already covered by that project's markers along the temp ancestry.
-    if temporary == "" || (filepath.Dir(cwd) != cwd &&
-      configloaderscratch.HoldsProjectMarker(cwd) &&
-      configloaderscratch.PrivateTempBase(filepath.Join(cwd, "tsconfig.json"), temporary) == "") {
-      continue
-    }
-    dir := filepath.Join(temporary, "ttsc-lint-config-cache")
+  return configCacheDirAmong(location, cwd, []string{os.TempDir(), configloaderscratch.PlatformTempDir()})
+}
+
+// configCacheDirAmong selects the cache below the first qualified temporary
+// candidate. When none qualifies, the installation's private directory holds
+// it, the same last candidate the JS factory's selector yields.
+func configCacheDirAmong(location, cwd string, candidates []string) string {
+  admit := func(parent string) string {
+    dir := filepath.Join(parent, "ttsc-lint-config-cache")
     if entry, err := os.Lstat(dir); err == nil {
       if !entry.IsDir() || entry.Mode()&os.ModeSymlink != 0 {
         return ""
@@ -2016,7 +2013,25 @@ func configCacheDir(location string) string {
     }
     return dir
   }
-  return ""
+  for _, candidate := range candidates {
+    temporary := configloaderscratch.PrivateTempBase(location, candidate)
+    // An unmarked invocation directory is not a project. One inside a project
+    // is already covered by that project's markers along the temp ancestry.
+    if temporary == "" || (filepath.Dir(cwd) != cwd &&
+      configloaderscratch.HoldsProjectMarker(cwd) &&
+      configloaderscratch.PrivateTempBase(filepath.Join(cwd, "tsconfig.json"), temporary) == "") {
+      continue
+    }
+    return admit(temporary)
+  }
+  if !filepath.IsAbs(location) {
+    return ""
+  }
+  installation := configloaderscratch.InstallationTemp(location)
+  if installation == "" {
+    return ""
+  }
+  return admit(installation)
 }
 
 // configCacheDisabled reports whether the env opt-out is set — an escape
@@ -2751,8 +2766,9 @@ func loadScriptConfigEvaluation(location string) (evaluatedConfigFile, error) {
 // directory. A system temporary directory outside the config and resolution
 // roots comes first, then the platform's own. A project marker above every such
 // directory, such as a package.json in the account's home directory or a
-// project at the volume root, leaves the config's ignored node_modules/.cache
-// as the private owner. An empty result authorizes no write.
+// project at the volume root, leaves the installation's private directory
+// (configloaderscratch.InstallationTemp) as the owner. An empty result
+// authorizes no write.
 func scriptConfigTempBase(location, resolutionRoot, systemTemp string) string {
   for _, candidate := range []string{systemTemp, configloaderscratch.PlatformTempDir()} {
     base := configloaderscratch.PrivateTempBase(location, candidate)
@@ -2766,7 +2782,7 @@ func scriptConfigTempBase(location, resolutionRoot, systemTemp string) string {
   if !filepath.IsAbs(location) {
     return ""
   }
-  return configloaderscratch.CacheTempBase(location, findNearestNodeModules(filepath.Dir(location)))
+  return configloaderscratch.InstallationTemp(location)
 }
 
 func loadScriptConfigEvaluationWithin(
@@ -3928,29 +3944,7 @@ func loadTypeScriptConfigEvaluationWithin(
   location string,
   resolutionRoot string,
 ) (evaluatedConfigFile, error) {
-  systemTemp := os.TempDir()
-  preferred := loaderIdentityTempBase(location, systemTemp, os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"))
-  var tempDir string
-  var err error
-  if preferred != "" {
-    tempDir, err = os.MkdirTemp(preferred, "ttsc-lint-config-")
-  }
-  if preferred == "" || (err != nil &&
-    (os.IsPermission(err) || os.IsNotExist(err) ||
-      errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EROFS))) {
-    base := configloaderscratch.SystemTempBase(location, systemTemp)
-    if base == "" {
-      base = configloaderscratch.SystemTempBase(location, configloaderscratch.PlatformTempDir())
-    }
-    if base == "" {
-      base = loaderTempBase(location, systemTemp)
-    }
-    if base == "" {
-      err = fmt.Errorf("no writable private temporary directory on the volume of %s", location)
-    } else {
-      tempDir, err = os.MkdirTemp(base, "ttsc-lint-config-")
-    }
-  }
+  tempDir, err := configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-lint-config-")
   if err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: create config loader tempdir: %w", err)
   }
@@ -5431,80 +5425,6 @@ func loaderRootDir(outDir string) string {
     return "/"
   }
   return filepath.ToSlash(vol + `\`)
-}
-
-// loaderIdentityTempBase accepts an already-created identity directory from
-// this native plugin invocation's record store when TEMP is on another volume
-// or contains the config directory. A loader beneath that directory
-// cannot move the config directory's own metadata. The store and config must
-// match the config's lexical drive when one exists. The identity directory must
-// be a real direct child rather than a link or an ancestor of the config directory. An empty
-// result leaves the established loader placement in control.
-func loaderIdentityTempBase(location, systemTemp, recordRoot string) string {
-  if recordRoot == "" || !filepath.IsAbs(recordRoot) {
-    return ""
-  }
-  if !filepath.IsAbs(location) {
-    return ""
-  }
-  volume := filepath.VolumeName(location)
-  configDir := filepath.Dir(location)
-  physicalConfigDir, err := loaderCanonicalDirectory(configDir)
-  if err != nil {
-    return ""
-  }
-  if strings.EqualFold(filepath.VolumeName(systemTemp), volume) {
-    lexicalContains := false
-    if volume != "" {
-      lexicalContains, err = loaderContainsDirectory(systemTemp, configDir)
-      if err != nil {
-        return ""
-      }
-    }
-    if !lexicalContains {
-      physicalTemp, err := loaderCanonicalDirectory(systemTemp)
-      if err != nil {
-        return ""
-      }
-      physicalContains, err := loaderContainsDirectory(physicalTemp, physicalConfigDir)
-      if err != nil || !physicalContains {
-        return ""
-      }
-    }
-  }
-  physicalRoot, err := loaderCanonicalDirectory(recordRoot)
-  if err != nil {
-    return ""
-  }
-  identity := filepath.Join(recordRoot, "identities")
-  entry, err := os.Lstat(identity)
-  if err != nil || !entry.IsDir() || entry.Mode()&os.ModeSymlink != 0 {
-    return ""
-  }
-  if _, err := os.Readlink(identity); err == nil {
-    return ""
-  }
-  physicalIdentity, err := loaderCanonicalDirectory(identity)
-  if err != nil || filepath.Dir(physicalIdentity) != physicalRoot ||
-    !strings.EqualFold(filepath.VolumeName(physicalIdentity), volume) {
-    return ""
-  }
-  if strings.EqualFold(filepath.VolumeName(physicalIdentity), filepath.VolumeName(physicalConfigDir)) {
-    contained, err := loaderContainsDirectory(physicalIdentity, physicalConfigDir)
-    if err != nil || contained {
-      return ""
-    }
-  }
-  return physicalIdentity
-}
-
-// loaderTempBase selects the existing installation's private cache when the
-// system temporary directory cannot support a same-volume config import.
-func loaderTempBase(location, systemTemp string) string {
-  if !filepath.IsAbs(location) || configloaderscratch.SystemTempBase(location, systemTemp) != "" {
-    return ""
-  }
-  return configloaderscratch.CacheTempBase(location, findNearestNodeModules(filepath.Dir(location)))
 }
 
 func realpathIfPossible(location string) string {

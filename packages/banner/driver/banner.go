@@ -5,7 +5,6 @@ import (
   "context"
   "crypto/sha256"
   "encoding/json"
-  "errors"
   "fmt"
   "os"
   "os/exec"
@@ -13,7 +12,6 @@ import (
   "runtime"
   "strconv"
   "strings"
-  "syscall"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
@@ -635,31 +633,11 @@ func loadBannerTypeScriptConfigFileWithInputs(location, resolutionRoot string) (
   return loaded, nil
 }
 
-// createBannerConfigLoaderTempDir uses this invocation's existing identity
-// directory when it is safe for the config; otherwise it preserves the
-// historical loader base. Expected filesystem refusal of the preferred base
-// also falls back, while unexpected errors remain visible to the caller.
+// createBannerConfigLoaderTempDir creates the banner config loader's private
+// scratch directory through the shared allocator, so every native config
+// loader places its scratch by the same rule.
 func createBannerConfigLoaderTempDir(location, systemTemp, recordRoot string) (string, error) {
-  preferred := configloaderscratch.IdentityTempBase(location, systemTemp, recordRoot)
-  var tempDir string
-  var err error
-  if preferred != "" {
-    tempDir, err = os.MkdirTemp(preferred, "ttsc-banner-config-")
-  }
-  if preferred == "" || (err != nil &&
-    (os.IsPermission(err) || os.IsNotExist(err) ||
-      errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EROFS))) {
-    base := configloaderscratch.SystemTempBase(location, systemTemp)
-    if base == "" {
-      base = loaderTempBase(location, systemTemp)
-    }
-    if base == "" {
-      err = fmt.Errorf("no writable private temporary directory on the volume of %s", location)
-    } else {
-      tempDir, err = os.MkdirTemp(base, "ttsc-banner-config-")
-    }
-  }
-  return tempDir, err
+  return configloaderscratch.CreateLoaderTempDir(location, systemTemp, recordRoot, "ttsc-banner-config-")
 }
 
 // prepareBannerTypeScriptConfigLoader owns the ordered preparation needed before
@@ -918,15 +896,6 @@ func loaderRootDir(outDir string) string {
     return "/"
   }
   return filepath.ToSlash(vol + `\`)
-}
-
-// loaderTempBase selects the existing installation's private cache when the
-// system temporary directory cannot support a same-volume config import.
-func loaderTempBase(location, systemTemp string) string {
-  if !filepath.IsAbs(location) || configloaderscratch.SystemTempBase(location, systemTemp) != "" {
-    return ""
-  }
-  return configloaderscratch.CacheTempBase(location, findNearestNodeModules(filepath.Dir(location)))
 }
 
 // resolveDirLink chases a directory that is itself a symlink or NTFS junction

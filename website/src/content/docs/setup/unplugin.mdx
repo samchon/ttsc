@@ -199,7 +199,7 @@ export default {
 
 Options go through the rule's `options` object: `{ loader: "@ttsc/unplugin/turbopack", options: { project: "tsconfig.build.json" } }`. The loader applies the same filter the unplugin adapters apply, so a rule glob wider than the four above still passes declaration files, `node_modules` paths, non-TypeScript sources, and virtual ids through untouched.
 
-`withTtsc` shares project compilations across Turbopack workers, including compiler diagnostics. Workers validate project and external inputs before reusing a result. Recent compilations are stored in the user's system temporary directory and can be reused after a restart; package upgrades invalidate them. With hand-written `turbopack.rules` and no `withTtsc`, each worker compiles separately.
+`withTtsc` shares project compilations across Turbopack workers, including compiler diagnostics. Workers validate project and external inputs before reusing a result. Recent compilations are stored in the user's system temporary directory, or in `node_modules/.cache/ttsc/temp` below the project's installation when no system temporary directory lies outside every project, and can be reused after a restart; package upgrades invalidate them. With hand-written `turbopack.rules` and no `withTtsc`, each worker compiles separately.
 
 During development, compiler failures appear as issues and remain until an input changes. Adapter failures or inputs that keep changing fail the loader request and are retried on the next request. A crashed worker does not block other workers.
 

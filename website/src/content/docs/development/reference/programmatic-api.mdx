@@ -78,7 +78,7 @@ Plugin payload capture uses JSON serialization, including `Date` and custom `toJ
 
 Runs the configured project through the TypeScript-Go pipeline and returns the structured result as a discriminated union.
 
-For projects with no plugins, ttsc starts its native TypeScript-Go host in a separate process. That host captures `WriteFile` callbacks and returns the `output` map through `api-compile`. For projects with plugins, ttsc runs the plugin pipeline against a private system temporary directory, or the `identities` directory of the project's ttsc cache when no system temporary directory lies outside every project, reads the generated text back into memory, and removes that directory before returning.
+For projects with no plugins, ttsc starts its native TypeScript-Go host in a separate process. That host captures `WriteFile` callbacks and returns the `output` map through `api-compile`. For projects with plugins, ttsc runs the plugin pipeline against a private system temporary directory, or `node_modules/.cache/ttsc/temp` below the project's nearest installation when no system temporary directory lies outside every project, reads the generated text back into memory, and removes that directory before returning.
 
 **Result shape** ([`ITtscCompilerResult`](https://github.com/samchon/ttsc/blob/master/packages/ttsc/src/structures/ITtscCompilerResult.ts)):
 
@@ -162,7 +162,7 @@ For the default workspace-local `node_modules/.cache/ttsc`, or a root resolved f
 4. the ttsc-owned Go object cache (`<cache-root>/go-build` when the root is the default or its basename is `ttsc`, plus an explicit `TTSC_GO_CACHE_DIR` when it points elsewhere);
 5. the legacy project-local caches (`node_modules/.ttsc`, `.ttsc`).
 
-In that case the parent cache root itself is never removed (it may be shared with other tools), and a user-provided `GOCACHE` is treated as external and left untouched. Before deleting anything, `clean()` rejects every resolved target that equals or contains the project or a filesystem root, including physical aliases selected through a symlink or junction.
+In that case the parent cache root itself is never removed (it may be shared with other tools), and a user-provided `GOCACHE` is treated as external and left untouched. An installation's `node_modules/.cache/ttsc/temp` also stays: like the system temporary directory, it holds the private state of running processes. Before deleting anything, `clean()` rejects every resolved target that equals or contains the project or a filesystem root, including physical aliases selected through a symlink or junction.
 
 Runtime cleanup and a new run's owner publication use one filesystem lock. A run with an unreadable or absent owner record is kept because its owner cannot be proved gone; an unreadable run index makes cleanup fail without removing the runtime directory.
 
