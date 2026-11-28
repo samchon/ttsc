@@ -22,15 +22,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Configure a root with a same-volume fallback and verify the option stays
  *    enabled without writing into the project.
  * 2. Block a different root's actual fallback path with a file. Verify the cache
- *    turns off, stays off and warns once.
- * 3. Put a directory link in the fallback ancestry. Both the host and the record
- *    writer must refuse it without changing its destination.
+ *    stays on through the root's own `.ttsc` without creating it, then, with
+ *    `.ttsc` blocked too, turns off, stays off and warns once.
+ * 3. With the first root's `.ttsc` blocked, put a directory link in the fallback
+ *    ancestry. Both the host and the record writer must refuse it without
+ *    changing its destination.
  * 4. Verify a writable POSIX directory without search permission is refused by
  *    both owners when the current user cannot traverse it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls farmPersistentCacheWithoutRecords and fallbackToolDirectory; asserts the same-volume record directory preserves caching without touching the project, unavailable temporary storage disables caching, an already disabled cache stays disabled, and one warning names the root.
  * @evidence contracts/testing.md#independent-expectations A host cache cannot validate output without a writable project record. Exact preserved configuration and persistentCache false are independent consequences of that storage contract; no Farm host is launched.
- * @evidence contracts/testing.md#distinguishing-cases Covers a usable fallback, a blocking file, repeated warnings, linked ancestors and POSIX record directories lacking effective traversal.
+ * @evidence contracts/testing.md#distinguishing-cases Covers a usable fallback, a blocked fallback the root's `.ttsc` replaces, a blocked `.ttsc` as well, repeated warnings, linked ancestors and POSIX record directories lacking effective traversal.
  * @evidence contracts/testing.md#execution-ownership The unit uses real project and temporary roots and restores TEMP, TMP, TMPDIR and the warning listener in finally. No Farm host starts.
  */
 export async function test_farm_turns_its_persistent_cache_off_without_records(): Promise<void> {
@@ -76,6 +78,15 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
     );
     fs.mkdirSync(path.dirname(unusable), { mode: 0o700, recursive: true });
     fs.writeFileSync(unusable, "");
+    // The root's own `.ttsc` still holds the records (samchon/ttsc#1942), and
+    // probing it creates nothing.
+    assert.deepEqual(
+      farmPersistentCacheWithoutRecords({ ...config, root: nowhere }, "/"),
+      { ...config, root: nowhere },
+      "records in the root's .ttsc",
+    );
+    assert.equal(fs.existsSync(path.join(nowhere, ".ttsc")), false);
+    fs.writeFileSync(path.join(nowhere, ".ttsc"), "");
     const off = farmPersistentCacheWithoutRecords(
       { ...config, root: nowhere },
       "/",
@@ -94,6 +105,8 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
     assert.equal(warnings.length, 1, "warned once");
     assert.ok(warnings[0]!.message.includes(nowhere), warnings[0]!.message);
 
+    // Without the root's own `.ttsc`, only the private fallback remains.
+    fs.writeFileSync(path.join(withFallback, ".ttsc"), "");
     const hosts = path.dirname(usable);
     const parked = hosts + "-ordinary";
     const destination = path.join(withFallback, "redirected");

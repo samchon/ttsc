@@ -4,14 +4,16 @@ import path from "node:path";
 import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 import { fallbackRecordStorage } from "./fallbackRecordStorage";
 import { hostToolDirectory } from "./hostToolDirectory";
+import { localRecordStorage } from "./localRecordStorage";
 
 /**
  * Create the record directory under the current physical installation.
  * Automatic cache components are checked one at a time before descending into
- * them. Explicit record owners and the same-volume fallback supply an already
- * selected parent. The result is the spelling the publisher writes through.
+ * them, and so are Farm's project-local `.ttsc` and `records`. Explicit record
+ * owners and the same-volume fallback supply an already selected parent. The
+ * result is the spelling the publisher writes through.
  *
- * @evidence contracts/common.md#principled-implementation Native realpath and lstat keep every automatic cache component under an ordinary physical node_modules installation before the record writer accesses it.
+ * @evidence contracts/common.md#principled-implementation Native realpath and lstat keep every automatic cache component under an ordinary physical node_modules installation before the record writer accesses it, and lstat refuses a link at Farm's `.ttsc` or `records`.
  * @evidence contracts/common.md#clear-and-simple-design One owner handles the default cache policy for both directory preparation and record publication.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An alias at a default cache child refuses writes before recursion can reach its destination.
  * @evidence contracts/common.md#meaningful-documentation The prose explains physical placement, explicit ownership and the returned address.
@@ -31,6 +33,17 @@ export function prepareProjectRecordDirectory(
     );
   }
   const tool = path.dirname(directory);
+  // Farm's project-local location, used when no private directory shares its
+  // root's drive (samchon/ttsc#1942); its components are never followed.
+  if (
+    path.basename(tool) === ".ttsc" &&
+    path.basename(directory) === PROJECT_RECORD_DIRECTORY
+  ) {
+    if (localRecordStorage(directory, true)) return directory;
+    throw new Error(
+      `@ttsc/unplugin: unsafe project record directory: ${directory}`,
+    );
+  }
   const workspace = path.resolve(tool, "../../../..");
   if (
     path.basename(directory) !== PROJECT_RECORD_DIRECTORY ||
