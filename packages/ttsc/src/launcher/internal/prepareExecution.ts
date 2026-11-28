@@ -785,7 +785,7 @@ function claimSystemRuntimeCacheDirectory(
   const projectRoots = [
     root,
     ...additionalProjectRoots,
-    process.cwd(),
+    ...systemTempOutsideProject.invocationRoot(process.cwd()),
     ...OwnedSynchronousProcess.additionalProjectRoots(),
   ];
   for (const { directory } of systemTempOutsideProject.candidates(

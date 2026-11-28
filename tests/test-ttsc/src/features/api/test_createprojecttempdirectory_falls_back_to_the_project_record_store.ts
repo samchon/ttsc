@@ -5,25 +5,24 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { assert, fs, path, workspaceRoot } from "../../internal/script-unit";
 
 /**
- * Verifies that project scratch and its existing parent fall back to the
- * project's record store when no system temporary directory qualifies.
+ * Verifies the record-store parent that project scratch falls back to when no
+ * system temporary directory qualifies, and the ordinary system placement.
  *
- * A project marker above every system temp parent, such as a `package.json` in
- * the Windows account's home directory, failed every plugin build. Here the
- * operation's own roots cover each system parent, which disqualifies all of
- * them the same way on every platform.
+ * A project marker above every system temp parent failed every plugin build.
+ * The allocator and the tool working directory now fall back to the project's
+ * record store `identities` directory. A test cannot disqualify the real
+ * account temp directory, so the fallback parent is selected directly.
  *
  * 1. Allocate and select a parent normally, and observe a system temp parent.
- * 2. Cover every system parent with the operation roots. The allocation opens the
- *    project's store and lands below `node_modules/.cache/ttsc/identities`, and
- *    the parent then reuses it.
- * 3. Observe that a projectless allocation and a project whose cache path is a
- *    file still refuse, without creating a store in that project.
+ * 2. Select the store parent of a project without a store, which opens it, and
+ *    select it again, which reuses it.
+ * 3. Observe that a project whose cache path is a file has no store parent and
+ *    gains no store.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the production allocator and parent selector in a Node child with a controlled environment and asserts where each directory is created or selected, or that the call is refused.
- * @evidence contracts/testing.md#independent-expectations The default workspace cache layout `node_modules/.cache/ttsc` and its `identities` child define the expected fallback parent. The system parents come from the selector before the operation covers them.
- * @evidence contracts/testing.md#distinguishing-cases Ordinary calls keep a system parent. With covered parents, the allocation opens an absent store and the parent selector reuses the existing one, while covered parents without a project, and a project whose cache path is a file, refuse both calls.
- * @evidence contracts/testing.md#execution-ownership A unit test that spawns one bounded Node child running repository source through the unit loader. The test owns both fixture projects and removes every allocation.
+ * @evidence contracts/testing.md#behavioral-verification Calls the production allocator, parent selector and store parent selector in a Node child with a controlled environment and asserts the selected or created directories.
+ * @evidence contracts/testing.md#independent-expectations The default workspace cache layout `node_modules/.cache/ttsc` and its `identities` child define the expected store parent. The system parents come from the selector itself.
+ * @evidence contracts/testing.md#distinguishing-cases Ordinary allocation and parent selection keep a system parent. The store parent is opened when absent and reused when present, and a file at the cache path yields none.
+ * @evidence contracts/testing.md#execution-ownership A unit test that spawns one bounded Node child running repository source through the unit loader. The test owns both fixture projects and removes the system allocation.
  */
 export function test_createprojecttempdirectory_falls_back_to_the_project_record_store(): void {
   const root = TestProject.physicalPath(
@@ -45,25 +44,16 @@ export function test_createprojecttempdirectory_falls_back_to_the_project_record
     const { createProjectTempDirectory } = require(${source("internal/createProjectTempDirectory.ts")});
     const { systemTempOutsideProject } = require(${source("internal/systemTempOutsideProject.ts")});
     const [project, blocked] = JSON.parse(process.argv[1]);
-    const attempt = (operation) => {
-      try {
-        return { directory: operation() };
-      } catch (error) {
-        return { error: String(error && error.message) };
-      }
-    };
-    const parents = (owner) =>
-      [...systemTempOutsideProject.candidates(owner)].map((entry) => entry.directory);
-    const system = parents(project);
+    const identities = require("node:path").join(project, "node_modules", ".cache", "ttsc", "identities");
+    const before = require("node:fs").existsSync(identities);
     process.stdout.write(JSON.stringify({
-      system,
-      ordinary: attempt(() => createProjectTempDirectory("ttsc-scratch-", project)),
-      covered: attempt(() => createProjectTempDirectory("ttsc-scratch-", project, system)),
-      projectless: attempt(() => createProjectTempDirectory("ttsc-scratch-", undefined, system)),
-      refused: attempt(() => createProjectTempDirectory("ttsc-scratch-", blocked, parents(blocked))),
-      ordinaryParent: attempt(() => createProjectTempDirectory.parent(project)),
-      coveredParent: attempt(() => createProjectTempDirectory.parent(project, system)),
-      refusedParent: attempt(() => createProjectTempDirectory.parent(blocked, parents(blocked))),
+      system: [...systemTempOutsideProject.candidates(project)].map((entry) => entry.directory),
+      ordinary: createProjectTempDirectory("ttsc-scratch-", project),
+      ordinaryParent: createProjectTempDirectory.parent(project),
+      before,
+      opened: createProjectTempDirectory.storeParent(project) ?? null,
+      reused: createProjectTempDirectory.storeParent(project) ?? null,
+      refused: createProjectTempDirectory.storeParent(blocked) ?? null,
     }));
   `;
   const env = { ...process.env };
@@ -81,23 +71,19 @@ export function test_createprojecttempdirectory_falls_back_to_the_project_record
     { cwd: root, encoding: "utf8", env, timeout: 60_000 },
   );
   assert.equal(result.status, 0, result.stderr);
-  const observed = JSON.parse(result.stdout) as Record<
-    | "ordinary"
-    | "covered"
-    | "projectless"
-    | "refused"
-    | "ordinaryParent"
-    | "coveredParent"
-    | "refusedParent",
-    { directory?: string; error?: string }
-  > & { system: string[] };
+  const observed = JSON.parse(result.stdout) as {
+    system: string[];
+    ordinary: string;
+    ordinaryParent: string;
+    before: boolean;
+    opened: string | null;
+    reused: string | null;
+    refused: string | null;
+  };
   try {
     assert.notEqual(observed.system.length, 0);
-    assert.ok(
-      observed.ordinary.directory !== undefined &&
-        observed.system.includes(path.dirname(observed.ordinary.directory)),
-      JSON.stringify(observed.ordinary),
-    );
+    assert.ok(observed.system.includes(path.dirname(observed.ordinary)));
+    assert.ok(observed.system.includes(observed.ordinaryParent));
     const identities = path.join(
       project,
       "node_modules",
@@ -105,34 +91,13 @@ export function test_createprojecttempdirectory_falls_back_to_the_project_record
       "ttsc",
       "identities",
     );
-    assert.equal(
-      observed.covered.directory === undefined
-        ? observed.covered.error
-        : path.dirname(observed.covered.directory),
-      identities,
-    );
-    assert.ok(
-      observed.ordinaryParent.directory !== undefined &&
-        observed.system.includes(observed.ordinaryParent.directory),
-      JSON.stringify(observed.ordinaryParent),
-    );
-    assert.equal(
-      observed.coveredParent.directory ?? observed.coveredParent.error,
-      identities,
-    );
-    assert.match(
-      observed.projectless.error ?? "",
-      /^ttsc: no existing system temporary directory$/,
-    );
-    for (const refused of [observed.refused, observed.refusedParent])
-      assert.match(
-        refused.error ?? "",
-        /^ttsc: no existing system temporary directory outside /,
-      );
+    assert.equal(observed.before, false);
+    assert.equal(observed.opened, identities);
+    assert.equal(observed.reused, identities);
+    assert.equal(observed.refused, null);
     assert.equal(fs.readFileSync(blockedCache, "utf8"), "not a directory\n");
     assert.deepEqual(fs.readdirSync(path.dirname(blockedCache)), ["ttsc"]);
   } finally {
-    for (const { directory } of [observed.ordinary, observed.covered])
-      if (directory !== undefined) fs.rmSync(directory, { recursive: true });
+    fs.rmSync(observed.ordinary, { recursive: true });
   }
 }

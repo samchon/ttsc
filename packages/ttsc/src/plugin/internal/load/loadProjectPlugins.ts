@@ -2933,7 +2933,10 @@ function createTypedEvaluationTempDir(
   const source = path.dirname(context.filename);
   const sameVolume = (directory: string): boolean =>
     !path.isAbsolute(path.relative(source, directory));
-  const roots = [...additionalProjectRoots, process.cwd()];
+  const roots = [
+    ...additionalProjectRoots,
+    ...systemTempOutsideProject.invocationRoot(process.cwd()),
+  ];
   const candidates = systemTempOutsideProject.candidates(
     cache.projectRoot,
     roots,

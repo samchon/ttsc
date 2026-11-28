@@ -1996,7 +1996,10 @@ func configCacheDir(location string) string {
   }
   for _, candidate := range []string{os.TempDir(), configloaderscratch.PlatformTempDir()} {
     temporary := configloaderscratch.PrivateTempBase(location, candidate)
+    // An unmarked invocation directory is not a project. One inside a project
+    // is already covered by that project's markers along the temp ancestry.
     if temporary == "" || (filepath.Dir(cwd) != cwd &&
+      configloaderscratch.HoldsProjectMarker(cwd) &&
       configloaderscratch.PrivateTempBase(filepath.Join(cwd, "tsconfig.json"), temporary) == "") {
       continue
     }

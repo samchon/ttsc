@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
@@ -231,7 +232,9 @@ export class ResidentCheckWatchSession {
           buildOptions,
           this.buildInfoFile(execution.projectRoot, [
             path.dirname(execution.tsconfig),
-            options.cwd ?? process.cwd(),
+            ...systemTempOutsideProject.invocationRoot(
+              options.cwd ?? process.cwd(),
+            ),
           ]),
         ),
       );

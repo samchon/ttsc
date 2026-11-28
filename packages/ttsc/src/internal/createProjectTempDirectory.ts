@@ -40,7 +40,9 @@ export function createProjectTempDirectory(
   const cwd = process.cwd();
   const roots = [
     ...(additionalProjectRoots ?? []),
-    ...(projectRoot === undefined ? [] : [cwd]),
+    ...(projectRoot === undefined
+      ? []
+      : systemTempOutsideProject.invocationRoot(cwd)),
   ];
   const allocate = (parent: string): string | undefined => {
     try {
@@ -63,7 +65,7 @@ export function createProjectTempDirectory(
   const parent =
     projectRoot === undefined
       ? undefined
-      : recordStoreParent(projectRoot, roots);
+      : createProjectTempDirectory.storeParent(projectRoot, roots);
   if (parent !== undefined) {
     const allocated = allocate(parent);
     if (allocated !== undefined) return allocated;
@@ -79,12 +81,13 @@ export function createProjectTempDirectory(
 }
 
 /**
- * Existing private parents for work that allocates nothing of its own.
+ * Existing private parents for work that allocates nothing of its own, and the
+ * record-store parent an allocation falls back to.
  *
  * @evidence contracts/common.md#principled-implementation The parent is the one an allocation for the same roots would use, so a tool started there observes the same private placement policy.
  * @evidence contracts/common.md#clear-and-simple-design Shares the system selector and the record-store fallback with the allocator instead of a second placement rule.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A parent is returned only when the system selector or the record store's ownership checks admit it.
- * @evidence contracts/common.md#meaningful-documentation The member comment states the preference order, the always-included working directory and the failure case.
+ * @evidence contracts/common.md#meaningful-documentation The member comments state the preference order, the always-included working directory, the store-opening effect and the failure case.
  * @evidence contracts/portability.md#os-neutral-implementation Delegates native containment, aliases and platform candidates to the system selector, and the store root to the record store's native layout checks.
  * @evidence contracts/performance.md#efficient-algorithms Returns the first qualified system parent without checking later ones. The store is consulted only after every system candidate was refused, and an existing store's parent serves without opening it again.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs a current placement observation.
@@ -106,41 +109,49 @@ export namespace createProjectTempDirectory {
     projectRoot: string,
     additionalProjectRoots: readonly string[] = [],
   ): string {
-    const roots = [...additionalProjectRoots, process.cwd()];
+    const roots = [
+      ...additionalProjectRoots,
+      ...systemTempOutsideProject.invocationRoot(process.cwd()),
+    ];
     for (const { directory } of systemTempOutsideProject.candidates(
       projectRoot,
       roots,
     ))
       return directory;
-    const store = recordStoreParent(projectRoot, roots);
+    const store = storeParent(projectRoot, roots);
     if (store !== undefined) return store;
     throw new Error(
       `ttsc: no existing system temporary directory outside ${projectRoot}`,
     );
   }
-}
 
-/**
- * The project's record store parent that the store's ownership admits. An
- * existing store serves directly, and only a store not opened yet is opened,
- * which creates the parent.
- */
-function recordStoreParent(
-  projectRoot: string,
-  roots: readonly string[],
-): string | undefined {
-  const owners = [projectRoot, ...roots];
-  let root: string;
-  try {
-    root = resolveSourceBuildCachePaths(projectRoot).root;
-  } catch {
-    return undefined;
+  /**
+   * Return the project's record store `identities` directory that the store's
+   * ownership checks admit for these roots, or `undefined`. An existing store
+   * serves directly. A store that was not opened yet is opened, which creates
+   * the directory.
+   *
+   * @param projectRoot Project whose default record store is selected.
+   * @param additionalProjectRoots Other roots the store must stay outside
+   *   unless it is the managed `node_modules/.cache/ttsc` store.
+   */
+  export function storeParent(
+    projectRoot: string,
+    additionalProjectRoots: readonly string[] = [],
+  ): string | undefined {
+    const owners = [projectRoot, ...additionalProjectRoots];
+    let root: string;
+    try {
+      root = resolveSourceBuildCachePaths(projectRoot).root;
+    } catch {
+      return undefined;
+    }
+    return (
+      selectedRecordIdentityTempParent(root, owners) ??
+      selectedRecordIdentityTempParent(
+        PluginContentIdentities.open({ projectRoot, env: process.env })?.root,
+        owners,
+      )
+    );
   }
-  return (
-    selectedRecordIdentityTempParent(root, owners) ??
-    selectedRecordIdentityTempParent(
-      PluginContentIdentities.open({ projectRoot, env: process.env })?.root,
-      owners,
-    )
-  );
 }

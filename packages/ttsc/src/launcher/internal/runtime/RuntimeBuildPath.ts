@@ -35,6 +35,7 @@ export { RuntimeModuleFormat } from "./RuntimeModuleFormat";
 export { RuntimeProjectOwnership } from "./RuntimeProjectOwnership";
 export { dependencyCacheKey } from "./dependencyCacheKey";
 export { systemRuntimeRunCanChange } from "./systemRuntimeRunCanChange";
+export { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 export { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
 export { dependencyCacheRoot } from "./dependencyCacheRoot";
 export { projectModuleOptions } from "./projectModuleOptions";

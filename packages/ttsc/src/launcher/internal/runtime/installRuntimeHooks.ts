@@ -2336,7 +2336,9 @@ function noteDependencyProject(runDir: string, tsconfig: string): void {
   const projects = [
     ...managed.systemProjectRoots!,
     path.dirname(tsconfig),
-    process.cwd(),
+    ...runtimeBuildPath().systemTempOutsideProject.invocationRoot(
+      process.cwd(),
+    ),
   ];
   RuntimeDependencyPrebuild.note(runDir, tsconfig, (directory) =>
     systemRuntimeRunCanChange(directory, root, projects),
@@ -2476,6 +2478,7 @@ function dependencyCachePaths(
     resolveTsgo,
     runtimeExecutableIdentity,
     systemRuntimeRunCanChange,
+    systemTempOutsideProject,
   } = runtimeBuildPath();
   let compilerProof: string | undefined;
   try {
@@ -2509,7 +2512,7 @@ function dependencyCachePaths(
     const projectRoots = [
       ...owner.systemProjectRoots!,
       cwd,
-      process.cwd(),
+      ...systemTempOutsideProject.invocationRoot(process.cwd()),
       ...projectConsumerRoots(project.identity),
     ];
     const guard = (directory: string) =>

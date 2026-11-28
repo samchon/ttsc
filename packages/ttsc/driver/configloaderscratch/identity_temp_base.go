@@ -2,9 +2,12 @@ package configloaderscratch
 
 import (
   "os"
+  "os/user"
   "path/filepath"
   "runtime"
+  "strconv"
   "strings"
+  "sync"
 )
 
 // PlatformTempDir returns the platform's conventional system temporary path
@@ -128,17 +131,26 @@ func SystemTempBase(location, systemTemp string) string {
 }
 
 // PrivateTempBase checks an existing temporary directory for optional state
-// that need not share the compiler's volume.
+// that need not share the compiler's volume. A project marker in the OS
+// account's home directory, read from the account database rather than from
+// USERPROFILE or HOME, does not make the profile that contains the platform
+// temporary directory a project.
 //
-// @evidence contracts/common.md#principled-implementation The temporary directory and each protected directory resolve to native paths before containment is tested.
+// @evidence contracts/common.md#principled-implementation The temporary directory and each protected directory resolve to native paths before containment is tested. Only the OS account home's own markers are exempt, and the config directory always remains a boundary.
 // @evidence contracts/common.md#clear-and-simple-design Scratch selection adds its compiler-volume restriction separately to the same read-only containment check.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or unusable TEMP cannot be created by optional cache writers using this policy.
-// @evidence contracts/common.md#meaningful-documentation The comment identifies the optional state and its volume independence.
+// @evidence contracts/common.md#meaningful-documentation The comment identifies the optional state, its volume independence and the account-home exemption.
 // @evidence contracts/portability.md#os-neutral-implementation Native canonical paths support junction and symlink identities, and different Windows volumes cannot contain one another.
 // @evidence contracts/performance.md#efficient-algorithms The candidate and project ancestry walks check a fixed set of markers per ancestor without reading a directory listing.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current pathname ownership.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The read-only selector acquires no retained state.
 func PrivateTempBase(location, systemTemp string) string {
+  return privateTempBase(location, systemTemp, accountHome())
+}
+
+// privateTempBase is PrivateTempBase with the account home that exempts its
+// own markers supplied by the caller.
+func privateTempBase(location, systemTemp, home string) string {
   absolute, err := filepath.Abs(location)
   if err != nil || !filepath.IsAbs(systemTemp) {
     return ""
@@ -156,10 +168,8 @@ func PrivateTempBase(location, systemTemp string) string {
     return ""
   }
   for directory := base; ; directory = filepath.Dir(directory) {
-    for _, marker := range []string{".git", "pnpm-workspace.yaml", "tsconfig.json", "package.json", "go.mod"} {
-      if _, err := os.Lstat(filepath.Join(directory, marker)); err == nil {
-        return ""
-      }
+    if !samePath(directory, home) && HoldsProjectMarker(directory) {
+      return ""
     }
     if filepath.Dir(directory) == directory {
       break
@@ -171,7 +181,7 @@ func PrivateTempBase(location, systemTemp string) string {
   for directory := config; ; directory = filepath.Dir(directory) {
     _, git := os.Lstat(filepath.Join(directory, ".git"))
     _, workspace := os.Lstat(filepath.Join(directory, "pnpm-workspace.yaml"))
-    if directory == config || git == nil || workspace == nil {
+    if directory == config || ((git == nil || workspace == nil) && !samePath(directory, home)) {
       inside, err := containsDirectory(directory, base)
       if err != nil || inside {
         return ""
@@ -181,6 +191,77 @@ func PrivateTempBase(location, systemTemp string) string {
       return base
     }
   }
+}
+
+// HoldsProjectMarker reports whether a directory itself holds a file or
+// directory that marks a project or workspace root. The list matches the
+// JavaScript side's systemTempOutsideProject markers.
+//
+// @evidence contracts/common.md#principled-implementation An existing entry of a marker name, of any kind, marks the directory, as the JavaScript selector treats it.
+// @evidence contracts/common.md#clear-and-simple-design One marker list serves temp qualification and its callers' root checks.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The fixed list is the product's project-marker contract shared with the JavaScript selector, not a fixture list.
+// @evidence contracts/common.md#meaningful-documentation The comment states what counts as a marker and which list it mirrors.
+// @evidence contracts/portability.md#os-neutral-implementation Native Lstat observes each name without following a link.
+// @evidence contracts/performance.md#efficient-algorithms At most one Lstat per marker name, without a directory listing.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current directory.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The check acquires no retained state.
+func HoldsProjectMarker(directory string) bool {
+  for _, marker := range projectMarkers {
+    if _, err := os.Lstat(filepath.Join(directory, marker)); err == nil {
+      return true
+    }
+  }
+  return false
+}
+
+var projectMarkers = []string{
+  ".git",
+  "pnpm-workspace.yaml",
+  "tsconfig.json",
+  "jsconfig.json",
+  "package.json",
+  "go.mod",
+  "go.work",
+}
+
+// accountHome is the OS account's physical home directory, read once. Windows
+// reads the profile of the process token. Other systems read the account
+// database entry of the real uid, without the HOME fallback os/user applies
+// when that entry is missing.
+var accountHome = sync.OnceValue(func() string {
+  var home string
+  if runtime.GOOS == "windows" {
+    current, err := user.Current()
+    if err != nil {
+      return ""
+    }
+    home = current.HomeDir
+  } else {
+    account, err := user.LookupId(strconv.Itoa(os.Getuid()))
+    if err != nil {
+      return ""
+    }
+    home = account.HomeDir
+  }
+  if !filepath.IsAbs(home) {
+    return ""
+  }
+  physical, err := canonicalDirectory(home)
+  if err != nil {
+    return ""
+  }
+  return physical
+})
+
+// samePath compares two canonical paths under the platform's spelling rule.
+func samePath(left, right string) bool {
+  if left == "" || right == "" {
+    return false
+  }
+  if runtime.GOOS == "windows" {
+    return strings.EqualFold(left, right)
+  }
+  return left == right
 }
 
 // CacheTempBase selects the physical node_modules cache on the config volume.
