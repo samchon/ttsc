@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import { TestProject } from "../../../../utils/src/TestProject";
+import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
 import { TestLintPlugin } from "../internal/TestLintPlugin";
 
 /**
@@ -13,9 +13,9 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * Every system candidate inside a project turned the cache off, so each lint
  * run evaluated a script config again. The selector now ends with the
  * installation's `node_modules/.cache/ttsc/temp`, the directory the Go host's
- * cache also falls back to. A test cannot disqualify the real account temp
- * directory, so the selector's system candidates are withheld for the call and
- * only its real installation candidate remains.
+ * cache also falls back to. The system temporary directories are made operation
+ * project roots for each load, the case a project that contains them presents,
+ * so only the installation candidate remains.
  *
  * 1. Evaluate a script config once and find its entry below
  *    `node_modules/.cache/ttsc/temp/ttsc-lint-config-cache`.
@@ -26,7 +26,7 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * @evidence contracts/testing.md#behavioral-verification Runs the actual factory with a counting Node launcher and asserts the written cache entry, the reuse and the refusal through the launch count.
  * @evidence contracts/testing.md#independent-expectations The documented `node_modules/.cache/ttsc/temp/ttsc-lint-config-cache` layout and the launcher's own count define every expectation.
  * @evidence contracts/testing.md#distinguishing-cases A first evaluation that writes, an unchanged load that reuses, and a linked `.cache` that refuses the cache. A qualified system temporary directory is owned by test_lint_config_descriptor_extractor_inherits_contributors.
- * @evidence contracts/testing.md#execution-ownership A source unit that runs the factory in-process with a Node launcher child per evaluation; it restores the selector and the environment before removing its tree.
+ * @evidence contracts/testing.md#execution-ownership A source unit that runs the factory in-process with a Node launcher child per evaluation; it restores the environment before removing its tree.
  */
 export function test_lint_config_cache_falls_back_to_the_installation_temp(): void {
   const root = TestProject.physicalPath(
@@ -35,16 +35,6 @@ export function test_lint_config_cache_falls_back_to_the_installation_temp(): vo
   const previous = {
     TTSC_TTSX_BINARY: process.env.TTSC_TTSX_BINARY,
     TTSC_LINT_DISABLE_CONFIG_CACHE: process.env.TTSC_LINT_DISABLE_CONFIG_CACHE,
-  };
-  const selector = systemTempOutsideProject as {
-    candidates: typeof systemTempOutsideProject.candidates;
-  };
-  const original = selector.candidates;
-  // Withhold every system candidate, so the selector's own installation
-  // candidate is the only one left.
-  selector.candidates = function* (projectRoot: string) {
-    const own = systemTempOutsideProject.installationTemp(projectRoot);
-    if (own !== undefined) yield { spelling: own, directory: own };
   };
   const links: string[] = [];
   try {
@@ -68,16 +58,18 @@ export function test_lint_config_cache_falls_back_to_the_installation_temp(): vo
     const load = (project: string): void => {
       const config = path.join(project, "lint.config.mjs");
       const factory = TestLintPlugin.loadFactory();
-      const result = factory({
-        ...TestLintPlugin.factoryContext({
-          transform: "@ttsc/lint",
-          configFile: config,
+      const result = withoutSystemTemp(() =>
+        factory({
+          ...TestLintPlugin.factoryContext({
+            transform: "@ttsc/lint",
+            configFile: config,
+          }),
+          cwd: project,
+          pluginConfigDir: project,
+          projectRoot: project,
+          tsconfig: path.join(project, "tsconfig.json"),
         }),
-        cwd: project,
-        pluginConfigDir: project,
-        projectRoot: project,
-        tsconfig: path.join(project, "tsconfig.json"),
-      });
+      );
       assert.deepEqual(result.contributors, [
         { name: "demo", source: path.join(project, "source") },
       ]);
@@ -127,7 +119,6 @@ export function test_lint_config_cache_falls_back_to_the_installation_temp(): vo
     assert.equal(launches(), 3, "a linked .cache supplied a cache");
     assert.deepEqual(fs.readdirSync(target), []);
   } finally {
-    selector.candidates = original;
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
