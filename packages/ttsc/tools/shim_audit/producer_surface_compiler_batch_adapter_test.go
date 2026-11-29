@@ -29,7 +29,7 @@ func TestProducerSurfaceAdmitsOnlyPrivateCompilerBatchAdapter(t *testing.T) {
   }
   for _, tc := range []struct {
     name, header, imported, declaration string
-    allowed                            bool
+    allowed                             bool
   }{
     {"private batch adapter", optIn, "batch", privateAdapter, true},
     {"untagged batch import", "", "batch", privateAdapter, false},

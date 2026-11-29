@@ -18,7 +18,8 @@ import {
  * 2. Change only the enum source, then change the package from ESM to CommonJS.
  * 3. Assert each new value is observed while the decorated file stays unchanged.
  * 4. On POSIX, load a decorated orphan with no manifest from the system temp
- *    directory and assert the decorator still runs without private cache storage.
+ *    directory and assert the decorator still runs without private cache
+ *    storage.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual hosts execute an unchanged decorated orphan while imported enum values and package format mutate. Answers 1,2,3,4 with full effects detect stale imported-value inlining. A manifest-less preload must also execute a decorator when its cwd exhausts the private cache placement candidates.
  * @evidence contracts/testing.md#independent-expectations The authored enum assigns each literal answer and the authored decorators specify the exact log independently of cached JavaScript. Node's native strip cannot lower the standard decorator used in the cache-unavailable case.

@@ -38,10 +38,10 @@ func (plugin buildEnvironmentReadingPlugin) ApplyProgram(_ *driver.Program, ctx 
 // verbose summary names the variables its linked plugins read, right after the
 // emitted-file list, and never prints their values.
 //
-// 1. Build with a linked plugin that reads one set variable, under --verbose.
-// 2. Assert the line after the emitted-file list is the sorted name array and
-//    stdout does not contain the value.
-// 3. Build with a plugin that reads nothing and assert no such line.
+//  1. Build with a linked plugin that reads one set variable, under --verbose.
+//  2. Assert the line after the emitted-file list is the sorted name array and
+//     stdout does not contain the value.
+//  3. Build with a plugin that reads nothing and assert no such line.
 //
 // @evidence contracts/testing.md#behavioral-verification runBuild emits a real temporary project through a registered linked hook; stdout must carry `// ttsc: environment inputs=["…"]` directly after the emitted-file list, without the value, and omit the line for a non-reading hook.
 // @evidence contracts/testing.md#independent-expectations The expected line is the contract literal with the summary's own `// ttsc: ` prefix; the value is the literal this test sets.

@@ -20,12 +20,12 @@ import (
 // be secrets, so the summary line carries names only. A plugin that reads no
 // environment prints the summary exactly as before.
 //
-// 1. Build with a plugin that reads a set and an unset variable, with
-//    `--verbose` and an emit-observations path.
-// 2. Assert the line after `emitted=` names both variables as a sorted JSON
-//    array, stdout never contains the value, and the sidecar records it.
-// 3. Build with a plugin that reads nothing and assert stdout and the sidecar
-//    carry no environment inputs.
+//  1. Build with a plugin that reads a set and an unset variable, with
+//     `--verbose` and an emit-observations path.
+//  2. Assert the line after `emitted=` names both variables as a sorted JSON
+//     array, stdout never contains the value, and the sidecar records it.
+//  3. Build with a plugin that reads nothing and assert stdout and the sidecar
+//     carry no environment inputs.
 //
 // @evidence contracts/testing.md#behavioral-verification RunBuild emits a real temporary project through linked source-preamble hooks; stdout must end with the exact environment inputs line after the emitted summary and omit the value, and the emit-observations sidecar must carry or omit environmentInputs.
 // @evidence contracts/testing.md#independent-expectations The expected line is the contract literal `// ttsc utility: environment inputs=[...]` with names sorted by byte order; values are the literals this test sets.

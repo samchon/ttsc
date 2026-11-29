@@ -253,7 +253,10 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
         fs.symlinkSync(second, link);
         assert.equal(fs.realpathSync.native(link), originalSpelling);
         assert.equal(fs.readFileSync(link, "utf8"), contents);
-        assert.equal(PluginDescriptorEvaluationCache.read(descriptorEntry), null);
+        assert.equal(
+          PluginDescriptorEvaluationCache.read(descriptorEntry),
+          null,
+        );
       } finally {
         fs.unlinkSync(first);
         if (fs.existsSync(second)) fs.unlinkSync(second);

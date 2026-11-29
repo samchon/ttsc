@@ -125,8 +125,7 @@ export function javascriptRuntimeCapabilities(
       OwnedSynchronousProcess.launch<string>(runtime, args, {
         ...options,
         additionalProjectRoots,
-      }) ??
-      childProcess.spawnSync(runtime, args, options),
+      }) ?? childProcess.spawnSync(runtime, args, options),
   );
   if (process.platform !== "win32" && isSpawnSyncFdExhaustion(result.error)) {
     const capture = captureProcessOutput(

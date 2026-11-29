@@ -24,8 +24,8 @@ import {
  *
  * 1. Build a plugin for a project that is a git repository and read the binary's
  *    build settings with `go version -m`: no `vcs` setting appears.
- * 2. Build it for a project whose `.git` directory is empty, which Go takes for
- *    a repository and git refuses with exit status 128: the build succeeds and
+ * 2. Build it for a project whose `.git` directory is empty, which Go takes for a
+ *    repository and git refuses with exit status 128: the build succeeds and
  *    prints the plugin's value.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs buildSourcePlugin with the real bundled Go toolchain inside each repository's installation and inspects or executes the binary; a build under `-buildvcs=auto` would print `vcs` settings for the first project and fail with `error obtaining VCS status` for the second.

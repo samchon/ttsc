@@ -12,11 +12,11 @@ import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscPro
  * The file lives in a canonical temporary directory outside the selected
  * project's consumer roots. Without a selected project, the invocation
  * directory supplies the boundary. The file is created exclusively with POSIX
- * mode 0600. Windows access follows the temporary
- * directory's inherited ACL; that mode does not establish an ACL guarantee. The
- * native child consumes the file and `dispose` removes the directory after the
- * invocation. A failed disposal can be retried; forced termination can prevent
- * either cleanup owner from running.
+ * mode 0600. Windows access follows the temporary directory's inherited ACL;
+ * that mode does not establish an ACL guarantee. The native child consumes the
+ * file and `dispose` removes the directory after the invocation. A failed
+ * disposal can be retried; forced termination can prevent either cleanup owner
+ * from running.
  *
  * @evidence contracts/common.md#principled-implementation A unique canonical directory and exclusive file creation bind one serialized selection to one invocation; removal belongs to both the consuming child and the launcher's final disposal boundary.
  * @evidence contracts/common.md#clear-and-simple-design The returned path and disposer expose only the transport ownership needed by the launcher; serialization, acquisition and rollback stay together.
