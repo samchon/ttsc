@@ -28,7 +28,7 @@ import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/p
  * @evidence contracts/testing.md#execution-ownership A unit test that calls repository source in-process on its own temporary tree.
  */
 export function test_package_manifest_readers_accept_a_byte_order_mark(): void {
-  const bom = "﻿";
+  const bom = "\uFEFF";
   assert.deepEqual(ConfigJsonText.parse(`${bom}{"name":"bom"}`), {
     name: "bom",
   });

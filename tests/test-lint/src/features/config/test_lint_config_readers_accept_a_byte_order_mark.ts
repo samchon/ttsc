@@ -36,7 +36,7 @@ export function test_lint_config_readers_accept_a_byte_order_mark(): void {
     TTSC_LINT_DISABLE_CONFIG_CACHE: process.env.TTSC_LINT_DISABLE_CONFIG_CACHE,
   };
   try {
-    const bom = "﻿";
+    const bom = "\uFEFF";
     const counter = path.join(root, "launches.txt");
     const modules = path.join(root, "modules.txt");
     const launcher = path.join(root, "node-evaluator.mjs");

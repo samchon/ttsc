@@ -1,5 +1,6 @@
 // Package packagemanifest reads package.json files the way Node and
-// TypeScript do, for the Go config evaluators and compiler discovery.
+// TypeScript do, for the Go config evaluators, compiler discovery and the lint
+// rules that read a project's manifest.
 package packagemanifest
 
 import (
@@ -26,7 +27,23 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each manifest body is decoded for its caller.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained beyond the decoded value.
 func Unmarshal(body []byte, value any) error {
-  return json.Unmarshal(bytes.TrimPrefix(body, utf8BOM), value)
+  return json.Unmarshal(Text(body), value)
+}
+
+// Text returns a package.json body's JSON text, for a reader that needs its own
+// decoder, such as one that keeps the order of an object's keys. A leading
+// UTF-8 byte order mark is skipped, as Node and TypeScript skip it.
+//
+// @evidence contracts/common.md#principled-implementation Exactly the leading encoding marker Node's package reader strips is removed; the rest is the manifest's own text.
+// @evidence contracts/common.md#clear-and-simple-design Unmarshal and every reader with its own decoder share this one marker rule.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No other byte is altered, so malformed manifests still fail in the caller's decoder.
+// @evidence contracts/common.md#meaningful-documentation The comment names the accepted marker, its source and the reader it serves.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Text works on supplied bytes and performs no platform operation.
+// @evidence contracts/performance.md#efficient-algorithms A constant prefix check returns a subslice without copying.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Each manifest body is prepared for its caller.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result shares the caller's bytes and retains nothing else.
+func Text(body []byte) []byte {
+  return bytes.TrimPrefix(body, utf8BOM)
 }
 
 // NearestType mirrors Node's package-scope lookup for the nearest package.json

@@ -5525,7 +5525,7 @@ func tsgoBinaryFrom(anchor string) string {
       Name    string `json:"name"`
       Version string `json:"version"`
     }
-    if err != nil || json.Unmarshal(body, &metadata) != nil {
+    if err != nil || packagemanifest.Unmarshal(body, &metadata) != nil {
       return ""
     }
     major, err := strconv.Atoi(strings.SplitN(metadata.Version, ".", 2)[0])

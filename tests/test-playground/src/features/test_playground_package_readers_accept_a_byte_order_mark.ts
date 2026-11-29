@@ -24,7 +24,7 @@ import { createTarball } from "../internal/tarball";
  * @evidence contracts/testing.md#execution-ownership A unit test that calls repository source in-process on in-memory archives and packs.
  */
 export async function test_playground_package_readers_accept_a_byte_order_mark(): Promise<void> {
-  const bom = "﻿";
+  const bom = "\uFEFF";
   const unpacked = await unpackNpmTarball(
     createTarball([
       {
