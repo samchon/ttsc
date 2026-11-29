@@ -72,6 +72,7 @@ export class AsyncWatchTopology {
     // sending the invocation wholesale would attempt to clone those functions.
     const {
       binary,
+      cacheDir,
       compilerArgsCwd,
       compilerProjectSelections,
       cwd,
@@ -86,6 +87,7 @@ export class AsyncWatchTopology {
     } = options;
     this.worker = createWorker({
       binary,
+      cacheDir,
       compilerArgsCwd,
       compilerProjectSelections,
       cwd,

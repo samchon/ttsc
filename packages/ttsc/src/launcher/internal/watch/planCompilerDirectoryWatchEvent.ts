@@ -20,14 +20,16 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * not prove inode replacement. Windows has no per-file watchers here. A named
  * event for an untracked path refreshes membership only when that path could
  * move it (namedEventMayMoveMembership); a write the compiler never reads costs
- * no listing.
+ * no listing. Neither does a file the current program emits (`outputFiles`), as
+ * tsc's watch passes over the files its program emitted: the build writes them,
+ * and a listing after every build bought nothing (samchon/ttsc#1954).
  *
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
  * missing key conservatively routes eligible lexical aliases without merging
  * stored members. `platform` controls rearming, not filesystem case policy.
  *
- * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read.
+ * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
@@ -48,6 +50,8 @@ export function planCompilerDirectoryWatchEvent(input: {
   isDirectory?(location: string): boolean;
   identities?: ProjectInputPathIdentityContext;
   location: string;
+  /** The files the current program emits, keyed as `trackedFiles` is. */
+  outputFiles?: ReadonlyMap<string, string>;
   platform: NodeJS.Platform;
   trackedFiles: ReadonlyMap<string, string>;
 }): CompilerDirectoryWatchEventPlan {
@@ -106,8 +110,9 @@ export function planCompilerDirectoryWatchEvent(input: {
  * compiler would read; on the recursive Windows and macOS backends its entries
  * report events of their own, so only a directory moved in or out (`rename`)
  * needs the listing there, while a per-directory backend lists for any
- * directory event. Every other named path, such as a log, a lock file or a
- * build product the compiler never reads, leaves membership as it was.
+ * directory event. A file the current program emits leaves membership as it was
+ * unless it is a member, as does every other named path the compiler never
+ * reads, such as a log or a lock file.
  */
 function namedEventMayMoveMembership(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
@@ -116,6 +121,7 @@ function namedEventMayMoveMembership(
   const changed = path.resolve(input.changed!);
   for (const file of input.trackedFiles.values())
     if (identities.lexicalIsWithin(changed, path.resolve(file))) return true;
+  if (input.outputFiles?.has(identities.lexicalKey(changed))) return false;
   if (input.exists(changed)) {
     // A caller that cannot tell directories apart gets the listing.
     if (input.isDirectory === undefined) return true;
