@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { ConfigJsonText } from "./project/ConfigJsonText";
+import { ConfigJsonText } from "../../internal/ConfigJsonText";
 
 /**
  * Find native TypeScript from a filename used as a Node resolution anchor.

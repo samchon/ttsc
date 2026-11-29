@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { ConfigJsonText } from "../compiler/internal/project/ConfigJsonText";
 import { createNativeProjectContextJson } from "../compiler/internal/project/createNativeProjectContextJson";
 import { projectConsumerRoots } from "../compiler/internal/project/projectConsumerRoots";
 import { resolveProjectIdentity } from "../compiler/internal/project/resolveProjectIdentity";
 import { resolveBinary } from "../compiler/internal/resolveBinary";
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
+import { ConfigJsonText } from "../internal/ConfigJsonText";
 import { E2ETrace } from "../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../internal/OwnedSynchronousProcess";
 import { TrustedNodeOptions } from "../internal/TrustedNodeOptions";

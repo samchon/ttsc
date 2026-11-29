@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { ConfigJsonText } from "../../../../../packages/ttsc/src/compiler/internal/project/ConfigJsonText";
 import { resolveNativeTypeScriptPackage } from "../../../../../packages/ttsc/src/compiler/internal/resolveNativeTypeScriptPackage";
+import { ConfigJsonText } from "../../../../../packages/ttsc/src/internal/ConfigJsonText";
 import { RuntimeModuleFormat } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeModuleFormat";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
 

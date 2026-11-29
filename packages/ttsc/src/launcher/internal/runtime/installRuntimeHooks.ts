@@ -10,8 +10,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
-import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { moduleResolutionBaseSelects } from "../../../plugin/internal/load/moduleResolutionBaseSelects";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";

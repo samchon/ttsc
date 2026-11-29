@@ -1,14 +1,18 @@
 /**
- * Text handling shared by the strict JSON and the JSONC config readers.
+ * Text handling shared by the strict JSON and the JSONC config readers, and by
+ * every other reader of a `package.json`.
  *
  * Both readers must report a failure the same way, and both accept a leading
  * byte-order mark, or a `package.json` and a `tsconfig.json` saved by the same
  * editor would be accepted by one reader and rejected by the other. The JSONC
  * reader counts a byte-order mark as whitespace at trivia positions, as the
- * compiler does, so only the strict JSON reader needs {@link stripLeadingBom}.
+ * compiler does, so only strict JSON needs {@link stripLeadingBom}.
+ *
+ * The launcher's runtime hooks and the plugin loader read manifests too, before
+ * any compiler module may load, so this lives outside the compiler's modules.
  *
  * @evidence contracts/common.md#principled-implementation Shared error rendering and leading-BOM replacement express the two readers' common text concerns without claiming their distinct JSON and compiler JSONC grammars are interchangeable.
- * @evidence contracts/common.md#clear-and-simple-design The namespace groups two stateless text operations used by both file readers; parsing, root validation and filename attribution remain with their actual owners.
+ * @evidence contracts/common.md#clear-and-simple-design The namespace groups stateless text operations used by both file readers and the manifest readers outside the compiler; parsing grammars, root validation and filename attribution remain with their actual owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The grouping contains no parser replacement or fallback config values; it exposes only encoding-marker handling and actual failure text.
  * @evidence contracts/common.md#meaningful-documentation The namespace explains why readers share text handling and why JSONC does not need the strict reader's prefix operation, in paragraphs following the documentation skill.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A namespace only groups the declarations inside it; each carries its own acknowledgments.

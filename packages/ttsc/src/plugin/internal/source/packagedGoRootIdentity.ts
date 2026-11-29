@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
 

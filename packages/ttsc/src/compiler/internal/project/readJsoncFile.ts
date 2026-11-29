@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { ConfigJsonText } from "./ConfigJsonText";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { parseJsonc } from "./parseJsonc";
 
 /**

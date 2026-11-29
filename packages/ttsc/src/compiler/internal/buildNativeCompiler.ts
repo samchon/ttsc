@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../internal/ConfigJsonText";
 import { CompilerTarget } from "../../plugin/internal/source/CompilerTarget";
 import { SourcePluginWorkspace } from "../../plugin/internal/source/SourcePluginWorkspace";
 import { buildSourcePlugin } from "../../plugin/internal/source/buildSourcePlugin";
-import { ConfigJsonText } from "./project/ConfigJsonText";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**

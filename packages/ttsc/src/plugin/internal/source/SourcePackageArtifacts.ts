@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 
-import { ConfigJsonText } from "../../../compiler/internal/project/ConfigJsonText";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";

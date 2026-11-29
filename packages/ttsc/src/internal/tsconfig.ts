@@ -12,7 +12,7 @@
  * the one module path such a reader imports, so the implementation keeps one
  * declaration per file.
  */
-export * from "../compiler/internal/project/ConfigJsonText";
+export * from "./ConfigJsonText";
 export * from "../compiler/internal/project/compilerUsesCaseSensitiveFileNames";
 export * from "../compiler/internal/project/parseJsonc";
 export * from "../compiler/internal/project/resolveTsconfigExtends";

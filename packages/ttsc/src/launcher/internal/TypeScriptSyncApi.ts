@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
-import { ConfigJsonText } from "../../compiler/internal/project/ConfigJsonText";
+import { ConfigJsonText } from "../../internal/ConfigJsonText";
 
 /**
  * The synchronous compiler API (`typescript/sync`) of the consuming project's
