@@ -291,9 +291,11 @@ export function watchWebpackLike(name) {
 }
 
 /**
- * A Farm development compiler. Its dev server's watcher reports a changed extra
- * watch file to `Compiler.update`; the contract does the same for the project
- * records the bridge moves.
+ * A Farm development compiler. Its dev server's watcher ignores the project
+ * records below `node_modules`, so the adapter asks the server's HMR engine to
+ * update each record the bridge moves (`configureDevServer`,
+ * samchon/ttsc#1942); the contract passes each request to `Compiler.update`, as
+ * that engine does.
  */
 export async function watchFarm(project, plugin, built) {
   const farm = await import("@farmfe/core");
@@ -316,32 +318,26 @@ export async function watchFarm(project, plugin, built) {
     logger,
   );
   const compiler = await farm.createCompiler(resolved, logger);
+  const requested = [];
+  // As Farm's `createDevServer` does once its server and watcher are ready.
+  for (const loaded of resolved.jsPlugins ?? [])
+    loaded.configureDevServer?.({
+      hmrEngine: {
+        hmrUpdate: async (paths) => {
+          requested.push(...(Array.isArray(paths) ? paths : [paths]));
+        },
+      },
+    });
   await compiler.compile();
   built();
-  const signals = new Map();
-  const read = (file) => {
-    try {
-      return fs.readFileSync(file, "utf8");
-    } catch {
-      return undefined;
-    }
-  };
-  for (const watched of compiler.resolvedWatchPaths()) {
-    const file = path.resolve(project.root, watched);
-    if (isProjectRecordOf(file, predicateRecordOwner(project)))
-      signals.set(file, read(file));
-  }
   return {
     close: () => undefined,
     async poke() {
-      const changed = [];
-      for (const [file, seen] of signals) {
-        const now = read(file);
-        if (now !== seen) {
-          signals.set(file, now);
-          changed.push(file);
-        }
-      }
+      const changed = [...new Set(requested.splice(0))].filter(
+        (file) =>
+          isProjectRecordOf(file, predicateRecordOwner(project)) &&
+          compiler.hasModule(file),
+      );
       if (changed.length === 0) return;
       await compiler.update(changed);
       built();

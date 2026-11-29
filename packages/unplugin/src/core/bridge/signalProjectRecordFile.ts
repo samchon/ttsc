@@ -29,6 +29,8 @@ let bare = 0;
  * an invalidation before the host restores cached output. A watching bridge's
  * later signals remain retryable.
  *
+ * @returns Whether the file moved, which a host that does not watch the record
+ *   is then told (`openHostWatchBridge`).
  * @throws When startup requires a signal and the native update fails.
  * @evidence contracts/common.md#principled-implementation A readable record preserves its project proof while choosing a distinct finite signal even beyond safe-integer precision; an unreadable existing file receives a bare marker without creating a deleted project's file.
  * @evidence contracts/common.md#clear-and-simple-design The operation uses the shared record writer for readable records and a bounded in-place write for an existing undecodable file.
@@ -43,7 +45,7 @@ export function signalProjectRecordFile(
   file: string,
   privateStorage = false,
   required = false,
-): void {
+): boolean {
   try {
     if (privateStorage && !privateProjectRecordAvailable(file))
       throw new Error(`unavailable private project record: ${file}`);
@@ -60,7 +62,7 @@ export function signalProjectRecordFile(
       } finally {
         fs.closeSync(handle);
       }
-      return;
+      return true;
     }
     const next = record.signal + 1;
     writeProjectRecordFile(file, {
@@ -68,6 +70,7 @@ export function signalProjectRecordFile(
       ...(privateStorage ? { privateStorage: true as const } : {}),
       signal: Number.isFinite(next) && next !== record.signal ? next : 0,
     });
+    return true;
   } catch (cause) {
     if (required)
       throw new Error(
@@ -76,5 +79,6 @@ export function signalProjectRecordFile(
       );
     // A record that cannot be written signals nothing. The host's next pass
     // still re-proves the generation against the filesystem.
+    return false;
   }
 }

@@ -53,11 +53,21 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * recorded it as a dependency of every module, and a build start proves it
  * against the disk (`refreshProjectRecordFiles`).
  *
+ * A host whose watcher cannot observe the record holds it as a dependency all
+ * the same, and is told of each move instead (`announce`): Farm's watcher
+ * ignores every path below `node_modules`, where the record lives, so the
+ * adapter asks Farm itself to update the record's dependents
+ * (`createFarmRecordUpdates`, samchon/ttsc#1942). Every move is told, the first
+ * and each later one, since a move a host heard while it was compiling may land
+ * in that compile rather than after it.
+ *
  * @param root The directory whose pinned scope observes the project.
  * @param operations Observer watch/poll/case capabilities, which do not replace
  *   native record writes or the filesystem used to recheck input conditions.
  * @param polling The current host's polling declaration, including its active
  *   watch-session option. Standalone callers retain the environment default.
+ * @param announce Told the absolute record path after each move that landed,
+ *   for a host whose watcher does not observe the record.
  * @evidence contracts/common.md#principled-implementation
  *   Each record owns generation input evidence. A change remains owed until a
  *   registration replaces that evidence; replacement immediately signals again
@@ -122,6 +132,7 @@ export function openHostWatchBridge(
   root: string,
   operations: Partial<InputObserverOperations> = {},
   polling: boolean = hostDeclaresPolling(process.env),
+  announce?: (record: string) => void,
 ): HostWatchBridge {
   // Every map below is keyed by the record's absolute spelling, the one the
   // observer reports its owners under.
@@ -163,11 +174,14 @@ export function openHostWatchBridge(
     // A signal already owed keeps its schedule, which still lands a move
     // after whatever baseline the host takes next.
     if (pending.has(record)) return;
-    signalProjectRecordFile(
-      record,
-      registered.get(record)?.privateStorage,
-      requiredSignalRecord === record,
-    );
+    if (
+      signalProjectRecordFile(
+        record,
+        registered.get(record)?.privateStorage,
+        requiredSignalRecord === record,
+      )
+    )
+      announce?.(record);
     // The later moves defend a watcher's baseline, and no watcher of this host
     // observes the record: a compile that comes to depend on it reads this
     // move through its cache's snapshot, and `compiled` resumes the schedule
@@ -176,7 +190,13 @@ export function openHostWatchBridge(
     const moveAfter = (delay: number): void => {
       const timer = setTimeout(() => {
         if (pending.get(record) !== timer) return;
-        signalProjectRecordFile(record, registered.get(record)?.privateStorage);
+        if (
+          signalProjectRecordFile(
+            record,
+            registered.get(record)?.privateStorage,
+          )
+        )
+          announce?.(record);
         moveAfter(Math.min(delay * 4, MAX_TIMER_DELAY_MS));
       }, delay).unref();
       pending.set(record, timer);
