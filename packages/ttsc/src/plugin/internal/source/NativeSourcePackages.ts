@@ -17,7 +17,7 @@ import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
 import { SourcePluginWorkspace } from "./SourcePluginWorkspace";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
-import { goToolVariables } from "./goToolVariables";
+import { goToolchainVariables } from "./goToolchainVariables";
 import { pluginSourceDigest } from "./pluginSourceDigest";
 import { readPluginBuildEnvironment } from "./readPluginBuildEnvironment";
 import { resolveGoCompiler } from "./resolveGoCompiler";
@@ -177,11 +177,14 @@ export namespace NativeSourcePackages {
     const useOrigin =
       selection !== undefined &&
       GoWorkspaceEnvironment.canUseOrigin(env, selection.witness);
+    // The selection identity carries the module's Go reading, which keys the
+    // whole environment; the workspace adds only what can make it select
+    // another toolchain (samchon/ttsc#1951).
     const workspaceIdentity = [
       "package-selection",
       identity,
       goBinary,
-      goToolVariables(env),
+      goToolchainVariables(env),
     ];
     let workspace =
       useOrigin || selection === undefined
