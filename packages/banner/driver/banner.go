@@ -5,7 +5,6 @@ import (
   "context"
   "crypto/sha256"
   "encoding/json"
-  "errors"
   "fmt"
   "os"
   "os/exec"
@@ -13,11 +12,11 @@ import (
   "runtime"
   "strconv"
   "strings"
-  "syscall"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
@@ -635,31 +634,11 @@ func loadBannerTypeScriptConfigFileWithInputs(location, resolutionRoot string) (
   return loaded, nil
 }
 
-// createBannerConfigLoaderTempDir uses this invocation's existing identity
-// directory when it is safe for the config; otherwise it preserves the
-// historical loader base. Expected filesystem refusal of the preferred base
-// also falls back, while unexpected errors remain visible to the caller.
+// createBannerConfigLoaderTempDir creates the banner config loader's private
+// scratch directory through the shared allocator, so every native config
+// loader places its scratch by the same rule.
 func createBannerConfigLoaderTempDir(location, systemTemp, recordRoot string) (string, error) {
-  preferred := configloaderscratch.IdentityTempBase(location, systemTemp, recordRoot)
-  var tempDir string
-  var err error
-  if preferred != "" {
-    tempDir, err = os.MkdirTemp(preferred, "ttsc-banner-config-")
-  }
-  if preferred == "" || (err != nil &&
-    (os.IsPermission(err) || os.IsNotExist(err) ||
-      errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EROFS))) {
-    base := configloaderscratch.SystemTempBase(location, systemTemp)
-    if base == "" {
-      base = loaderTempBase(location, systemTemp)
-    }
-    if base == "" {
-      err = fmt.Errorf("no writable private temporary directory on the volume of %s", location)
-    } else {
-      tempDir, err = os.MkdirTemp(base, "ttsc-banner-config-")
-    }
-  }
-  return tempDir, err
+  return configloaderscratch.CreateLoaderTempDir(location, systemTemp, recordRoot, "ttsc-banner-config-")
 }
 
 // prepareBannerTypeScriptConfigLoader owns the ordered preparation needed before
@@ -866,44 +845,11 @@ func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
 func configModuleOption(location string) string {
   switch strings.ToLower(filepath.Ext(location)) {
   case ".ts", ".tsx", ".js":
-    if nearestPackageType(location) == "commonjs" {
+    if packagemanifest.NearestType(location) == "commonjs" {
       return "CommonJS"
     }
   }
   return "ESNext"
-}
-
-// nearestPackageType mirrors Node's package-scope lookup for the nearest
-// package.json above location: the walk stops at the FIRST manifest it finds,
-// and a manifest declaring no "type" means CommonJS rather than a reason to
-// keep climbing. Reaching the filesystem root without any manifest also means
-// CommonJS. The location is made absolute first, so a relative config path
-// cannot end the walk at "." after a single step.
-func nearestPackageType(location string) string {
-  absolute, err := filepath.Abs(location)
-  if err != nil {
-    absolute = location
-  }
-  dir := filepath.Dir(absolute)
-  for {
-    raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
-    if err == nil {
-      var manifest struct {
-        Type string `json:"type"`
-      }
-      // A manifest that does not parse still bounds the package scope; Node
-      // refuses to look past it, and CommonJS is the format it defaults to.
-      if json.Unmarshal(raw, &manifest) == nil && manifest.Type == "module" {
-        return "module"
-      }
-      return "commonjs"
-    }
-    parent := filepath.Dir(dir)
-    if parent == dir {
-      return "commonjs"
-    }
-    dir = parent
-  }
 }
 
 // loaderRootDir returns the widest rootDir that still contains the loader
@@ -918,15 +864,6 @@ func loaderRootDir(outDir string) string {
     return "/"
   }
   return filepath.ToSlash(vol + `\`)
-}
-
-// loaderTempBase selects the existing installation's private cache when the
-// system temporary directory cannot support a same-volume config import.
-func loaderTempBase(location, systemTemp string) string {
-  if !filepath.IsAbs(location) || configloaderscratch.SystemTempBase(location, systemTemp) != "" {
-    return ""
-  }
-  return configloaderscratch.CacheTempBase(location, findNearestNodeModules(filepath.Dir(location)))
 }
 
 // resolveDirLink chases a directory that is itself a symlink or NTFS junction
@@ -1055,7 +992,7 @@ func tsgoBinaryFrom(anchor string) string {
       Name    string `json:"name"`
       Version string `json:"version"`
     }
-    if err != nil || json.Unmarshal(body, &metadata) != nil {
+    if err != nil || packagemanifest.Unmarshal(body, &metadata) != nil {
       return ""
     }
     major, err := strconv.Atoi(strings.SplitN(metadata.Version, ".", 2)[0])

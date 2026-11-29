@@ -14,6 +14,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
 type storybookAwaitInteractions struct{}
@@ -1344,7 +1345,7 @@ func storybookInstalledPackages(file *shimast.SourceFile, explicit string) map[s
     Dependencies    map[string]json.RawMessage `json:"dependencies"`
     DevDependencies map[string]json.RawMessage `json:"devDependencies"`
   }
-  if err := json.Unmarshal(data, &pkg); err != nil {
+  if err := packagemanifest.Unmarshal(data, &pkg); err != nil {
     return nil
   }
   installed := map[string]struct{}{}

@@ -4,6 +4,7 @@ import path from "node:path";
 import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess";
 import { createCanonicalTempDirectory } from "../../internal/createCanonicalTempDirectory";
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
+import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { selectedRecordIdentityTempParent } from "../../plugin/internal/source/selectedRecordIdentityTempParent";
 import type { CapturedProcessOutput } from "./CapturedProcessOutput";
@@ -60,7 +61,12 @@ export function captureProcessOutput(
   const recordParent = selectedRecordIdentityTempParent(recordRoot, [
     ...OwnedSynchronousProcess.additionalProjectRoots(),
     ...additionalProjectRoots,
-    ...(projectRoot === null ? [] : [projectRoot, process.cwd()]),
+    ...(projectRoot === null
+      ? []
+      : [
+          projectRoot,
+          ...systemTempOutsideProject.invocationRoot(process.cwd()),
+        ]),
   ]);
   const prefix = "ttsc-spawn-";
   if (recordParent !== undefined) {

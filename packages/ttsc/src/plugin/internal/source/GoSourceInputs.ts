@@ -32,8 +32,17 @@ export namespace GoSourceInputs {
    * Go's trimpath removes disposable materialization paths from object keys and
    * debug information. Runtime source locations identify module files; source
    * diagnostics and embedded file contents still come from the snapshot.
+   *
+   * `-buildvcs=false` keeps Go from consulting the repository that may contain
+   * the snapshot, such as the project's own when its installation holds the
+   * scratch or a dotfiles repository at the account home. Its revision and
+   * dirty state are not plugin inputs, and a repository git refuses, such as
+   * one with dubious ownership, would otherwise fail the build.
    */
-  export const BUILD_FLAGS: readonly string[] = Object.freeze(["-trimpath"]);
+  export const BUILD_FLAGS: readonly string[] = Object.freeze([
+    "-trimpath",
+    "-buildvcs=false",
+  ]);
 
   /**
    * Names of directories excluded below a plugin source root: a nested
@@ -109,10 +118,7 @@ export namespace GoSourceInputs {
     // A surviving POSIX parent component means the launcher kept an alias
     // for native execution. Go cleans an explicit GOROOT itself, so let the
     // executable discover its SDK before a lexical path can change the root.
-    if (
-      process.platform !== "win32" &&
-      /(?:^|\/)\.\.(?:\/|$)/.test(goBinary)
-    )
+    if (process.platform !== "win32" && /(?:^|\/)\.\.(?:\/|$)/.test(goBinary))
       return null;
     const binDir = path.dirname(goBinary);
     if (path.basename(binDir) !== "bin") return null;

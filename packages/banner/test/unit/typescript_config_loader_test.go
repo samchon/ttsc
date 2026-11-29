@@ -17,13 +17,15 @@ import (
 // this test focused on the command construction and JSON contract instead of
 // recompiling a real config fixture for every error branch.
 //
-// 1. Load .ts and .mts configs through node-routed and direct ttsx launchers.
-// 2. Assert generated tsconfig, relative imports and launcher argument routing.
-// 3. Cover invalid stdout, stderr exits, silent exits, and tempdir failures.
+//  1. Load .ts and .mts configs through node-routed and direct ttsx launchers.
+//  2. Assert generated tsconfig, relative imports and launcher argument routing.
+//  3. Cover invalid stdout, stderr exits, silent exits, a broken TEMP that leaves
+//     the platform temp, and on Windows a tempdir failure once every base is
+//     refused.
 //
-// @evidence contracts/testing.md#behavioral-verification The actual native file preparation and TypeScript config loader must route JavaScript and direct fixture launchers, decode dependency-observation envelopes and report malformed output, nonzero or silent exit, relative-import failure and tempdir failure with their original context.
+// @evidence contracts/testing.md#behavioral-verification The actual native file preparation and TypeScript config loader must route JavaScript and direct fixture launchers, decode dependency-observation envelopes and report malformed output, nonzero or silent exit, relative-import failure and, once every loader base is refused, tempdir failure with their original context; a broken TEMP alone reaches the launcher.
 // @evidence contracts/testing.md#independent-expectations Authored child programs emit distinct literal from-ts/from-direct values or intentional invalid bytes/statuses; config path and supported diagnostic labels determine expectations independently, and these launchers do not evaluate the authored TypeScript config.
-// @evidence contracts/testing.md#distinguishing-cases Node-routed versus direct launchers, dispatcher versus direct loading, environment-pinned versus bare command arguments, same/parent/invalid imports, malformed payload, stderr versus silent exit and non-directory tempbase remain; injected preparation failures belong to the direct preparation unit.
+// @evidence contracts/testing.md#distinguishing-cases Node-routed versus direct launchers, dispatcher versus direct loading, environment-pinned versus bare command arguments, same/parent/invalid imports, malformed payload, stderr versus silent exit, a non-directory TEMP with the platform temp available and, on Windows, with every base refused remain; injected preparation failures belong to the direct preparation unit.
 // @evidence contracts/testing.md#execution-ownership The function runs the real loader's filesystem preparation and spawns fixture launchers as child processes (a node-routed .mjs and direct executables); it also calls pure helpers directly (launcher extension classification, ttsxCommand arguments, loader tsconfig files, relative import specifiers). TestTypeScriptConfigLoaderPrecedence runs the generated loader source.
 func TestTypeScriptConfigLoader(t *testing.T) {
   root := t.TempDir()
@@ -137,6 +139,22 @@ func TestTypeScriptConfigLoader(t *testing.T) {
   } else {
     t.Setenv("TMPDIR", badTmp)
   }
+  // A broken TEMP leaves the platform's own temporary directory, so the load
+  // reaches the launcher, whose silent exit is the reported failure.
+  if _, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil ||
+    strings.Contains(err.Error(), "create config loader tempdir") ||
+    !strings.Contains(err.Error(), "exit status") {
+    t.Fatalf("expected the platform temp to hold the loader, got %v", err)
+  }
+  if runtime.GOOS != "windows" {
+    return
+  }
+  // The Windows platform candidate follows USERPROFILE. With it missing, no
+  // identity directory and the nearest installation's .cache blocked, no base
+  // remains.
+  t.Setenv("USERPROFILE", filepath.Join(root, "profile-without-temp"))
+  t.Setenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT", "")
+  shared.WriteFile(t, filepath.Join(root, "node_modules", ".cache"), "file")
   if _, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil || !strings.Contains(err.Error(), "create config loader tempdir") {
     t.Fatalf("expected tempdir error, got %v", err)
   }

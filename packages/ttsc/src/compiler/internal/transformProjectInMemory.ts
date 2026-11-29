@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { resolveNodeBinary } from "../../internal/resolveNodeBinary";
+import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { HostInputObservationPhase } from "../../plugin/internal/load/HostInputObservationPhase";
 import { collectProjectHostInputs } from "../../plugin/internal/load/collectProjectHostInputs";
 import { hashHostInputPaths } from "../../plugin/internal/load/hashHostInputPaths";
@@ -821,7 +822,12 @@ function runNativeChecks(
       },
       "check",
       project.root,
-      [path.dirname(project.path), options.cwd ?? process.cwd()],
+      [
+        path.dirname(project.path),
+        ...systemTempOutsideProject.invocationRoot(
+          options.cwd ?? process.cwd(),
+        ),
+      ],
     );
     snapshotsComplete &&= checked.graph?.compilationSnapshot !== undefined;
     result = appendBuildOutput(result, checked);

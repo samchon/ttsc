@@ -75,12 +75,18 @@ func (p *Program) AuthoredSourceMap(file *ast.SourceFile, sourceMap string) (aut
 // The compiler-selected build-information artifact passes through regardless
 // of its configured extension. Non-map outputs, programs without a source
 // preamble and programs with no enabled map option pass through unchanged
-// without map validation. Inline maps
-// use the last literal trailer marker, without parsing JavaScript comment syntax.
+// without map validation.
+//
+// A JavaScript output carries a map only under `inlineSourceMap`, and then only
+// in the trailer the emitter writes as its last line. Without that option, or
+// without that trailer, the output passes through unchanged: the marker text can
+// also be the program's own data, such as a string that builds a trailer, and
+// decoding it failed the output's write (samchon/ttsc#1953).
+//
 // Calls must be serialized, and the captured compiler generation must remain
 // unchanged until that emit finishes.
 //
-// @evidence contracts/common.md#principled-implementation Recognized original compiler source regions qualify native emitted coordinates for the captured generation. Exact compiler-selected build-information identity excludes metadata before map-carrier classification. Unknown output association and required decoding or applicable segment-shape failure return errors; unresolved/non-region sources are not independently validated by this corrector.
+// @evidence contracts/common.md#principled-implementation Recognized original compiler source regions qualify native emitted coordinates for the captured generation. Exact compiler-selected build-information identity excludes metadata before map-carrier classification. An inline map is read only where the captured options make the emitter write one, from the trailer line it writes. Unknown output association and required decoding or applicable segment-shape failure return errors; unresolved/non-region sources are not independently validated by this corrector.
 // @evidence contracts/common.md#clear-and-simple-design One output-directory index and shared exact map correction serve external and inline artifacts without another line-offset implementation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler output paths and SourceMapDirectory provide lookup anchors, and recognized byte regions replace fixed line-offset guesses. No full map-validation claim is inferred from a successful passthrough or unresolved source.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs specify generation ownership, supported map carriers, directory policy, single application, and error behavior following the documentation skill.
@@ -138,7 +144,7 @@ func (p *Program) NewSourceMapCorrector() func(fileName, text string) (string, e
     }
     lower := strings.ToLower(fileName)
     external := strings.HasSuffix(lower, ".map")
-    if !external && !isInlineSourceMapCarrier(lower) {
+    if !external && (!options.InlineSourceMap.IsTrue() || !isInlineSourceMapCarrier(lower)) {
       return text, nil
     }
     directory, known := directories[shimcompiler.ProgramPathKey(program, output)]
@@ -148,14 +154,10 @@ func (p *Program) NewSourceMapCorrector() func(fileName, text string) (string, e
     mapText := text
     start, end := 0, 0
     if !external {
-      marker := strings.LastIndex(text, inlineSourceMapMarker)
-      if marker < 0 {
+      var found bool
+      start, end, found = inlineSourceMapTrailer(text)
+      if !found {
         return text, nil
-      }
-      start = marker + len(inlineSourceMapMarker)
-      end = start
-      for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-        end++
       }
       raw, err := base64.StdEncoding.DecodeString(strings.TrimRight(text[start:end], " \t"))
       if err != nil {

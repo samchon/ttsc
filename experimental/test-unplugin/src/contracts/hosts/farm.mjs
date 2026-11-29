@@ -14,8 +14,11 @@ import {
 /**
  * A Farm development compiler on the fixture, driven the way Farm's dev server
  * drives it: the server's watcher reports a changed path to `Compiler.update`,
- * and the contract reports the paths it changed and the project record the
- * bridge moved. Farm's public `Compiler` has no watcher of its own, so the
+ * and the contract reports the paths it changed. Farm's watcher ignores every
+ * path below `node_modules`, where the adapter keeps the project's record, so a
+ * record the bridge moved reaches the server as the adapter's own HMR request
+ * instead (`configureDevServer`, samchon/ttsc#1942), which the session takes as
+ * the server would. Farm's public `Compiler` has no watcher of its own, so the
  * session opens on the broken input by compiling once and reading the failure.
  *
  * A plugin after ttsc lands the `LATE_RACE_` edits in its `transform` hook.
@@ -28,6 +31,16 @@ export async function openSession(project, { cache = false } = {}) {
   const cacheDir = path.join(project.physical, ".cache", "farm");
   const farm = await import("@farmfe/core");
   const logger = new farm.Logger({ exit: false });
+  // What the adapter asks the dev server's HMR engine to update: the record
+  // the bridge moved, which Farm's watcher cannot report.
+  const requested = [];
+  const server = {
+    hmrEngine: {
+      hmrUpdate: async (paths) => {
+        requested.push(...(Array.isArray(paths) ? paths : [paths]));
+      },
+    },
+  };
   // A Farm compiler is created the way `farm start` creates one, from a
   // config resolved with a fresh plugin instance. Farm's `compile()` leaves a
   // compiler that failed in its compiling state for good, and `farm start`
@@ -72,7 +85,11 @@ export async function openSession(project, { cache = false } = {}) {
       "development",
       logger,
     );
-    return farm.createCompiler(resolved, logger);
+    const created = await farm.createCompiler(resolved, logger);
+    // As Farm's `createDevServer` does once its server and watcher are ready.
+    for (const plugin of resolved.jsPlugins ?? [])
+      plugin.configureDevServer?.(server);
+    return created;
   };
   let compiler = await create();
   let initial;
@@ -93,13 +110,17 @@ export async function openSession(project, { cache = false } = {}) {
     }
   };
   // What Farm's own file watcher would report: every path the compiler
-  // resolved to watch, the project's record among them, whose content
-  // differs from what was seen last.
+  // resolved to watch, but none below `node_modules`, which it ignores,
+  // whose content differs from what was seen last.
   const seen = new Map();
-  const watchedPaths = () =>
+  const resolvedPaths = () =>
     compiler
       .resolvedWatchPaths()
       .map((entry) => path.resolve(project.root, entry));
+  const watchedPaths = () =>
+    resolvedPaths().filter(
+      (file) => !file.split(path.sep).includes("node_modules"),
+    );
   const observe = () => {
     for (const file of watchedPaths()) {
       if (!seen.has(file)) seen.set(file, read(file));
@@ -117,15 +138,20 @@ export async function openSession(project, { cache = false } = {}) {
     }
     return changed;
   };
+  // Everything the dev server would update: what its watcher reports and what
+  // the adapter asked its HMR engine for.
+  const reported = () => [
+    ...new Set([...changedWatched(), ...requested.splice(0)]),
+  ];
   const output = () =>
     Object.values(compiler.resources())
       .map((value) => value.toString())
       .join("\n");
-  // What Farm's dev server updates for a path its watcher reports: one the
-  // compiler holds a module for, a source module or a watch file a module
-  // named, the project's record among them (`hmrEngine.hmrUpdate`). A path it
-  // holds none for is dropped; the adapter's bridge moves the record for it,
-  // which the watcher reports next (`changedWatched`).
+  // What Farm's dev server updates for a path it is told of: one the compiler
+  // holds a module for, a source module or a watch file a module named, the
+  // project's record among them (`hmrEngine.hmrUpdate`). A path it holds none
+  // for is dropped; the adapter's bridge moves the record for it, which the
+  // adapter reports next (`reported`).
   const update = async (files) => {
     const reported = files.filter((file) =>
       compiler.hasModule(path.resolve(file)),
@@ -162,13 +188,13 @@ export async function openSession(project, { cache = false } = {}) {
         code = await update(changed);
       }
       // The bridge answers an edit the compile did not read by rewriting the
-      // project's record, which the dev server's watcher reports next.
+      // project's record, which the adapter reports to the dev server next.
       await eventually(
         async () => {
           const values = valuesIn(code);
           if (values.length === 4 && values.every((found) => found === value))
             return values;
-          const signalled = changedWatched();
+          const signalled = reported();
           if (signalled.length !== 0) code = await update(signalled);
           return valuesIn(code);
         },
@@ -201,12 +227,12 @@ export async function openSession(project, { cache = false } = {}) {
         }).finally(() => process.off("unhandledRejection", unhandled));
       };
       // A change to a file Farm holds no module for reaches it through the
-      // project's record, which the dev server's watcher reports next.
+      // project's record, which the adapter reports to the dev server next.
       let failure = await attempt(changed);
       await eventually(
         async () => {
           if (failure !== undefined) return failure;
-          const signalled = changedWatched();
+          const signalled = reported();
           if (signalled.length !== 0) failure = await attempt(signalled);
           return failure;
         },
@@ -215,15 +241,15 @@ export async function openSession(project, { cache = false } = {}) {
         `farm ${label}`,
       );
     },
-    // What Farm's watcher reports for an edit that changes nothing: the input
-    // and the project's record every module watches, which the adapter left
-    // as it was; every module then runs again from the unchanged generation.
+    // A rebuild of every module the dev server is asked for: the input and
+    // the project's record every module watches, which the adapter left as it
+    // was; every module then runs again from the unchanged generation.
     async rebuild(value) {
       observe();
       expectOutput(
         await update([
           project.input,
-          ...watchedPaths().filter((file) => isProjectRecordOf(file, project)),
+          ...resolvedPaths().filter((file) => isProjectRecordOf(file, project)),
         ]),
         value,
         4,
@@ -232,7 +258,7 @@ export async function openSession(project, { cache = false } = {}) {
     recompiled: (label, before) =>
       eventually(
         async () => {
-          const signalled = changedWatched();
+          const signalled = reported();
           if (signalled.length !== 0) await update(signalled);
           return project.runs();
         },

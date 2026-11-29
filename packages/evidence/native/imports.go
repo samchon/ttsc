@@ -6,6 +6,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
 // importBinding is one name a module brings into scope, and where it came from.
@@ -174,6 +175,9 @@ func splitPackageSpecifier(specifier string) (string, string) {
   return name, subpath
 }
 
+// readPackageManifest decodes an installed package's manifest as Node and
+// TypeScript read it, a leading byte order mark included, or returns nil when
+// it is absent or malformed.
 func readPackageManifest(root string, relative string, readers ...evidenceInputReader) map[string]json.RawMessage {
   inputs := inputReader(readers)
   content, err := inputs.ReadFile(path.Join(strings.ReplaceAll(root, "\\", "/"), relative))
@@ -181,7 +185,7 @@ func readPackageManifest(root string, relative string, readers ...evidenceInputR
     return nil
   }
   manifest := map[string]json.RawMessage{}
-  if err := json.Unmarshal(content, &manifest); err != nil {
+  if err := packagemanifest.Unmarshal(content, &manifest); err != nil {
     return nil
   }
   return manifest

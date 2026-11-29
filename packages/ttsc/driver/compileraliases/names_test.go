@@ -16,7 +16,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls Names over authored manifests and compares the candidate names it returns; an npm target lookalike must be excluded and a workspace's own compiler declaration must stop ancestor alias discovery.
 // @evidence contracts/testing.md#independent-expectations The aliases alpha, middle and zeta target typescript by literal npm syntax; the contract sorts them before the ordinary typescript fallback. A local typescript declaration independently prescribes the singleton fallback.
-// @evidence contracts/testing.md#distinguishing-cases Exercises dependencies, devDependencies and optionalDependencies, an unrelated target, nested discovery, local declaration isolation, malformed metadata failure and an absent local manifest after removal.
+// @evidence contracts/testing.md#distinguishing-cases Exercises dependencies, devDependencies and optionalDependencies, an unrelated target, nested discovery, local declaration isolation, a manifest that starts with a byte order mark, malformed metadata failure and an absent local manifest after removal.
 // @evidence contracts/testing.md#execution-ownership This directly discovered Go unit calls Names in-process over t.TempDir inputs. It resolves no installed compiler and starts no process.
 func TestNamesUsesTheNearestCompilerDeclaration(t *testing.T) {
   root := t.TempDir()
@@ -42,6 +42,13 @@ func TestNamesUsesTheNearestCompilerDeclaration(t *testing.T) {
   got, err = Names(anchor)
   if err != nil || !reflect.DeepEqual(got, []string{"typescript"}) {
     t.Fatalf("local Names = %v, %v; want [typescript]", got, err)
+  }
+  // A UTF-8 byte order mark, as Windows PowerShell 5 writes, is accepted as
+  // Node and TypeScript accept it.
+  write(manifest, "\xEF\xBB\xBF"+`{"devDependencies":{"local":"npm:typescript@7"}}`)
+  got, err = Names(anchor)
+  if err != nil || !reflect.DeepEqual(got, []string{"local", "typescript"}) {
+    t.Fatalf("marked Names = %v, %v; want [local typescript]", got, err)
   }
   write(manifest, "{")
   if _, err := Names(anchor); err == nil {

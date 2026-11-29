@@ -80,7 +80,7 @@ function readPackageManifest(file) {
   const bytes = readObservedRegularFile(file);
   return bytes === undefined
     ? undefined
-    : JSON.parse(bytes.toString("utf8").replace(/^﻿/, ""));
+    : JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
 }
 
 function missingPathError(error) {

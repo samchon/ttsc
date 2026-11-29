@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ConfigJsonText } from "ttsc/tsconfig";
 
 import { fallbackToolDirectoryLocation } from "../bridge/fallbackToolDirectoryLocation";
 import { hostToolDirectory } from "../bridge/hostToolDirectory";
@@ -431,7 +432,7 @@ function isResolvedTtscLoader(
   }
   let matches = false;
   try {
-    const manifest = JSON.parse(
+    const manifest = ConfigJsonText.parse(
       fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"),
     ) as { name?: unknown };
     matches = manifest.name === "@ttsc/unplugin";

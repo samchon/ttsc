@@ -16,14 +16,26 @@ import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
  * the invocation directory. An operation that reads several projects can supply
  * their roots together. A temp candidate needs a lossless string spelling.
  *
- * @evidence contracts/common.md#principled-implementation Both sides are physically resolved. Explicit project/worktree boundaries and project markers along the temp ancestry block placement for every candidate, including the Windows account temp supplied independently of USERPROFILE.
- * @evidence contracts/common.md#clear-and-simple-design Directory selection is read-only. Each caller owns any required mkdir, payload and cleanup below the returned physical path.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The function never creates a missing TEMP or selects a project directory as a fallback.
- * @evidence contracts/common.md#meaningful-documentation The prose states why ambient TEMP is insufficient and what expands the project boundary.
+ * The OS account's home directory, read from the account database rather than
+ * from `USERPROFILE` or `HOME`, contains the platform temp directory on
+ * Windows, so a marker there does not make the profile a project. The
+ * invocation directory bounds placement only when it holds a project marker
+ * itself (`invocationRoot`). An unmarked one inside a project is already
+ * covered by that project's markers.
+ *
+ * When no system directory qualifies, the project's private
+ * `node_modules/.cache/ttsc/temp` is returned (`installationTemp`), so every
+ * owner of private state shares one placement policy instead of failing or
+ * turning its state off. The call throws only when that is unavailable too.
+ *
+ * @evidence contracts/common.md#principled-implementation Both sides are physically resolved. Supplied project roots, a marked invocation directory, their worktree boundaries and project markers along the temp ancestry block placement for every candidate, including the Windows account temp supplied independently of USERPROFILE. Only the OS account home's own markers are exempt. The ignored installation cache is the one project location the #1888 policy admits.
+ * @evidence contracts/common.md#clear-and-simple-design One selector serves every owner of private state, with the installation directory as its last candidate. Each caller owns any required mkdir, payload and cleanup below the returned physical path.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The function never creates a missing TEMP. The only directory inside a project it returns is the physically verified private directory below `node_modules`.
+ * @evidence contracts/common.md#meaningful-documentation The prose states why ambient TEMP is insufficient, what expands the project boundary, which markers and roots do not, and the installation fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath expands links and junctions. Candidate paths must round-trip through strings, and a raw POSIX project root can still contribute ancestors representable by a string.
- * @evidence contracts/performance.md#efficient-algorithms Bounded candidate and project ancestry walks use filesystem lookups without enumerating directories or reading manifests. Windows account lookup runs only after the ambient candidates are refused.
+ * @evidence contracts/performance.md#efficient-algorithms Bounded candidate and project ancestry walks use filesystem lookups without enumerating directories or reading manifests. Windows account lookup runs only after the ambient candidates are refused. The account home is resolved once per process.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A changed mount or TEMP setting requires a fresh observation.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No filesystem state is created and no resource is retained.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the installation fallback creates directories, and only after every system candidate was refused. No handle is retained.
  */
 export function systemTempOutsideProject(
   projectRoot: string,
@@ -31,7 +43,7 @@ export function systemTempOutsideProject(
 ): string {
   for (const candidate of systemTempOutsideProject.candidates(projectRoot, [
     ...additionalProjectRoots,
-    process.cwd(),
+    ...systemTempOutsideProject.invocationRoot(process.cwd()),
   ]))
     return candidate.directory;
   throw new Error(
@@ -42,16 +54,18 @@ export function systemTempOutsideProject(
 /**
  * Find verified system temp parents in preference order. Each caller owns
  * allocation and can advance past a parent that refuses its write. The current
- * synchronous task's project roots join those passed by the caller.
+ * synchronous task's project roots join those passed by the caller. The
+ * project's installation directory comes last, and a deterministic child below
+ * it qualifies.
  *
- * @evidence contracts/common.md#principled-implementation Each temp candidate lies outside selected and marked project ancestry. A deterministic writable child additionally excludes a selected project anywhere below that tree.
+ * @evidence contracts/common.md#principled-implementation Each temp candidate lies outside supplied project roots and marked project ancestry other than the OS account home. A deterministic writable child additionally excludes a selected project anywhere below that tree. The invocation directory joins as a project only when it holds a marker.
  * @evidence contracts/common.md#clear-and-simple-design Candidate and deterministic-child checks share one marker walk. Callers own native alias validation and allocation of child paths.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing and excluded candidates are skipped without writing, and a qualified parent cannot stand in for child qualification.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing and excluded system candidates are skipped without writing, and a qualified parent cannot stand in for child qualification. Only the installation directory is created, after every system candidate.
  * @evidence contracts/common.md#meaningful-documentation The comments describe preference order, child ownership, and the shared scope boundary.
- * @evidence contracts/portability.md#os-neutral-implementation Lossless native realpath and path-relative checks establish physical parent identity. Child checks use raw POSIX bytes when a selected project lacks a native string spelling.
+ * @evidence contracts/portability.md#os-neutral-implementation Lossless native realpath and path-relative checks establish physical parent identity. Child and marker checks use raw POSIX bytes when a selected project lacks a native string spelling. The account home comes from the OS account database on every platform.
  * @evidence contracts/performance.md#efficient-algorithms Bounded candidate lists and ancestor walks use metadata, without enumeration. Later candidates are observed only on demand. A child check walks its ancestors and reobserves nominated roots.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each iteration qualifies the current layout independently.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Traversal-local path sets are released when iteration ends. No handles or directories are acquired.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Traversal-local path sets are released when iteration ends. No handle is acquired, and the installation directory persists as ignored project cache.
  */
 export namespace systemTempOutsideProject {
   /** Recognize a marker in a native directory listing. */
@@ -66,6 +80,7 @@ export namespace systemTempOutsideProject {
     projectRoot: string,
     additionalProjectRoots: readonly string[] = [],
   ): Generator<{ spelling: string; directory: string }> {
+    const home = accountHome();
     const roots = new Set<string>();
     for (const input of new Set([
       projectRoot,
@@ -79,8 +94,9 @@ export namespace systemTempOutsideProject {
         roots.add(directory);
       for (;;) {
         if (
-          fs.existsSync(path.join(directory, ".git")) ||
-          fs.existsSync(path.join(directory, "pnpm-workspace.yaml"))
+          directory !== home &&
+          (fs.existsSync(path.join(directory, ".git")) ||
+            fs.existsSync(path.join(directory, "pnpm-workspace.yaml")))
         )
           roots.add(directory);
         const parent = path.dirname(directory);
@@ -110,22 +126,58 @@ export namespace systemTempOutsideProject {
         );
       });
       if (inside) continue;
-      if (!hasProjectAncestor(physical))
+      if (!markedAncestry(physical, home))
         yield { spelling: candidate, directory: physical };
+    }
+    const own = installationTemp(projectRoot);
+    if (own !== undefined) yield { spelling: own, directory: own };
+  }
+
+  /**
+   * Return the project's private directory `node_modules/.cache/ttsc/temp`
+   * below the nearest physical installation above the project root, creating
+   * missing components, or `undefined` when no installation can hold it.
+   * Project discovery and file watchers already skip `node_modules`, so it is
+   * the one place inside a project that may hold ttsc's private state (#1888).
+   * {@link candidates} yields it after every system candidate. A linked,
+   * misnamed or non-directory component refuses the location.
+   */
+  export function installationTemp(projectRoot: string): string | undefined {
+    let directory: string;
+    try {
+      directory = RuntimeFilesystem.realpathWitness(projectRoot);
+    } catch {
+      return undefined;
+    }
+    if (directory.includes("\0")) return undefined;
+    for (;;) {
+      const modules = path.join(directory, "node_modules");
+      let present = false;
+      try {
+        present = fs.statSync(modules).isDirectory();
+      } catch {
+        // An absent installation leaves the search to the next ancestor.
+      }
+      if (present) return admitInstallationTemp(modules);
+      const parent = path.dirname(directory);
+      if (parent === directory) return undefined;
+      directory = parent;
     }
   }
 
   /**
    * Qualify a deterministic writable tree below a selected temp parent. A
    * project may begin inside that parent, so the parent alone is insufficient.
-   * The caller checks that the child's existing components do not follow
-   * links.
+   * The caller checks that the child's existing components do not follow links.
+   * A tree inside a project's {@link installationTemp} is private by
+   * construction and qualifies.
    */
   export function allowsChild(
     directory: string,
     projectRoots: readonly string[],
   ): boolean {
-    if (hasProjectAncestor(directory)) return false;
+    if (withinInstallationTemp(directory)) return true;
+    if (markedAncestry(directory, accountHome())) return false;
     for (const root of new Set([
       ...projectRoots,
       ...OwnedSynchronousProcess.additionalProjectRoots(),
@@ -144,19 +196,141 @@ export namespace systemTempOutsideProject {
     }
     return true;
   }
+
+  /**
+   * Whether a prospective path lies inside an existing installation's private
+   * directory ({@link installationTemp}) whose physical spelling is the path's
+   * own, so no component above it is a link. A caller with its own project
+   * containment check admits this one private directory inside a project.
+   */
+  export function withinInstallationTemp(directory: string): boolean {
+    for (let current = directory; ; current = path.dirname(current)) {
+      const owner = path.dirname(path.dirname(path.dirname(current)));
+      if (
+        path.basename(current) === "temp" &&
+        path.basename(path.dirname(current)) === "ttsc" &&
+        path.basename(path.dirname(path.dirname(current))) === ".cache" &&
+        isInstallationName(path.basename(owner))
+      ) {
+        try {
+          return (
+            fs.lstatSync(current).isDirectory() &&
+            RuntimeFilesystem.realpathWitness(current) === current
+          );
+        } catch {
+          return false;
+        }
+      }
+      if (path.dirname(current) === current) return false;
+    }
+  }
+
+  /**
+   * Return the invocation directory as a project root when it holds a project
+   * marker, and nothing otherwise. A shell started in the home directory, or
+   * any unmarked parent of TEMP, is not a project the operation reads. Callers
+   * add it this way wherever the invoking directory bounds private storage.
+   */
+  export function invocationRoot(directory: string): string[] {
+    let physical: string;
+    try {
+      physical = RuntimeFilesystem.realpathWitness(directory);
+    } catch {
+      return [directory];
+    }
+    return holdsProjectMarker(physical, RuntimeFilesystem.rawRealpath(physical))
+      ? [directory]
+      : [];
+  }
+
+  /**
+   * Report whether a project marker lies at `start` or one of its ancestors,
+   * other than at `exempt`, the OS account's home directory, whose markers do
+   * not make the profile a project.
+   */
+  export function markedAncestry(
+    start: string,
+    exempt: string | undefined,
+  ): boolean {
+    for (let directory = start; ; directory = path.dirname(directory)) {
+      if (directory !== exempt && holdsProjectMarker(directory, undefined))
+        return true;
+      if (path.dirname(directory) === directory) return false;
+    }
+  }
 }
 
-/** Find a project marker from the prospective directory to the volume root. */
-function hasProjectAncestor(start: string): boolean {
-  for (let directory = start; ; directory = path.dirname(directory)) {
-    if (
-      PROJECT_MARKERS.some((marker) =>
-        fs.existsSync(path.join(directory, marker)),
+/** The components below an installation that form its private directory. */
+const INSTALLATION_TEMP = [".cache", "ttsc", "temp"];
+
+/** Whether a native name is `node_modules` under the platform's case rule. */
+function isInstallationName(name: string): boolean {
+  return (
+    (process.platform === "win32" ? name.toLowerCase() : name) ===
+    "node_modules"
+  );
+}
+
+/** Create and verify the private directory below one physical installation. */
+function admitInstallationTemp(modules: string): string | undefined {
+  try {
+    let current = RuntimeFilesystem.realpathWitness(modules);
+    if (current.includes("\0") || !isInstallationName(path.basename(current)))
+      return undefined;
+    for (const name of INSTALLATION_TEMP) {
+      current = path.join(current, name);
+      try {
+        fs.mkdirSync(current, { mode: name === "temp" ? 0o700 : 0o755 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+          return undefined;
+      }
+      if (
+        !fs.lstatSync(current).isDirectory() ||
+        RuntimeFilesystem.realpathWitness(current) !== current
       )
-    )
-      return true;
-    if (path.dirname(directory) === directory) return false;
+        return undefined;
+    }
+    return current;
+  } catch {
+    return undefined;
   }
+}
+
+/**
+ * Whether a directory itself holds a project marker. A POSIX directory without
+ * a string spelling is probed through its raw bytes.
+ */
+function holdsProjectMarker(
+  directory: string,
+  raw: Buffer | undefined,
+): boolean {
+  return PROJECT_MARKERS.some((marker) =>
+    fs.existsSync(
+      raw === undefined
+        ? path.join(directory, marker)
+        : Buffer.concat([raw, Buffer.from("/" + marker)]),
+    ),
+  );
+}
+
+let home: { value: string | undefined } | undefined;
+
+/** The OS account's physical home directory, read once per process. */
+function accountHome(): string | undefined {
+  if (home === undefined) {
+    let value: string | undefined;
+    try {
+      const lexical = os.userInfo().homedir;
+      value = path.isAbsolute(lexical)
+        ? RuntimeFilesystem.realpathWitness(lexical)
+        : undefined;
+    } catch {
+      // A process without an accessible account entry exempts no directory.
+    }
+    home = { value };
+  }
+  return home.value;
 }
 
 /** Find the first POSIX ancestor a string-addressable candidate could share. */

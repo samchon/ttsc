@@ -19,6 +19,7 @@ import { openHostWatchBridge } from "./bridge/openHostWatchBridge";
 import { refreshProjectRecordFiles } from "./bridge/refreshProjectRecordFiles";
 import { registerProjectRecord } from "./bridge/registerProjectRecord";
 import { createEsbuildOptions } from "./esbuild/createEsbuildOptions";
+import { createFarmRecordUpdates } from "./farm/createFarmRecordUpdates";
 import { farmPersistentCacheWithoutRecords } from "./farm/farmPersistentCacheWithoutRecords";
 import { farmRecordFallback } from "./farm/farmRecordFallback";
 import { isTransformTarget } from "./isTransformTarget";
@@ -113,23 +114,30 @@ const unpluginFactory: UnpluginFactory<
   // that watches: `farm start` and `farm watch` resolve it, `farm build` does
   // not.
   let farmWatching: boolean | undefined;
-  // Farm's configured root, which Farm relates every watch file to and cannot
-  // relate one on another Windows drive to. Farm records use private storage
-  // on that drive. Other hosts normally record under the ignored cache of
-  // their selected root.
+  // Farm's configured root, which Farm relates every watch file to. Its
+  // records live below it like every host's, and Farm is told of each move,
+  // since its watcher ignores `node_modules` (samchon/ttsc#1942).
   let farmRoot: string | undefined;
+  const farmUpdates = createFarmRecordUpdates();
   const hostRoot = (): string => selectBuildHostRoot(farmRoot);
   // Where a host that cannot write below its root keeps its records
   // (samchon/ttsc#1480): below this user's temporary directory, which every
-  // host this factory serves accepts but Farm on another drive.
-  const recordToolDirectory = (): string | undefined =>
-    farmRoot === undefined
-      ? hostToolDirectory(hostRoot())
-      : farmRecordFallback(farmRoot);
+  // host this factory serves accepts but Farm on another drive, which Farm 1
+  // cannot relate to its root.
   const recordFallback = (): string | undefined =>
     farmRoot === undefined
       ? fallbackToolDirectoryLocation(hostRoot())
-      : undefined;
+      : farmRecordFallback(farmRoot);
+  // The session's bridge: a Farm one tells Farm of each record it moves.
+  const openBridge = (
+    context: Parameters<typeof buildHostDeclaresPolling>[0],
+  ): HostWatchBridge =>
+    openHostWatchBridge(
+      hostRoot(),
+      {},
+      buildHostDeclaresPolling(context),
+      farmRoot === undefined ? undefined : farmUpdates.request,
+    );
   const closeBridge = async (): Promise<void> => {
     const open = bridge;
     bridge = undefined;
@@ -471,6 +479,10 @@ const unpluginFactory: UnpluginFactory<
           passStartedAt = bridge?.begin();
         },
       },
+      // The compiler and dev server the record moves are reported to
+      // (`createFarmRecordUpdates`). Farm 1's `configureDevServer`, which
+      // Farm 2's plugin schema refuses, joins once a Farm 1 compiler arrives.
+      ...farmUpdates.hooks,
     },
     buildStart() {
       cachedModules.begin();
@@ -516,11 +528,7 @@ const unpluginFactory: UnpluginFactory<
         // by module, or that keeps none, has nothing for either to cover.
         const opening = bridge === undefined;
         if (opening && hostWatching(this)) {
-          bridge = openHostWatchBridge(
-            hostRoot(),
-            {},
-            buildHostDeclaresPolling(this.getNativeBuildContext?.()),
-          );
+          bridge = openBridge(this.getNativeBuildContext?.());
         }
         passStartedAt = bridge?.begin();
         if (restoresUnanswered(this)) {
@@ -532,15 +540,12 @@ const unpluginFactory: UnpluginFactory<
           // keeps its records in (samchon/ttsc#1480).
           if (opening || argumentsChanged) {
             recordArgumentsIdentity = undefined;
-            const primary = recordToolDirectory();
-            if (primary !== undefined)
-              refreshProjectRecordFiles(
-                primary,
-                bridge,
-                undefined,
-                identity,
-                farmRoot !== undefined,
-              );
+            refreshProjectRecordFiles(
+              hostToolDirectory(hostRoot()),
+              bridge,
+              undefined,
+              identity,
+            );
             const fallback = recordFallback();
             if (fallback !== undefined)
               refreshProjectRecordFiles(
@@ -575,10 +580,8 @@ const unpluginFactory: UnpluginFactory<
       // The bridge opened with the first pass (`buildStart`); a host that
       // opened none before its first transform gets it here.
       const bridgeStartedAt = hostWatching(this)
-        ? (passStartedAt ??= (bridge ??= openHostWatchBridge(
-            hostRoot(),
-            {},
-            buildHostDeclaresPolling(this.getNativeBuildContext?.()),
+        ? (passStartedAt ??= (bridge ??= openBridge(
+            this.getNativeBuildContext?.(),
           )).begin())
         : undefined;
       // A build host takes the project's record, and nothing else, through
@@ -592,7 +595,7 @@ const unpluginFactory: UnpluginFactory<
         native,
         file,
       );
-      const toolDirectory = recordToolDirectory();
+      const toolDirectory = hostToolDirectory(hostRoot());
       const viteServeHooks = createViteServeWatchHooks(
         viteLifecycle.command,
         viteLifecycle.watching,
@@ -601,9 +604,7 @@ const unpluginFactory: UnpluginFactory<
         serveStartedAt,
       );
       const fallback =
-        viteServeHooks === undefined && toolDirectory !== undefined
-          ? recordFallback()
-          : undefined;
+        viteServeHooks === undefined ? recordFallback() : undefined;
       // Lifecycle admission needs an actual host declaration, rather than the
       // ordinary bridge helper's default when no watch capability is reported.
       const watching =
@@ -616,14 +617,6 @@ const unpluginFactory: UnpluginFactory<
               : native?.framework === "farm"
                 ? farmWatching
                 : (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
-      if (
-        native?.framework === "farm" &&
-        watching &&
-        toolDirectory === undefined
-      )
-        throw new Error(
-          `@ttsc/unplugin: Farm watch for ${hostRoot()} needs a writable system temporary directory on the same volume to track compiler inputs.`,
-        );
       // What the delivery was handed, for Rollup's cache to be answered by:
       // the record, or that no cache may serve the module.
       const handed: {
@@ -641,58 +634,45 @@ const unpluginFactory: UnpluginFactory<
           // A dev server keys each importer on its own inputs through its
           // module graph; a watcherless one has no invalidation channel and
           // needs no derivation.
-          ...(viteServeHooks ??
-            (toolDirectory === undefined
-              ? {}
-              : {
-                  project: {
-                    register: (registration: TtscProjectRegistration) => {
-                      registerProjectRecord({
-                        addWatchFile,
-                        ...(bridge !== undefined &&
-                        bridgeStartedAt !== undefined
-                          ? {
-                              bridge: {
-                                instance: bridge,
-                                startedAt: bridgeStartedAt,
-                              },
-                            }
-                          : {}),
-                        registration,
-                      });
-                      if (registration.digest === undefined)
-                        handed.unprovable = true;
-                      else
-                        handed.record = {
-                          digest: registration.digest,
-                          file: registration.record,
-                          ...(registration[MANAGED_PROJECT_RECORDS] === true
-                            ? { privateStorage: true as const }
-                            : {}),
-                        };
-                    },
-                    toolDirectory,
-                    ...(farmRoot === undefined
-                      ? {}
-                      : {
-                          [MANAGED_PROJECT_RECORDS]: "toolDirectory" as const,
-                        }),
-                    ...(fallback === undefined
-                      ? {}
-                      : {
-                          [MANAGED_PROJECT_RECORDS]:
-                            "fallbackToolDirectory" as const,
-                          fallbackToolDirectory: fallback,
-                        }),
-                    watching: bridge !== undefined,
-                  },
-                })),
+          ...(viteServeHooks ?? {
+            project: {
+              register: (registration: TtscProjectRegistration) => {
+                registerProjectRecord({
+                  addWatchFile,
+                  ...(bridge !== undefined && bridgeStartedAt !== undefined
+                    ? {
+                        bridge: {
+                          instance: bridge,
+                          startedAt: bridgeStartedAt,
+                        },
+                      }
+                    : {}),
+                  registration,
+                });
+                if (registration.digest === undefined) handed.unprovable = true;
+                else
+                  handed.record = {
+                    digest: registration.digest,
+                    file: registration.record,
+                    ...(registration[MANAGED_PROJECT_RECORDS] === true
+                      ? { privateStorage: true as const }
+                      : {}),
+                  };
+              },
+              toolDirectory,
+              ...(fallback === undefined
+                ? {}
+                : {
+                    [MANAGED_PROJECT_RECORDS]: "fallbackToolDirectory" as const,
+                    fallbackToolDirectory: fallback,
+                  }),
+              watching: bridge !== undefined,
+            },
+          }),
           // A module the plugin declared volatile depends on non-file inputs,
           // which no file-dependency snapshot can represent; mark it
           // uncacheable where the bundler exposes that control.
-          ...(answersRollupCache(this) ||
-          loaderContext?.cacheable !== undefined ||
-          (native?.framework === "farm" && toolDirectory === undefined)
+          ...(answersRollupCache(this) || loaderContext?.cacheable !== undefined
             ? {
                 markVolatile: () => {
                   handed.unprovable = true;

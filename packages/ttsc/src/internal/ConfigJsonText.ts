@@ -1,14 +1,18 @@
 /**
- * Text handling shared by the strict JSON and the JSONC config readers.
+ * Text handling shared by the strict JSON and the JSONC config readers, and by
+ * every other reader of a `package.json`.
  *
  * Both readers must report a failure the same way, and both accept a leading
  * byte-order mark, or a `package.json` and a `tsconfig.json` saved by the same
  * editor would be accepted by one reader and rejected by the other. The JSONC
  * reader counts a byte-order mark as whitespace at trivia positions, as the
- * compiler does, so only the strict JSON reader needs {@link stripLeadingBom}.
+ * compiler does, so only strict JSON needs {@link stripLeadingBom}.
+ *
+ * The launcher's runtime hooks and the plugin loader read manifests too, before
+ * any compiler module may load, so this lives outside the compiler's modules.
  *
  * @evidence contracts/common.md#principled-implementation Shared error rendering and leading-BOM replacement express the two readers' common text concerns without claiming their distinct JSON and compiler JSONC grammars are interchangeable.
- * @evidence contracts/common.md#clear-and-simple-design The namespace groups two stateless text operations used by both file readers; parsing, root validation and filename attribution remain with their actual owners.
+ * @evidence contracts/common.md#clear-and-simple-design The namespace groups stateless text operations used by both file readers and the manifest readers outside the compiler; parsing grammars, root validation and filename attribution remain with their actual owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The grouping contains no parser replacement or fallback config values; it exposes only encoding-marker handling and actual failure text.
  * @evidence contracts/common.md#meaningful-documentation The namespace explains why readers share text handling and why JSONC does not need the strict reader's prefix operation, in paragraphs following the documentation skill.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A namespace only groups the declarations inside it; each carries its own acknowledgments.
@@ -51,5 +55,23 @@ export namespace ConfigJsonText {
    */
   export function stripLeadingBom(input: string): string {
     return input.charCodeAt(0) === 0xfeff ? ` ${input.slice(1)}` : input;
+  }
+
+  /**
+   * Parse strict JSON text, such as a `package.json`, accepting a leading byte
+   * order mark as Node and TypeScript accept it. Any other malformed text keeps
+   * `JSON.parse`'s error, so each reader keeps its own fallback.
+   *
+   * @evidence contracts/common.md#principled-implementation The leading marker is blanked by stripLeadingBom before the platform's strict parser runs, so offsets and every other failure stay the parser's own.
+   * @evidence contracts/common.md#clear-and-simple-design Every reader of a user-authored or installed manifest shares this one parse instead of repeating the marker rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the declared encoding marker is accepted; no other repair is attempted.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the accepted marker, the precedent and the unchanged failure.
+   * @evidence contracts/performance.md#efficient-algorithms One prefix check and one parse of the supplied text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller parses its current text.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The parsed value belongs to the caller.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation parse computes from its argument only.
+   */
+  export function parse(text: string): unknown {
+    return JSON.parse(stripLeadingBom(text));
   }
 }

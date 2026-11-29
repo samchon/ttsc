@@ -8,6 +8,7 @@ import {
   type FilesystemPathIdentityOperations,
   createFilesystemPathIdentityContext,
 } from "ttsc/path-identity";
+import { ConfigJsonText } from "ttsc/tsconfig";
 
 import type { RelativePatternConstructor } from "./RelativePatternConstructor";
 import type { ResolutionCandidate } from "./ResolutionCandidate";
@@ -135,7 +136,9 @@ export function resolveTtscServerLauncher(
     );
     const packageJson = requireFromBase.resolve("ttsc/package.json");
     const packageRoot = path.dirname(packageJson);
-    const manifest = JSON.parse(fs.readFileSync(packageJson, "utf8")) as {
+    const manifest = ConfigJsonText.parse(
+      fs.readFileSync(packageJson, "utf8"),
+    ) as {
       bin?: { ttscserver?: unknown };
     };
     const bin =

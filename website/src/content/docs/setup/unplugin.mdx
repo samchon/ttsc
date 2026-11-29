@@ -199,7 +199,7 @@ export default {
 
 Options go through the rule's `options` object: `{ loader: "@ttsc/unplugin/turbopack", options: { project: "tsconfig.build.json" } }`. The loader applies the same filter the unplugin adapters apply, so a rule glob wider than the four above still passes declaration files, `node_modules` paths, non-TypeScript sources, and virtual ids through untouched.
 
-`withTtsc` shares project compilations across Turbopack workers, including compiler diagnostics. Workers validate project and external inputs before reusing a result. Recent compilations are stored in the user's system temporary directory and can be reused after a restart; package upgrades invalidate them. With hand-written `turbopack.rules` and no `withTtsc`, each worker compiles separately.
+`withTtsc` shares project compilations across Turbopack workers, including compiler diagnostics. Workers validate project and external inputs before reusing a result. Recent compilations are stored in the user's system temporary directory, or in `node_modules/.cache/ttsc/temp` below the project's installation when no system temporary directory lies outside every project, and can be reused after a restart; package upgrades invalidate them. With hand-written `turbopack.rules` and no `withTtsc`, each worker compiles separately.
 
 During development, compiler failures appear as issues and remain until an input changes. Adapter failures or inputs that keep changing fail the loader request and are retried on the next request. A crashed worker does not block other workers.
 
@@ -343,7 +343,7 @@ Other bundlers watch a project record below the host root's `node_modules/.cache
 
 For webpack and Rspack, include the bundler configuration in cache build dependencies so changing adapter options invalidates cached modules: `cache.buildDependencies.config` for webpack and `cache.buildDependencies` for Rspack.
 
-Project records normally live under the host's `node_modules/.cache/ttsc/unplugin`. If that location is unwritable, the adapter can use private system storage where the bundler permits it. A temporary path that points into a project is skipped. Turbopack requires the record within its root. Farm uses a same-volume system temporary directory because its watcher ignores `node_modules`. Without writable record storage, the adapter keeps the module out of persistent caches where the host supports that and refuses watch mode where it cannot track compiler inputs.
+Project records normally live under the host's `node_modules/.cache/ttsc/unplugin`. If that location is unwritable, the adapter can use private system storage where the bundler permits it. A temporary path that points into a project is skipped. Turbopack requires the record within its root. Farm keeps its records in the same `node_modules/.cache/ttsc/unplugin`. Its watcher ignores `node_modules`, so in `farm start` and `farm watch` the adapter asks Farm to update the dependent modules each time a record changes. Its fallback must share the root's drive, because Farm 1 cannot relate a watch file on another drive to its root. Without writable record storage, the adapter keeps the module out of persistent caches where the host supports that and refuses watch mode where it cannot track compiler inputs.
 
 ### What the snapshot covers
 

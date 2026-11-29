@@ -220,10 +220,10 @@ export namespace LSPProjectInputDigest {
   /**
    * Digest of the available observations of one entry. A symlink frame combines
    * its raw target and any reached regular-file content. Other targets and
-   * failed reads use markers. Regular files hash their bytes, while classification or
-   * regular-file read failure hashes the stable `missing` marker. Other entry
-   * kinds hash as `other`. The reads are sequential and do not pin the entry
-   * against change.
+   * failed reads use markers. Regular files hash their bytes, while
+   * classification or regular-file read failure hashes the stable `missing`
+   * marker. Other entry kinds hash as `other`. The reads are sequential and do
+   * not pin the entry against change.
    *
    * @evidence contracts/common.md#principled-implementation File, symlink and other frames distinguish available entry observations; a symlink includes the observed target and reached bytes. Unavailable observations collapse into markers, so unchanged digests do not prove native state was unchanged.
    * @evidence contracts/common.md#clear-and-simple-design One lstat-driven dispatch owns entry-kind framing and keeps dangling or unreadable symlink content distinct from a missing link itself.

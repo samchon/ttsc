@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscProjectIdentity";
 
 /**
@@ -19,7 +20,7 @@ import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscPro
 export function projectConsumerRoots(identity: ITtscProjectIdentity): string[] {
   return [
     ...new Set([
-      identity.invocationCwd,
+      ...systemTempOutsideProject.invocationRoot(identity.invocationCwd),
       identity.physicalProjectRoot,
       identity.logicalProjectRoot,
       path.dirname(identity.physicalConfigPath),

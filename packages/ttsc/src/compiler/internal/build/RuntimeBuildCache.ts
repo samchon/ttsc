@@ -663,9 +663,9 @@ export namespace RuntimeBuildCache {
           )
             throw new Error("unproved runtime project marker");
         }
-      if (props.canChange?.(directory) === false) return false;
-      fs.mkdirSync(directory, { recursive: true });
-      if (fs.lstatSync(directory).isSymbolicLink()) {
+      const prepared = prepareDirectory(directory, props.canChange);
+      if (prepared === "refused") return false;
+      if (prepared === "aliased") {
         report("not-recorded", "aliased-cache-directory", key);
         return false;
       }
@@ -1310,6 +1310,84 @@ export namespace RuntimeBuildCache {
       { flag: "wx" },
     );
     return true;
+  }
+
+  /**
+   * Create the store directory a build writes into, which no build may have
+   * created yet: the publications and the pretrace markers both live there. A
+   * system cache's run guard must admit it first, and a link in its place
+   * refuses it.
+   *
+   * @param directory The build's selected persistent store.
+   * @param canChange Current project and path ownership for a system cache.
+   * @returns `"ready"`, or why the directory cannot be written.
+   * @evidence contracts/common.md#principled-implementation The guard is consulted before the directory is created, and the created directory's own entry is checked for a link.
+   * @evidence contracts/common.md#clear-and-simple-design Publication and the pretrace marker share one preparation rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused or aliased directory is reported to the caller rather than written through.
+   * @evidence contracts/common.md#meaningful-documentation The prose names both writers, the guard and the link refusal.
+   * @evidence contracts/portability.md#os-neutral-implementation Native recursive mkdir and lstat, which reports a Windows junction as a link.
+   * @evidence contracts/performance.md#efficient-algorithms One guard call, one recursive mkdir and one lstat.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The store can change between builds.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function prepareDirectory(
+    directory: string,
+    canChange?: (directory: string) => boolean,
+  ): "ready" | "refused" | "aliased" {
+    if (canChange?.(directory) === false) return "refused";
+    fs.mkdirSync(directory, { recursive: true });
+    return fs.lstatSync(directory).isSymbolicLink() ? "aliased" : "ready";
+  }
+
+  /**
+   * Leave the marker that sends the next build of one identity to trace its
+   * resolution before compiling, because an input of this build lies on a
+   * device no clock reference covers. A location that refuses the marker is
+   * reported through the cache explanation.
+   *
+   * @param marker The marker path inside the build's store.
+   * @param canChange Current project and path ownership for a system cache.
+   * @param project The selected project configuration, for the explanation.
+   * @evidence contracts/common.md#principled-implementation The store is prepared under the same guard publication uses, and an exclusive create never writes through an existing entry.
+   * @evidence contracts/common.md#clear-and-simple-design One writer serves every unreferenced trace proof.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused, aliased or failing location is reported, never silently lost.
+   * @evidence contracts/common.md#meaningful-documentation The prose states why the marker exists and how a refusal surfaces.
+   * @evidence contracts/portability.md#os-neutral-implementation Native exclusive create; an existing marker is the same outcome as a new one.
+   * @evidence contracts/performance.md#efficient-algorithms One directory preparation and one empty-file create.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A marker is an effect.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An empty file per identity persists in the store alongside its publications.
+   */
+  export function markPretrace(
+    marker: string,
+    canChange: ((directory: string) => boolean) | undefined,
+    project: string,
+  ): void {
+    let reason: string | undefined;
+    let detail: string | undefined;
+    try {
+      const prepared = prepareDirectory(path.dirname(marker), canChange);
+      if (prepared === "ready")
+        try {
+          fs.writeFileSync(marker, "", { flag: "wx" });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+      else
+        reason =
+          prepared === "refused"
+            ? "pretrace-marker-refused"
+            : "aliased-cache-directory";
+    } catch (error) {
+      reason = "pretrace-marker-unwritable";
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    if (reason !== undefined)
+      RuntimeBuildExplanation.report({
+        outcome: "not-recorded",
+        reason,
+        ...(detail === undefined ? {} : { detail }),
+        project,
+      });
   }
 
   /**

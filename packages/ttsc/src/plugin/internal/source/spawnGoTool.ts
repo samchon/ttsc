@@ -14,6 +14,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
+import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
 import { GoToolResolution } from "./GoToolResolution";
 import { windowsGoCommandArgs } from "./windowsGoCommandArgs";
 
@@ -67,12 +68,14 @@ export function spawnGoTool(
     // The relay may supervise a Go command with a neutral system-temp cwd.
     // Its receipt still uses the actual project boundary.
     projectRoot,
-    env: SidecarEnvironment.merge(options.env ?? process.env, {
-      GOTMPDIR: temporary,
-      TEMP: temporary,
-      TMP: temporary,
-      TMPDIR: temporary,
-    }),
+    // The caller's values never reach the tool, so recorded readings are not
+    // keyed on them (`goToolVariables`).
+    env: SidecarEnvironment.merge(
+      options.env ?? process.env,
+      Object.fromEntries(
+        GO_TOOL_SCRATCH_VARIABLES.map((name) => [name, temporary]),
+      ),
+    ),
     stdio: ["ignore", capture.stdoutFd, capture.stderrFd] as StdioOptions,
   };
   try {

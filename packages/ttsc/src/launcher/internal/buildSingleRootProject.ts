@@ -439,7 +439,7 @@ function allocatePrivateConfigDirectory(
   if (local !== undefined) return local;
   for (const { directory } of systemTempOutsideProject.candidates(projectRoot, [
     configDir,
-    process.cwd(),
+    ...systemTempOutsideProject.invocationRoot(process.cwd()),
   ])) {
     if (directory === run) continue;
     const fallback = allocate(directory);

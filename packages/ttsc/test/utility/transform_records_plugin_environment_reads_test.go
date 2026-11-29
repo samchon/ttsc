@@ -53,12 +53,12 @@ func (plugin environmentReadingPlugin) SourcePreamble(ctx driver.PluginContext) 
 // The first read fixes the value for the whole generation, and an unset
 // variable is recorded as null.
 //
-// 1. Set one variable and unset another; register a plugin that reads both
-//    and then overwrites the first, and a second plugin that reads the first.
-// 2. Assert the envelope records the set value and null, and the second hook's
-//    output carries the recorded value rather than the overwritten one.
-// 3. Run a plugin that reads nothing and assert the raw envelope has no
-//    environmentInputs field.
+//  1. Set one variable and unset another; register a plugin that reads both
+//     and then overwrites the first, and a second plugin that reads the first.
+//  2. Assert the envelope records the set value and null, and the second hook's
+//     output carries the recorded value rather than the overwritten one.
+//  3. Run a plugin that reads nothing and assert the raw envelope has no
+//     environmentInputs field.
 //
 // @evidence contracts/testing.md#behavioral-verification RunTransform runs real linked source-preamble hooks over a temporary project; the decoded envelope must carry {mode:"test", unset:null}, the printed source must show the recorded value from both hooks, and a non-reading plugin's raw JSON must not contain environmentInputs.
 // @evidence contracts/testing.md#independent-expectations Expected names and values are the literals this test sets with t.Setenv; null for the unset variable and field omission follow the authored contract, not the implementation's output.

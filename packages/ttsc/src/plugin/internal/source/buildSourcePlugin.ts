@@ -30,7 +30,7 @@ import { acquirePluginBuildLock } from "./acquirePluginBuildLock";
 import { computeCacheKey } from "./computeCacheKey";
 import { createExternalSourceSnapshotLayout } from "./createExternalSourceSnapshotLayout";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
-import { goToolVariables } from "./goToolVariables";
+import { goToolchainVariables } from "./goToolchainVariables";
 import { pluginModuleReplaceDirectories } from "./pluginModuleReplaceDirectories";
 import { pluginSourceDigest } from "./pluginSourceDigest";
 import { pruneGoBuildCacheRoot } from "./pruneGoBuildCacheRoot";
@@ -354,7 +354,15 @@ function buildSourcePluginAttempt(
     if (!GoWorkspaceEnvironment.canUseOrigin(env, environmentWitness)) {
       const originQualified =
         PluginBuildEnvironmentWitness.hasToolchainProof(environmentWitness);
-      const identity = ["binary", originKey, goBinary, goToolVariables(env)];
+      // The binary key carries the module's Go reading, which keys the whole
+      // environment; the workspace adds only what can make it select another
+      // toolchain (samchon/ttsc#1951).
+      const identity = [
+        "binary",
+        originKey,
+        goBinary,
+        goToolchainVariables(env),
+      ];
       const kept = GoWorkspaceEnvironment.recall(identities, identity);
       let workspace = kept;
       let freshWorkspace:

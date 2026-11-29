@@ -36,6 +36,7 @@ import (
   "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
 const unicornNoUnnecessaryPolyfillsUseBuiltIn = "Use built-in instead."
@@ -294,7 +295,7 @@ func unicornNoUnnecessaryPolyfillsEngines(dirname string) (interface{}, bool) {
   if readErr != nil {
     return nil, false
   }
-  parsed, parseErr := browserslistParseOrderedJSON(content)
+  parsed, parseErr := browserslistParseOrderedJSON(packagemanifest.Text(content))
   if parseErr != nil {
     return nil, false
   }

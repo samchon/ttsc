@@ -22,6 +22,7 @@ import { PluginContentIdentities } from "../../../plugin/internal/source/PluginC
 import { collectPluginSourceDirectories } from "../../../plugin/internal/source/collectPluginSourceDirectories";
 import { pluginSourceCovers } from "../../../plugin/internal/source/pluginSourceCovers";
 import { prunesPluginSourceDirectory } from "../../../plugin/internal/source/prunesPluginSourceDirectory";
+import { resolveSourceBuildCachePaths } from "../../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
@@ -145,6 +146,9 @@ export class WatchTopology {
   private fileWatchers = new Map<string, fs.FSWatcher>();
   private observedDirectories = new Map<string, string>();
   private outputFiles = new Map<string, string>();
+  private ownWrites:
+    | { root: string; lexical: string[]; physical: Map<string, string> }
+    | undefined;
   private outputs = new Map<string, string>();
   private projectInputFingerprints = new Map<string, string>();
 
@@ -869,6 +873,11 @@ export class WatchTopology {
    */
   private deferNotification(notification: PendingNotification): void {
     if (this.closed) return;
+    if (
+      notification.changed !== undefined &&
+      this.passesOverOwnWrite(notification.changed)
+    )
+      return;
     const key = [
       notification.lane,
       notification.location,
@@ -884,6 +893,82 @@ export class WatchTopology {
     if (this.notificationsScheduled) return;
     this.notificationsScheduled = true;
     setImmediate(() => this.decideNotifications());
+  }
+
+  /**
+   * Whether a named event is a write in ttsc's own build cache for this project
+   * (samchon/ttsc#1954).
+   *
+   * Nothing there is a compiler or project input. ttsc writes clock probes,
+   * identity listings, use markers and answers there while it proves plugin
+   * sources, and Go writes its objects there while ttsc builds a plugin. Each
+   * such write listed the program again or rescanned the project inputs, so a
+   * rebuild ended with several listings. A plugin input, a tracked compiler
+   * file or a declared project-input file at or below the path is still heard.
+   */
+  private passesOverOwnWrite(changed: string): boolean {
+    const identities = this.lexicalIdentities;
+    if (
+      !this.ownWriteDirectories().some((directory) =>
+        WatchPaths.isPathWithin(directory, changed, identities),
+      ) ||
+      this.isPluginInput(changed)
+    )
+      return false;
+    // Lowercase prefixes only narrow the exact containment test.
+    const folded = path.resolve(changed).toLowerCase();
+    const holds = (file: string): boolean =>
+      path.resolve(file).toLowerCase().startsWith(folded) &&
+      WatchPaths.isPathWithin(changed, file, identities);
+    for (const file of this.files.values()) if (holds(file)) return false;
+    for (const file of this.projectInputs.files) if (holds(file)) return false;
+    for (const file of this.projectInputs.reloadFiles ?? [])
+      if (holds(file)) return false;
+    return true;
+  }
+
+  /**
+   * The directories ttsc owns in this project's build cache, in each spelling
+   * an event can name them by: the cache root and a ttsc-dedicated Go build
+   * cache. They are resolved for the root the build reports
+   * (`setProjectInputs`), or the configured one before that. A cache that
+   * cannot be resolved names nothing and is asked again; one that does not
+   * exist yet gains its physical spelling once it does.
+   */
+  private ownWriteDirectories(): readonly string[] {
+    const root =
+      this.projectInputs.root ||
+      this.options.projectRoot ||
+      (this.options.tsconfig === undefined
+        ? this.options.cwd
+        : path.dirname(path.resolve(this.options.cwd, this.options.tsconfig)));
+    let owned = this.ownWrites;
+    if (owned?.root !== root) {
+      let paths: ReturnType<typeof resolveSourceBuildCachePaths>;
+      try {
+        paths = resolveSourceBuildCachePaths(
+          root,
+          this.options.cacheDir,
+          SidecarEnvironment.merge(process.env, this.options.env),
+        );
+      } catch {
+        return [];
+      }
+      const lexical = [path.resolve(paths.root)];
+      if (paths.goBuildRootSource !== "GOCACHE")
+        lexical.push(path.resolve(paths.goBuildRoot));
+      owned = { root, lexical, physical: new Map() };
+      this.ownWrites = owned;
+    }
+    for (const directory of owned.lexical) {
+      if (owned.physical.has(directory)) continue;
+      try {
+        owned.physical.set(directory, fs.realpathSync.native(directory));
+      } catch {
+        // Not created yet, so no event names it under another spelling.
+      }
+    }
+    return [...new Set([...owned.lexical, ...owned.physical.values()])];
   }
 
   private decideNotifications(): void {
@@ -923,6 +1008,7 @@ export class WatchTopology {
       isDirectory: WatchPaths.isDirectory,
       location,
       identities: this.lexicalIdentities,
+      outputFiles: this.outputFiles,
       platform: process.platform,
       trackedFiles: this.files,
     });
@@ -2326,6 +2412,7 @@ export class WatchTopology {
 type WatchTopologyOptions = Pick<
   TtscBuildOptions,
   | "binary"
+  | "cacheDir"
   | "compilerArgsCwd"
   | "compilerProjectSelections"
   | "emit"

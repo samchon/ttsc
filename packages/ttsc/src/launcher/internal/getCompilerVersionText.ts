@@ -5,6 +5,7 @@ import { outputText } from "../../compiler/internal/outputText";
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { spawnNative } from "../../compiler/internal/spawnNative";
+import { ConfigJsonText } from "../../internal/ConfigJsonText";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
 
 /**
@@ -47,7 +48,7 @@ export function getCompilerVersionText(
 function readOwnPackageVersion(): string {
   try {
     const file = path.resolve(__dirname, "..", "..", "..", "package.json");
-    const pkg = JSON.parse(fs.readFileSync(file, "utf8")) as {
+    const pkg = ConfigJsonText.parse(fs.readFileSync(file, "utf8")) as {
       version?: string;
     };
     return typeof pkg?.version === "string" ? pkg.version : "0.0.0";

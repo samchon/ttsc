@@ -34,10 +34,10 @@ import tsconfig from "./tsconfig.json" with { type: "json" };
 import jsconfig from "./jsconfig.json" with { type: "json" };
 import data from "./data.json" with { type: "json" };
 export const value = [pkg, tsconfig, jsconfig, data];`,
-    filepath.Join(source, "package.json"): `{"type":"module"}`,
+    filepath.Join(source, "package.json"):  `{"type":"module"}`,
     filepath.Join(source, "tsconfig.json"): `{"compilerOptions":{"strict":true}}`,
     filepath.Join(source, "jsconfig.json"): `{"compilerOptions":{"checkJs":true}}`,
-    filepath.Join(source, "data.json"): `{"value":1}`,
+    filepath.Join(source, "data.json"):     `{"value":1}`,
   } {
     if err := os.WriteFile(file, []byte(text), 0600); err != nil {
       t.Fatal(err)

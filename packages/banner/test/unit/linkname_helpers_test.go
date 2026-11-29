@@ -60,12 +60,6 @@ func bannerRelativeImportSpecifier(fromDir, location string) (string, error)
 //go:linkname bannerTypeScriptConfigLoaderSource github.com/samchon/ttsc/packages/banner/driver.bannerTypeScriptConfigLoaderSource
 func bannerTypeScriptConfigLoaderSource(importLiteral, recorderLiteral string) string
 
-//go:linkname bannerLoaderTempBase github.com/samchon/ttsc/packages/banner/driver.loaderTempBase
-func bannerLoaderTempBase(location, systemTemp string) string
-
-//go:linkname bannerCreateConfigLoaderTempDir github.com/samchon/ttsc/packages/banner/driver.createBannerConfigLoaderTempDir
-func bannerCreateConfigLoaderTempDir(location, systemTemp, recordRoot string) (string, error)
-
 //go:linkname bannerShouldRunTtsxThroughNode github.com/samchon/ttsc/packages/banner/driver.shouldRunTtsxThroughNode
 func bannerShouldRunTtsxThroughNode(binary string) bool
 

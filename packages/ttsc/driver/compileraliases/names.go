@@ -2,11 +2,12 @@
 package compileraliases
 
 import (
-  "encoding/json"
   "os"
   "path/filepath"
   "sort"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
 // Names returns declared npm aliases targeting typescript, followed by the
@@ -36,7 +37,7 @@ func Names(anchor string) ([]string, error) {
     }
     if err == nil {
       var project map[string]any
-      if err := json.Unmarshal(body, &project); err != nil {
+      if err := packagemanifest.Unmarshal(body, &project); err != nil {
         return nil, err
       }
       declaresTypeScript := false

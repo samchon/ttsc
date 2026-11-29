@@ -5,9 +5,11 @@ import path from "node:path";
 import util from "node:util";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { spawnGoTool } from "./spawnGoTool";
 
@@ -109,9 +111,11 @@ export namespace SourcePackageArtifacts {
     SourceNativeRetirement.registerSharedRoot(directory);
     const packages = path.join(directory, "packages.json");
     const actionGraph = path.join(directory, "actiongraph.json");
+    // The listing describes the build that follows, so it takes the same
+    // artifact flags, which also keep Go away from an enclosing repository.
     const listed = spawnGoTool(
       opts.goBinary,
-      ["list", "-deps", "-json", opts.entry],
+      ["list", ...GoSourceInputs.BUILD_FLAGS, "-deps", "-json", opts.entry],
       {
         cwd: opts.cwd,
         projectRoot: opts.projectRoot,
@@ -354,10 +358,13 @@ export namespace SourcePackageArtifacts {
         ? (reported as { goVersion: unknown }).goVersion
         : undefined;
     if (typeof goVersion !== "string") return ordinary("go-tuple-invalid");
+    // The graph is the build's, so it takes the build's artifact flags, which
+    // also keep Go away from a repository around the scratch.
     const listed = launch(
       opts.goBinary,
       [
         "list",
+        ...GoSourceInputs.BUILD_FLAGS,
         "-deps",
         "-f",
         "{{.ImportPath}}|{{if .Module}}{{.Module.Path}}|{{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}|{{.Module.Main}}{{else}}std||false{{end}}",
@@ -723,7 +730,7 @@ function resolveManifest(
     const location = require.resolve(
       `@ttsc/${process.platform}-${process.arch}/package.json`,
     );
-    const value: unknown = JSON.parse(fs.readFileSync(location, "utf8"));
+    const value = ConfigJsonText.parse(fs.readFileSync(location, "utf8"));
     if (
       value === null ||
       typeof value !== "object" ||

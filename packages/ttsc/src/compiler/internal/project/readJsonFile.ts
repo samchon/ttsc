@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-import { ConfigJsonText } from "./ConfigJsonText";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 
 /**
  * Read and parse a strict-JSON configuration file (`package.json`), naming it

@@ -80,7 +80,10 @@ let processRoot: string | undefined;
  * processes on this host that are gone.
  */
 function processPrivateRoot(projectRoot: string): string {
-  const projectRoots = [projectRoot, process.cwd()];
+  const projectRoots = [
+    projectRoot,
+    ...systemTempOutsideProject.invocationRoot(process.cwd()),
+  ];
   let refusal: unknown;
   try {
     if (

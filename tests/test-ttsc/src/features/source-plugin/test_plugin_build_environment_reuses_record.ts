@@ -18,13 +18,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * read them. JavaScript descriptors keep them under either setting.
  *
  * 1. Read the build environment into a fresh cache with initial values.
- * 2. Reload with moved launch variables and verify record reuse under opt-in.
+ * 2. Reload with moved launch variables and verify record reuse under opt-in, and
+ *    with a per-compile temporary directory in either mode.
  * 3. Move GOFLAGS and a custom variable and verify distinct Go records.
  * 4. Verify default Go records and descriptor keys vary with launch state.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls readPluginBuildEnvironment with fresh stores and inspects the returned digests, persisted answer files and record inode. The descriptor locator verifies the independent descriptor keys.
  * @evidence contracts/testing.md#independent-expectations Reusing a record leaves the persisted plugin-build-environment answer file set and inode unchanged with identical digest; distinct GOFLAGS values must change both the digest and the answer file set, and a non-excluded variable must produce a new answer file under the non-allowlist contract.
- * @evidence contracts/testing.md#distinguishing-cases Covers moving launch variables in default and opted-in Go queries, effective GOFLAGS changes, arbitrary environment values and descriptor keys with the Go opt-in selected.
+ * @evidence contracts/testing.md#distinguishing-cases Covers moving launch variables in default and opted-in Go queries, a per-compile TEMP, TMP, TMPDIR and GOTMPDIR that every Go tool receives from ttsc instead, effective GOFLAGS changes, arbitrary environment values and descriptor keys with the Go opt-in selected.
  * @evidence contracts/testing.md#execution-ownership Unit test under tests/test-ttsc calling maintained source-plugin environment readers directly against temporary directories owned by TestProject, without mutating process.env or building a native plugin binary.
  */
 export function test_plugin_build_environment_reuses_record(): void {
@@ -105,6 +106,27 @@ export function test_plugin_build_environment_reuses_record(): void {
     "second load must replay the existing record without rewriting it",
   );
 
+  // A host that gives each compile its own temporary directory, as
+  // @ttsc/unplugin does, moves these on every generation. Every Go tool
+  // receives ttsc's own scratch for them instead, so they cannot move a
+  // record.
+  const scratch = (directory: string): NodeJS.ProcessEnv => ({
+    GOTMPDIR: directory,
+    TEMP: directory,
+    TMP: directory,
+    TMPDIR: directory,
+  });
+  assert.equal(
+    read({ ...secondEnv, ...scratch(path.join(root, "generation-1")) }),
+    firstDigest,
+    "a per-compile temporary directory must not change the environment digest",
+  );
+  assert.deepEqual(
+    buildEnvironmentAnswerFiles(cacheDir),
+    afterFirst,
+    "a per-compile temporary directory must reuse the existing record file",
+  );
+
   const changedGoFlagsEnv: NodeJS.ProcessEnv = {
     ...secondEnv,
     GOFLAGS: "-tags=ttsc_build_env_probe_b",
@@ -139,6 +161,16 @@ export function test_plugin_build_environment_reuses_record(): void {
     buildEnvironmentAnswerFiles(cacheDir).length,
     5,
     "by default each effective Go environment needs its own record",
+  );
+  read({
+    ...secondEnv,
+    TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: undefined,
+    ...scratch(path.join(root, "generation-2")),
+  });
+  assert.equal(
+    buildEnvironmentAnswerFiles(cacheDir).length,
+    5,
+    "without the opt-in, a per-compile temporary directory still reuses its record",
   );
 
   const descriptorAuthority = {

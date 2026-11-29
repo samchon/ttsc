@@ -6,6 +6,7 @@ import { projectConsumerRoots } from "../compiler/internal/project/projectConsum
 import { resolveProjectIdentity } from "../compiler/internal/project/resolveProjectIdentity";
 import { resolveBinary } from "../compiler/internal/resolveBinary";
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
+import { ConfigJsonText } from "../internal/ConfigJsonText";
 import { E2ETrace } from "../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../internal/OwnedSynchronousProcess";
 import { TrustedNodeOptions } from "../internal/TrustedNodeOptions";
@@ -452,7 +453,7 @@ const DISCOVERED_CONFIG = "\0discovered";
  */
 const version = ((): string => {
   try {
-    const manifest = JSON.parse(
+    const manifest = ConfigJsonText.parse(
       fs.readFileSync(
         path.resolve(__dirname, "..", "..", "package.json"),
         "utf8",

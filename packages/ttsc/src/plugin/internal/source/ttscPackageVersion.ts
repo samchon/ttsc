@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
+
 /**
  * The version of this ttsc package, read from its own manifest once per
  * process, or `"0.0.0"` when the manifest cannot be read or names none.
@@ -29,7 +31,7 @@ import path from "node:path";
 export function ttscPackageVersion(): string {
   if (version !== undefined) return version;
   try {
-    const manifest = JSON.parse(
+    const manifest = ConfigJsonText.parse(
       fs.readFileSync(
         path.resolve(__dirname, "..", "..", "..", "..", "package.json"),
         "utf8",

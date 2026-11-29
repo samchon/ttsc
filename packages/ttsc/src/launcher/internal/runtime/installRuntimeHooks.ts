@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { moduleResolutionBaseSelects } from "../../../plugin/internal/load/moduleResolutionBaseSelects";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
@@ -556,8 +557,8 @@ function observePluginDescriptorResolutionCandidates(
     }
     if (manifestMissing !== true) {
       try {
-        const manifest = JSON.parse(
-          fs.readFileSync(manifestFile, "utf8").replace(/^\uFEFF/, ""),
+        const manifest = ConfigJsonText.parse(
+          fs.readFileSync(manifestFile, "utf8"),
         ) as Record<string, unknown>;
         recordManifestTargets(manifest.exports, resolvedBase);
         recordManifestTargets(manifest.module, resolvedBase, true);
@@ -1624,7 +1625,7 @@ let runtimeStore:
 function ownPackageVersion(): string {
   if (ownPackageVersionCache === undefined) {
     try {
-      const manifest = JSON.parse(
+      const manifest = ConfigJsonText.parse(
         fs.readFileSync(
           path.resolve(__dirname, "..", "..", "..", "..", "package.json"),
           "utf8",
@@ -2336,7 +2337,9 @@ function noteDependencyProject(runDir: string, tsconfig: string): void {
   const projects = [
     ...managed.systemProjectRoots!,
     path.dirname(tsconfig),
-    process.cwd(),
+    ...runtimeBuildPath().systemTempOutsideProject.invocationRoot(
+      process.cwd(),
+    ),
   ];
   RuntimeDependencyPrebuild.note(runDir, tsconfig, (directory) =>
     systemRuntimeRunCanChange(directory, root, projects),
@@ -2476,6 +2479,7 @@ function dependencyCachePaths(
     resolveTsgo,
     runtimeExecutableIdentity,
     systemRuntimeRunCanChange,
+    systemTempOutsideProject,
   } = runtimeBuildPath();
   let compilerProof: string | undefined;
   try {
@@ -2509,7 +2513,7 @@ function dependencyCachePaths(
     const projectRoots = [
       ...owner.systemProjectRoots!,
       cwd,
-      process.cwd(),
+      ...systemTempOutsideProject.invocationRoot(process.cwd()),
       ...projectConsumerRoots(project.identity),
     ];
     const guard = (directory: string) =>

@@ -33,6 +33,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
+import { ConfigJsonText } from "ttsc/tsconfig";
 
 import type { TtscMetroOptions } from "./core/TtscMetroOptions";
 import { prepareSnapshot } from "./core/fingerprint";
@@ -276,7 +277,13 @@ function isOwnTransformer(declared: string): boolean {
   }
   try {
     const manifest = join(dirname(dirname(candidate)), "package.json");
-    return JSON.parse(readFileSync(manifest, "utf8")).name === "@ttsc/metro";
+    return (
+      (
+        ConfigJsonText.parse(readFileSync(manifest, "utf8")) as {
+          name?: unknown;
+        }
+      ).name === "@ttsc/metro"
+    );
   } catch {
     // No readable manifest beside it, so nothing identifies it as ours.
     return false;

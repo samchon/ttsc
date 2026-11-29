@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { hasProjectPluginEntries } from "../../../plugin/internal/load/hasProjectPluginEntries";
 import { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
@@ -419,7 +420,12 @@ export namespace BuildExecution {
       return CompilationSnapshot.run(
         buildOptions.env,
         execution.projectRoot,
-        [path.dirname(execution.tsconfig), options.cwd ?? process.cwd()],
+        [
+          path.dirname(execution.tsconfig),
+          ...systemTempOutsideProject.invocationRoot(
+            options.cwd ?? process.cwd(),
+          ),
+        ],
         (env) =>
           runPreparedSnapshotBuild(options, timing, execution, {
             ...buildOptions,
@@ -893,7 +899,12 @@ export namespace BuildExecution {
           ),
         "build",
         execution.projectRoot,
-        [path.dirname(execution.tsconfig), options.cwd ?? process.cwd()],
+        [
+          path.dirname(execution.tsconfig),
+          ...systemTempOutsideProject.invocationRoot(
+            options.cwd ?? process.cwd(),
+          ),
+        ],
       );
     if (options.forceEmitProvenance !== true) return run();
     if (host.capabilities?.emitProvenance === true)
@@ -1507,7 +1518,12 @@ export namespace BuildExecution {
           ),
         args[0],
         execution.projectRoot,
-        [path.dirname(execution.tsconfig), options.cwd ?? process.cwd()],
+        [
+          path.dirname(execution.tsconfig),
+          ...systemTempOutsideProject.invocationRoot(
+            options.cwd ?? process.cwd(),
+          ),
+        ],
       );
       out = appendBuildOutput(out, result);
       if (result.status !== 0) {
