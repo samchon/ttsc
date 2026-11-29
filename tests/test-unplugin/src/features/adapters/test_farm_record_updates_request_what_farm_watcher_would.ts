@@ -183,7 +183,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     updates.request(record);
     await settle();
     await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.deepEqual(host.calls, [], `Farm ${major} waits while it compiles`);
+    assert.equal(host.calls.length, 0, `Farm ${major} waits while it compiles`);
     if (major === 2) finish();
     else busy.compiling = false;
     await new Promise((resolve) => setTimeout(resolve, 30));
