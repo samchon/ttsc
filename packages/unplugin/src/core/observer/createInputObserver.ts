@@ -39,6 +39,7 @@ import { openRecursiveWatch } from "./openRecursiveWatch";
 import { openWatchPoller } from "./openWatchPoller";
 import { realpath } from "./realpath";
 import { someSet } from "./someSet";
+import { ttscWriteDirectories } from "./ttscWriteDirectories";
 
 /**
  * The adapter's observer of compiler inputs, keyed by owner: each owner
@@ -214,6 +215,12 @@ export function createInputObserver(
   // configured, while an input a resolver arrives at is spelled physically,
   // and the project scope hears both under the name it was opened on.
   let project: TtscProjectSpellings | undefined;
+  // The directories ttsc itself writes into for the project, none of which
+  // holds an input (`ttscWriteDirectories`, samchon/ttsc#1952).
+  let ownWrites: ReturnType<typeof ttscWriteDirectories> = {
+    directories: [],
+    complete: true,
+  };
   // Whether the owner declared polling, which leaves native notifications
   // unproven on its filesystem, so every entry goes to the bounded poll
   // (samchon/ttsc#1395).
@@ -612,11 +619,35 @@ export function createInputObserver(
     }
   };
 
+  // Whether an event names one of ttsc's own writes: a path inside a directory
+  // ttsc writes for the project that holds no registered input. Proving a
+  // plugin source writes there, so hearing it would recheck every input, and
+  // each recheck would write again (samchon/ttsc#1952).
+  const passesOver = (file: string): boolean => {
+    // A cache unresolvable at open, its root then missing, is named once an
+    // event shows the root exists.
+    if (!ownWrites.complete && projectRoot !== undefined)
+      ownWrites = ttscWriteDirectories(projectRoot);
+    const directory = ownWrites.directories.find((own) =>
+      containsPath(own, file),
+    );
+    if (directory === undefined) return false;
+    for (const entry of entries.values())
+      if (
+        containsPath(directory, entry.file) ||
+        (entry.physical !== undefined &&
+          containsPath(directory, entry.physical))
+      )
+        return false;
+    return true;
+  };
+
   const enqueue = (
     scope: WatchScope,
     eventType: string,
     file: string,
   ): void => {
+    if (passesOver(path.resolve(file))) return;
     recordChange(eventType, path.resolve(file));
     scope.lastEventAt = changeSequence;
     // Native event names can be aliases absent from the lexical indexes, even
@@ -1208,6 +1239,7 @@ export function createInputObserver(
       }
       opened = true;
       projectRoot = nextRoot;
+      ownWrites = ttscWriteDirectories(projectRoot);
       project = {
         physical: realpath(projectRoot) ?? projectRoot,
         spelling: projectRoot,
