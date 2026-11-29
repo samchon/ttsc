@@ -37,8 +37,8 @@ const inlineSourceMapMarker = "//# sourceMappingURL=data:application/json;base64
 // (e.g. `.tsbuildinfo`) are never scanned. Returns (text, false) when there is
 // nothing to correct or the required JSON/base64 fields cannot be decoded.
 // This is a compatibility transformer, not a complete source-map validator.
-// Inline handling selects the last literal marker on an admitted carrier; it
-// does not parse JavaScript to prove that marker belongs to a trailing comment.
+// Inline handling reads only the trailer the emitter writes as an admitted
+// carrier's last line; a marker anywhere else is left as the program's text.
 //
 // This compatibility helper only knows a leading-line offset. Native emit
 // callers use Program.NewSourceMapCorrector, which has the generation's exact
@@ -84,19 +84,33 @@ func isInlineSourceMapCarrier(lowerName string) bool {
   return false
 }
 
-// adjustInlineSourceMap rewrites the base64 map embedded in a
-// `//# sourceMappingURL=data:application/json;base64,<...>` trailer of an emitted
-// JS/declaration file, leaving the rest of the text untouched. The data URL is
-// the file's last line, so LastIndex lands on the real trailer.
-func adjustInlineSourceMap(text string, dropLines int) (string, bool) {
+// inlineSourceMapTrailer locates the base64 payload of the inline map trailer
+// the emitter writes as an output's last line: the marker starts that line, and
+// only whitespace follows it. A marker anywhere else is the program's own text,
+// such as a string that builds a trailer (samchon/ttsc#1953).
+func inlineSourceMapTrailer(text string) (start, end int, ok bool) {
   marker := strings.LastIndex(text, inlineSourceMapMarker)
-  if marker < 0 {
-    return text, false
+  if marker < 0 || (marker > 0 && text[marker-1] != '\n' && text[marker-1] != '\r') {
+    return 0, 0, false
   }
-  start := marker + len(inlineSourceMapMarker)
-  end := start
+  start = marker + len(inlineSourceMapMarker)
+  end = start
   for end < len(text) && text[end] != '\n' && text[end] != '\r' {
     end++
+  }
+  if strings.TrimSpace(text[end:]) != "" {
+    return 0, 0, false
+  }
+  return start, end, true
+}
+
+// adjustInlineSourceMap rewrites the base64 map embedded in a
+// `//# sourceMappingURL=data:application/json;base64,<...>` trailer of an emitted
+// JS/declaration file, leaving the rest of the text untouched.
+func adjustInlineSourceMap(text string, dropLines int) (string, bool) {
+  start, end, found := inlineSourceMapTrailer(text)
+  if !found {
+    return text, false
   }
   raw, err := base64.StdEncoding.DecodeString(strings.TrimRight(text[start:end], " \t"))
   if err != nil {
