@@ -71,7 +71,7 @@ import { watchDirectory } from "./watchDirectory";
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
  * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries; reconciliation delegates project/config discovery, native compiler listing, filesystem traversal/hashing and backend callbacks, with costs described by its members. A directory-triggered refresh additionally visits R active reload files even on failure and compares their metadata/owner snapshots, reading bytes only when those snapshots changed. Changed-owner and notification arrays and a reported-key set require O(R) references; moved owners share one existing watcher synchronization and post-registration reconciliation, whose selected-file traversal remains part of the operation. No additional compiler listing is requested. Construction retains operation references and empty indexes without a filesystem observation or build. Attribution indexed visits additionally pay path/key text, ancestor and native identity work; shared ancestor keys avoid repeating the same walk within a transaction.
- * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology; reconciliation owners decide their reuse against fresh premises. Supplied operation identities are retained without assuming changed inputs remain equivalent. Each project's last compiler listing is kept with its arguments and answers only a plugin-input change, which cannot move Program membership; every other refresh lists again. Notifications delivered in one poll iteration are decided together in the check phase, so one change lists and rescans once. Project-input attribution: This classifier borrows one scan's deltas and identity transaction without retaining cross-event answers.
+ * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files. Notifications delivered in one poll iteration share reconciliation in the check phase. Project-input attribution borrows one scan's deltas and identity transaction.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
  */
 export class WatchTopology {
@@ -144,6 +144,7 @@ export class WatchTopology {
   >;
   private lexicalIdentities!: ProjectInputPathIdentityContext;
   private fileWatchers = new Map<string, fs.FSWatcher>();
+  private fixedOutputFiles = new Map<string, string>();
   private observedDirectories = new Map<string, string>();
   private outputFiles = new Map<string, string>();
   private ownWrites:
@@ -223,6 +224,10 @@ export class WatchTopology {
    * propagate to the caller; native watcher registration failures are reported
    * through onError while previous coverage remains live.
    *
+   * Compiler membership changes outside declared project inputs invalidate the
+   * Program. Predicted per-source output changes can accompany that transition.
+   * Changed reload paths, fixed outputs or analysis mode reload selection.
+   *
    * A caller whose build just loaded the root project's Program passes that
    * build's reported membership as `programFiles`; the root project then needs
    * no listing of its own (#1865).
@@ -232,7 +237,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs never subtract from compiler-reported inputs; failed registration cannot claim complete replacement coverage.
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
-   * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede file/key snapshot passes. Native path/case/ancestor work and newly admitted file hashing add text/byte costs; broad reconciliation stats tracked files and strongly reads metadata/owner movement, while named/gap events request strong reads. Windows directory pruning is pairwise, and extra/project watcher reconciliation adds its own scans and backend callback costs without a file-count or deadline cap.
+   * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks and sorts only the added and removed paths. Fixed output files scale with projects, while inferred output files scale with compiler inputs. Native path and content work, pairwise Windows directory pruning and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
    * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work while actual compiler membership is refreshed rather than inferred from quiet notifications.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
@@ -325,11 +330,16 @@ export class WatchTopology {
       },
     );
     this.compilerListings = listings;
+    const selectionChanged =
+      this.analysisOnly !== next.analysisOnly ||
+      !WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) ||
+      !WatchPaths.mapsEqual(this.fixedOutputFiles, next.fixedOutputFiles) ||
+      !WatchPaths.mapsEqual(this.outputs, next.outputs);
+    const filesChanged = !WatchPaths.mapsEqual(this.files, next.files);
+    // Per-source output paths can move with compiler membership. Only fixed
+    // output paths and directories qualify selection independently here.
     const compilerProgramMembershipChange =
-      next.analysisOnly &&
-      WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) &&
-      WatchPaths.mapsEqual(this.outputFiles, next.outputFiles) &&
-      WatchPaths.mapsEqual(this.outputs, next.outputs)
+      filesChanged && !selectionChanged
         ? compilerMembershipChange(this.files, next.files)
         : [];
     const projectInputProgramOverlap = projectInputCompilerMembershipChange(
@@ -338,18 +348,16 @@ export class WatchTopology {
       this.projectInputIdentities(),
     );
     const projectInputProgramChange =
-      compilerProgramMembershipChange.length !== 0 &&
+      projectInputProgramOverlap.length !== 0 &&
       projectInputProgramOverlap.length ===
         compilerProgramMembershipChange.length
         ? projectInputProgramOverlap
         : undefined;
     const changed =
-      this.analysisOnly !== next.analysisOnly ||
-      WatchPaths.mapsEqual(this.files, next.files) === false ||
-      WatchPaths.mapsEqual(this.directories, next.directories) === false ||
-      WatchPaths.mapsEqual(this.outputFiles, next.outputFiles) === false ||
-      WatchPaths.mapsEqual(this.outputs, next.outputs) === false ||
-      WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) === false;
+      selectionChanged ||
+      filesChanged ||
+      !WatchPaths.mapsEqual(this.directories, next.directories) ||
+      !WatchPaths.mapsEqual(this.outputFiles, next.outputFiles);
     if (notify && changed && process.env.TTSC_WATCH_DEBUG_INPUTS) {
       const added = [...next.files.keys()].filter(
         (key) => !this.files.has(key),
@@ -385,6 +393,7 @@ export class WatchTopology {
       }
     }
     this.directories = next.directories;
+    this.fixedOutputFiles = next.fixedOutputFiles;
     this.outputFiles = next.outputFiles;
     this.outputs = next.outputs;
     this.reloadFiles = next.reloadFiles;
@@ -420,6 +429,17 @@ export class WatchTopology {
                 path: changedPath,
               },
         );
+      } else if (
+        compilerProgramMembershipChange.length !== 0 &&
+        projectInputProgramOverlap.length === 0
+      ) {
+        this.callbacks.onInputChange({
+          invalidate: true,
+          kind: "compiler",
+          ...(compilerProgramMembershipChange.length === 1
+            ? { path: compilerProgramMembershipChange[0] }
+            : {}),
+        });
       } else {
         this.callbacks.onTopologyChange();
       }
@@ -2439,6 +2459,11 @@ type ResolvedWatchTopology = {
   analysisOnly: boolean;
   directories: Map<string, string>;
   files: Map<string, string>;
+  /**
+   * Build info and positional outputs determined by options, without
+   * membership.
+   */
+  fixedOutputFiles: Map<string, string>;
   outputFiles: Map<string, string>;
   outputs: Map<string, string>;
   reloadFiles: Map<string, string>;
@@ -2509,6 +2534,7 @@ function resolveWatchTopology(
   };
   let analysisOnly = options.emit === false;
   const files = new Map<string, string>();
+  const fixedOutputFiles = new Map<string, string>();
   const outputFiles = new Map<string, string>();
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
@@ -2530,7 +2556,7 @@ function resolveWatchTopology(
       (options.emit ?? project.compilerOptions.noEmit !== true)
     ) {
       addPaths(
-        outputFiles,
+        fixedOutputFiles,
         [
           resolveSingleFileOutput(
             {
@@ -2545,6 +2571,7 @@ function resolveWatchTopology(
         ],
         identities,
       );
+      for (const [key, file] of fixedOutputFiles) outputFiles.set(key, file);
     }
     addPaths(files, positionalInputs, identities);
   } else {
@@ -2565,6 +2592,7 @@ function resolveWatchTopology(
         project,
         inspected.options,
       );
+      addPaths(fixedOutputFiles, compilerOutputs.files, identities);
       addPaths(outputFiles, compilerOutputs.files, identities);
       addPaths(
         outputFiles,
@@ -2585,6 +2613,7 @@ function resolveWatchTopology(
     analysisOnly,
     directories: collectTopologyDirectories(files.values(), roots, identities),
     files,
+    fixedOutputFiles,
     outputFiles,
     outputs,
     reloadFiles,

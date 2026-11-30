@@ -29,7 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Preserves all nine handoff scenarios: swallowed config and membership events, event-first deduplication, deleted JSON handoff, Windows mixed membership, transient directory failure, POSIX owner rebind, failed refresh containment and close cancellation.
  * @evidence contracts/testing.md#independent-expectations Authored config/source/JSON changes, literal error and notification counts, distinct inode assertions and exact close counts define independent handoff outcomes.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts: a swallowed config deletion reports one config change and one error while a swallowed new compiler member reports one topology refresh and no input change; a backend event that wins reconciliation reports exactly one compiler change; a consumed warm creation is not repeated by delayed project and compiler deliveries, a mixed source-plus-JSON membership keeps its broader topology reload, and reload-file and reload-directory deltas are consumed once; a first directory read that fails with ENOENT yields one config change and no error; an identical physical replacement invents no change but a later edit does, and a rearm after a failed refresh neither repeats the config notice nor the error; after close nothing is reported. POSIX asserts per-file rebind and retirement; Windows asserts no per-file registration and retention of its directory owner. The recursive Windows mixed-membership scenario is logged as unexecuted on other platforms, not counted as coverage there.
+ * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and one error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and rearming after a failed refresh repeats neither the config notice nor the error. Close cancels reconciliation. POSIX asserts per-file rebind and retirement. Windows asserts retention of its directory owner and runs the recursive mixed-membership case.
  * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
  */
 export async function test_watch_topology_reconciles_compiler_inputs_after_registration() {
@@ -133,12 +133,14 @@ async function verifySwallowedCompilerMembership(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
 
-    assert.deepEqual(changes, []);
+    assert.deepEqual(changes, [
+      { invalidate: true, kind: "compiler", path: added },
+    ]);
     assert.deepEqual(errors, []);
     assert.equal(
       topologyChanges.length,
-      1,
-      "the new compiler member did not refresh topology exactly once",
+      0,
+      "a compiler-only addition reloaded execution selection",
     );
   } finally {
     topology.close();

@@ -46,7 +46,8 @@ import { WatchSettlement } from "./watch/WatchSettlement";
  * exit code. Synchronous lane errors are caught here and reported to stderr; an
  * error thrown by reporting itself can still escape this entry.
  *
- * Watch setup returns before its asynchronous first build finishes. Signal
+ * Watch setup returns before its asynchronous first build finishes. Changes
+ * observed during the initial topology refresh join that first build. Signal
  * shutdown and supported Node IPC stop requests await the resident close and
  * active cycle promises before reporting the latest completed build status.
  * Their settlement is not a descendant-process or inherited-stdio drain proof.
@@ -64,7 +65,7 @@ import { WatchSettlement } from "./watch/WatchSettlement";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish synchronous dispatch from watch lifetime and explain cleanup authority; parameter and result descriptions are separated from acknowledgments following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution and physical identities anchor reporting, cache containment and deletion; environment lookup preserves native name identity, and process/watch behavior is delegated to supported package boundaries rather than shell commands.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argv tails and delegates parsing, project/plugin discovery, compiler/process work, native identity queries and cache traversal/deletion; these have input-byte/path/dependency and delegated callback costs beyond token cursors. Cleanup deduplicates accepted paths; watch adds topology discovery, fingerprinting and serialized rebuild work, not a fixed total-work bound.
- * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and forwards ordered change deltas; topology changes reset that selection, while ordinary effectful builds remain separate and source-built binaries reuse only their validated input identity.
+ * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it, and source-built binaries reuse only their validated input identity.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watch retains uncapped input/topology/pending-change state and callbacks across cycles. Close marks closed, removes owned timers/listeners, attempts topology cleanup and awaits resident/active settlements; cleanup rejection is reported, not successful backend/descendant closure certification. Returned setup status does not end this lifetime; cache target/identity/output collections are call-local and uncapped.
  */
 export function runTtsc(
@@ -676,6 +677,7 @@ function runWatch(
     quiet: true,
   };
   const root = CompilerProjectSelection.read(invocation).project.root;
+  let started = false;
   let running = false;
   let closed = false;
   let active: Promise<void> | undefined;
@@ -693,8 +695,6 @@ function runWatch(
   let completedBuild = false;
 
   const runOnce = async () => {
-    if (closed) return;
-    running = true;
     settlement.changed();
     const change = pendingChanges.take();
     if (process.env.TTSC_WATCH_DEBUG_INPUTS)
@@ -783,6 +783,8 @@ function runWatch(
     if (closed) return;
     pendingChanges.push(change, reload);
     settlement.changed();
+    // The first build drains notifications delivered before the refresh reply.
+    if (!started) return;
     if (running) {
       rerun = true;
       return;
@@ -948,7 +950,7 @@ function runWatch(
           async () => {
             await topology?.whenIdle();
             if (closed) throw new Error("ttsc: watch closed before settling");
-            return !running && !rerun && timer === null;
+            return started && !running && !rerun && timer === null;
           },
           async () => {
             if (process.connected && process.send !== undefined)
@@ -972,6 +974,12 @@ function runWatch(
   };
   const startRun = () => {
     timer = null;
+    if (closed || !started) return;
+    if (running) {
+      rerun = true;
+      return;
+    }
+    running = true;
     active = runOnce();
     void active.catch((error: unknown) => {
       process.stderr.write(`${formatError(error)}\n`);
@@ -1020,6 +1028,7 @@ function runWatch(
     await topology!.refresh(false);
     if (closed) return;
     process.stdout.write(`[ttsc] watching ${watchMessagePath(cwd, root)}\n`);
+    started = true;
     startRun();
   };
   try {

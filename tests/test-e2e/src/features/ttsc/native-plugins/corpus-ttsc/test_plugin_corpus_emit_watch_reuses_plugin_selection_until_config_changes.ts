@@ -13,23 +13,23 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
 
 /**
  * Verifies an emitting transform watch retains plugin selection across source
- * edits and reloads it after a project config change.
+ * edits and source addition, then reloads it after a project config change.
  *
  * 1. Start a real watch with the workspace paths transform and diagnostics.
- * 2. Edit a source and require new emitted bytes, an unchanged output's old
- *    timestamp, and only one setup phase.
+ * 2. Edit a source and add another, requiring new emitted bytes, an unchanged
+ *    output's old timestamp, and one setup phase across all three cycles.
  * 3. Change tsconfig and require a new setup phase after the reload.
  * 4. Run a normal one-shot build with a stale inherited watch opt-in and require
  *    the unchanged file to be written normally.
  *
- * @evidence contracts/testing.md#behavioral-verification The native transform watch emits the edited value while leaving a byte-identical output's authored old timestamp intact, records one plugin setup across two cycles, then records another setup after config replacement. A normal build clears an inherited watch opt-in and rewrites the output.
+ * @evidence contracts/testing.md#behavioral-verification The native transform watch emits the edited value and a new source's output while leaving a byte-identical output's authored old timestamp intact. It records one plugin setup across three cycles, then another after the config changes. A normal build clears an inherited watch opt-in and rewrites the output.
  * @evidence contracts/testing.md#independent-expectations Authored source literals determine the two output values; an old timestamp and one stable selection followed by one config-triggered reload determine write and setup expectations independently of measured seconds.
- * @evidence contracts/testing.md#distinguishing-cases Source changes preserve selection while a config change invalidates it, and every cycle still performs an emitting native build.
+ * @evidence contracts/testing.md#distinguishing-cases Editing and adding sources preserve selection while a config change invalidates it. The addition changes both Program membership and the set of predicted outputs.
  * @evidence contracts/testing.md#execution-ownership The E2E scenarios batch registers this named export; WatchSession owns one real launcher and joins it before TestProject releases the temporary project.
  * @evidence contracts/e2e.md#necessary-boundary Selection reuse must cross filesystem wakeups, descriptor resolution, and a stock-Go transform host; a local session mock cannot prove those connections.
  * @evidence contracts/e2e.md#shared-execution The runs share one watch child, workspace plugin source, and suite-owned cache; the test asserts selection phase counts, not a cache hit or duration.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The tracked project owns its config, source, output, and plugin junction. The session closes before those inputs are released, and the shared cache is never removed.
- * @evidence contracts/e2e.md#preserved-coverage This new watch case supplements existing source/config invalidation tests without removing their assertions.
+ * @evidence contracts/e2e.md#preserved-coverage The new output assertion supplements the source-edit, config-reload, unchanged-timestamp and normal-build assertions.
  */
 export async function test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes(): Promise<void> {
   const root = commonJsProject(
@@ -65,11 +65,24 @@ export async function test_plugin_corpus_emit_watch_reuses_plugin_selection_unti
     assert.equal(fs.statSync(unchangedOutput).mtime.getUTCFullYear(), 2001);
     assert.equal(setupCount(session), 1, session.transcript());
 
+    await session.waitForIdle();
+    fs.writeFileSync(
+      path.join(root, "src", "added.ts"),
+      "export const added = 3;\n",
+    );
+    await session.waitForBuilds(3);
+    await session.waitForIdle();
+    const addedOutput = path.join(root, "dist", "added.js");
+    assert.ok(fs.existsSync(addedOutput), session.transcript());
+    assert.match(fs.readFileSync(addedOutput, "utf8"), /added = 3/);
+    assert.equal(fs.statSync(unchangedOutput).mtime.getUTCFullYear(), 2001);
+    assert.equal(setupCount(session), 1, session.transcript());
+
     const tsconfig = path.join(root, "tsconfig.json");
     const project = JSON.parse(fs.readFileSync(tsconfig, "utf8"));
     project.compilerOptions.strict = false;
     fs.writeFileSync(tsconfig, JSON.stringify(project), "utf8");
-    await session.waitForBuilds(3);
+    await session.waitForBuilds(4);
     assert.equal(setupCount(session), 2, session.transcript());
     assert.match(fs.readFileSync(output, "utf8"), /value = 2/);
   } finally {

@@ -22,10 +22,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Read root and referenced project membership through one explicit reader,
  *    preserving its arrays and the original request within selected context.
- * 2. Reconcile changed membership, then reject a listing and preserve old handles.
+ * 2. Reconcile changed membership without reloading selection, then reject a
+ *    listing and preserve old handles.
  * 3. Refresh a positional source without invoking the membership operation.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology resolves inherited config and references, requests supplied membership with selected argument cwd and guard policy while retaining original env/argv references and leaving the caller unchanged, reports edits of admitted source members while ignoring omitted ones, replaces that admission and propagates a listing error without retiring the prior live population. Positional inputs do not call the supplied reader and close retires all handles.
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology resolves inherited config and references, requests supplied membership with selected argument cwd and guard policy while retaining original env/argv references and leaving the caller unchanged, reports edits of admitted source members while ignoring omitted ones, replaces that admission with a Program invalidation and propagates a listing error without retiring the prior live population. Positional inputs do not call the supplied reader and close retires all handles.
  * @evidence contracts/testing.md#independent-expectations Authored config inheritance, reference paths and explicit absolute member arrays establish expected input notifications; a deliberate reader error and actual byte transitions establish failure preservation independently of topology state. Directory coverage may observe omitted names, but does not admit them as compiler inputs.
  * @evidence contracts/testing.md#distinguishing-cases Root versus referenced projects, included versus omitted files, replacement membership, unchanged caller-owned arrays, listing failure and recovery, and positional selection distinguish acquisition from topology policy. The canonical E2E population owns native compiler listing and real observer delivery.
  * @evidence contracts/testing.md#execution-ownership This source unit calls WatchTopology with the shared recorder's supported operations and an explicit compiler-input reader. It reads real temporary configs and source files, but invokes no native compiler, artifact build, product host or OS subscription.
@@ -158,7 +159,9 @@ async function verifyProjectMembership(): Promise<void> {
     rootMembers = replacementMembers;
     topology.refresh(true);
     await settleWatchEvents();
-    assert.equal(topologyChanges, 1);
+    assert.equal(topologyChanges, 0);
+    assert.deepEqual(changes, [{ invalidate: true, kind: "compiler" }]);
+    changes.length = 0;
     await edit(source);
     assert.deepEqual(changes, []);
     await edit(replacement);
@@ -174,11 +177,12 @@ async function verifyProjectMembership(): Promise<void> {
       recorder.watchers.filter((watcher) => watcher.active),
       beforeFailure,
     );
-    assert.equal(topologyChanges, 1);
+    assert.equal(topologyChanges, 0);
     reject = false;
     topology.refresh(true);
     await settleWatchEvents();
-    assert.equal(topologyChanges, 1);
+    assert.equal(topologyChanges, 0);
+    assert.deepEqual(changes, []);
     assert.deepEqual(initialMembers, [source]);
     assert.deepEqual(replacementMembers, [replacement]);
     assert.deepEqual(childMembers, [childSource]);
