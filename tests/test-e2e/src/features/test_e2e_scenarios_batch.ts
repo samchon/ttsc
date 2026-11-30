@@ -148,6 +148,7 @@ import { test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values }
 import { test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered } from "./ttsc/ttsx-runtime/test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered";
 import { test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache } from "./ttsc/ttsx-runtime/test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache";
 import { test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry } from "./ttsc/ttsx-runtime/test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry";
+import { case_watch_coalesces_changes_during_initial_refresh } from "./ttsc/watch/case_watch_coalesces_changes_during_initial_refresh";
 import { test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs } from "./ttsc/watch/test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs";
 import { test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project } from "./ttsc/watch/test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project";
 import { test_watch_topology_preserves_authoritative_inputs_and_json_outputs } from "./ttsc/watch/test_watch_topology_preserves_authoritative_inputs_and_json_outputs";
@@ -885,6 +886,10 @@ const SCENARIOS: readonly (readonly [string, () => unknown])[] = [
   [
     "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry",
     test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry,
+  ],
+  [
+    "case_watch_coalesces_changes_during_initial_refresh",
+    case_watch_coalesces_changes_during_initial_refresh,
   ],
   [
     "test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs",

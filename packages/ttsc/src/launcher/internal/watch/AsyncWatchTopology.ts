@@ -21,15 +21,17 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * Await a publication before the build reads its inputs. Moving that baseline
  * past the build could absorb an intervening edit (#1728). Callback messages
  * and completion replies share one FIFO channel, so whenIdle completes after
- * the notifications its barrier observed have reached the launcher (#1756).
+ * the notifications its barrier observed have reached the launcher (#1756). A
+ * build captures the delivered membership revision before it starts. Its report
+ * can replace watch membership only while that revision holds in the worker.
  *
- * @evidence contracts/common.md#principled-implementation A dedicated supported worker executes the unchanged topology algorithm on selected cloneable data while callbacks remain caller-owned; worker events and correlated replies settle actual operations, and one FIFO channel orders callbacks before completion.
+ * @evidence contracts/common.md#principled-implementation One worker owns topology decisions on cloned options while callbacks stay in the launcher. One FIFO channel orders notifications before correlated completion replies, and the worker checks a build report against the revision it observed.
  * @evidence contracts/common.md#clear-and-simple-design The facade separates option capture, reply dispatch and worker lifetime; the synchronous core retains filesystem policy and watcher ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Existing native case observations, compiler membership and content proofs remain authoritative. The explicit worker factory supplies transport without replacing globals, and the default starts the actual packaged CommonJS entry without a synchronous barrier or metadata shortcut.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains off-thread cost, baseline-before-build ordering, FIFO replies and lifetime failures; constructor prose identifies data capture, callback ownership and the optional factory.
  * @evidence contracts/portability.md#os-neutral-implementation Native joins locate the packaged CommonJS entry, and the supported module bootstrap loads it through createRequire while retaining Node-owned inherited execution options and loader hooks. Structured cloning preserves maps and bigint device references; SidecarEnvironment merges native environment names before startup.
  * @evidence contracts/performance.md#efficient-algorithms One thread serves the topology lifetime. Construction copies fixed option references before cloning, with costs for option/environment bytes and module initialization; each operation clones its publication bytes and adds one pending entry while the core retains native costs.
- * @evidence contracts/performance.md#reuse-equivalent-work Construction starts a fresh worker lifetime; that worker retains current registrations, listing premises and baselines across requests, but completion grants no reuse for another filesystem generation.
+ * @evidence contracts/performance.md#reuse-equivalent-work The worker retains current registrations, listing premises and baselines. A build's reported list is reusable only against the membership revision the launcher captured before running it.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One referenced worker, listeners, exit promise and uncapped pending map belong to the facade; creation failure precedes ownership transfer. Replies prune entries and failure rejects all entries. Close joins worker exit after native subscription close; failed close terminates and joins the thread while retaining error. Requests have no implicit deadline.
  */
 export class AsyncWatchTopology {
@@ -40,6 +42,7 @@ export class AsyncWatchTopology {
     { resolve(): void; reject(error: unknown): void }
   >();
   private sequence = 0;
+  private observedMembershipRevision = 0;
   private failure: unknown;
   private failed = false;
   private terminating = false;
@@ -111,9 +114,11 @@ export class AsyncWatchTopology {
       }
       switch (reply.event) {
         case "input":
+          this.observedMembershipRevision = reply.membershipRevision;
           this.callbacks.onInputChange(reply.change);
           break;
         case "topology":
+          this.observedMembershipRevision = reply.membershipRevision;
           this.callbacks.onTopologyChange();
           break;
         case "error":
@@ -143,25 +148,34 @@ export class AsyncWatchTopology {
     });
   }
 
+  /** Latest membership revision delivered by this worker. */
+  public get membershipRevision(): number {
+    return this.observedMembershipRevision;
+  }
+
   /**
    * Reconcile actual compiler membership and wait for its publication. A
    * completed build's own report of the root project's Program travels as
-   * `programFiles`, so the core lists only what nothing reported (#1865).
+   * `programFiles`, so the core lists only what nothing reported (#1865). With
+   * an expected revision, a newer membership or config notification supersedes
+   * the report and already schedules another build.
    *
-   * @evidence contracts/common.md#principled-implementation The worker executes the core's actual refresh before replying, so completion does not stand for a predicted membership; a supplied report is the compiler's own answer from the build that just ran.
+   * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Membership still comes from the core's native compiler-input reader.
-   * @evidence contracts/common.md#meaningful-documentation Prose states the membership and publication boundary.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method frames a boolean; the worker and core own native execution.
-   * @evidence contracts/performance.md#efficient-algorithms Fixed-size framing adds one pending entry; the core retains listing, traversal and hashing costs off-thread.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every requested refresh executes; listing reuse remains the core's decision.
+   * @evidence contracts/common.md#meaningful-documentation Prose states the membership and publication boundary and which notification supersedes a build's report.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method frames data and passes paths unchanged. The worker and core own native execution.
+   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry and cloning visits the reported path text. The worker checks one scalar before the core can list, traverse or hash.
+   * @evidence contracts/performance.md#reuse-equivalent-work An accepted compiler report replaces a listing. A superseded refresh performs neither operation because the newer notification owns another cycle.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure; no deadline is imposed.
    */
   public refresh(
     notify: boolean,
     programFiles?: readonly string[],
+    expectedMembershipRevision?: number,
   ): Promise<void> {
     return this.request({
+      expectedMembershipRevision,
       method: "refresh",
       notify,
       ...(programFiles === undefined ? {} : { programFiles }),

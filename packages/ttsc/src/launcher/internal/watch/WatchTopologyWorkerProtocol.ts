@@ -10,7 +10,7 @@ import type { WatchTopology } from "./WatchTopology";
  * @evidence contracts/common.md#principled-implementation Discriminated messages preserve operation arguments and separate callbacks from request completion; bigint reference maps retain the record store's separability evidence through structured cloning.
  * @evidence contracts/common.md#clear-and-simple-design One internal protocol serves the facade and its worker without transferring callback functions.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Messages carry actual topology operations and observations rather than predicted decisions.
- * @evidence contracts/common.md#meaningful-documentation Members identify correlation, callback ordering and the cloneable option boundary.
+ * @evidence contracts/common.md#meaningful-documentation Members identify correlation, callback ordering, build report freshness and the cloneable option boundary.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The types describe structured messages; execution owns native paths and workers.
  * @evidenceExclude contracts/performance.md#efficient-algorithms These types execute no algorithm.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The protocol grants no result reuse.
@@ -49,7 +49,7 @@ export namespace WatchTopologyWorkerProtocol {
   };
 
   /**
-   * An operation carries only the arguments its core member consumes.
+   * An operation carries the data the worker needs to dispatch it.
    *
    * @evidence contracts/common.md#principled-implementation Discriminated method names pair each actual operation with its required payload.
    * @evidence contracts/common.md#clear-and-simple-design One union describes the core's five transport operations.
@@ -65,6 +65,8 @@ export namespace WatchTopologyWorkerProtocol {
         method: "refresh";
         notify: boolean;
         programFiles?: readonly string[];
+        /** Admit this build's report only while the worker revision holds. */
+        expectedMembershipRevision?: number;
       }
     | {
         method: "setExtraInputs";
@@ -93,6 +95,7 @@ export namespace WatchTopologyWorkerProtocol {
 
   /**
    * Callbacks and answers use one FIFO port, preserving their causal order.
+   * Change callbacks carry the worker's revision after the notification.
    *
    * @evidence contracts/common.md#principled-implementation Event tags distinguish callbacks from correlated success or failure, and one MessagePort orders callback transmission before operation completion.
    * @evidence contracts/common.md#clear-and-simple-design One union carries observed changes, coverage reports, recoverable errors and request outcomes.
@@ -106,8 +109,8 @@ export namespace WatchTopologyWorkerProtocol {
   export type Reply =
     | { id: number; ok: true }
     | { id: number; ok: false; error: unknown }
-    | { event: "input"; change: WatchInputChange }
-    | { event: "topology" }
+    | { event: "input"; change: WatchInputChange; membershipRevision: number }
+    | { event: "topology"; membershipRevision: number }
     | { event: "error"; location: string; error: unknown }
     | { event: "roots" | "unavailable"; roots: readonly string[] };
 }

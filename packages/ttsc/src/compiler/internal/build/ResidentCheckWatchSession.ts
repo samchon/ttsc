@@ -29,12 +29,12 @@ import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
  * Watch coordinator for retained project selection and analysis-only Programs.
  *
  * The selected project and compatible check-stage processes stay resident
- * across ordinary source/data edits. A config, root-set, contributor, or plugin
- * topology transition calls for a full reset before the next cycle. In an
- * analysis cycle, transform hosts keep no Program: each runs its `check` verb
- * once per cycle after the resident check hosts. Emitting lanes retain only
- * project and plugin selection; each cycle runs a fresh one-shot build without
- * starting resident check sidecars.
+ * across ordinary source and data edits. Compiler-only membership changes
+ * retain selection and sidecars while invalidating their Programs. Config,
+ * plugin contributor and declared reload-input changes can reset the session.
+ * In an analysis cycle, resident-capable transform hosts also retain their
+ * Programs, and other transform hosts run their `check` verb once per cycle.
+ * Emitting cycles retain project and plugin selection and run a fresh build.
  *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
@@ -44,7 +44,7 @@ import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
  * names each resident reply's telemetry, each recovery check and the private
  * incremental-state directory.
  *
- * @evidence contracts/common.md#principled-implementation Stable invocation selection and serialized cycles let compatible analysis-only checks retain their Program and emitting lanes retain only selection; explicit reload and observed input-topology changes reset selection before another cycle. Initial capture and warm refresh await the watch owner's publication before retaining topology; warm refresh compares physical dependency identity while publishing every declared-alias update.
+ * @evidence contracts/common.md#principled-implementation Stable invocation and serialized cycles let resident checks and transforms retain their Programs across compatible edits. Program invalidation keeps the selected execution and sidecars. Explicit reload and changed physical project-input topology reset selection. Initial capture and warm refresh await publication before retaining topology, and warm refresh publishes declared aliases even when physical dependencies match.
  * @evidence contracts/common.md#clear-and-simple-design The session owns selected execution, dependency snapshot, process identities and per-entry delivery buffers while shared BuildExecution owns one-shot phase and failure policy. Initial capture wraps the existing discovery callback, and warm refresh joins discovery, comparison and watch registration without another topology owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Capability-aware residency retains the actual transport-failure one-shot path and distinct configured check positions. Pending or rejected registration cannot restamp topology, and unchanged physical dependencies cannot bypass declared-alias publication.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state supported lanes, reset causes and the caller's serialization/stable-invocation premise; private capture and refresh prose distinguish committed topology, physical comparison and declared-alias publication, while run and dispose document lifecycle effects.

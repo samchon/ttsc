@@ -19,11 +19,13 @@ import type { WatchInputChange } from "../../../../../../packages/ttsc/lib/launc
  *    and unchanged events, blocked operations and recoverable failures.
  * 2. Run launcher timers while compiler/case operations remain blocked, then
  *    release them and join concurrent idle barriers with normal shutdown.
- * 3. Reset the same project and open one replacement lifetime, terminate it during
+ * 3. Reject an older build's file list after a membership notification, then admit
+ *    a current report after a content-only edit without listing again.
+ * 4. Reset the same project and open one replacement lifetime, terminate it during
  *    a blocked listing, and assert terminal ownership and joined close.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual packaged facade/core/dispatcher and MessageChannel transport preserve pre-build baselines, callback-before-idle ordering, same-size restored-mtime content edits, responsiveness and failure settlement.
- * @evidence contracts/testing.md#independent-expectations Authored bytes and declarations require one plugin and one project change; unchanged repeats require none. A gate cannot complete before the test releases it, and terminated threads cannot answer operations. The same failure object must reach pending and later requests.
+ * @evidence contracts/testing.md#behavioral-verification Actual packaged facade/core/dispatcher and MessageChannel transport preserve pre-build baselines, callback-before-idle ordering, same-size restored-mtime content edits, responsiveness and failure settlement. An older report cannot roll back admitted membership. A content-only edit leaves the current report eligible to admit a source without paying for a listing.
+ * @evidence contracts/testing.md#independent-expectations Authored bytes and declarations require one plugin and one project change; unchanged repeats require none. Authored file lists distinguish the just-observed addition from an older build and a current report. A gate cannot complete before the test releases it, and terminated threads cannot answer operations. The same failure object must reach pending and later requests.
  * @evidence contracts/testing.md#distinguishing-cases Preserves plugin/project publication, bigint-map cloning, content changes and quiet twins, listing/case gates, listing failure/recovery, clone failure/recovery, concurrent idle/close, rejected post-close work and pending thread loss.
  * @evidence contracts/testing.md#execution-ownership The scenarios batch owns this scene and its static fixture. It runs built production worker transport with recorded subscriptions and supplied compiler/case operations; pure topology queue logic remains in test-ttsc units.
  * @evidence contracts/e2e.md#necessary-boundary Real worker startup, structured cloning, FIFO callback transport, launcher-loop independence and actual thread exit connect packaged components; direct unit calls cannot establish those connections.
@@ -93,9 +95,9 @@ export async function case_watch_topology_worker_owns_responsive_ordered_lifetim
       });
       await topology.whenIdle();
       changes.length = 0;
-      const deliver = async (entry: string) => {
+      const deliver = async (entry: string, event = "change") => {
         const delivered = once(channel.port1, "message");
-        channel.port1.postMessage({ path: entry, event: "change" });
+        channel.port1.postMessage({ path: entry, event });
         await delivered;
         await topology.whenIdle();
       };
@@ -161,6 +163,37 @@ export async function case_watch_topology_worker_owns_responsive_ordered_lifetim
         { name: "DataCloneError" },
       );
       await topology.setProjectInputs(inputs);
+
+      const main = path.join(root, "src", "main.ts");
+      const added = path.join(root, "src", "observed.ts");
+      const reported = path.join(root, "src", "reported.ts");
+      const beforeBuild = topology.membershipRevision;
+      const beforeAddition = changes.length;
+      fs.writeFileSync(added, "export const observed = 1;\n");
+      await deliver(added, "rename");
+      assert.deepEqual(changes.slice(beforeAddition), [
+        { invalidate: true, kind: "compiler", path: added },
+      ]);
+      const listings = Atomics.load(gate, 2);
+      await topology.refresh(true, [main], beforeBuild);
+      await topology.whenIdle();
+      assert.equal(changes.length, beforeAddition + 1);
+      assert.equal(Atomics.load(gate, 2), listings);
+
+      const currentBuild = topology.membershipRevision;
+      fs.writeFileSync(main, "export const edited = 1;\n");
+      await deliver(main);
+      assert.deepEqual(changes.slice(beforeAddition + 1), [
+        { kind: "compiler", path: main },
+      ]);
+      const beforeReport = changes.length;
+      fs.writeFileSync(reported, "export const reported = 1;\n");
+      await topology.refresh(true, [main, added, reported], currentBuild);
+      await topology.whenIdle();
+      assert.deepEqual(changes.slice(beforeReport), [
+        { invalidate: true, kind: "compiler", path: reported },
+      ]);
+      assert.equal(Atomics.load(gate, 2), listings);
       await Promise.all([
         topology.whenIdle(),
         topology.whenIdle(),
@@ -169,6 +202,8 @@ export async function case_watch_topology_worker_owns_responsive_ordered_lifetim
       assert.deepEqual(errors, []);
       assert.deepEqual(failures, []);
       await assert.rejects(topology.refresh(false), /closing/);
+      fs.unlinkSync(added);
+      fs.unlinkSync(reported);
     } finally {
       Atomics.store(first.gate, 0, 0);
       Atomics.notify(first.gate, 0);

@@ -18,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
  * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.
- * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches; input arrays remain unchanged.
+ * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
  * @evidence contracts/testing.md#execution-ownership This matching src/features/watch entry calls the actual accumulator and wire adapter directly. Independent scenario failures aggregate; no topology, CLI scheduler, sidecar, native artifact build or consumer installation executes.
  */
 export const test_resident_check_watch_change_forwards_program_invalidation =
@@ -69,6 +69,15 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
         { invalidate: true },
         "filename-less membership invalidation must survive without a path",
       );
+
+      pending.push({ kind: "project", path: markdown });
+      pending.push({ invalidate: true, kind: "compiler" });
+      pending.push({ invalidate: true, kind: "compiler", path: json });
+      assert.deepEqual(residentCheckRequest(pending.take(), root), {
+        invalidate: true,
+        changed: [json, markdown].sort(),
+        external: [markdown],
+      });
 
       pending.push({ invalidate: true, kind: "project", path: json });
       pending.push({ kind: "config", path: path.join(root, "tsconfig.json") });

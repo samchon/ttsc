@@ -20,11 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * config parsing, path ownership and source fingerprint decisions.
  *
  * 1. Admit the authored seed member and register its recorded observers.
- * 2. Supply the added member before its creation event and require one reload.
+ * 2. Supply the added member before its creation event and require one Program
+ *    invalidation.
  * 3. Contrast admitted-byte late attention with a later actual content edit.
  *
- * @evidence contracts/testing.md#behavioral-verification Creation admits the new source once, metadata-only late attention stays quiet, and later changed bytes produce one named input notification.
- * @evidence contracts/testing.md#independent-expectations The authored before/after bytes and literal topology count one distinguish stale notification from a genuine post-admission edit.
+ * @evidence contracts/testing.md#behavioral-verification Creation admits the new source with one named Program invalidation. A metadata-only notification stays quiet, and a later edit produces one content notification. Neither reloads selection.
+ * @evidence contracts/testing.md#independent-expectations The authored before/after bytes and literal notifications distinguish membership invalidation, delayed notification and a genuine edit.
  * @evidence contracts/testing.md#distinguishing-cases Creation admits the new source once, metadata-only late attention stays quiet, and later changed bytes produce one named input notification; the native observer's uncontrolled event scheduling remains exercised by the separate actual fs.watch watch boundaries.
  * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
  */
@@ -86,8 +87,10 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
     compilerInputs = [...compilerInputs, value];
     deliverWatchEvent(watchers, path.dirname(value), "rename");
     await settleWatchEvents();
-    assert.equal(topologyChanges, 1, "the creation did not admit the file");
-    assert.deepEqual([...changes], []);
+    assert.equal(topologyChanges, 0);
+    assert.deepEqual(changes.splice(0), [
+      { invalidate: true, kind: "compiler", path: value },
+    ]);
 
     fs.utimesSync(value, new Date(0), new Date(0));
     deliverWatchEvent(watchers, value, "change");
@@ -107,7 +110,7 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
       "an edit after admission was not reported",
     );
     assert.deepEqual(changes, [{ kind: "compiler", path: value }]);
-    assert.equal(topologyChanges, 1);
+    assert.equal(topologyChanges, 0);
   } finally {
     topology.close();
   }

@@ -24,8 +24,8 @@ export type WatchInputChange = {
   kind: "compiler" | "config" | "plugin" | "project";
 
   /**
-   * The changed path, when the backend named it. An unnamed `compiler` event
-   * cannot be localized and is treated as a reload.
+   * The attributed path, when one is known. An unnamed `compiler` event reloads
+   * selection unless it already specifies Program invalidation.
    */
   path?: string;
 };

@@ -5,7 +5,7 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
  * Coalesces filesystem events until the next resident check-watch cycle.
  *
  * A full reload dominates every narrower signal. Program invalidation remains
- * distinct so a project-input module creation/deletion can cold-load the
+ * distinct so compiler or project-input membership changes can cold-load the
  * Program without discarding the selected execution or restarting the sidecar.
  *
  * @evidence contracts/common.md#principled-implementation Two path sets preserve changed versus declared external inputs, while reload dominates and clears narrower state; program invalidation remains a separate supported signal.
@@ -26,14 +26,15 @@ export class PendingResidentCheckWatchChanges {
   /**
    * Fold one filesystem event into the pending cycle.
    *
-   * A config or plugin change, a compiler-topology change without a path, or an
-   * explicit `reload` escalates to a full reload and discards narrower signals.
-   * Otherwise the path is recorded as changed, and additionally as external
-   * when it is a declared project-rule input.
+   * A config or plugin change, an unclassified unnamed compiler change, or an
+   * explicit `reload` discards narrower signals. An event qualified by
+   * `invalidate` already requests a whole Program load and may omit its path.
+   * Named paths join the changed set. Declared project inputs join the external
+   * set as well.
    *
    * @evidence contracts/common.md#principled-implementation Reload precedence is checked before incremental folding, and project events are included in both changed and external sets as required by resident checks.
    * @evidence contracts/common.md#clear-and-simple-design One method updates the three signal forms and path sets, preserving the take boundary as the sole batch transfer.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler events without a path conservatively select the supported full-reload operation instead of inventing a path or retrying a failed assumption.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unnamed compiler events without explicit Program invalidation conservatively reload selection. The accumulator keeps the topology's classification and never fabricates a changed path.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs identify escalation triggers and distinguish changed from external inputs, with prose separated from tags.
    * @evidence contracts/performance.md#efficient-algorithms Normal events use at most two Set insertions, including path-string hashing and equality; escalation releases both populations rather than rebuilding an event history.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Folding duplicate delivery paths establishes no shared computation result; actual check scheduling and resident reuse belong to consumers.
@@ -51,7 +52,7 @@ export class PendingResidentCheckWatchChanges {
     if (this.reload) return;
     if (change?.invalidate === true) this.invalidate = true;
     if (change?.path === undefined) {
-      if (change?.kind === "compiler") {
+      if (change?.kind === "compiler" && change.invalidate !== true) {
         this.reload = true;
         this.invalidate = false;
         this.changed.clear();
