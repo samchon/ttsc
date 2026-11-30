@@ -70,7 +70,7 @@ import { watchDirectory } from "./watchDirectory";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain membership authority, plugin fingerprinting, publication races, physical registration and public lifecycle operations following the documentation skill. Parameters identify each supplied operation and native default beside the constructor. Project-input attribution: Native paragraphs explain stale attention, directory causality, accompanying resolution digests and unselected immediate entries.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
- * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries; reconciliation delegates project/config discovery, native compiler listing, filesystem traversal/hashing and backend callbacks, with costs described by its members. A directory-triggered refresh additionally visits R active reload files even on failure and compares their metadata/owner snapshots, reading bytes only when those snapshots changed. Changed-owner and notification arrays and a reported-key set require O(R) references; moved owners share one existing watcher synchronization and post-registration reconciliation, whose selected-file traversal remains part of the operation. No additional compiler listing is requested. Construction retains operation references and empty indexes without a filesystem observation or build. Attribution indexed visits additionally pay path/key text, ancestor and native identity work; shared ancestor keys avoid repeating the same walk within a transaction.
+ * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files. Notifications delivered in one poll iteration share reconciliation in the check phase. Project-input attribution borrows one scan's deltas and identity transaction.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
  */
@@ -224,9 +224,9 @@ export class WatchTopology {
    * propagate to the caller; native watcher registration failures are reported
    * through onError while previous coverage remains live.
    *
-   * Compiler membership changes outside declared project inputs invalidate the
-   * Program. Predicted per-source output changes can accompany that transition.
-   * Changed reload paths, fixed outputs or analysis mode reload selection.
+   * Compiler-only membership changes invalidate the Program. Predicted
+   * per-source output changes can accompany that transition. Changes to config
+   * and response files, fixed outputs or analysis mode reload selection.
    *
    * A caller whose build just loaded the root project's Program passes that
    * build's reported membership as `programFiles`; the root project then needs
@@ -237,7 +237,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs never subtract from compiler-reported inputs; failed registration cannot claim complete replacement coverage.
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
-   * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks and sorts only the added and removed paths. Fixed output files scale with projects, while inferred output files scale with compiler inputs. Native path and content work, pairwise Windows directory pruning and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
+   * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, pairwise Windows directory pruning and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
    * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work while actual compiler membership is refreshed rather than inferred from quiet notifications.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
@@ -287,13 +287,14 @@ export class WatchTopology {
    *   loaded its Program reported it, with the same project, arguments and
    *   argument directory a listing would use. It answers the root project in
    *   place of a second compiler run (#1865); referenced projects still list.
+   * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
     notify: boolean,
     skipUnobservedProjectInputWatchRoots: boolean,
     reuseListings: boolean = false,
     programFiles?: readonly string[],
-  ): void {
+  ): Set<string> | undefined {
     this.beginLexicalTransaction();
     const listings = new Map<string, CompilerListing>();
     // resolveWatchTopology asks for the selected root project first.
@@ -414,7 +415,14 @@ export class WatchTopology {
         reuseListings,
       );
     }
+    let reportedReloads: Set<string> | undefined;
     if (notify && changed) {
+      if (compilerProgramMembershipChange.length !== 0) {
+        // The list can arrive ahead of the config or response-file event.
+        // Unchanged paths and metadata alone cannot authorize selection reuse.
+        reportedReloads = this.reconcileCompilerReloadFiles(true);
+        if (reportedReloads.size !== 0) return reportedReloads;
+      }
       if (projectInputProgramChange !== undefined) {
         const changedPath =
           projectInputProgramChange.length === 1
@@ -444,6 +452,7 @@ export class WatchTopology {
         this.callbacks.onTopologyChange();
       }
     }
+    return reportedReloads;
   }
 
   /**
@@ -2187,29 +2196,15 @@ export class WatchTopology {
       }
     }
     let refreshFailure: { error: unknown } | undefined;
+    let reportedReloads: Set<string> | undefined;
     try {
-      this.refresh(true);
+      reportedReloads = this.refreshCompilerInputs(true, false);
     } catch (error) {
       refreshFailure = { error };
     }
     try {
       if (this.closed) return;
-      const changed: string[] = [];
-      const rearm: string[] = [];
-      const reported = new Set<string>();
-      for (const reload of this.reloadFiles.values()) {
-        if (this.closed) return;
-        const movement = this.compilerFileMovement(reload);
-        if (movement.owner) rearm.push(reload);
-        if (this.compilerMovementReports(reload, movement))
-          changed.push(reload);
-      }
-      if (rearm.length !== 0) this.rearmFileWatchers(rearm, true);
-      for (const reload of changed) {
-        if (this.closed) return;
-        reported.add(this.pathKey(reload));
-        this.reportCompilerFileChange(reload);
-      }
+      const reported = reportedReloads ?? this.reconcileCompilerReloadFiles();
       if (refreshFailure !== undefined) {
         for (const { changed } of refreshes) {
           for (const reload of reloadInputsForFailedTopologyRefresh(
@@ -2231,6 +2226,26 @@ export class WatchTopology {
       if (refreshFailure !== undefined)
         this.callbacks.onError(refreshes[0]!.location, refreshFailure.error);
     }
+  }
+
+  /** Consume changed reload baselines and rearm replaced file owners. */
+  private reconcileCompilerReloadFiles(strong = false): Set<string> {
+    const changed: string[] = [];
+    const rearm: string[] = [];
+    const reported = new Set<string>();
+    for (const reload of this.reloadFiles.values()) {
+      if (this.closed) return reported;
+      const movement = this.compilerFileMovement(reload, strong);
+      if (movement.owner) rearm.push(reload);
+      if (this.compilerMovementReports(reload, movement)) changed.push(reload);
+    }
+    if (rearm.length !== 0) this.rearmFileWatchers(rearm, true);
+    for (const reload of changed) {
+      if (this.closed) break;
+      reported.add(this.pathKey(reload));
+      this.reportCompilerFileChange(reload);
+    }
+    return reported;
   }
 
   private isCompilerOutputDirectory(location: string): boolean {
