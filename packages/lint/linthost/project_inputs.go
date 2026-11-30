@@ -283,13 +283,82 @@ func normalizeProjectInputPattern(
   if !windowsPaths {
     return filepath.ToSlash(filepath.Clean(filepath.FromSlash(pattern)))
   }
+  // `path.Clean` knows no Windows volume: it reads `D:` as an ordinary segment,
+  // so the drive root `D:/` loses its separator and becomes the drive-relative
+  // `D:`, a `..` can climb out of the volume, and a UNC share collapses into a
+  // local rooted path. Only the remainder after the volume is cleaned, matching
+  // what filepath.Clean does on a Windows host while staying a string operation
+  // the producer can apply under either platform's rules.
   slashed := strings.ReplaceAll(pattern, "\\", "/")
-  unc := strings.HasPrefix(slashed, "//")
-  normalized := slashpath.Clean(slashed)
-  if unc && !strings.HasPrefix(normalized, "//") {
-    normalized = "/" + normalized
+  volume := windowsProjectInputVolume(slashed)
+  if volume == "" {
+    normalized := slashpath.Clean(slashed)
+    // An incomplete UNC prefix keeps its double slash rather than turning
+    // into a rooted path on the current volume.
+    if strings.HasPrefix(slashed, "//") && !strings.HasPrefix(normalized, "//") {
+      normalized = "/" + normalized
+    }
+    return normalized
   }
-  return normalized
+  remainder := slashed[len(volume):]
+  if remainder == "" {
+    return volume
+  }
+  return volume + slashpath.Clean(remainder)
+}
+
+// windowsProjectInputVolume returns the leading volume of a slash-spelled
+// Windows path, mirroring filepath.VolumeName on a Windows host: a drive
+// (`C:`), a UNC share (`//server/share`), the extended drive and UNC forms
+// (`//?/C:`, `//?/UNC/server/share`), or a device namespace (`//./pipe`).
+// A path without one, including an incomplete UNC prefix, returns "".
+func windowsProjectInputVolume(location string) string {
+  if len(location) >= 2 && location[1] == ':' && isWindowsDriveLetter(location[0]) {
+    return location[:2]
+  }
+  if !strings.HasPrefix(location, "//") {
+    return ""
+  }
+  if len(location) >= 4 && (location[2] == '?' || location[2] == '.') &&
+    location[3] == '/' {
+    rest := location[4:]
+    if len(rest) >= 2 && rest[1] == ':' && isWindowsDriveLetter(rest[0]) {
+      return location[:6]
+    }
+    if len(rest) >= 4 && strings.EqualFold(rest[:3], "unc") && rest[3] == '/' {
+      if share := uncProjectInputShareLength(rest[4:]); share > 0 {
+        return location[:8+share]
+      }
+      return ""
+    }
+    segment := strings.IndexByte(rest, '/')
+    if segment < 0 {
+      return location
+    }
+    return location[:4+segment]
+  }
+  if share := uncProjectInputShareLength(location[2:]); share > 0 {
+    return location[:2+share]
+  }
+  return ""
+}
+
+// uncProjectInputShareLength measures the `server/share` prefix of a UNC path
+// after its leading slashes, or returns 0 when either segment is missing.
+func uncProjectInputShareLength(location string) int {
+  server := strings.IndexByte(location, '/')
+  if server <= 0 || server+1 >= len(location) || location[server+1] == '/' {
+    return 0
+  }
+  share := strings.IndexByte(location[server+1:], '/')
+  if share < 0 {
+    return len(location)
+  }
+  return server + 1 + share
+}
+
+func isWindowsDriveLetter(char byte) bool {
+  return ('a' <= char && char <= 'z') || ('A' <= char && char <= 'Z')
 }
 
 func usesWindowsPathSyntax() bool {
