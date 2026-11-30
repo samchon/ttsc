@@ -38,6 +38,7 @@ import (
 //   - `format/indent`, always on, driven by tabWidth/useTabs/endOfLine.
 //   - `format/whitespace`, always on, driven by endOfLine.
 //   - `format/sort-imports`, opt-in by setting `sortImports`.
+//   - `format/sort-exports`, opt-in by setting `sortExports`.
 //   - `format/jsdoc`, always-on; `jsDoc: false` opts out, an object customizes.
 //
 // The returned map is the raw form rules parsers expect. Callers MUST
@@ -246,6 +247,21 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
     }
   }
 
+  // formatSortExports, opt-in by `sortExports` (a boolean or options object),
+  // with `endOfLine` threaded in exactly like sortImports.
+  if v, ok := raw["sortExports"]; ok && v != nil {
+    seOpts, enabled, err := expandSortExportsBlock(v)
+    if err != nil {
+      return nil, err
+    }
+    if enabled {
+      if eol, ok := layoutOpts["endOfLine"]; ok {
+        seOpts["endOfLine"] = eol
+      }
+      out["format/sort-exports"] = ruleEntry(seOpts)
+    }
+  }
+
   // formatJsdoc, always-on. `jsDoc: false` opts out; a
   // `{ tagSynonyms, sortTags }` object customizes it. The config key is
   // camelCased (jsDoc) to match the other multi-word keys; the emitted rule id
@@ -344,6 +360,42 @@ func expandSortImportsBlock(v any) (map[string]any, bool, error) {
     return opts, true, nil
   default:
     return nil, false, fmt.Errorf("@ttsc/lint: format.sortImports must be a boolean or object, got %T", v)
+  }
+}
+
+// expandSortExportsBlock translates the `format.sortExports` value (a boolean
+// or an options object) into the rule's option map. The bool reports whether
+// the rule is enabled: `true` and any object enable it, `false` keeps it off.
+func expandSortExportsBlock(v any) (map[string]any, bool, error) {
+  switch sv := v.(type) {
+  case bool:
+    return map[string]any{}, sv, nil
+  case map[string]any:
+    opts := map[string]any{}
+    for key, val := range sv {
+      switch key {
+      case "order":
+        order, err := asStringSlice("format.sortExports.order", val)
+        if err != nil {
+          return nil, false, err
+        }
+        if len(order) == 0 {
+          return nil, false, fmt.Errorf("@ttsc/lint: format.sortExports.order must contain at least one entry; omit it to use the default order")
+        }
+        opts["order"] = order
+      case "caseSensitive", "exportedFirst":
+        b, err := asBool("format.sortExports."+key, val)
+        if err != nil {
+          return nil, false, err
+        }
+        opts[key] = b
+      default:
+        return nil, false, fmt.Errorf("@ttsc/lint: format.sortExports unknown key %q (allowed: order, caseSensitive, exportedFirst)", key)
+      }
+    }
+    return opts, true, nil
+  default:
+    return nil, false, fmt.Errorf("@ttsc/lint: format.sortExports must be a boolean or object, got %T", v)
   }
 }
 
@@ -516,6 +568,7 @@ func rejectUnknownFormatKeys(raw map[string]any) error {
     "useTabs":        {},
     "endOfLine":      {},
     "sortImports":    {},
+    "sortExports":    {},
     "jsDoc":          {},
   }
   for key := range raw {

@@ -19,10 +19,8 @@ import type { ITtscLintFormat } from "./structures/format/ITtscLintFormat";
  * The values mirror Prettier 1:1 except for the documented `endOfLine`
  * narrowing (no `"cr"` / `"auto"`).
  *
- * Notably absent: `sortImports`. Import sorting is opt-in by setting
- * `sortImports`; JSDoc normalization is always on (set `jsDoc: false` to opt
- * out). This const documents only the keys that turn on unconditionally with a
- * non-empty `format` block; the Go host owns runtime activation.
+ * Enable import or export sorting explicitly with `sortImports` or
+ * `sortExports`. Set `jsDoc: false` to disable JSDoc normalization.
  */
 export const defaultFormat = Object.freeze({
   severity: "off",

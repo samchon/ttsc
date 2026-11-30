@@ -1,43 +1,35 @@
 package linthost
 
-import (
-  "testing"
+import "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-)
-
-// TestFormatSortImportsPreservesCommentsBetweenImports verifies the rule
-// bails the block-level reorder when comments separate imports.
+// TestFormatSortImportsPreservesCommentsBetweenImports verifies statement
+// comment ownership while sorting imports.
 //
-// User comments often anchor specific imports ("`// MUST be first`",
-// dependency-injection hints, etc.). Moving comments with the wrong
-// declaration is strictly worse than leaving the order alone. The rule's
-// `leadingTriviaIsAllWhitespace` guard is the load-bearing predicate;
-// this scenario pins it.
+//  1. Parse a file with a header, attached comments and a detached divider.
+//  2. Verify default options preserve runtime import order.
+//  3. Enable runtime sorting and compare the full result, then check stability.
 //
-//  1. Parse a source file with a comment between two imports.
-//  2. Run the engine with formatSortImports enabled.
-//  3. Assert no block-level reorder finding fires (specifier-level findings
-//     may still fire for the same file, but the block reorder must not).
-//  4. Exercise the unsafe boundary and its adjacent positive.
-//
-// @evidence contracts/testing.md#behavioral-verification The original engine result must not contain a block-reorder finding; unsafe sorting must still preserve the intervening dependency-wiring comment without findings.
-// @evidence contracts/testing.md#independent-expectations The explicit comment is attached between zebra and alpha declarations. Literal comment-free output is alpha then zebra under the supported unsafe lexical-order policy.
-// @evidence contracts/testing.md#distinguishing-cases The original default runtime barrier remains covered. An unsafe negative isolates comment protection, and the same declarations without that comment supply its adjacent reorder positive.
-// @evidence contracts/testing.md#execution-ownership TestFormatSortImportsPreservesCommentsBetweenImports owns the original engine diagnostic check plus authored unsafe negative and comment-free full-output positive in the selected public Go unit population. Parsing, the owning rule and fixture edit observation execute in one Go process without native builds, consumer installation or product-host children.
+// @evidence contracts/testing.md#behavioral-verification Applying the rule moves attached leading and trailing comments with their imports and keeps the header and detached divider in place.
+// @evidence contracts/testing.md#independent-expectations Authored output fixes lexical order on each side of the divider, including comment positions.
+// @evidence contracts/testing.md#distinguishing-cases The original runtime imports produce no findings by default. Unsafe mode moves adjacent imports on both sides of a detached divider, and the result produces no findings on reparse.
+// @evidence contracts/testing.md#execution-ownership The Go unit uses the parser, rule engine and native edit applier in-process against one temporary source per assertion.
 func TestFormatSortImportsPreservesCommentsBetweenImports(t *testing.T) {
-  source := "import zebra from \"zebra\";\n" +
-    "// pinned by dependency injection wiring\n" +
+  source := "// File header.\n" +
+    "import zebra from \"zebra\"; // zebra note\n" +
+    "// alpha note\n" +
     "import alpha from \"alpha\";\n" +
-    "JSON.stringify({ zebra, alpha });\n"
-  file := parseTS(t, source)
-  findings := NewEngine(RuleConfig{"format/sort-imports": SeverityError}).
-    Run([]*shimast.SourceFile{file}, nil)
-  for _, finding := range findings {
-    if finding.Message == "Imports must be sorted into canonical groups." {
-      t.Fatalf("block reorder fired despite intervening comment: %+v", finding)
-    }
-  }
-  assertRuleSkipsSourceWithOptions(t, "format/sort-imports", source, `{"unsafeSortRuntimeImports":true}`)
-  assertFixSnapshotWithOptions(t, "format/sort-imports", "import zebra from \"zebra\";\nimport alpha from \"alpha\";\nJSON.stringify({ zebra, alpha });\n", `{"unsafeSortRuntimeImports":true}`, "import alpha from \"alpha\";\nimport zebra from \"zebra\";\nJSON.stringify({ zebra, alpha });\n")
+    "// Second section.\n\n" +
+    "import delta from \"delta\";\n" +
+    "import beta from \"beta\";\n"
+  expected := "// File header.\n" +
+    "// alpha note\n" +
+    "import alpha from \"alpha\";\n" +
+    "import zebra from \"zebra\"; // zebra note\n" +
+    "// Second section.\n\n" +
+    "import beta from \"beta\";\n" +
+    "import delta from \"delta\";\n"
+  const unsafe = "{\"unsafeSortRuntimeImports\":true}"
+  assertRuleSkipsSource(t, "format/sort-imports", source)
+  assertFixSnapshotWithOptions(t, "format/sort-imports", source, unsafe, expected)
+  assertRuleSkipsSourceWithOptions(t, "format/sort-imports", expected, unsafe)
 }
