@@ -1,6 +1,6 @@
 {
   "name": "@ttsc/graph-linux-arm",
-  "version": "0.38.3",
+  "version": "0.38.4",
   "description": "Linux arm native ttscgraph binary for @ttsc/graph.",
   "os": [
     "linux"
