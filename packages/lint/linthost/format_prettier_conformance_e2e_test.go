@@ -20,9 +20,9 @@ import (
 // rule name and compared through the native disk-backed fix path, so adding a format rule
 // without an oracle witness fails this test. Every ordinary case must make
 // Prettier change the source; a canonical input cannot prove a formatter path
-// ran. The two documented ttsc-only extensions (`jsDoc` and `sortImports`) are
-// intentionally marked as canonical because core Prettier has no equivalent
-// option to use as their oracle. A true Prettier no-op (such as
+// ran. Cases for ttsc extensions (`jsDoc`, `sortImports`, and `sortExports`)
+// use canonical inputs because core Prettier has no equivalent options.
+// A true Prettier no-op (such as
 // quoteProps:"preserve") is marked the same way, but its rule must still have
 // another changing witness.
 //
@@ -34,8 +34,8 @@ import (
 //     obscure the rule being measured.
 //
 // @evidence contracts/testing.md#behavioral-verification Exercises every named formatter corpus input through its owning Go fix operation and the pinned independent Prettier oracle; asserts exact per-case bytes, required changing/canonical witnesses, registered rule coverage and presence of each declared Visits kind in the parsed corpus. Node-kind presence does not itself prove a rule callback ran for each kind.
-// @evidence contracts/testing.md#independent-expectations Pinned Prettier 3.8.3 is an independent formatter oracle; explicit canonical exceptions are jsdoc/sort-imports extensions or genuine public-option no-ops with complementary changing witnesses.
-// @evidence contracts/testing.md#distinguishing-cases This entry retains the 61 authored rule/name/source/options cases, including semicolon/member boundaries, ASI guards, width constructs, import effects and CRLF. Canonical jsdoc/sort-imports inputs preserve the authored bytes but do not independently establish those extensions' transformations.
+// @evidence contracts/testing.md#independent-expectations Pinned Prettier 3.8.3 supplies the expected bytes. JSDoc, import and export extensions use canonical inputs; core options that are no-ops also need complementary changing witnesses.
+// @evidence contracts/testing.md#distinguishing-cases The authored cases cover semicolon/member boundaries, ASI guards, width constructs, import effects and CRLF. The extension cases preserve canonical bytes. Dedicated tests verify the ordering and JSDoc transformations.
 // @evidence contracts/testing.md#execution-ownership Ordinary Go unit selection includes TestFormatPrettierConformance and all named subcases. expandFormatBlock, runRuleFindingsSnapshot and applyFindingFixes exercise each target rule in the Go process against temporary files. One Node child computes only the independent Prettier oracle, resolving the installed workspace module unless TTSC_PRETTIER_MODULE supplies its existing explicit path; no installed SUT or product host is started.
 func TestFormatPrettierConformance(t *testing.T) {
   cases := []prettierConformanceCase{
@@ -107,6 +107,7 @@ func TestFormatPrettierConformance(t *testing.T) {
     // semi:false keeps, because the flat branch of Prettier's
     // `ifBreak(semi, ";")` is a literal `";"`.
     {"format/semi", "disabled-members", "interface Shape {\n  value: number;\n  name: string;\n}\ntype Flat = { first: number; second: string };\n", map[string]any{"semi": false}, false},
+    {"format/sort-exports", "extension-canonical", "export type Public = Local;\ntype Local = string;\nexport { alpha, beta } from \"module\";\nexport * from \"./local\";\n", map[string]any{"sortExports": true}, true},
     {"format/sort-imports", "extension-canonical", "import { alpha, beta } from \"module\";\n", map[string]any{"sortImports": true}, true},
     {"format/statement-split", "same-line-statements", "const first = 1; const second = 2;\n", nil, false},
     {"format/ternary-nullish-parens", "all-positions", "const value = first ?? second ? third ?? fourth : fifth ?? sixth;\n", nil, false},
@@ -223,7 +224,12 @@ func assertPrettierConformanceCorpusCoversFormatRules(t *testing.T, cases []pret
 }
 
 func formatRuleHasNoPrettierOracle(name string) bool {
-  return name == "format/jsdoc" || name == "format/sort-imports"
+  switch name {
+  case "format/jsdoc", "format/sort-imports", "format/sort-exports":
+    return true
+  default:
+    return false
+  }
 }
 
 // sourceNodeKinds walks a parsed corpus source and returns every node kind it

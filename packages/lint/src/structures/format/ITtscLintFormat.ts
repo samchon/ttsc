@@ -1,5 +1,6 @@
 import type { TtscLintSeverity } from "../TtscLintSeverity";
 import type { ITtscLintFormatJsDoc } from "./ITtscLintFormatJsDoc";
+import type { ITtscLintFormatSortExports } from "./ITtscLintFormatSortExports";
 import type { ITtscLintFormatSortImports } from "./ITtscLintFormatSortImports";
 
 /**
@@ -17,8 +18,8 @@ import type { ITtscLintFormatSortImports } from "./ITtscLintFormatSortImports";
  * non-off value. Formatter options belong exclusively to this block; `format/*`
  * entries in the `rules` map are ignored.
  *
- * @evidence contracts/common.md#principled-implementation Optional formatter fields encode presence-based activation and constrained public values; nested import and JSDoc settings preserve their distinct semantics.
- * @evidence contracts/common.md#clear-and-simple-design A flat record handles ordinary options and delegates the two structured options to dedicated types.
+ * @evidence contracts/common.md#principled-implementation Optional formatter fields encode presence-based activation and constrained public values. Import sorting, export sorting and JSDoc normalization keep their own options.
+ * @evidence contracts/common.md#clear-and-simple-design A flat record handles ordinary options and delegates each structured option to its own type.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Defaults and customizations use this documented format block rather than hidden fixture-dependent formatting paths or rules-map overrides.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains opt-in activation, check severity, the exclusive format configuration surface and member defaults; separated paragraphs and members follow documentation guidance.
  */
@@ -138,6 +139,16 @@ export interface ITtscLintFormat {
    * @default false
    */
   sortImports?: boolean | ITtscLintFormatSortImports;
+
+  /**
+   * Sort named exports and consecutive re-exports and put exported declarations
+   * before local ones where they can safely move. Set `true` for defaults or
+   * pass options to customize. Re-export sorting can change the order in which
+   * dependencies run.
+   *
+   * @default false
+   */
+  sortExports?: boolean | ITtscLintFormatSortExports;
 
   /**
    * JSDoc tag normalization. On by default like the rest of the format set;

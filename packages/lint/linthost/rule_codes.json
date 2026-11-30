@@ -41,6 +41,7 @@
   "format/quote-props": 13506,
   "format/quotes": 15110,
   "format/semi": 12681,
+  "format/sort-exports": 11157,
   "format/sort-imports": 14432,
   "format/statement-split": 12833,
   "format/ternary-nullish-parens": 12698,

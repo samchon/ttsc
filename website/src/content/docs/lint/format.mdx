@@ -53,6 +53,7 @@ export default {
       order: ["<BUILTIN_MODULES>", "", "<THIRD_PARTY_MODULES>", "", "^[./]"],
       unsafeSortRuntimeImports: true, // accepts module evaluation reordering
     },
+    sortExports: true,
     jsDoc: true,
   },
   rules: {
@@ -73,15 +74,16 @@ Presence of the block (even empty `format: {}`) configures the format rules at P
 | `trailingComma` | Normalize trailing commas on governed lists. |
 | `printWidth`, `tabWidth`, `useTabs`, `endOfLine` | Prettier-style line reflow. |
 | `sortImports` (opt-in) | Sort named specifiers and erased type-only imports. Runtime declaration sorting requires `unsafeSortRuntimeImports`. |
+| `sortExports` (opt-in) | Sort named exports and re-exports, and place movable exported declarations first. |
 | `jsDoc` (on by default) | Normalize JSDoc blocks toward [prettier-plugin-jsdoc](https://github.com/hosseinmd/prettier-plugin-jsdoc). |
 
-`sortImports` is **opt-in**. Every other format behavior runs when a `format` block is present, including JSDoc normalization; set `jsDoc: false` to disable it. The keyless layout passes also run: statement splitting, indentation, whitespace, clause joining, continuation-keyword placement, declaration headers, ternary and nullish parens, orphan semicolons, and parameter properties.
+Set `sortImports` and `sortExports` to enable either sorter. Set `jsDoc: false` to disable JSDoc normalization. The format block also applies statement splitting, indentation, whitespace, clause joining, continuation-keyword placement, declaration headers, ternary and nullish parens, orphan semicolons, and parameter properties.
 
 Clause joining covers every clause body Prettier keeps on its header line: the `if` consequent and alternate, the `for`, `for-in`, `for-of`, and `while` bodies, the `do` body, the `with` body, and a labeled statement's body. A braced body, a body already sharing the header line, a comment sitting between header and body, and a join that would overflow `printWidth` are all left alone. Two clauses join regardless of width or body shape because Prettier gives them no group of their own: an `else` whose alternate is another `if`, and a label, which prints `label: statement` on one line whatever the statement is. An empty-statement body (`while (x);`) keeps its source shape, since Prettier glues the `;` with no space and this pass only rewrites the gap.
 
 Continuation-keyword placement decides where `else`, `catch`, `finally`, and a do-loop's `while` sit relative to the clause before them, which is one decision read in two directions. The clause is a block, so the keyword shares its closing brace's line (`} else {`, `} catch (e) {`, `} finally {`, `} while (ready);`); the clause is not a block, so the keyword starts its own line at the statement's column (`if (a) x();` then `else y();`). A comment sitting between the clause and the keyword makes the pass abstain.
 
-`format.endOfLine` (`"lf"` by default, or `"crlf"`) sets the newline emitted by every formatting pass, including reflow, statement splitting, indentation, whitespace, declaration headers, parameter properties, and import sorting. Reformatting a CRLF file therefore uses consistent line endings.
+`format.endOfLine` (`"lf"` by default, or `"crlf"`) sets the newline emitted by formatting passes, including import and export sorting. Set `"crlf"` to keep Windows line endings.
 
 ### `format.severity`
 
@@ -141,6 +143,20 @@ The `order` array drives grouping. Each entry is a regular expression matched ag
 The default `order` is `["<BUILTIN_MODULES>", "<THIRD_PARTY_MODULES>", "^[.]"]`, with **no** blank lines between groups (add `""` entries to insert them). Named specifiers always sort. A block made entirely of erased `import type` declarations is grouped, sorted, and merged according to these options.
 
 Runtime-bearing declarations keep source order by default. Default, namespace, named, and bare imports can all evaluate their dependency modules, so changing their order can change program behavior. `unsafeSortRuntimeImports: true` explicitly permits grouping, sorting, and merging those declarations when every dependency in the block is order-independent. `combineTypeAndValue: true` folds a type-only import into a value import (`import { foo, type Bar } from "m"`) only under that unsafe opt-in. A merge that would produce invalid syntax, such as a type-only default alongside type-only named bindings (`import type D, { A } from "m"` is TS1363), is skipped. Autofixable.
+
+### `sortExports`
+
+Set `format.sortExports: true` to sort exports at file scope and in namespace and ambient module bodies. Pass an options object to customize the rule.
+
+- Named export lists sort by the public name, such as `publicName` in `export { internalName as publicName }`. Value specifiers come before inline `type` specifiers. Comments between specifiers or beside the braces keep the list in its original order.
+- Consecutive re-exports, including `export * from "./module"`, sort by group and module specifier. `order` uses the same syntax and defaults as `sortImports.order`, with `<TYPES>` matching `export type` declarations. `caseSensitive` defaults to `false` and applies to both module specifiers and named exports. Star export name resolution is independent of source order. Reordering re-exports can change when dependencies evaluate, so enable this option where those modules can evaluate in either order.
+- Exported declarations move before local declarations within each movable run, preserving source order within each side. Export modifiers, local export lists, `export default name`, and `export = name` mark declarations as exported. Movable declarations include interfaces, type aliases, functions, ambient declarations, type-only namespaces, and single-binding `const` declarations initialized with a function or literal. Runtime classes, enums, instantiated namespaces, and other executable statements split the run. Set `exportedFirst: false` to keep declaration order.
+
+Adjacent same-name declarations form one unit, including function overloads and namespaces that share a name with a function, type, class, or enum. A runtime declaration that cannot move or a detached comment within the unit holds it in place. A run with separate units that share a name keeps its original order.
+
+Exported-first sorting also preserves the relative order of runtime initialization, including assignments to namespace members and CommonJS exports.
+
+Both sorters move comments directly above statements and on the same line after them with the statement they annotate. A comment followed by a blank line splits the run. File headers stay in place, and a declaration's JSDoc and attached TypeScript error-suppression comments travel with it. A detached suppression holds its target in place. Member order inside interfaces, object types, and object literals is preserved.
 
 ### `jsDoc`
 

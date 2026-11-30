@@ -61,12 +61,13 @@ var defaultImportOrder = []string{
 // (raw lexicographic order, or lowercased unless `caseSensitive: true`). Named
 // specifiers are sorted when their intervening trivia contains no comments.
 //
-// Safety policy: if any byte between the contiguous imports is not
-// whitespace, the rule bails. Comments anchored to specific imports would
-// otherwise move with the wrong declaration, which is a strictly worse
-// outcome than declining to sort. Every import other than `import type` can
-// evaluate a module, including default, namespace, and named binding imports,
-// so declaration-level rewriting is disabled for those blocks by default.
+// Comment policy: the leading import block is split into runs at detached
+// comments (see statementSpan), and each run is sorted on its own. Comments
+// attached to an import move with it; a comment followed by a blank line stays
+// in place between runs; the file header above the first import stays put.
+// Every import other than `import type` can evaluate a module, including
+// default, namespace, and named binding imports, so declaration-level
+// rewriting is disabled for those runs by default.
 type formatSortImports struct{ optionsRule }
 
 func (formatSortImports) Name() string   { return "format/sort-imports" }
@@ -86,33 +87,63 @@ func (formatSortImports) Check(ctx *Context, node *shimast.Node) {
     return
   }
   imports := collectLeadingImports(statements.Nodes)
-  // Block-level rewriting runs only for erased type-only imports or after the
-  // caller explicitly accepts runtime reordering. Binding imports execute
-  // their dependencies just like bare imports, so preserving only
-  // `import "./polyfill"` is insufficient. Comment trivia remains an
-  // unconditional barrier even in unsafe mode because the rebuilder cannot
-  // preserve a comment's declaration attachment.
-  if len(imports) >= 2 &&
-    leadingTriviaIsAllWhitespace(src, imports) &&
-    (opts.unsafeSortRuntimeImports || !importsHaveRuntimeEvaluation(imports)) {
-    first := imports[0]
-    last := imports[len(imports)-1]
-    replaceStart := shimscanner.SkipTrivia(src, first.Pos())
-    replaceEnd := last.End()
-    original := src[replaceStart:replaceEnd]
-    rebuilt := buildSortedImportBlock(src, imports, opts)
-    if rebuilt != original {
-      ctx.ReportRangeFix(
-        replaceStart,
-        replaceEnd,
-        "Imports must be sorted into canonical groups.",
-        TextEdit{Pos: replaceStart, End: replaceEnd, Text: rebuilt},
-      )
-      return
+  spans := computeStatementSpans(src, imports, true)
+  rewritten := make([]bool, len(imports))
+  for _, run := range statementRuns(spans, func(int) bool { return true }) {
+    if len(run) < 2 {
+      continue
+    }
+    decls := make([]*shimast.Node, len(run))
+    runSpans := make([]statementSpan, len(run))
+    for k, index := range run {
+      decls[k] = imports[index]
+      runSpans[k] = spans[index]
+    }
+    // Run-level rewriting covers only erased type-only imports unless the
+    // caller explicitly accepts runtime reordering. Binding imports execute
+    // their dependencies just like bare imports, so preserving only
+    // `import "./polyfill"` is insufficient.
+    if !opts.unsafeSortRuntimeImports && importsHaveRuntimeEvaluation(decls) {
+      continue
+    }
+    replaceStart := runSpans[0].start
+    replaceEnd := runSpans[len(runSpans)-1].end
+    if next := shimscanner.SkipTrivia(src, replaceEnd); next < len(src) &&
+      lineBreaks(src[replaceEnd:next]) == 0 {
+      // On the same line, any candidate tail must have a semicolon and
+      // leave the next token outside its comments.
+      safeTail := true
+      for i, decl := range decls {
+        if runSpans[i].end != decl.End() || !strings.HasSuffix(src[:decl.End()], ";") {
+          safeTail = false
+          break
+        }
+      }
+      if !safeTail {
+        continue
+      }
+    }
+    rebuilt := buildSortedImportBlock(src, decls, runSpans, opts)
+    if rebuilt == src[replaceStart:replaceEnd] {
+      continue
+    }
+    ctx.ReportRangeFix(
+      replaceStart,
+      replaceEnd,
+      "Imports must be sorted into canonical groups.",
+      TextEdit{Pos: replaceStart, End: replaceEnd, Text: rebuilt},
+    )
+    // The rebuilt run re-emits each declaration's original text, so its
+    // specifier sort lands on the next fix pass rather than as an
+    // overlapping edit.
+    for _, index := range run {
+      rewritten[index] = true
     }
   }
-  for _, decl := range imports {
-    reportNamedSpecifierSort(ctx, decl, opts.caseSensitive)
+  for i, decl := range imports {
+    if !rewritten[i] {
+      reportNamedSpecifierSort(ctx, decl, opts.caseSensitive)
+    }
   }
 }
 
@@ -297,29 +328,34 @@ func isBuiltinModule(specifier string) bool {
   return ok
 }
 
-// specifierListHasCommentTrivia returns true when the source between
-// adjacent specifiers contains any byte that is not whitespace,
+// specifierListHasCommentTrivia returns true when the source around and
+// between specifiers contains any byte that is not whitespace,
 // comma, or whitespace-equivalent. A `/* x */` or `// x` inside the
 // list anchors the rule into a no-op, sorting would re-emit the
 // specifier texts joined with `", "` and silently drop the comment.
-func specifierListHasCommentTrivia(src string, specifiers []*shimast.Node) bool {
-  for i := 1; i < len(specifiers); i++ {
-    prev := specifiers[i-1]
-    curr := specifiers[i]
-    if prev == nil || curr == nil {
-      continue
-    }
-    start := prev.End()
-    end := shimscanner.SkipTrivia(src, curr.Pos())
-    for j := start; j < end; j++ {
-      c := src[j]
-      if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' {
-        continue
-      }
+func specifierListHasCommentTrivia(src string, braces *shimast.Node, specifiers []*shimast.Node) bool {
+  open := shimscanner.SkipTrivia(src, braces.Pos())
+  close := braces.End() - 1
+  if open >= close || close >= len(src) || src[open] != '{' || src[close] != '}' {
+    return true
+  }
+  previous := open + 1
+  for _, specifier := range specifiers {
+    if specifier == nil {
       return true
     }
+    start := shimscanner.SkipTrivia(src, specifier.Pos())
+    if start < previous || specifier.End() < start || specifier.End() > close ||
+      !isSpecifierGap(src[previous:start]) {
+      return true
+    }
+    previous = specifier.End()
   }
-  return false
+  return !isSpecifierGap(src[previous:close])
+}
+
+func isSpecifierGap(text string) bool {
+  return strings.Trim(text, " \t\r\n,") == ""
 }
 
 // importsHaveRuntimeEvaluation reports whether a contiguous block contains an
@@ -359,23 +395,6 @@ func collectLeadingImports(stmts []*shimast.Node) []*shimast.Node {
   return out
 }
 
-// leadingTriviaIsAllWhitespace returns true when the source between each
-// adjacent import declaration contains no comment bytes. Comments anchor
-// the rule into a no-op because moving imports could mis-attach them.
-func leadingTriviaIsAllWhitespace(src string, imports []*shimast.Node) bool {
-  for i := 1; i < len(imports); i++ {
-    prevEnd := imports[i-1].End()
-    currStart := shimscanner.SkipTrivia(src, imports[i].Pos())
-    for j := prevEnd; j < currStart; j++ {
-      c := src[j]
-      if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-        return false
-      }
-    }
-  }
-  return true
-}
-
 // siSpec is one named import specifier captured for merge/sort: its local
 // name drives the sort key, its source text is re-emitted verbatim, and the
 // type-only flag of the owning declaration drives `combineTypeAndValue`
@@ -402,13 +421,14 @@ type siDecl struct {
   defaultName string
   named       []siSpec
   namespace   bool
-  // hasSpecComment marks a declaration whose named-import braces carry a comment.
-  // The merge rebuilder joins specifier texts with ", " and would drop such a
-  // comment, so a flagged declaration is made unmergeable (like a namespace
-  // binding) and re-emitted from its original text. See mergeKey.
-  hasSpecComment bool
-  original       string
-  semicolon      bool
+  // hasComment marks comment bytes the merge rebuilder cannot reconstruct.
+  // Import attributes also require verbatim output.
+  hasComment bool
+  // spanText is the declaration's statementSpan text, its original text plus
+  // attached comments. Unmerged entries re-emit it so comments move with
+  // their declaration.
+  spanText  string
+  semicolon bool
 }
 
 // siEntry is a (possibly merged) import declaration ready to be grouped,
@@ -422,11 +442,17 @@ type siEntry struct {
 }
 
 // buildSortedImportBlock returns the canonical group/sort/merge representation
-// of the contiguous import declarations.
-func buildSortedImportBlock(src string, imports []*shimast.Node, opts resolvedSortImportsOptions) string {
+// of one run of contiguous import declarations; spans[i] is the span of
+// imports[i].
+func buildSortedImportBlock(src string, imports []*shimast.Node, spans []statementSpan, opts resolvedSortImportsOptions) string {
   decls := make([]siDecl, 0, len(imports))
-  for _, decl := range imports {
-    decls = append(decls, parseImportDecl(src, decl))
+  for i, decl := range imports {
+    d := parseImportDecl(src, decl)
+    d.spanText = src[spans[i].start:spans[i].end]
+    if spans[i].start != spans[i].tokenStart || spans[i].end != decl.End() || spans[i].headerComment {
+      d.hasComment = true
+    }
+    decls = append(decls, d)
   }
   entries := mergeImportDecls(decls, opts)
   for i := range entries {
@@ -441,6 +467,7 @@ func buildSortedImportBlock(src string, imports []*shimast.Node, opts resolvedSo
   })
 
   var b strings.Builder
+  indent := statementIndent(src, spans[0].start)
   prevGroup := entries[0].group
   for i, e := range entries {
     if i > 0 {
@@ -451,6 +478,7 @@ func buildSortedImportBlock(src string, imports []*shimast.Node, opts resolvedSo
       } else {
         b.WriteString(opts.eol)
       }
+      b.WriteString(indent)
     }
     b.WriteString(e.text)
     prevGroup = e.group
@@ -476,19 +504,12 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
   out := siDecl{
     specifier: moduleSpecifierText(decl),
     specRaw:   moduleSpecifierRaw(src, decl),
-    original:  importStatementText(src, decl),
+    semicolon: strings.HasSuffix(importStatementText(src, decl), ";"),
   }
-  out.semicolon = strings.HasSuffix(out.original, ";")
   imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ImportClause == nil {
+  if imp == nil {
     return out
   }
-  clause := imp.ImportClause.AsImportClause()
-  if clause == nil {
-    return out
-  }
-  out.typeOnly = clause.PhaseModifier == shimast.KindTypeKeyword
-  out.defaultName = identifierText(clause.Name())
   // A comment anywhere in the rebuilt import prefix (`import [type] [D] [, { … }]
   // from `) would be lost when renderMergedDecl reconstructs the statement
   // field-by-field. Flag it so mergeKey keeps the declaration unmergeable and
@@ -503,17 +524,16 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     pEnd := shimscanner.SkipTrivia(src, imp.ModuleSpecifier.Pos())
     if pStart >= 0 && pEnd <= len(src) && pStart < pEnd {
       if span := src[pStart:pEnd]; strings.Contains(span, "//") || strings.Contains(span, "/*") {
-        out.hasSpecComment = true
+        out.hasComment = true
       }
     }
     // Also the module-specifier -> `;` tail (`from "m" /* keep */;`): a block
-    // comment there is interior to the declaration but outside the
-    // inter-declaration gap that leadingTriviaIsAllWhitespace scans, so the
-    // merge rebuilder would drop it. The module string itself is excluded (the
-    // span starts at ModuleSpecifier.End()), so no `//`-in-a-path false positive.
+    // comment there is interior to the declaration but outside its attached
+    // span comments, so the merge rebuilder would drop it. The span starts
+    // after the module string, so a `//` in the path is not a comment.
     if tStart, tEnd := imp.ModuleSpecifier.End(), decl.End(); tStart >= 0 && tEnd <= len(src) && tStart < tEnd {
       if span := src[tStart:tEnd]; strings.Contains(span, "//") || strings.Contains(span, "/*") {
-        out.hasSpecComment = true
+        out.hasComment = true
       }
     }
   }
@@ -523,8 +543,17 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
   // verbatim), mirroring the print-width import printer, which bails to verbatim
   // on `imp.Attributes != nil` for the same reason.
   if imp.Attributes != nil {
-    out.hasSpecComment = true
+    out.hasComment = true
   }
+  if imp.ImportClause == nil {
+    return out
+  }
+  clause := imp.ImportClause.AsImportClause()
+  if clause == nil {
+    return out
+  }
+  out.typeOnly = clause.PhaseModifier == shimast.KindTypeKeyword
+  out.defaultName = identifierText(clause.Name())
   if clause.NamedBindings == nil {
     return out
   }
@@ -577,17 +606,16 @@ func mergeImportDecls(decls []siDecl, opts resolvedSortImportsOptions) []siEntry
   return entries
 }
 
-// mergeKey groups declarations that are eligible to merge. Namespace imports
-// get a unique key (a per-declaration counter via the original text plus a
-// sentinel) so they never merge.
+// mergeKey groups eligible declarations by module. Namespace imports and
+// comment-bearing declarations are isolated by their source text.
 func mergeKey(d siDecl, combine bool) string {
   if d.namespace {
-    return "\x00ns\x00" + d.original
+    return "\x00ns\x00" + d.spanText
   }
-  // A named-import list carrying a comment is unmergeable so the comment
-  // survives in the declaration's original text (a per-declaration key).
-  if d.hasSpecComment {
-    return "\x00cmt\x00" + d.original
+  // A comment-bearing declaration is unmergeable so the comment survives in
+  // the declaration's span text (a per-declaration key).
+  if d.hasComment {
+    return "\x00cmt\x00" + d.spanText
   }
   if combine || !d.typeOnly {
     return "v\x00" + d.specifier
@@ -613,9 +641,10 @@ func mergeBucket(group []siDecl, opts resolvedSortImportsOptions) []siEntry {
   return []siEntry{{specifier: group[0].specifier, typeOnly: typeOnly, text: text}}
 }
 
-// originalEntry wraps one declaration's untouched source text as an entry.
+// originalEntry wraps one declaration's untouched span text, attached comments
+// included, as an entry.
 func originalEntry(d siDecl) siEntry {
-  return siEntry{specifier: d.specifier, typeOnly: d.typeOnly, text: d.original}
+  return siEntry{specifier: d.specifier, typeOnly: d.typeOnly, text: d.spanText}
 }
 
 // renderMergedDecl folds a bucket of mergeable declarations into one statement.
@@ -632,12 +661,9 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
     }
     // Namespace bindings and comment-bearing declarations are never mergeable:
     // the rebuilt statement carries no `* as ns` slot and would drop comment
-    // bytes. mergeKey normally isolates them in per-declaration buckets, but
-    // its key embeds the original text, so byte-identical declarations (a
-    // duplicate-binding error TypeScript reports later, which the parse-level
-    // formatter still sees) collide into one bucket. Refuse here so the
-    // originals are re-emitted verbatim instead of silently losing bindings.
-    if d.namespace || d.hasSpecComment {
+    // bytes. Byte-identical declarations can still share the same key, so
+    // reject those buckets here to preserve their original declarations.
+    if d.namespace || d.hasComment {
       return "", false, false
     }
   }
@@ -795,8 +821,8 @@ func foldCase(s string, caseSensitive bool) string {
   return strings.ToLower(s)
 }
 
-// specifierEntry is the sortable record captured for each named import
-// specifier: the local name used as the sort key, whether it is an inline
+// specifierEntry is the sortable record captured for each named import or
+// export specifier: the name used as the sort key, whether it is an inline
 // `type` specifier (those sort after value specifiers), and the literal source
 // text that gets re-emitted in canonical order.
 type specifierEntry struct {
@@ -806,15 +832,7 @@ type specifierEntry struct {
 }
 
 // reportNamedSpecifierSort reports a fix when an import's `{ a, b }` list
-// is out of alphabetical order. Type-only specifiers participate in the
-// same sort key as value specifiers, prettier's plugin-sort-imports
-// matches this behavior.
-//
-// Safety policy: comment trivia between specifiers anchors the rule
-// into a no-op. The rule rejoins specifier text with `", "`, which
-// would discard any `/* x */` comment carried inside the list. The
-// block-level sort applies the same policy via
-// `leadingTriviaIsAllWhitespace`; this is the per-specifier analog.
+// is out of alphabetical order. The local binding name is the sort key.
 func reportNamedSpecifierSort(ctx *Context, decl *shimast.Node, caseSensitive bool) {
   imp := decl.AsImportDeclaration()
   if imp == nil || imp.ImportClause == nil {
@@ -828,69 +846,74 @@ func reportNamedSpecifierSort(ctx *Context, decl *shimast.Node, caseSensitive bo
     return
   }
   named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil || len(named.Elements.Nodes) < 2 {
+  if named == nil || named.Elements == nil {
     return
   }
-  src := ctx.File.Text()
-  specifiers := named.Elements.Nodes
-  if specifierListHasCommentTrivia(src, specifiers) {
-    return
+  edit, ok := sortedSpecifierListEdit(
+    ctx.File.Text(),
+    clause.NamedBindings,
+    named.Elements.Nodes,
+    caseSensitive,
+    func(spec *shimast.Node) (string, bool, bool) {
+      s := spec.AsImportSpecifier()
+      if s == nil {
+        return "", false, false
+      }
+      name := identifierText(s.Name())
+      return name, s.IsTypeOnly, name != ""
+    },
+  )
+  if ok {
+    ctx.ReportRangeFix(edit.Pos, edit.End, "Named import specifiers must be sorted alphabetically.", edit)
+  }
+}
+
+// sortedSpecifierListEdit returns a fix when a named import or export
+// specifier list is out of order: value specifiers before inline `type`
+// specifiers, then by the name `keyOf` returns, matching
+// prettier-plugin-sort-imports. `keyOf` reports false for an unexpected
+// shape, which leaves the list alone.
+//
+// Safety policy: comment trivia between specifiers anchors the rule into a
+// no-op. The rule rejoins specifier text with `", "`, which would discard any
+// `/* x */` comment carried inside the list.
+func sortedSpecifierListEdit(
+  src string,
+  braces *shimast.Node,
+  specifiers []*shimast.Node,
+  caseSensitive bool,
+  keyOf func(*shimast.Node) (string, bool, bool),
+) (TextEdit, bool) {
+  if len(specifiers) < 2 || specifierListHasCommentTrivia(src, braces, specifiers) {
+    return TextEdit{}, false
   }
 
   entries := make([]specifierEntry, 0, len(specifiers))
   for _, spec := range specifiers {
-    if spec == nil {
-      continue
-    }
-    s := spec.AsImportSpecifier()
-    if s == nil {
-      return // unexpected shape; bail
-    }
-    name := identifierText(s.Name())
-    if name == "" {
-      return
+    name, isType, ok := keyOf(spec)
+    if !ok {
+      return TextEdit{}, false
     }
     start := shimscanner.SkipTrivia(src, spec.Pos())
-    end := spec.End()
     entries = append(entries, specifierEntry{
       key:    foldCase(name, caseSensitive),
-      isType: s.IsTypeOnly,
-      text:   src[start:end],
+      isType: isType,
+      text:   src[start:spec.End()],
     })
   }
-  if len(entries) < 2 {
-    return
-  }
-  sorted := make([]specifierEntry, len(entries))
-  copy(sorted, entries)
-  sort.SliceStable(sorted, func(i, j int) bool {
-    if sorted[i].isType != sorted[j].isType {
-      return !sorted[i].isType
+  less := func(i, j int) bool {
+    if entries[i].isType != entries[j].isType {
+      return !entries[i].isType
     }
-    return sorted[i].key < sorted[j].key
-  })
-  changed := false
-  for i := range entries {
-    if entries[i].key != sorted[i].key || entries[i].isType != sorted[i].isType {
-      changed = true
-      break
-    }
+    return entries[i].key < entries[j].key
   }
-  if !changed {
-    return
+  if sort.SliceIsSorted(entries, less) {
+    return TextEdit{}, false
   }
+  sort.SliceStable(entries, less)
   firstStart := shimscanner.SkipTrivia(src, specifiers[0].Pos())
   lastEnd := specifiers[len(specifiers)-1].End()
-  rebuilt := joinSortedSpecifiers(sorted)
-  if src[firstStart:lastEnd] == rebuilt {
-    return
-  }
-  ctx.ReportRangeFix(
-    firstStart,
-    lastEnd,
-    "Named import specifiers must be sorted alphabetically.",
-    TextEdit{Pos: firstStart, End: lastEnd, Text: rebuilt},
-  )
+  return TextEdit{Pos: firstStart, End: lastEnd, Text: joinSortedSpecifiers(entries)}, true
 }
 
 // joinSortedSpecifiers returns the specifier texts joined with ", " in their
