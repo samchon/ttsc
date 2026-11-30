@@ -3098,7 +3098,17 @@ function recordResolutionTopology(
   }
   recordDirectoryDependency(path.dirname(childLocation), owners);
   recordPackageManifests(childLocation, owners);
-  if (parentLocation !== undefined && !isLocalModuleSpecifier(specifier)) {
+  if (
+    parentLocation !== undefined &&
+    !isLocalModuleSpecifier(specifier) &&
+    !recordPackageScopeResolution(
+      specifier,
+      parentLocation,
+      childLocation,
+      owners,
+      conditions,
+    )
+  ) {
     recordNodeModulesSearchDirectories(
       parentLocation,
       specifier,
@@ -3106,6 +3116,150 @@ function recordResolutionTopology(
       owners,
       conditions,
     );
+  }
+}
+
+// Node settles two kinds of bare request inside the importer's own package
+// scope instead of searching node_modules levels: a "#" subpath import through
+// the scope's imports field (PACKAGE_IMPORTS_RESOLVE), and the package's own
+// name through the scope's exports (PACKAGE_SELF_RESOLVE), which runs before
+// any node_modules level is consulted. Modeled as a node_modules search, either
+// recorded every ancestor of an importer outside the resolution root up to the
+// filesystem root, though no such directory takes part in the resolution. The
+// scope lookup does, so the manifest chain up to the scope is recorded with the
+// selected target, and an imports target naming a package continues as that
+// package's node_modules search from the scope. When the scope does not
+// reproduce the runtime's choice, false keeps the caller's broader search.
+function recordPackageScopeResolution(
+  specifier,
+  parentLocation,
+  childLocation,
+  owners,
+  conditions,
+) {
+  const imports = specifier.startsWith("#");
+  const packageName = imports ? undefined : modulePackageName(specifier);
+  if (!imports && packageName === undefined) return false;
+  const manifest = packageScopeManifest(parentLocation);
+  if (manifest === undefined) return false;
+  let metadata;
+  try {
+    metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return false;
+  }
+  if (!isObject(metadata)) return false;
+  const selection = new Set(conditions);
+  let target;
+  if (imports) {
+    if (!isObject(metadata.imports)) return false;
+    target = selectPackageImportsTarget(metadata.imports, specifier, selection);
+  } else {
+    if (
+      metadata.name !== packageName ||
+      metadata.exports === undefined ||
+      metadata.exports === null
+    ) {
+      return false;
+    }
+    target = selectPackageExportsTarget(
+      metadata.exports,
+      "." + specifier.slice(packageName.length),
+      selection,
+    );
+  }
+  if (typeof target !== "string") return false;
+  if (!target.startsWith("./")) {
+    if (!imports) return false;
+    recordPackageManifests(parentLocation, owners);
+    recordNodeModulesSearchDirectories(
+      manifest,
+      target,
+      childLocation,
+      owners,
+      conditions,
+    );
+    return true;
+  }
+  const candidate = packageExportsTarget(path.dirname(manifest), target);
+  if (
+    candidate === undefined ||
+    !packagePathCandidateMatchesChild(candidate, childLocation, false)
+  ) {
+    return false;
+  }
+  recordPackageManifests(parentLocation, owners);
+  recordPackagePathCandidate(candidate, owners);
+  return true;
+}
+
+// LOOKUP_PACKAGE_SCOPE: the nearest package.json above a module, unless a
+// node_modules directory ends the walk first.
+function packageScopeManifest(location) {
+  let current = path.dirname(location);
+  while (path.basename(current) !== "node_modules") {
+    const manifest = path.join(current, "package.json");
+    try {
+      if (fs.statSync(manifest).isFile()) return manifest;
+    } catch {
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+  return undefined;
+}
+
+function selectPackageImportsTarget(imports, specifier, conditions) {
+  if (
+    Object.prototype.hasOwnProperty.call(imports, specifier) &&
+    !specifier.includes("*")
+  ) {
+    return selectPackageTarget(imports[specifier], "", false, conditions, true);
+  }
+  let bestMatch = "";
+  let bestSubpath = "";
+  for (const key of Object.keys(imports)) {
+    const wildcard = key.indexOf("*");
+    if (
+      wildcard === -1 ||
+      key.lastIndexOf("*") !== wildcard ||
+      !specifier.startsWith(key.slice(0, wildcard))
+    ) {
+      continue;
+    }
+    const trailer = key.slice(wildcard + 1);
+    if (
+      specifier.length < key.length ||
+      !specifier.endsWith(trailer) ||
+      packagePatternKeyCompare(bestMatch, key) !== 1
+    ) {
+      continue;
+    }
+    bestMatch = key;
+    bestSubpath = specifier.slice(wildcard, specifier.length - trailer.length);
+  }
+  return bestMatch === ""
+    ? undefined
+    : selectPackageTarget(imports[bestMatch], bestSubpath, true, conditions, true);
+}
+
+// An imports target may name a package, which Node resolves from the scope as
+// a bare specifier; a relative escape, an absolute path or a URL is invalid.
+function isBarePackageImportsTarget(target) {
+  if (
+    target === "" ||
+    target.startsWith("./") ||
+    target.startsWith("../") ||
+    target.startsWith("/")
+  ) {
+    return false;
+  }
+  try {
+    new URL(target);
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -3512,10 +3666,13 @@ function selectPackageExportsTarget(
       );
 }
 
-function selectPackageTarget(target, subpath, pattern, conditions) {
+function selectPackageTarget(target, subpath, pattern, conditions, imports = false) {
   if (typeof target === "string") {
     const selected = pattern ? target.replaceAll("*", subpath) : target;
-    return validPackageExportsTarget(selected) ? selected : undefined;
+    return validPackageExportsTarget(selected) ||
+      (imports && isBarePackageImportsTarget(selected))
+      ? selected
+      : undefined;
   }
   if (Array.isArray(target)) {
     for (const item of target) {
@@ -3524,6 +3681,7 @@ function selectPackageTarget(target, subpath, pattern, conditions) {
         subpath,
         pattern,
         conditions,
+        imports,
       );
       if (selected !== undefined && selected !== null) return selected;
     }
@@ -3537,6 +3695,7 @@ function selectPackageTarget(target, subpath, pattern, conditions) {
         subpath,
         pattern,
         conditions,
+        imports,
       );
       if (selected !== undefined) return selected;
     }
@@ -4389,7 +4548,17 @@ function recordResolutionTopology(
   }
   recordDirectoryDependency(path.dirname(childLocation), owners);
   recordPackageManifests(childLocation, owners);
-  if (parentLocation !== undefined && !isLocalModuleSpecifier(specifier)) {
+  if (
+    parentLocation !== undefined &&
+    !isLocalModuleSpecifier(specifier) &&
+    !recordPackageScopeResolution(
+      specifier,
+      parentLocation,
+      childLocation,
+      owners,
+      conditions,
+    )
+  ) {
     recordNodeModulesSearchDirectories(
       parentLocation,
       specifier,
@@ -4397,6 +4566,155 @@ function recordResolutionTopology(
       owners,
       conditions,
     );
+  }
+}
+
+// Node settles two kinds of bare request inside the importer's own package
+// scope instead of searching node_modules levels: a "#" subpath import through
+// the scope's imports field (PACKAGE_IMPORTS_RESOLVE), and the package's own
+// name through the scope's exports (PACKAGE_SELF_RESOLVE), which runs before
+// any node_modules level is consulted. Modeled as a node_modules search, either
+// recorded every ancestor of an importer outside the resolution root up to the
+// filesystem root, though no such directory takes part in the resolution. The
+// scope lookup does, so the manifest chain up to the scope is recorded with the
+// selected target, and an imports target naming a package continues as that
+// package's node_modules search from the scope. When the scope does not
+// reproduce the runtime's choice, false keeps the caller's broader search.
+function recordPackageScopeResolution(
+  specifier: string,
+  parentLocation: string,
+  childLocation: string,
+  owners: readonly string[],
+  conditions: readonly string[],
+): boolean {
+  const imports = specifier.startsWith("#");
+  const packageName = imports ? undefined : modulePackageName(specifier);
+  if (!imports && packageName === undefined) return false;
+  const manifest = packageScopeManifest(parentLocation);
+  if (manifest === undefined) return false;
+  let metadata: unknown;
+  try {
+    metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return false;
+  }
+  if (!isObject(metadata)) return false;
+  const selection = new Set(conditions);
+  let target: string | null | undefined;
+  if (imports) {
+    if (!isObject(metadata.imports)) return false;
+    target = selectPackageImportsTarget(metadata.imports, specifier, selection);
+  } else {
+    if (
+      packageName === undefined ||
+      metadata.name !== packageName ||
+      metadata.exports === undefined ||
+      metadata.exports === null
+    ) {
+      return false;
+    }
+    target = selectPackageExportsTarget(
+      metadata.exports,
+      "." + specifier.slice(packageName.length),
+      selection,
+    );
+  }
+  if (typeof target !== "string") return false;
+  if (!target.startsWith("./")) {
+    if (!imports) return false;
+    recordPackageManifests(parentLocation, owners);
+    recordNodeModulesSearchDirectories(
+      manifest,
+      target,
+      childLocation,
+      owners,
+      conditions,
+    );
+    return true;
+  }
+  const candidate = packageExportsTarget(path.dirname(manifest), target);
+  if (
+    candidate === undefined ||
+    !packagePathCandidateMatchesChild(candidate, childLocation, false)
+  ) {
+    return false;
+  }
+  recordPackageManifests(parentLocation, owners);
+  recordPackagePathCandidate(candidate, owners);
+  return true;
+}
+
+// LOOKUP_PACKAGE_SCOPE: the nearest package.json above a module, unless a
+// node_modules directory ends the walk first.
+function packageScopeManifest(location: string): string | undefined {
+  let current = path.dirname(location);
+  while (path.basename(current) !== "node_modules") {
+    const manifest = path.join(current, "package.json");
+    try {
+      if (fs.statSync(manifest).isFile()) return manifest;
+    } catch {
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+  return undefined;
+}
+
+function selectPackageImportsTarget(
+  imports: Record<string, unknown>,
+  specifier: string,
+  conditions: ReadonlySet<string>,
+): string | null | undefined {
+  if (
+    Object.prototype.hasOwnProperty.call(imports, specifier) &&
+    !specifier.includes("*")
+  ) {
+    return selectPackageTarget(imports[specifier], "", false, conditions, true);
+  }
+  let bestMatch = "";
+  let bestSubpath = "";
+  for (const key of Object.keys(imports)) {
+    const wildcard = key.indexOf("*");
+    if (
+      wildcard === -1 ||
+      key.lastIndexOf("*") !== wildcard ||
+      !specifier.startsWith(key.slice(0, wildcard))
+    ) {
+      continue;
+    }
+    const trailer = key.slice(wildcard + 1);
+    if (
+      specifier.length < key.length ||
+      !specifier.endsWith(trailer) ||
+      packagePatternKeyCompare(bestMatch, key) !== 1
+    ) {
+      continue;
+    }
+    bestMatch = key;
+    bestSubpath = specifier.slice(wildcard, specifier.length - trailer.length);
+  }
+  return bestMatch === ""
+    ? undefined
+    : selectPackageTarget(imports[bestMatch], bestSubpath, true, conditions, true);
+}
+
+// An imports target may name a package, which Node resolves from the scope as
+// a bare specifier; a relative escape, an absolute path or a URL is invalid.
+function isBarePackageImportsTarget(target: string): boolean {
+  if (
+    target === "" ||
+    target.startsWith("./") ||
+    target.startsWith("../") ||
+    target.startsWith("/")
+  ) {
+    return false;
+  }
+  try {
+    new URL(target);
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -4838,10 +5156,14 @@ function selectPackageTarget(
   subpath: string,
   pattern: boolean,
   conditions: ReadonlySet<string>,
+  imports = false,
 ): string | null | undefined {
   if (typeof target === "string") {
     const selected = pattern ? target.replaceAll("*", subpath) : target;
-    return validPackageExportsTarget(selected) ? selected : undefined;
+    return validPackageExportsTarget(selected) ||
+      (imports && isBarePackageImportsTarget(selected))
+      ? selected
+      : undefined;
   }
   if (Array.isArray(target)) {
     for (const item of target) {
@@ -4850,6 +5172,7 @@ function selectPackageTarget(
         subpath,
         pattern,
         conditions,
+        imports,
       );
       if (selected !== undefined && selected !== null) return selected;
     }
@@ -4863,6 +5186,7 @@ function selectPackageTarget(
         subpath,
         pattern,
         conditions,
+        imports,
       );
       if (selected !== undefined) return selected;
     }
