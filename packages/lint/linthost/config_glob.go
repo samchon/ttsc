@@ -2,7 +2,6 @@ package linthost
 
 import (
   "path/filepath"
-  "runtime"
   "strings"
   "unicode/utf8"
 )
@@ -20,7 +19,7 @@ func matchGlob(pattern, name string) bool {
   if !strings.Contains(pattern, "{") {
     return matchConfigGlobNative(pattern, name)
   }
-  graph := compileConfigGlob(pattern)
+  graph := compileConfigGlob(pattern, filepath.Separator)
   return graph.matches(name)
 }
 
@@ -94,10 +93,11 @@ func (m *configGlobNativeMatcher) matches(pattern, name int) bool {
 // denotes. Node zero accepts; byte nodes consume one pattern byte, and forks
 // consume none. Brace alternatives point at the same suffix.
 type configGlob struct {
-  nodes []configGlobNode
-  start int
-  heads map[int]configGlobHead
-  runes map[configGlobEdge][]configGlobRune
+  nodes     []configGlobNode
+  start     int
+  heads     map[int]configGlobHead
+  runes     map[configGlobEdge][]configGlobRune
+  separator byte
 }
 
 type configGlobNode struct {
@@ -117,8 +117,8 @@ type configGlobHead struct {
   edges []configGlobEdge
 }
 
-func compileConfigGlob(pattern string) *configGlob {
-  graph := &configGlob{nodes: []configGlobNode{{}}, heads: make(map[int]configGlobHead), runes: make(map[configGlobEdge][]configGlobRune)}
+func compileConfigGlob(pattern string, separator byte) *configGlob {
+  graph := &configGlob{nodes: []configGlobNode{{}}, heads: make(map[int]configGlobHead), runes: make(map[configGlobEdge][]configGlobRune), separator: separator}
   closes := make([]int, len(pattern))
   opens := []int{}
   for index := range closes {
@@ -224,13 +224,13 @@ type configGlobMatcher struct {
   hiddenEnd int
 }
 
-// matchWorkspacePackageGlob applies pnpm's leading-dot rule only to package
-// membership. The ordinary matcher handles paths without hidden components.
+// matchWorkspacePackageGlob uses pnpm's slash-separated pattern syntax and
+// leading-dot rule independently of the host filesystem's path syntax.
 func matchWorkspacePackageGlob(pattern, name string) bool {
-  if !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") {
+  if !strings.ContainsAny(pattern, "\\{") && !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") {
     return matchGlob(pattern, name)
   }
-  matcher := newConfigGlobMatcher(compileConfigGlob(pattern), name)
+  matcher := newConfigGlobMatcher(compileConfigGlob(pattern, '/'), name)
   for index, part := range matcher.parts {
     if strings.HasPrefix(part, ".") {
       matcher.hiddenEnd = index + 1
@@ -330,14 +330,14 @@ func (m *configGlobMatcher) matches() bool {
         }
       case '*':
         enqueue(next)
-        if position.offset < len(part) && part[position.offset] != filepath.Separator {
+        if position.offset < len(part) && part[position.offset] != g.separator {
           positionCopy := position
           positionCopy.node = edge.node
           positionCopy.offset++
           enqueue(positionCopy)
         }
       case '?':
-        if position.offset < len(part) && part[position.offset] != filepath.Separator {
+        if position.offset < len(part) && part[position.offset] != g.separator {
           _, width := utf8.DecodeRuneInString(part[position.offset:])
           next.offset += width
           enqueue(next)
@@ -358,7 +358,7 @@ func (m *configGlobMatcher) matches() bool {
           }
         }
       case '\\':
-        if runtime.GOOS != "windows" {
+        if g.separator != '\\' {
           for _, escaped := range g.head(edge.next).edges {
             if escaped.value != '/' && position.offset < len(part) && part[position.offset] == escaped.value {
               next.node = escaped.next
@@ -494,7 +494,7 @@ func (g *configGlob) classRune(edge configGlobEdge) []configGlobRune {
     return nil
   }
   edges := []configGlobEdge{edge}
-  if edge.value == '\\' && runtime.GOOS != "windows" {
+  if edge.value == '\\' && g.separator != '\\' {
     edges = g.head(edge.next).edges
   }
   type prefix struct {

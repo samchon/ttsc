@@ -53,7 +53,7 @@ func discoverWorkspaceProjects(config string, inputs *projectInputReader) *works
       }
       for _, pattern := range manifest.Packages {
         include := !strings.HasPrefix(pattern, "!")
-        normalized := path.Clean(strings.TrimPrefix(filepath.ToSlash(pattern), "!"))
+        normalized := path.Clean(strings.TrimPrefix(pattern, "!"))
         if include {
           projects.enabled = append(projects.enabled, normalized)
         } else {
@@ -140,7 +140,7 @@ func (p *workspaceProjects) installedSource(physical string) (string, bool) {
   // and require the manifest to name the containing virtual store.
   for dir := p.configDir; ; dir = filepath.Dir(dir) {
     if modules := p.modulesAt(filepath.Join(dir, "node_modules")); modules != nil &&
-      filepathInsideDirectory(modules.VirtualStoreDir, physical) {
+      workspaceContainsFile(modules.VirtualStoreDir, physical) {
       if authored, mapped := p.authoredSource(modules, physical); mapped {
         return authored, authored != ""
       }
@@ -214,10 +214,19 @@ func (p *workspaceProjects) readModules(directory string) *workspaceModules {
   return modules
 }
 
-// filepathInsideDirectory checks native path containment across volume roots.
-func filepathInsideDirectory(directory, file string) bool {
-  relative, err := filepath.Rel(directory, file)
-  return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+// workspaceRelativePath compares physical path segments with their observed
+// spelling, including on a case-sensitive Windows directory.
+func workspaceRelativePath(directory, name string) (string, bool) {
+  if directory == name {
+    return ".", true
+  }
+  separator := string(filepath.Separator)
+  return strings.CutPrefix(name, strings.TrimSuffix(directory, separator)+separator)
+}
+
+func workspaceContainsFile(directory, name string) bool {
+  _, inside := workspaceRelativePath(directory, name)
+  return inside
 }
 
 // owner memoizes both resolved and absent ownership per reached directory.
@@ -227,8 +236,8 @@ func (p *workspaceProjects) owner(dir string) string {
   if config, seen := p.byDirectory[dir]; seen {
     return config
   }
-  relative, err := filepath.Rel(p.root, dir)
-  if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+  relative, inside := workspaceRelativePath(p.root, dir)
+  if !inside {
     p.byDirectory[dir] = ""
     return ""
   }

@@ -20,7 +20,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real check reports the expected package config and filters its source, or retains a no-var diagnostic under the consumer config.
 // @evidence contracts/testing.md#independent-expectations Each case authors its workspace manifest, import, config and expectation independently of the check's resolution output.
-// @evidence contracts/testing.md#distinguishing-cases Ordinary, explicitly named hidden, and injected packages in a custom store delegate. Wildcard-hidden, ignored, malformed-manifest and same-package alternate-config cases retain consumer lint.
+// @evidence contracts/testing.md#distinguishing-cases Ordinary, explicitly named hidden, escaped literal, and injected packages in a custom store delegate. A backslash cannot replace a pattern separator. Wildcard-hidden, ignored, malformed-manifest and same-package alternate-config cases retain consumer lint.
 // @evidence contracts/testing.md#execution-ownership Each subtest invokes RunCheckWithIO directly and reads its own observation file. The launcher and child checks are covered at the E2E boundary.
 func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -31,6 +31,8 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     {"ordinary", "packages/api", "packages: [app, packages/*]\n", false, true},
     {"wildcard-hidden", "packages/.hidden", "packages: [app, packages/**]\n", false, false},
     {"explicit-hidden", "packages/.hidden", "packages: [app, '**/{.hidden,api}']\n", false, true},
+    {"escaped-literal", "packages/api[local]", "packages: [app, 'packages/api\\[local\\]']\n", false, true},
+    {"backslash-separator", "packages/api", "packages: [app, 'packages\\api']\n", false, false},
     {"external-store", "packages/api", "packages: [app, packages/*]\n", false, true},
     {"ignored-directory", "bower_components/api", "packages: [app, '**']\n", false, false},
     {"alternate-config", "packages/api", "packages: [packages/*]\n", true, false},
