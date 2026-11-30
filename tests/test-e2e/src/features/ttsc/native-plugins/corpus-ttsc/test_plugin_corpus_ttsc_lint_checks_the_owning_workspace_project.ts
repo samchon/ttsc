@@ -12,13 +12,14 @@ import {
 /**
  * Verifies that a pnpm link delegates lint and type checking to its owner.
  *
- * 1. Link source- and declaration-exporting packages, including an injected copy.
+ * 1. Link source- and declaration-exporting packages, including a transitively
+ *    reached junction and an injected copy.
  * 2. Give the source package a distinct lint config and stricter tsconfig.
  * 3. Run the consumer check and verify which project reports each diagnostic.
  *
  * @evidence contracts/testing.md#behavioral-verification The public CLI opens a linked source package with its own rules and strict compiler options. A source visible only to the sibling project reports TS7006, while the consumer's no-var rule does not run on the sibling. A declaration-only package does not run its own check.
  * @evidence contracts/testing.md#independent-expectations The authored type and lint errors and distinct entry suffixes establish expectations independently of compiler-reported membership.
- * @evidence contracts/testing.md#distinguishing-cases The direct source link and an injected-only package each report their own finding. Two imports of the injected package produce one diagnostic. A declaration-only package has authored failures under its own config, and importing its declaration leaves those failures unreported.
+ * @evidence contracts/testing.md#distinguishing-cases The transitively reached junction and an injected-only package each report a finding from TypeScript lint configs. Repeated imports report one finding. Neither the declaration-only package nor a cycle back to the caller's unused default config reports its authored failures.
  * @evidence contracts/testing.md#execution-ownership The E2E runner invokes this named corpus export against the real CLI and workspace-linked native lint package.
  * @evidence contracts/e2e.md#necessary-boundary The launcher must act on the native ownership report and resolve the target project's compiler options and plugin config independently. A native selection unit cannot verify that process boundary.
  * @evidence contracts/e2e.md#shared-execution Both packages and the consumer share one fixture and the existing source-plugin cache. Only the CLI invocation needed to cross the boundaries is run.
@@ -34,7 +35,22 @@ export function test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project
   };
   write("pnpm-workspace.yaml", 'packages: ["packages/*"]\n');
   write(
+    "package.json",
+    JSON.stringify({ name: "fixture-consumer", private: true }),
+  );
+  write(
     "tsconfig.json",
+    JSON.stringify({
+      compilerOptions: { strict: true },
+      files: ["default-only.ts"],
+    }),
+  );
+  write(
+    "default-only.ts",
+    "export function invalid(value) { return value; }\n",
+  );
+  write(
+    "tsconfig.check.json",
     JSON.stringify({
       compilerOptions: {
         module: "NodeNext",
@@ -48,9 +64,10 @@ export function test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project
   write("lint.config.json", JSON.stringify({ rules: { "no-var": "error" } }));
   write(
     "src/main.ts",
-    'export { value } from "fixture-link";\nexport { value as injected } from "injected-source";\nexport { declared } from "fixture-types";\n',
+    'export { value as injected } from "injected-source";\nexport { declared } from "fixture-types";\n',
   );
   write("src/other.ts", 'export { value } from "injected-source";\n');
+  write("src/cycle.ts", "export const cycle = 1;\n");
   for (const [name, entry] of [
     ["fixture-source", "./src/index.ts"],
     ["fixture-link", "./src/index.ts"],
@@ -70,14 +87,14 @@ export function test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project
       }),
     );
     write(
-      `${directory}/lint.config.json`,
-      JSON.stringify({ rules: { "no-debugger": "error" } }),
+      `${directory}/lint.config.ts`,
+      'export default { rules: { "no-debugger": "error" } };\n',
     );
     write(`${directory}/src/index.ts`, "debugger;\nexport var value = 1;\n");
     if (name !== "fixture-link")
       write(
         `${directory}/src/own.ts`,
-        "export function checked(input) { return input; }\n",
+        'export { value } from "fixture-link";\nexport { cycle } from "../../../src/cycle";\nexport function checked(input) { return input; }\n',
       );
     if (name !== "fixture-source")
       fs.symlinkSync(
@@ -87,7 +104,7 @@ export function test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project
       );
   }
   const injected =
-    "node_modules/.pnpm/fixture-source@file+packages+fixture-source/node_modules/fixture-source";
+    "virtual-store/fixture-source@file+packages+fixture-source/node_modules/fixture-source";
   write(
     `${injected}/package.json`,
     JSON.stringify({ name: "fixture-source", types: "./src/index.ts" }),
@@ -104,14 +121,14 @@ export function test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project
   );
   write(
     "node_modules/.modules.yaml",
-    `layoutVersion: 5\ninjectedDeps:\n  packages/fixture-source:\n    - ${injected}\n`,
+    `layoutVersion: 5\nvirtualStoreDir: ../virtual-store\ninjectedDeps:\n  packages/fixture-source:\n    - ${injected}\n`,
   );
   write(
     "packages/fixture-types/lib/index.d.ts",
     "export declare const declared: number;\n",
   );
 
-  const result = spawn(ttscBin, ["check"], {
+  const result = spawn(ttscBin, ["check", "-p", "tsconfig.check.json"], {
     cwd: root,
     env: { PATH: goPath(), TTSC_CACHE_DIR: SHARED_PLUGIN_CACHE_DIR },
   });
@@ -124,5 +141,7 @@ export function test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project
     result.stderr,
   );
   assert.equal(result.stderr.match(/TS7006/g)?.length, 1, result.stderr);
-  assert.doesNotMatch(result.stderr, /\[no-var\]|fixture-types/);
+  assert.match(result.stderr, /fixture-link[/\\]tsconfig\.json/);
+  assert.match(result.stderr, /fixture-source[/\\]tsconfig\.json/);
+  assert.doesNotMatch(result.stderr, /\[no-var\]|fixture-types|default-only/);
 }

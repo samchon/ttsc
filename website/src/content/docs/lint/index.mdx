@@ -51,7 +51,7 @@ npx ttsc format         # rewrite source files with the format rules only
 
 The lint pass reads your `tsconfig.json` file list and imported `.ts`, `.tsx`, `.mts`, and `.cts` sources. In a one-shot `ttsc check` or `ttsc build`, a source import that reaches a pnpm workspace package with its own `tsconfig.json` checks that package once with its own compiler and lint settings. The consumer's compiler still resolves and checks the import as usual. A package reached through a declaration entry point adds no workspace check.
 
-A one-shot check identifies workspace links by their physical path and recognizes injected copies through pnpm's installation metadata. Explicitly selected files still use the consumer's configuration. Installed implementation files stay available for TypeScript analysis and can be selected explicitly for lint. When a pnpm installation's metadata cannot establish the boundary, the consumer's lint scope retains the source.
+A one-shot check identifies workspace links by their physical path and recognizes injected copies through pnpm's installation metadata. Explicitly selected files and files owned by the invoking package use the selected configuration. Installed implementation files stay available for TypeScript analysis and can be selected explicitly for lint. A workspace manifest or installation map that cannot establish a boundary leaves the source in the consumer's lint scope.
 
 A `files` selector scopes an entry to paths under the config directory. A global `ignores` entry removes matching files from the walk. Both use paths relative to the lint config. Without a selector, the entry applies throughout that invocation's lint scope.
 

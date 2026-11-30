@@ -513,11 +513,7 @@ func runProject(opts *subcommandOpts) (code int) {
 
   var workspace *workspaceProjects
   if opts.workspaceProjects {
-    workspace, err = discoverWorkspaceProjects(prog.identity.PhysicalConfigPath, prog.inputReader)
-    if err != nil {
-      fmt.Fprintln(opts.stderr, err)
-      return 2
-    }
+    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, prog.inputReader)
   }
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, workspace)
   if err != nil {
@@ -832,7 +828,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspac
     findings = prog.runLintCycle(engine)
   } else {
     findings = prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
-    prog.workspaceConfigs = workspace.configs()
+    prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
   }
   timing.lint = time.Since(lintStarted)
   nativeDiags := make([]*shimdw.LintDiagnostic, 0, len(findings))

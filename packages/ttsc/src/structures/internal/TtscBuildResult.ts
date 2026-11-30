@@ -109,6 +109,9 @@ export interface TtscBuildResult {
   /** Physical sibling project configs delegated by a workspace-aware check. */
   workspaceConfigs?: readonly string[];
 
+  /** Default config of the invoking workspace package, including alternate runs. */
+  workspaceOwner?: string;
+
   /**
    * Actual spawn completion fact before null-status coercion. True requires a
    * present native exit status and no terminating signal; absence proves no

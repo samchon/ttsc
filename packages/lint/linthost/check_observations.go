@@ -199,9 +199,11 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
   sort.Strings(inputs)
   var graph *lintCheckGraph
   var workspaceConfigs []string
+  var workspaceOwner string
   if p != nil {
     graph = p.checkGraph()
     workspaceConfigs = p.workspaceConfigs
+    workspaceOwner = p.workspaceOwner
   }
   var unavailable *bool
   if !complete {
@@ -211,12 +213,13 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
   data, err := json.Marshal(struct {
     Graph                *lintCheckGraph    `json:"graph,omitempty"`
     WorkspaceConfigs     []string           `json:"workspaceConfigs,omitempty"`
+    WorkspaceOwner       string             `json:"workspaceOwner,omitempty"`
     HostInputs           []string           `json:"hostInputs"`
     HostInputHashes      map[string]*string `json:"hostInputHashes"`
     HostInputRealpaths   map[string]*string `json:"hostInputRealpaths"`
     ObservationsComplete *bool              `json:"observationsComplete,omitempty"`
     EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
-  }{graph, workspaceConfigs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs()})
+  }{graph, workspaceConfigs, workspaceOwner, inputs, hashes, physicals, unavailable, lintEnvironmentInputs()})
   if err != nil {
     return err
   }

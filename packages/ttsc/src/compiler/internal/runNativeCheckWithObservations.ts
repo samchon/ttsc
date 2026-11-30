@@ -27,7 +27,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * withholds reuse. Missing or malformed successful check metadata is a protocol
  * error. Build metadata is optional cache evidence: unavailable setup, records
  * or cleanup retain the original build result with incomplete observations, so
- * loss of caching cannot turn a fresh successful emit into failure.
+ * loss of caching cannot turn a fresh successful emit into failure. Workspace
+ * project paths are decoded only for checks that requested them.
  *
  * The callback receives only additional transport arguments. This operation
  * owns their accepted canonical private directory and attempts file and empty
@@ -58,6 +59,7 @@ export function runNativeCheckWithObservations(
   command: string = "check",
   projectRoot: string = process.cwd(),
   additionalProjectRoots?: readonly string[],
+  workspaceProjects: boolean = false,
 ): TtscBuildResult {
   const emitting =
     command === "build" && plugin.capabilities?.emitObservations === true;
@@ -113,7 +115,8 @@ export function runNativeCheckWithObservations(
         ...completed,
         ...parseObservations(
           JSON.parse(text),
-          command === "check" &&
+          workspaceProjects &&
+            command === "check" &&
             plugin.capabilities?.workspaceProjectChecks === true,
         ),
       };
@@ -185,6 +188,7 @@ function parseObservations(
   | "graph"
   | "compilerObservations"
   | "workspaceConfigs"
+  | "workspaceOwner"
 > {
   if (!isRecord(value) || !Array.isArray(value.hostInputs))
     throw new Error("expected an observation record and input list");
@@ -223,7 +227,7 @@ function parseObservations(
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
     ...(graph === undefined ? {} : { graph }),
     ...(workspaceProjectChecks
-      ? parseWorkspaceCheckConfigs(value.workspaceConfigs)
+      ? parseWorkspaceCheckConfigs(value.workspaceConfigs, value.workspaceOwner)
       : {}),
     ...(graphUnavailable ? { observationsComplete: false as const } : {}),
     hostInputs: [...inputs],

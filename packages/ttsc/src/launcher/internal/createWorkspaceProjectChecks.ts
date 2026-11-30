@@ -31,8 +31,14 @@ export function createWorkspaceProjectChecks({
   const visited = new Set<string>();
   const checkWorkspaceProjects: NonNullable<
     RunBuildOptions["checkWorkspaceProjects"]
-  > = (consumer, configs) => {
-    visited.add(fs.realpathSync.native(consumer));
+  > = (consumer, configs, owner) => {
+    visited.add(
+      path.join(
+        fs.realpathSync.native(path.dirname(consumer)),
+        path.basename(consumer),
+      ),
+    );
+    if (owner !== undefined) visited.add(owner);
     const result: TtscBuildResult = {
       diagnostics: [],
       status: 0,
@@ -73,8 +79,8 @@ export function createWorkspaceProjectChecks({
       for (const diagnostic of checked.diagnostics)
         result.diagnostics.push(diagnostic);
       result.status ||= checked.status;
-      result.stderr += checked.stderr;
-      result.stdout += checked.stdout;
+      if (checked.stderr) result.stderr += `ttsc: ${config}\n${checked.stderr}`;
+      if (checked.stdout) result.stdout += `ttsc: ${config}\n${checked.stdout}`;
     }
     return result;
   };

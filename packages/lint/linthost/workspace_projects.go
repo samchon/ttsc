@@ -3,7 +3,6 @@
 package linthost
 
 import (
-  "fmt"
   "os"
   "path"
   "path/filepath"
@@ -18,6 +17,7 @@ import (
 // owns compilation and contributor selection for each project.
 type workspaceProjects struct {
   root           string
+  configDir      string
   inputs         *projectInputReader
   consumerConfig string
   enabled        []string
@@ -28,12 +28,12 @@ type workspaceProjects struct {
 }
 
 // discoverWorkspaceProjects reads the nearest workspace manifest starting at
-// the selected config, leaving ordinary non-workspace projects unpartitioned.
-// The workspace's package globs select directories, and a matching directory
-// must contain both a package manifest and a tsconfig before it can own lint.
-func discoverWorkspaceProjects(config string, inputs *projectInputReader) (*workspaceProjects, error) {
-  config = realProjectPath(config)
-  for dir := filepath.Dir(config); ; dir = filepath.Dir(dir) {
+// the selected config directory. An unreadable or malformed manifest leaves
+// the ordinary lint scope in effect. The selected config belongs to its own
+// package even when the invocation uses an alternate config file.
+func discoverWorkspaceProjects(config string, inputs *projectInputReader) *workspaceProjects {
+  configDir := realProjectPath(filepath.Dir(config))
+  for dir := configDir; ; dir = filepath.Dir(dir) {
     file := filepath.Join(dir, "pnpm-workspace.yaml")
     data, err := inputs.ReadFile(file)
     if err == nil {
@@ -41,15 +41,15 @@ func discoverWorkspaceProjects(config string, inputs *projectInputReader) (*work
         Packages []string `yaml:"packages"`
       }
       if err := yaml.Unmarshal(data, &manifest); err != nil {
-        return nil, fmt.Errorf("@ttsc/lint: parse %s: %w", file, err)
+        return nil
       }
       projects := &workspaceProjects{
-        root:           dir,
-        inputs:         inputs,
-        consumerConfig: config,
-        byDirectory:    make(map[string]string),
-        reached:        make(map[string]struct{}),
-        modules:        make(map[string]*workspaceModules),
+        root:        dir,
+        configDir:   configDir,
+        inputs:      inputs,
+        byDirectory: make(map[string]string),
+        reached:     make(map[string]struct{}),
+        modules:     make(map[string]*workspaceModules),
       }
       for _, pattern := range manifest.Packages {
         include := !strings.HasPrefix(pattern, "!")
@@ -60,13 +60,14 @@ func discoverWorkspaceProjects(config string, inputs *projectInputReader) (*work
           projects.excluded = append(projects.excluded, normalized)
         }
       }
-      return projects, nil
+      projects.consumerConfig = projects.owner(configDir)
+      return projects
     }
     if !os.IsNotExist(err) {
-      return nil, fmt.Errorf("@ttsc/lint: read %s: %w", file, err)
+      return nil
     }
     if dir == filepath.Dir(dir) {
-      return &workspaceProjects{}, nil
+      return &workspaceProjects{}
     }
   }
 }
@@ -109,6 +110,7 @@ func (p *workspaceProjects) delegate(config string) bool {
 type workspaceModules struct {
   LayoutVersion     int                 `yaml:"layoutVersion"`
   InjectedDeps      map[string][]string `yaml:"injectedDeps"`
+  VirtualStoreDir   string              `yaml:"virtualStoreDir"`
   authoredByInstall map[string]string
 }
 
@@ -121,30 +123,64 @@ func (p *workspaceProjects) installedSource(physical string) (string, bool) {
     if !strings.EqualFold(filepath.Base(dir), "node_modules") {
       continue
     }
-    modules, seen := p.modules[dir]
-    if !seen {
-      modules = p.readModules(dir)
-      p.modules[dir] = modules
-    }
+    modules := p.modulesAt(dir)
     if modules == nil {
       continue
     }
     known = true
-    for candidate := filepath.Dir(physical); candidate != dir; candidate = filepath.Dir(candidate) {
-      if original := modules.authoredByInstall[candidate]; original != "" {
-        relative, err := filepath.Rel(candidate, physical)
-        if err != nil {
-          return "", false
-        }
-        authored := filepath.Join(original, relative)
-        if !p.fileExists(authored) {
-          return "", false
-        }
-        return authored, true
-      }
+    if authored, mapped := p.authoredSource(modules, physical); mapped {
+      return authored, authored != ""
     }
   }
-  return "", known
+  if known {
+    return "", true
+  }
+  // A custom virtual store can sit outside every installation directory in
+  // the resolved source path. Consult only the invoking workspace's installs
+  // and require the manifest to name the containing virtual store.
+  for dir := p.configDir; ; dir = filepath.Dir(dir) {
+    if modules := p.modulesAt(filepath.Join(dir, "node_modules")); modules != nil &&
+      filepathInsideDirectory(modules.VirtualStoreDir, physical) {
+      if authored, mapped := p.authoredSource(modules, physical); mapped {
+        return authored, authored != ""
+      }
+      return "", true
+    }
+    if dir == p.root || dir == filepath.Dir(dir) {
+      return "", false
+    }
+  }
+}
+
+// modulesAt memoizes one pnpm layout per observed installation directory.
+func (p *workspaceProjects) modulesAt(directory string) *workspaceModules {
+  modules, seen := p.modules[directory]
+  if !seen {
+    modules = p.readModules(directory)
+    p.modules[directory] = modules
+  }
+  return modules
+}
+
+// authoredSource distinguishes an absent mapping from an injected copy whose
+// original disappeared. The latter must stay in the ordinary lint scope.
+func (p *workspaceProjects) authoredSource(modules *workspaceModules, physical string) (string, bool) {
+  if len(modules.authoredByInstall) == 0 {
+    return "", false
+  }
+  for dir := filepath.Dir(physical); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+    if original := modules.authoredByInstall[dir]; original != "" {
+      relative, err := filepath.Rel(dir, physical)
+      if err == nil {
+        authored := filepath.Join(original, relative)
+        if p.fileExists(authored) {
+          return authored, true
+        }
+      }
+      return "", true
+    }
+  }
+  return "", false
 }
 
 // readModules indexes the exact package roots in pnpm's layout-5 manifest.
@@ -158,6 +194,10 @@ func (p *workspaceProjects) readModules(directory string) *workspaceModules {
   if err := yaml.Unmarshal(contents, modules); err != nil || modules.LayoutVersion != 5 {
     return nil
   }
+  if modules.VirtualStoreDir == "" {
+    modules.VirtualStoreDir = ".pnpm"
+  }
+  modules.VirtualStoreDir = realProjectPath(absoluteProjectPath(directory, modules.VirtualStoreDir))
   base := filepath.Dir(directory)
   modules.authoredByInstall = make(map[string]string)
   for original, copies := range modules.InjectedDeps {
@@ -174,6 +214,12 @@ func (p *workspaceProjects) readModules(directory string) *workspaceModules {
   return modules
 }
 
+// filepathInsideDirectory checks native path containment across volume roots.
+func filepathInsideDirectory(directory, file string) bool {
+  relative, err := filepath.Rel(directory, file)
+  return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
 // owner memoizes both resolved and absent ownership per reached directory.
 // It traverses only ancestors of Program sources, with a nested workspace
 // boundary taking precedence over the containing workspace's patterns.
@@ -188,10 +234,14 @@ func (p *workspaceProjects) owner(dir string) string {
   }
   config := ""
   if dir == p.root || !p.fileExists(filepath.Join(dir, "pnpm-workspace.yaml")) {
-    if p.includes(filepath.ToSlash(relative)) && p.fileExists(filepath.Join(dir, "package.json")) {
+    if p.fileExists(filepath.Join(dir, "package.json")) {
       candidate := filepath.Join(dir, "tsconfig.json")
-      if p.fileExists(candidate) {
-        config = realProjectPath(candidate)
+      if p.includes(filepath.ToSlash(relative)) {
+        if p.fileExists(candidate) {
+          config = candidate
+        }
+      } else if dir != p.root && !p.fileExists(candidate) {
+        config = p.owner(filepath.Dir(dir))
       }
     } else if dir != p.root {
       config = p.owner(filepath.Dir(dir))
@@ -207,30 +257,34 @@ func (p *workspaceProjects) includes(relative string) bool {
   if relative == "." {
     return true
   }
+  if strings.Contains("/"+relative+"/", "/bower_components/") {
+    return false
+  }
   for _, pattern := range p.excluded {
-    if matchGlob(pattern, relative) {
+    if matchWorkspacePackageGlob(pattern, relative) {
       return false
     }
   }
   for _, pattern := range p.enabled {
-    if matchGlob(pattern, relative) {
+    if matchWorkspacePackageGlob(pattern, relative) {
       return true
     }
   }
   return false
 }
 
-// configs returns each reached config once in deterministic native spelling.
-func (p *workspaceProjects) configs() []string {
+// configs returns the invoking package's default config and each reached
+// config once. Supplying the owner closes cycles back to alternate configs.
+func (p *workspaceProjects) configs() (string, []string) {
   if p == nil || len(p.reached) == 0 {
-    return nil
+    return "", nil
   }
   configs := make([]string, 0, len(p.reached))
   for config := range p.reached {
     configs = append(configs, config)
   }
   sort.Strings(configs)
-  return configs
+  return p.consumerConfig, configs
 }
 
 // fileExists tests an authored file candidate without reading its

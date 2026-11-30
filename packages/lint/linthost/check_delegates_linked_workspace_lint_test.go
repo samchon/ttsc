@@ -7,53 +7,105 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
+  "strings"
   "testing"
 )
 
-// TestCheckDelegatesLinkedWorkspaceLint verifies the native check's workspace
-// project report and consumer lint filtering over actual resolved imports.
+// TestCheckDelegatesLinkedWorkspaceLint verifies which project owns an
+// implicit TypeScript source when a native check requests workspace projects.
 //
-//  1. Create a workspace with two package configs and an implementation import.
-//  2. Request check observations and workspace delegation.
-//  3. Assert one owning config and no consumer lint diagnostic.
+//  1. Create packages with distinct configs and one implementation import.
+//  2. Check with a workspace manifest and a consumer-specific lint rule.
+//  3. Assert the delegated config or the consumer's lint diagnostic.
 //
-// @evidence contracts/testing.md#behavioral-verification The native check returns the independently authored sibling config and no no-var report for its source.
-// @evidence contracts/testing.md#independent-expectations The workspace patterns and exact config path in the fixture define the expected owner; the call's output cannot establish its own expected value.
-// @evidence contracts/testing.md#distinguishing-cases The consumer's tsconfig lists only its source, and the sibling's source is an implicit implementation import; installed and explicitly selected sources have separate coverage.
-// @evidence contracts/testing.md#execution-ownership The Go unit invokes RunCheckWithIO directly with authored native fixtures and reads its actual observation artifact; no plugin build or child compiler runs.
+// @evidence contracts/testing.md#behavioral-verification The real check reports the expected package config and filters its source, or retains a no-var diagnostic under the consumer config.
+// @evidence contracts/testing.md#independent-expectations Each case authors its workspace manifest, import, config and expectation independently of the check's resolution output.
+// @evidence contracts/testing.md#distinguishing-cases Ordinary, explicitly named hidden, and injected packages in a custom store delegate. Wildcard-hidden, ignored, malformed-manifest and same-package alternate-config cases retain consumer lint.
+// @evidence contracts/testing.md#execution-ownership Each subtest invokes RunCheckWithIO directly and reads its own observation file. The launcher and child checks are covered at the E2E boundary.
 func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
-  root := t.TempDir()
-  app := filepath.Join(root, "app")
-  sibling := filepath.Join(root, "packages", "api")
-  config := filepath.Join(sibling, "tsconfig.json")
-  report := filepath.Join(root, "check.json")
-  writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
-  writeFile(t, filepath.Join(app, "src", "main.ts"), `export { value } from "../../packages/api/src/index";`)
-  writeFile(t, filepath.Join(sibling, "package.json"), `{"name":"api"}`)
-  writeFile(t, config, `{"files":["src/index.ts"]}`)
-  writeFile(t, filepath.Join(sibling, "src", "index.ts"), `export var value = 1;`)
-  seedLintRules(t, app, map[string]string{"no-var": "error"})
-  var stdout, stderr bytes.Buffer
-  status := RunCheckWithIO([]string{
-    "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
-    "--check-observations-json", report,
-  }, &stdout, &stderr)
-  if status != 0 || stderr.Len() != 0 {
-    t.Fatalf("check status %d: %s", status, stderr.String())
-  }
-  contents, err := os.ReadFile(report)
-  if err != nil {
-    t.Fatal(err)
-  }
-  var result struct {
-    WorkspaceConfigs []string `json:"workspaceConfigs"`
-  }
-  if err := json.Unmarshal(contents, &result); err != nil {
-    t.Fatal(err)
-  }
-  if len(result.WorkspaceConfigs) != 1 || result.WorkspaceConfigs[0] != realProjectPath(config) {
-    t.Fatalf("workspace configs %v, want %s", result.WorkspaceConfigs, config)
+  for _, test := range []struct {
+    name, directory, manifest string
+    alternate, delegate       bool
+  }{
+    {"ordinary", "packages/api", "packages: [app, packages/*]\n", false, true},
+    {"wildcard-hidden", "packages/.hidden", "packages: [app, packages/**]\n", false, false},
+    {"explicit-hidden", "packages/.hidden", "packages: [app, '**/{.hidden,api}']\n", false, true},
+    {"external-store", "packages/api", "packages: [app, packages/*]\n", false, true},
+    {"ignored-directory", "bower_components/api", "packages: [app, '**']\n", false, false},
+    {"alternate-config", "packages/api", "packages: [packages/*]\n", true, false},
+    {"malformed-manifest", "packages/api", "packages: [\n", false, false},
+  } {
+    t.Run(test.name, func(t *testing.T) {
+      root := t.TempDir()
+      app := filepath.Join(root, "app")
+      sibling := filepath.Join(root, test.directory)
+      siblingConfig := filepath.Join(sibling, "tsconfig.json")
+      configName := "tsconfig.json"
+      if test.alternate {
+        app = sibling
+        configName = "tsconfig.build.json"
+      }
+      appConfig := filepath.Join(app, configName)
+      report := filepath.Join(root, "check.json")
+      writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), test.manifest)
+      writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
+      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
+      writeFile(t, appConfig, `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+      authored := filepath.Join(sibling, "src", "index.ts")
+      writeFile(t, authored, `export var value = 1;`)
+      selected := authored
+      if test.name == "external-store" {
+        injected := "virtual-store/copy/node_modules/api"
+        selected = filepath.Join(root, injected, "src", "index.ts")
+        if err := os.MkdirAll(filepath.Dir(selected), 0755); err != nil {
+          t.Fatal(err)
+        }
+        if err := os.Link(authored, selected); err != nil {
+          t.Fatal(err)
+        }
+        writeFile(t, filepath.Join(root, "node_modules", ".modules.yaml"),
+          "layoutVersion: 5\nvirtualStoreDir: ../virtual-store\ninjectedDeps:\n  packages/api: ["+injected+"]\n")
+      }
+      source, err := filepath.Rel(filepath.Join(app, "src"), strings.TrimSuffix(selected, ".ts"))
+      if err != nil {
+        t.Fatal(err)
+      }
+      source = filepath.ToSlash(source)
+      if test.alternate {
+        source = "./" + source
+      }
+      writeFile(t, filepath.Join(app, "src", "main.ts"), `export { value } from "`+source+`";`)
+      writeFile(t, filepath.Join(sibling, "package.json"), `{"name":"api"}`)
+      writeFile(t, siblingConfig, `{"files":["src/index.ts"]}`)
+      seedLintRules(t, app, map[string]string{"no-var": "error"})
+      var stdout, stderr bytes.Buffer
+      status := RunCheckWithIO([]string{
+        "--cwd", app, "--tsconfig", appConfig, "--plugins-json", lintManifest(t),
+        "--workspace-projects", "--check-observations-json", report,
+      }, &stdout, &stderr)
+      contents, err := os.ReadFile(report)
+      if err != nil {
+        t.Fatalf("check status %d, report: %v\n%s", status, err, stderr.String())
+      }
+      var result struct {
+        WorkspaceConfigs []string `json:"workspaceConfigs"`
+        WorkspaceOwner   string   `json:"workspaceOwner"`
+      }
+      if err := json.Unmarshal(contents, &result); err != nil {
+        t.Fatal(err)
+      }
+      if test.delegate {
+        expected := filepath.Join(realProjectPath(sibling), "tsconfig.json")
+        if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 1 || result.WorkspaceConfigs[0] != expected {
+          t.Fatalf("check status %d, workspace configs %v, want %s\n%s", status, result.WorkspaceConfigs, expected, stderr.String())
+        }
+        if owner := filepath.Join(realProjectPath(root), "tsconfig.json"); result.WorkspaceOwner != owner {
+          t.Fatalf("workspace owner %q, want %q", result.WorkspaceOwner, owner)
+        }
+      } else if status != 2 || len(result.WorkspaceConfigs) != 0 || !strings.Contains(stderr.String(), "[no-var]") {
+        t.Fatalf("check status %d, workspace configs %v, want consumer no-var\n%s", status, result.WorkspaceConfigs, stderr.String())
+      }
+    })
   }
 }

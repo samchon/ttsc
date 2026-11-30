@@ -50,6 +50,7 @@ type program struct {
   inputReader      *projectInputReader
   configInputs     []configDependencyFingerprint
   workspaceConfigs []string
+  workspaceOwner   string
   tsProgram        *shimcompiler.Program
   parsed           *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper

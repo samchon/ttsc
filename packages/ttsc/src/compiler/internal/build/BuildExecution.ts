@@ -457,51 +457,52 @@ export namespace BuildExecution {
       const compilers = execution.nativePlugins.filter(
         (plugin) => plugin.stage === "transform",
       );
-      const checked = runNativeCheckPlugins(buildOptions, execution, timing);
-      if (checked.status !== 0) {
-        if (
-          checked.processCompletedNormally === true &&
-          checked.typeScriptDiagnosticsReported === true
-        )
-          return checked;
-        return appendTypeScriptDiagnosticsAfterPluginFailure(
-          checked,
+      const consumer = runNativeCheckPlugins(buildOptions, execution, timing);
+      if (consumer.status !== 0 || buildOptions.emit === false) {
+        let analyzed = consumer;
+        if (consumer.status !== 0) {
+          if (
+            consumer.processCompletedNormally !== true ||
+            consumer.typeScriptDiagnosticsReported !== true
+          )
+            analyzed = appendTypeScriptDiagnosticsAfterPluginFailure(
+              consumer,
+              buildOptions,
+              execution,
+            );
+        } else if (buildOptions.format !== true) {
+          // Format is write-only. A check continues through the consumer's
+          // normal analyzer before the delegated projects add diagnostics.
+          const transformed = runAnalysisTransformHosts(
+            buildOptions,
+            execution,
+            consumer,
+            timing,
+          );
+          if (transformed !== undefined) analyzed = transformed;
+          else if (
+            !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins)
+          )
+            analyzed = appendBuildOutput(
+              consumer,
+              runTsgo(execution, ["--noEmit"], buildOptions),
+            );
+        }
+        return completeWorkspaceChecks(
+          analyzed,
+          consumer,
           buildOptions,
-          execution,
+          execution.tsconfig,
         );
       }
 
-      if (buildOptions.emit === false) {
-        if (buildOptions.format === true) {
-          // Format mode is write-only by contract: the lint sidecar
-          // already rewrote source files and reported nothing. Running
-          // tsgo --noEmit OR a transform compiler afterwards would either
-          // surface unrelated type errors as if they were format failures
-          // (tsgo path) or apply transform-stage rewrites on top of the
-          // formatted source (transform path), both of which break the
-          // documented "ttsc format only formats" guarantee. The
-          // short-circuit fires before either branch so format mode is a
-          // single concern regardless of how many compilers the project
-          // configures. Callers that want a recheck or a transform pass
-          // after format should run `ttsc check` / `ttsc build` as a
-          // separate invocation.
-          return checked;
-        }
-        const transformed = runAnalysisTransformHosts(
-          buildOptions,
-          execution,
-          checked,
-          timing,
-        );
-        if (transformed !== undefined) return transformed;
-        if (checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins)) {
-          return checked;
-        }
-        return appendBuildOutput(
-          checked,
-          runTsgo(execution, ["--noEmit"], buildOptions),
-        );
-      }
+      const checked = completeWorkspaceChecks(
+        consumer,
+        consumer,
+        buildOptions,
+        execution.tsconfig,
+      );
+      if (checked.status !== 0) return checked;
 
       let result: TtscBuildResult;
       if (compilers.length !== 0) {
@@ -1482,13 +1483,16 @@ export namespace BuildExecution {
    * format are effectful native verbs even though their descriptor has check
    * stage; they keep their original streams/status without a check graph.
    * Undeclared transport leaves the host's original argv and input contract
-   * intact.
+   * intact. When requested, the check stages return the workspace configs
+   * alongside the consumer's result for the launcher to check separately.
    */
   function runNativeCheckPlugins(
     options: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
+    let workspaceConfigs: Set<string> | undefined;
+    let workspaceOwner: string | undefined;
     let out: TtscBuildResult = {
       diagnostics: [],
       status: 0,
@@ -1524,45 +1528,42 @@ export namespace BuildExecution {
             options.cwd ?? process.cwd(),
           ),
         ],
+        options.checkWorkspaceProjects !== undefined &&
+          args.includes("--workspace-projects"),
       );
-      out = appendBuildOutput(
-        out,
-        completeWorkspaceChecks(result, options, execution.tsconfig),
-      );
-      if (out.status !== 0) {
-        return out;
+      if (result.workspaceConfigs?.length) {
+        workspaceConfigs ??= new Set();
+        workspaceOwner ??= result.workspaceOwner;
+        for (const config of result.workspaceConfigs)
+          workspaceConfigs.add(config);
       }
+      out = appendBuildOutput(out, result);
+      if (out.status !== 0) break;
     }
-    return out;
+    return workspaceConfigs === undefined
+      ? out
+      : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
   }
 
   /**
-   * Run the CLI's workspace check continuation before the consumer can emit. It
-   * contributes diagnostics and status without replacing the consumer's Program
-   * membership, observation graph, or diagnostic receipt.
-   *
-   * @evidence contracts/common.md#principled-implementation Only an opted-in CLI call consumes nonempty native delegation. Independent project checks affect the final status and output while the original report still owns its Program.
-   * @evidence contracts/common.md#clear-and-simple-design The check stage owns when delegated failures block later stages. The launcher callback owns project selection and visited state.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The child Program's graph and source ownership cannot replace the consumer's input observations.
-   * @evidence contracts/common.md#meaningful-documentation The comment states the continuation's execution order and report ownership.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation passes through paths already validated by the check transport. Filesystem and process boundaries belong to the callback.
-   * @evidence contracts/performance.md#efficient-algorithms An absent callback or empty delegation returns the original result. Combining reports copies diagnostic references and combines stream text once; delegated checks have their own compiler costs.
-   * @evidence contracts/performance.md#reuse-equivalent-work The callback owns per-invocation deduplication. This adapter adds no independent result cache.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Report data transfers to the caller. The adapter acquires no resource for itself.
+   * Add delegated diagnostics without making a sibling own the consumer's
+   * result metadata.
    */
-  export function completeWorkspaceChecks(
+  function completeWorkspaceChecks(
     result: TtscBuildResult,
+    consumer: TtscBuildResult,
     options: RunBuildOptions,
     tsconfig: string,
   ): TtscBuildResult {
     if (
-      !result.workspaceConfigs?.length ||
+      !consumer.workspaceConfigs?.length ||
       options.checkWorkspaceProjects === undefined
     )
       return result;
     const workspace = options.checkWorkspaceProjects(
       tsconfig,
-      result.workspaceConfigs,
+      consumer.workspaceConfigs,
+      consumer.workspaceOwner,
     );
     return {
       ...result,

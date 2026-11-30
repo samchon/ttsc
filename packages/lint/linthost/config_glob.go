@@ -219,6 +219,24 @@ type configGlobMatcher struct {
   pending []configGlobPosition
   seen    map[configGlobPosition]bool
   classes map[configGlobClassKey][]int
+  // One past the final hidden component when a workspace pattern requires
+  // a literal leading dot. Zero keeps the ordinary lint selector semantics.
+  hiddenEnd int
+}
+
+// matchWorkspacePackageGlob applies pnpm's leading-dot rule only to package
+// membership. The ordinary matcher handles paths without hidden components.
+func matchWorkspacePackageGlob(pattern, name string) bool {
+  if !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") {
+    return matchGlob(pattern, name)
+  }
+  matcher := newConfigGlobMatcher(compileConfigGlob(pattern), name)
+  for index, part := range matcher.parts {
+    if strings.HasPrefix(part, ".") {
+      matcher.hiddenEnd = index + 1
+    }
+  }
+  return matcher.matches()
 }
 
 func newConfigGlobMatcher(graph *configGlob, name string) *configGlobMatcher {
@@ -257,7 +275,8 @@ func (m *configGlobMatcher) matches() bool {
       zero := position
       zero.globstar = false
       enqueue(zero)
-      if position.part < len(parts) {
+      if position.part < len(parts) &&
+        (position.part >= m.hiddenEnd || !strings.HasPrefix(parts[position.part], ".")) {
         position.part++
         enqueue(position)
       }
@@ -274,7 +293,7 @@ func (m *configGlobMatcher) matches() bool {
             continue
           }
           tail := g.head(second.next)
-          if tail.end {
+          if tail.end && position.part >= m.hiddenEnd {
             return true
           }
           for _, edge := range tail.edges {
@@ -285,8 +304,16 @@ func (m *configGlobMatcher) matches() bool {
         }
       }
       if position.part < len(parts) {
-        position.boundary = false
-        enqueue(position)
+        if position.part < m.hiddenEnd && strings.HasPrefix(parts[position.part], ".") {
+          for _, edge := range head.edges {
+            if edge.value == '.' {
+              enqueue(configGlobPosition{node: edge.next, part: position.part, offset: 1})
+            }
+          }
+        } else {
+          position.boundary = false
+          enqueue(position)
+        }
       }
       continue
     }

@@ -26,6 +26,7 @@ export type RunBuildOptions = TtscBuildOptions & {
   checkWorkspaceProjects?: (
     consumerConfig: string,
     configs: readonly string[],
+    ownerConfig?: string,
   ) => TtscBuildResult;
   /** Persistent private-runtime emit documents; absence keeps ordinary builds. */
   runtimeCacheDir?: string;

@@ -8,10 +8,10 @@ type workspaceProjects struct{}
 
 // discoverWorkspaceProjects leaves the browser on its existing source scope.
 // Separate workspace builds are owned by the native CLI launcher.
-func discoverWorkspaceProjects(string, *projectInputReader) (*workspaceProjects, error) {
-  return nil, nil
+func discoverWorkspaceProjects(string, *projectInputReader) *workspaceProjects {
+  return nil
 }
 
 func (*workspaceProjects) skipConsumerLint(string, bool) bool { return false }
 
-func (*workspaceProjects) configs() []string { return nil }
+func (*workspaceProjects) configs() (string, []string) { return "", nil }
