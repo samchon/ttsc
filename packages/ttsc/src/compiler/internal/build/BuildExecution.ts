@@ -457,51 +457,52 @@ export namespace BuildExecution {
       const compilers = execution.nativePlugins.filter(
         (plugin) => plugin.stage === "transform",
       );
-      const checked = runNativeCheckPlugins(buildOptions, execution, timing);
-      if (checked.status !== 0) {
-        if (
-          checked.processCompletedNormally === true &&
-          checked.typeScriptDiagnosticsReported === true
-        )
-          return checked;
-        return appendTypeScriptDiagnosticsAfterPluginFailure(
-          checked,
+      const consumer = runNativeCheckPlugins(buildOptions, execution, timing);
+      if (consumer.status !== 0 || buildOptions.emit === false) {
+        let analyzed = consumer;
+        if (consumer.status !== 0) {
+          if (
+            consumer.processCompletedNormally !== true ||
+            consumer.typeScriptDiagnosticsReported !== true
+          )
+            analyzed = appendTypeScriptDiagnosticsAfterPluginFailure(
+              consumer,
+              buildOptions,
+              execution,
+            );
+        } else if (buildOptions.format !== true) {
+          // Format is write-only. A check continues through the consumer's
+          // normal analyzer before the delegated projects add diagnostics.
+          const transformed = runAnalysisTransformHosts(
+            buildOptions,
+            execution,
+            consumer,
+            timing,
+          );
+          if (transformed !== undefined) analyzed = transformed;
+          else if (
+            !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins)
+          )
+            analyzed = appendBuildOutput(
+              consumer,
+              runTsgo(execution, ["--noEmit"], buildOptions),
+            );
+        }
+        return completeWorkspaceChecks(
+          analyzed,
+          consumer,
           buildOptions,
-          execution,
+          execution.tsconfig,
         );
       }
 
-      if (buildOptions.emit === false) {
-        if (buildOptions.format === true) {
-          // Format mode is write-only by contract: the lint sidecar
-          // already rewrote source files and reported nothing. Running
-          // tsgo --noEmit OR a transform compiler afterwards would either
-          // surface unrelated type errors as if they were format failures
-          // (tsgo path) or apply transform-stage rewrites on top of the
-          // formatted source (transform path), both of which break the
-          // documented "ttsc format only formats" guarantee. The
-          // short-circuit fires before either branch so format mode is a
-          // single concern regardless of how many compilers the project
-          // configures. Callers that want a recheck or a transform pass
-          // after format should run `ttsc check` / `ttsc build` as a
-          // separate invocation.
-          return checked;
-        }
-        const transformed = runAnalysisTransformHosts(
-          buildOptions,
-          execution,
-          checked,
-          timing,
-        );
-        if (transformed !== undefined) return transformed;
-        if (checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins)) {
-          return checked;
-        }
-        return appendBuildOutput(
-          checked,
-          runTsgo(execution, ["--noEmit"], buildOptions),
-        );
-      }
+      const checked = completeWorkspaceChecks(
+        consumer,
+        consumer,
+        buildOptions,
+        execution.tsconfig,
+      );
+      if (checked.status !== 0) return checked;
 
       let result: TtscBuildResult;
       if (compilers.length !== 0) {
@@ -1482,13 +1483,16 @@ export namespace BuildExecution {
    * format are effectful native verbs even though their descriptor has check
    * stage; they keep their original streams/status without a check graph.
    * Undeclared transport leaves the host's original argv and input contract
-   * intact.
+   * intact. When requested, the check stages return the workspace configs
+   * alongside the consumer's result for the launcher to check separately.
    */
   function runNativeCheckPlugins(
     options: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
+    let workspaceConfigs: Set<string> | undefined;
+    let workspaceOwner: string | undefined;
     let out: TtscBuildResult = {
       diagnostics: [],
       status: 0,
@@ -1524,13 +1528,50 @@ export namespace BuildExecution {
             options.cwd ?? process.cwd(),
           ),
         ],
+        options.checkWorkspaceProjects !== undefined &&
+          args.includes("--workspace-projects"),
       );
-      out = appendBuildOutput(out, result);
-      if (result.status !== 0) {
-        return out;
+      if (result.workspaceConfigs?.length) {
+        workspaceConfigs ??= new Set();
+        workspaceOwner ??= result.workspaceOwner;
+        for (const config of result.workspaceConfigs)
+          workspaceConfigs.add(config);
       }
+      out = appendBuildOutput(out, result);
+      if (out.status !== 0) break;
     }
-    return out;
+    return workspaceConfigs === undefined
+      ? out
+      : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
+  }
+
+  /**
+   * Add delegated diagnostics without making a sibling own the consumer's
+   * result metadata.
+   */
+  function completeWorkspaceChecks(
+    result: TtscBuildResult,
+    consumer: TtscBuildResult,
+    options: RunBuildOptions,
+    tsconfig: string,
+  ): TtscBuildResult {
+    if (
+      !consumer.workspaceConfigs?.length ||
+      options.checkWorkspaceProjects === undefined
+    )
+      return result;
+    const workspace = options.checkWorkspaceProjects(
+      tsconfig,
+      consumer.workspaceConfigs,
+      consumer.workspaceOwner,
+    );
+    return {
+      ...result,
+      diagnostics: [...result.diagnostics, ...workspace.diagnostics],
+      status: result.status || workspace.status,
+      stderr: result.stderr + workspace.stderr,
+      stdout: result.stdout + workspace.stdout,
+    };
   }
 
   /**

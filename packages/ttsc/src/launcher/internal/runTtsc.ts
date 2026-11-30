@@ -29,6 +29,7 @@ import type { ITtscProjectInputSnapshot } from "../../structures/internal/ITtscP
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import { PendingResidentCheckWatchChanges } from "./PendingResidentCheckWatchChanges";
 import type { TtscBuildMode } from "./TtscBuildMode";
+import { createWorkspaceProjectChecks } from "./createWorkspaceProjectChecks";
 import { getCompilerVersionText } from "./getCompilerVersionText";
 import { parseTtscBuildArgs } from "./parseTtscBuildArgs";
 import { prepareTtscBuildMode } from "./prepareTtscBuildMode";
@@ -150,7 +151,10 @@ function runCompatibleBuild(
   );
   if (options.watch) return runWatch(options, checkOnly);
   if (options.files.length !== 0) return runSingleFile(options);
-  const result = runBuild(options);
+  const result = runBuild({
+    ...options,
+    checkWorkspaceProjects: createWorkspaceProjectChecks(options),
+  });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   return result.status;

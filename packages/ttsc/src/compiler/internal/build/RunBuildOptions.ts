@@ -1,5 +1,6 @@
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOptions";
+import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type {
   TtscPluginSourceInputsHandler,
   TtscProjectInputsHandler,
@@ -21,6 +22,12 @@ import type { RuntimeBuildCache } from "./RuntimeBuildCache";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export type RunBuildOptions = TtscBuildOptions & {
+  /** Run checks for the sibling projects delegated by a CLI check host. */
+  checkWorkspaceProjects?: (
+    consumerConfig: string,
+    configs: readonly string[],
+    ownerConfig?: string,
+  ) => TtscBuildResult;
   /** Persistent private-runtime emit documents; absence keeps ordinary builds. */
   runtimeCacheDir?: string;
   /** Current ownership of a system runtime build's run and store paths. */

@@ -60,7 +60,7 @@ func TestConfigGlobBoundsMatchingWork(t *testing.T) {
         t.Logf("native size=%d patternParts=%d nameParts=%d visited=%d matched=%v", size, len(matcher.pattern), len(matcher.name), len(matcher.states), row.want)
         continue
       }
-      graph := compileConfigGlob(row.pattern)
+      graph := compileConfigGlob(row.pattern, filepath.Separator)
       matcher := newConfigGlobMatcher(graph, row.name)
       if got := matcher.matches(); got != row.want {
         t.Errorf("size=%d pattern=%q name=%q: got %v want %v", size, row.pattern, row.name, got, row.want)

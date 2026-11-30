@@ -49,9 +49,13 @@ npx ttsc format         # rewrite source files with the format rules only
 
 ## Which files are linted
 
-The lint pass reads the TypeScript the type-check pass reads: your `tsconfig.json` file list, plus every `.ts`, `.tsx`, `.mts`, and `.cts` source the Program pulled in through an import. In a pnpm workspace where a package publishes `./src/index.ts` as its entry, every consumer resolves that package to first-party TypeScript, so a consumer's run reports on it and a project rule receives it in `ctx.Sources`.
+The lint pass reads your `tsconfig.json` file list and imported `.ts`, `.tsx`, `.mts`, and `.cts` sources. In a one-shot `ttsc check` or `ttsc build`, a source import that reaches a pnpm workspace package with its own `tsconfig.json` checks that package once with its own compiler and lint settings. The consumer's compiler still resolves and checks the import as usual. A package reached through a declaration entry point adds no workspace check.
 
-Your config decides what runs there. A `files` selector scopes an entry to the paths it names, and a path outside the config's own directory matches no selector, so a config written as `files: ["src/**/*.ts"]` reports nothing on an imported sibling. A config with no selector applies its rules everywhere it reads, including that sibling. A global `ignores` entry removes a file from the walk as well, and its patterns anchor at the config's directory the same way, so it reaches an imported file inside your project rather than a sibling above it.
+A one-shot check identifies workspace links by their physical path and recognizes injected copies through pnpm's installation metadata. Explicitly selected files and files owned by the invoking package use the selected configuration. Installed implementation files stay available for TypeScript analysis and can be selected explicitly for lint. A workspace manifest or installation map that cannot establish a boundary leaves the source in the consumer's lint scope.
+
+Workspace package patterns use forward slashes between path components and backslashes for glob escapes on every platform.
+
+A `files` selector scopes an entry to paths under the config directory. A global `ignores` entry removes matching files from the walk. Both use paths relative to the lint config. Without a selector, the entry applies throughout that invocation's lint scope.
 
 Rules reuse compiled custom regular expressions, including compilation errors, while their loaded configuration remains in use. In an editor session, reloading a configuration releases its old pattern cache once nothing still uses that loaded configuration.
 

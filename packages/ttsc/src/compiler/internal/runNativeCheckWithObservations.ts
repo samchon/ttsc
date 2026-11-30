@@ -9,6 +9,7 @@ import {
   parseGraphInputObservations,
   parseReferenceGraph,
 } from "./parseNativeTransformOutput";
+import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
  * Execute a check or opted-in build with same-generation input observations,
@@ -26,7 +27,8 @@ import {
  * withholds reuse. Missing or malformed successful check metadata is a protocol
  * error. Build metadata is optional cache evidence: unavailable setup, records
  * or cleanup retain the original build result with incomplete observations, so
- * loss of caching cannot turn a fresh successful emit into failure.
+ * loss of caching cannot turn a fresh successful emit into failure. Workspace
+ * project paths are decoded only for checks that requested them.
  *
  * The callback receives only additional transport arguments. This operation
  * owns their accepted canonical private directory and attempts file and empty
@@ -57,6 +59,7 @@ export function runNativeCheckWithObservations(
   command: string = "check",
   projectRoot: string = process.cwd(),
   additionalProjectRoots?: readonly string[],
+  workspaceProjects: boolean = false,
 ): TtscBuildResult {
   const emitting =
     command === "build" && plugin.capabilities?.emitObservations === true;
@@ -108,7 +111,15 @@ export function runNativeCheckWithObservations(
       });
     }
     try {
-      return { ...completed, ...parseObservations(JSON.parse(text)) };
+      return {
+        ...completed,
+        ...parseObservations(
+          JSON.parse(text),
+          workspaceProjects &&
+            command === "check" &&
+            plugin.capabilities?.workspaceProjectChecks === true,
+        ),
+      };
     } catch (error) {
       if (emitting) return { ...completed, observationsComplete: false };
       throw new Error("ttsc: invalid check observation metadata", {
@@ -166,6 +177,7 @@ function assertDirectoryOwnership(directory: string, captured: fs.Stats): void {
 /** Decode declared native inputs without refreshing producer observations. */
 function parseObservations(
   value: unknown,
+  workspaceProjectChecks: boolean,
 ): Pick<
   TtscBuildResult,
   | "environmentInputs"
@@ -175,6 +187,8 @@ function parseObservations(
   | "observationsComplete"
   | "graph"
   | "compilerObservations"
+  | "workspaceConfigs"
+  | "workspaceOwner"
 > {
   if (!isRecord(value) || !Array.isArray(value.hostInputs))
     throw new Error("expected an observation record and input list");
@@ -212,6 +226,9 @@ function parseObservations(
       : {}),
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
     ...(graph === undefined ? {} : { graph }),
+    ...(workspaceProjectChecks
+      ? parseWorkspaceCheckConfigs(value.workspaceConfigs, value.workspaceOwner)
+      : {}),
     ...(graphUnavailable ? { observationsComplete: false as const } : {}),
     hostInputs: [...inputs],
     hostInputHashes: parseWitnesses(value.hostInputHashes, inputs, false),

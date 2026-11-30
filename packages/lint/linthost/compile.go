@@ -289,6 +289,7 @@ type subcommandOpts struct {
   tsgoArgsCwd           string
   projectIdentity       publicrule.ProjectIdentity
   checkObservationsJSON string
+  workspaceProjects     bool
   diagnosticReport      diagnosticcompletion.Request
   batch                 bool
   stdout                io.Writer
@@ -327,13 +328,16 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
   checkers := fs.Int("checkers", 0, "")
   tsgoArgsRaw := fs.String("tsgo-args", "", "")
   checkObservationsJSON := ""
+  workspaceProjects := false
   known := LintFlagAllowList
   if name == "check" {
-    fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
-    known = make(map[string]bool, len(LintFlagAllowList)+1)
+    known = make(map[string]bool, len(LintFlagAllowList)+2)
     for key, value := range LintFlagAllowList {
       known[key] = value
     }
+    fs.BoolVar(&workspaceProjects, "workspace-projects", false, "return sibling workspace projects for separate checks")
+    known["workspace-projects"] = false
+    fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
     known["check-observations-json"] = true
   }
   if err := fs.Parse(filterKnownFlags(args, known)); err != nil {
@@ -374,6 +378,7 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
     tsgoArgsCwd:           decodeTsgoArgsCwd(*tsgoArgsRaw, tsgoArgs),
     projectIdentity:       projectIdentity,
     checkObservationsJSON: checkObservationsJSON,
+    workspaceProjects:     workspaceProjects && checkObservationsJSON != "",
     stdout:                stdout,
     stderr:                stderr,
   }, nil
@@ -506,7 +511,11 @@ func runProject(opts *subcommandOpts) (code int) {
     }
   }
 
-  astDiags, lintDiags, diagnosticsTiming, err := collectDiagnosticsTimed(prog, engine)
+  var workspace *workspaceProjects
+  if opts.workspaceProjects {
+    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, prog.inputReader)
+  }
+  astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, workspace)
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2
@@ -805,10 +814,22 @@ type lintDiagnosticsTiming struct {
 }
 
 func collectDiagnosticsTimed(prog *program, engine *Engine) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
+  return collectScopedDiagnostics(prog, engine, nil)
+}
+
+// collectScopedDiagnostics runs the consumer compiler unchanged and gives the
+// lint engine only the source files retained by the selected lint scope.
+func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspaceProjects) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
   timing := lintDiagnosticsTiming{}
   astDiags := prog.programDiagnostics()
   lintStarted := time.Now()
-  findings := prog.runLintCycle(engine)
+  var findings []*Finding
+  if workspace == nil {
+    findings = prog.runLintCycle(engine)
+  } else {
+    findings = prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
+    prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+  }
   timing.lint = time.Since(lintStarted)
   nativeDiags := make([]*shimdw.LintDiagnostic, 0, len(findings))
   for _, finding := range findings {

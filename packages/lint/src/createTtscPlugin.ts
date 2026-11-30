@@ -38,6 +38,7 @@ type TtscPluginDescriptor = {
     projectInputs?: boolean;
     residentCheck?: boolean;
     threadingArgs?: boolean;
+    workspaceProjectChecks?: true;
   };
   contributors?: TtscPluginContributor[];
   hostInputHashes?: Record<string, string | null>;
@@ -161,6 +162,7 @@ export default function createTtscPlugin(
       projectInputs: true,
       residentCheck: true,
       threadingArgs: true,
+      workspaceProjectChecks: true,
     },
     hostInputHashes: resolvedConfig.hostInputHashes,
     hostInputRealpaths: resolvedConfig.hostInputRealpaths,

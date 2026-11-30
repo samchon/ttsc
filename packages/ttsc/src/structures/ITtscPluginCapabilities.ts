@@ -165,6 +165,9 @@ export interface ITtscPluginCapabilities {
    */
   residentCheck?: boolean;
 
+  /** Whether a check host can delegate reached pnpm projects to the CLI. */
+  workspaceProjectChecks?: true;
+
   /**
    * Whether the sidecar accepts `--singleThreaded` and `--checkers` on its
    * command line. The lint sidecar parses both flags in its shared subcommand
