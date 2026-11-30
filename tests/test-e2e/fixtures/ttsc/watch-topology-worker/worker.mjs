@@ -14,6 +14,7 @@ const { watchDirectoryThroughFsWatch } = await import(pathToFileURL(path.join(ow
 const { deliverWatchEvent, recordWatchers } = await import(pathToFileURL(path.join(workspace, "tests/utils/src/RecordedWatchers.ts")));
 const gate = new Int32Array(shared);
 const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+let revision = 0;
 const wait = (operation) => {
   if (Atomics.load(gate, 0) !== operation) return;
   Atomics.store(gate, 1, 1);
@@ -22,18 +23,23 @@ const wait = (operation) => {
 };
 const topology = new WatchTopology(options, {
   onError: (location, error) => parentPort.postMessage({ event: "error", location, error }),
-  onInputChange: (change) => parentPort.postMessage({ event: "input", change }),
-  onTopologyChange: () => parentPort.postMessage({ event: "topology" }),
+  onInputChange: (change) => {
+    if (change.invalidate === true || change.kind === "config") ++revision;
+    parentPort.postMessage({ event: "input", change, membershipRevision: revision });
+  },
+  onTopologyChange: () => parentPort.postMessage({ event: "topology", membershipRevision: ++revision }),
 }, recorder.openDirectoryWatch, recorder.openFileWatch, fs.readdirSync, () => {
   Atomics.add(gate, 2, 1);
   wait(1);
   if (Atomics.exchange(gate, 3, 0) === 1) throw new Error("owned listing failure");
-  return [path.join(options.cwd, "src/main.ts")];
+  return ["main.ts", "observed.ts", "reported.ts"]
+    .map((file) => path.join(options.cwd, "src", file))
+    .filter((file) => fs.existsSync(file));
 }, () => () => {
   wait(2);
   return undefined;
 });
-serveWatchTopologyWorker(topology, parentPort);
+serveWatchTopologyWorker(topology, parentPort, () => revision);
 control.on("message", (command) => {
   deliverWatchEvent(recorder.watchers, command.path, command.event);
   control.postMessage("delivered");

@@ -65,7 +65,7 @@ import { WatchSettlement } from "./watch/WatchSettlement";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish synchronous dispatch from watch lifetime and explain cleanup authority; parameter and result descriptions are separated from acknowledgments following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution and physical identities anchor reporting, cache containment and deletion; environment lookup preserves native name identity, and process/watch behavior is delegated to supported package boundaries rather than shell commands.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argv tails and delegates parsing, project/plugin discovery, compiler/process work, native identity queries and cache traversal/deletion; these have input-byte/path/dependency and delegated callback costs beyond token cursors. Cleanup deduplicates accepted paths; watch adds topology discovery, fingerprinting and serialized rebuild work, not a fixed total-work bound.
- * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it, and source-built binaries reuse only their validated input identity.
+ * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it. A build's reported files avoid another listing while the watcher's membership revision holds.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watch retains uncapped input/topology/pending-change state and callbacks across cycles. Close marks closed, removes owned timers/listeners, attempts topology cleanup and awaits resident/active settlements; cleanup rejection is reported, not successful backend/descendant closure certification. Returned setup status does not end this lifetime; cache target/identity/output collections are call-local and uncapped.
  */
 export function runTtsc(
@@ -695,6 +695,8 @@ function runWatch(
   let completedBuild = false;
 
   const runOnce = async () => {
+    const watch = topology!;
+    const membershipRevision = watch.membershipRevision;
     settlement.changed();
     const change = pendingChanges.take();
     if (process.env.TTSC_WATCH_DEBUG_INPUTS)
@@ -758,13 +760,20 @@ function runWatch(
       process.stdout.write(`[ttsc] watch build failed\n`);
       ++completedBuilds;
     } finally {
-      if (completed && !closed) {
+      if (
+        completed &&
+        !closed &&
+        watch.membershipRevision === membershipRevision
+      ) {
         try {
           // A filesystem event can arrive after the build reports completion
           // but before post-build reconciliation reaches its re-resolution.
           // Notify for a membership change here as well, otherwise that new
           // input is silently absorbed into the watch set without a rebuild.
-          await topology?.refresh(true, programFiles);
+          // The worker can already have observed a change whose notification
+          // is still in flight. It checks the same revision before applying
+          // this build's report.
+          await watch.refresh(true, programFiles, membershipRevision);
         } catch (error) {
           process.stderr.write(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
