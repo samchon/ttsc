@@ -9,6 +9,7 @@ import {
   parseGraphInputObservations,
   parseReferenceGraph,
 } from "./parseNativeTransformOutput";
+import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
  * Execute a check or opted-in build with same-generation input observations,
@@ -108,7 +109,14 @@ export function runNativeCheckWithObservations(
       });
     }
     try {
-      return { ...completed, ...parseObservations(JSON.parse(text)) };
+      return {
+        ...completed,
+        ...parseObservations(
+          JSON.parse(text),
+          command === "check" &&
+            plugin.capabilities?.workspaceProjectChecks === true,
+        ),
+      };
     } catch (error) {
       if (emitting) return { ...completed, observationsComplete: false };
       throw new Error("ttsc: invalid check observation metadata", {
@@ -166,6 +174,7 @@ function assertDirectoryOwnership(directory: string, captured: fs.Stats): void {
 /** Decode declared native inputs without refreshing producer observations. */
 function parseObservations(
   value: unknown,
+  workspaceProjectChecks: boolean,
 ): Pick<
   TtscBuildResult,
   | "environmentInputs"
@@ -175,6 +184,7 @@ function parseObservations(
   | "observationsComplete"
   | "graph"
   | "compilerObservations"
+  | "workspaceConfigs"
 > {
   if (!isRecord(value) || !Array.isArray(value.hostInputs))
     throw new Error("expected an observation record and input list");
@@ -212,6 +222,9 @@ function parseObservations(
       : {}),
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
     ...(graph === undefined ? {} : { graph }),
+    ...(workspaceProjectChecks
+      ? parseWorkspaceCheckConfigs(value.workspaceConfigs)
+      : {}),
     ...(graphUnavailable ? { observationsComplete: false as const } : {}),
     hostInputs: [...inputs],
     hostInputHashes: parseWitnesses(value.hostInputHashes, inputs, false),

@@ -119,7 +119,7 @@ export namespace NativePluginArguments {
    */
   export function createNativeCheckArgs(
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
-    options: TtscBuildOptions,
+    options: RunBuildOptions,
     plugin: ITtscLoadedNativePlugin,
   ): string[] {
     const args = [
@@ -128,6 +128,13 @@ export namespace NativePluginArguments {
       "--plugins-json=" + serializeNativePlugins(execution.nativePlugins),
       "--cwd=" + execution.projectRoot,
     ];
+    if (
+      args[0] === "check" &&
+      options.checkWorkspaceProjects !== undefined &&
+      plugin.capabilities?.workspaceProjectChecks === true &&
+      plugin.capabilities.checkObservations === true
+    )
+      args.push("--workspace-projects");
     if (plugin.capabilities?.projectContextArgs === true) {
       args.push(
         ...createNativeProjectContextArgs(

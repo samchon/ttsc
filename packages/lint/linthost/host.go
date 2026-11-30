@@ -45,12 +45,13 @@ const semanticConfigPathEnv = "TTSC_SEMANTIC_CONFIG_PATH"
 // program bundles the tsgo Program with the parsed config and an optional
 // standalone checker for project rules and contributor file rules.
 type program struct {
-  cwd           string
-  inputObserver *inputObservationFS
-  inputReader   *projectInputReader
-  configInputs  []configDependencyFingerprint
-  tsProgram     *shimcompiler.Program
-  parsed        *tsoptions.ParsedCommandLine
+  cwd              string
+  inputObserver    *inputObservationFS
+  inputReader      *projectInputReader
+  configInputs     []configDependencyFingerprint
+  workspaceConfigs []string
+  tsProgram        *shimcompiler.Program
+  parsed           *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
   // processes those hosts share on the TypeScript 7.1 target; close releases it.
   hosts        *shimcompiler.ProjectHosts
@@ -606,25 +607,64 @@ func rootedDirectory(absolute string) (shimtspath.RootedDirectoryPath, bool) {
 //     file list already selects the JS it owns;
 //   - a JSON module carries no lint source at all.
 //
-// A project that selects any of those explicitly keeps them, exactly as before.
-// A published dependency reaches the Program through its typings, so its own
-// `.ts` sources stay out without a dependency-shaped rule here.
+// A project that selects any of those explicitly keeps them. The workspace
+// check uses workspaceLintSourceFiles to apply its own package boundaries.
 func (p *program) userSourceFiles() []*shimast.SourceFile {
   roots := p.projectSourceFileNames()
   out := make([]*shimast.SourceFile, 0)
+  for _, file := range p.tsProgram.SourceFiles() {
+    if file != nil && (p.selectedByProject(roots, string(file.FileName())) || isImportedLintSourceFile(file)) {
+      out = append(out, file)
+    }
+  }
+  return out
+}
+
+// workspaceLintSourceFiles delegates only implicit workspace implementation files.
+// The consumer's explicit roots, including declarations and JavaScript,
+// still use its own config even when their directory belongs to a sibling.
+func (p *program) workspaceLintSourceFiles(workspace *workspaceProjects) []*shimast.SourceFile {
+  roots := p.projectSourceFileNames()
+  out := make([]*shimast.SourceFile, 0)
+  caseSensitive := p.tsProgram.UseCaseSensitiveFileNames()
   for _, f := range p.tsProgram.SourceFiles() {
     if f == nil {
       continue
     }
-    if p.selectedByProject(roots, string(f.FileName())) {
+    name := string(f.FileName())
+    if bundled.IsBundled(name) {
+      if _, ok := roots[name]; ok {
+        out = append(out, f)
+      }
+      continue
+    }
+    absolute := absoluteProjectPath(p.cwd, name)
+    if _, ok := roots[filepath.ToSlash(absolute)]; ok {
       out = append(out, f)
       continue
     }
-    if isImportedLintSourceFile(f) {
+    if !isLintSourceFileName(name) {
+      continue
+    }
+    physical := realProjectPath(absolute)
+    if _, ok := roots[filepath.ToSlash(physical)]; ok ||
+      (isImportedLintSourceFile(f) && !workspace.skipConsumerLint(physical, caseSensitive)) {
       out = append(out, f)
     }
   }
   return out
+}
+
+// hasNodeModulesDirectory recognizes an installation directory by path
+// component, using the active compiler filesystem's case policy.
+func hasNodeModulesDirectory(name string, caseSensitive bool) bool {
+  for dir := filepath.Dir(name); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+    component := filepath.Base(dir)
+    if component == "node_modules" || (!caseSensitive && strings.EqualFold(component, "node_modules")) {
+      return true
+    }
+  }
+  return false
 }
 
 // projectSourceFiles returns the Program's copy of the files the tsconfig itself

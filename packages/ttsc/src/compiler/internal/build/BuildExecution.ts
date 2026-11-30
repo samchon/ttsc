@@ -1525,12 +1525,52 @@ export namespace BuildExecution {
           ),
         ],
       );
-      out = appendBuildOutput(out, result);
-      if (result.status !== 0) {
+      out = appendBuildOutput(
+        out,
+        completeWorkspaceChecks(result, options, execution.tsconfig),
+      );
+      if (out.status !== 0) {
         return out;
       }
     }
     return out;
+  }
+
+  /**
+   * Run the CLI's workspace check continuation before the consumer can emit. It
+   * contributes diagnostics and status without replacing the consumer's Program
+   * membership, observation graph, or diagnostic receipt.
+   *
+   * @evidence contracts/common.md#principled-implementation Only an opted-in CLI call consumes nonempty native delegation. Independent project checks affect the final status and output while the original report still owns its Program.
+   * @evidence contracts/common.md#clear-and-simple-design The check stage owns when delegated failures block later stages. The launcher callback owns project selection and visited state.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The child Program's graph and source ownership cannot replace the consumer's input observations.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the continuation's execution order and report ownership.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation passes through paths already validated by the check transport. Filesystem and process boundaries belong to the callback.
+   * @evidence contracts/performance.md#efficient-algorithms An absent callback or empty delegation returns the original result. Combining reports copies diagnostic references and combines stream text once; delegated checks have their own compiler costs.
+   * @evidence contracts/performance.md#reuse-equivalent-work The callback owns per-invocation deduplication. This adapter adds no independent result cache.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Report data transfers to the caller. The adapter acquires no resource for itself.
+   */
+  export function completeWorkspaceChecks(
+    result: TtscBuildResult,
+    options: RunBuildOptions,
+    tsconfig: string,
+  ): TtscBuildResult {
+    if (
+      !result.workspaceConfigs?.length ||
+      options.checkWorkspaceProjects === undefined
+    )
+      return result;
+    const workspace = options.checkWorkspaceProjects(
+      tsconfig,
+      result.workspaceConfigs,
+    );
+    return {
+      ...result,
+      diagnostics: [...result.diagnostics, ...workspace.diagnostics],
+      status: result.status || workspace.status,
+      stderr: result.stderr + workspace.stderr,
+      stdout: result.stdout + workspace.stdout,
+    };
   }
 
   /**

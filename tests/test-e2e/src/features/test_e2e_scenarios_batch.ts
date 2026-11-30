@@ -45,6 +45,7 @@ import { test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stde
 import { test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache } from "./ttsc/native-plugins/corpus-source/test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache";
 import { test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes } from "./ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes";
 import { test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag } from "./ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag";
+import { test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project } from "./ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project";
 import { test_plugin_corpus_ttsc_lint_failure_does_not_duplicate_typescript_diagnostics } from "./ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_failure_does_not_duplicate_typescript_diagnostics";
 import { test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check } from "./ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check";
 import { test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source } from "./ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source";
@@ -478,6 +479,10 @@ const SCENARIOS: readonly (readonly [string, () => unknown])[] = [
   [
     "test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag",
     test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag,
+  ],
+  [
+    "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project",
+    test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project,
   ],
   [
     "test_plugin_corpus_ttsc_lint_failure_does_not_duplicate_typescript_diagnostics",
