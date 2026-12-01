@@ -24,8 +24,10 @@ export function provesProjectWalk(
   /** Generation with a complete recorded walk and caller-refreshed clock. */
   cached: TtscCachedProjectTransform,
   proof?: TtscGenerationProof.Transaction,
+  /** Walk even when another member of the round already did. */
+  fresh = false,
 ): boolean {
-  if (proof?.frontier?.walk === true) return true;
+  if (!fresh && proof?.frontier?.walk === true) return true;
   const current = matchesProjectWalkSnapshot(cached);
   if (current === undefined) return false;
   const signatures = (cached.inputSignatures ??= {});

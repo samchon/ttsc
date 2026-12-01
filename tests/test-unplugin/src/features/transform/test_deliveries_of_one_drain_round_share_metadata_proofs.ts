@@ -36,7 +36,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *
  * @evidence contracts/testing.md#behavioral-verification The production settleProjectMutationEvents forms rounds and matchesCachedSource decides each delivery over a real hard link through the cache filesystem seam.
  * @evidence contracts/testing.md#independent-expectations One read per round for an unchanged input, one more for a later round, and a read by each member after a real write follow from the issue's required behavior.
- * @evidence contracts/testing.md#distinguishing-cases Concurrent members of one round, a later round, a round on the complete snapshot and a failed proof of either validator are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases Concurrent members of one round, a later round, a gap heard between two members, a round on the complete snapshot and a failed proof of either validator are separate rows.
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records drain through the production fallback in process; no watcher, compiler or host runs.
  */
 export async function test_deliveries_of_one_drain_round_share_metadata_proofs(): Promise<void> {
@@ -85,7 +85,8 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
   try {
     const cached = observeValidationUnitGeneration(root, result);
     TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.set(cached, probes);
-    cached.projectMutationTracker = tracker([fixture.file, second]);
+    const project = tracker([fixture.file, second]);
+    cached.projectMutationTracker = project;
     const host = tracker([]);
     cached.hostInputMutationTracker = host;
     const deliver = (
@@ -155,6 +156,26 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
       assert.ok(reads > 0, `${lost}: a later round proves again`);
       host[lost] = false;
     }
+
+    // A gap heard after a member's walk is not closed by that walk.
+    const [walking, gapped] = await Promise.all([
+      settleProjectMutationEvents(cached),
+      settleProjectMutationEvents(cached),
+    ]);
+    project.unverified = true;
+    assert.equal(deliver(fixture.file, fixture.source, walking), true);
+    assert.equal(project.unverified, false);
+    const added = path.join(root, "src", "added.ts");
+    fs.writeFileSync(added, "export {};\n");
+    project.unverified = true;
+    assert.equal(
+      deliver(second, secondSource, gapped),
+      false,
+      "a later gap walks again",
+    );
+    assert.equal(project.unverified, true);
+    fs.rmSync(added);
+    project.unverified = false;
 
     // 5. A failed proof is not shared, by either validator.
     fs.writeFileSync(store, "export declare const value: 22;\n");

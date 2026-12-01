@@ -49,7 +49,9 @@ export function reproveProjectWalkAuthority(
     cached.projectDirectories === undefined
   )
     return undefined;
-  if (!provesProjectWalk(cached, proof)) return false;
+  // The gap can be newer than a walk another member of the round made, so only
+  // a walk made now closes it.
+  if (!provesProjectWalk(cached, proof, true)) return false;
   project.unverified = false;
   return true;
 }
