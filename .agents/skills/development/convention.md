@@ -1,14 +1,10 @@
 # Conventions
 
-## Ownership
+## Product
 
 Plugin descriptors are JS and transform logic is Go; JS transform functions are not public contract. First-party plugin options live in a `*.config.*` file found by an upward walk from the entry. Shipped packages accept only `configFile` beyond host entry keys.
 
-In `packages/ttsc/src`, a file exports one symbol named after it, right after the imports. Helpers of one concern become one namespace.
-
-The first 512 characters of `@ttsc/graph`'s MCP instruction say what the tool is, when to use it and why its facts hold. Measure any change to its logic, instruction or schema with the [graph benchmark](../benchmark/graph.md).
-
-`@ttsc/evidence` semantics live in the website's Evidence guides and its invariants in the `packages/evidence/native` tests; change both together. Never make a graph pass by excluding, retargeting or deleting an author's citation. Never add a rule that judges whether a reason is sincere.
+A TypeScript source file exports one symbol named after it, right after the imports. Helpers of one concern become one namespace.
 
 Update the matching guide under `website/src/content/docs/` in the same change.
 

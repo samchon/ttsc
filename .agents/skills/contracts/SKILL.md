@@ -5,7 +5,7 @@ description: Defines the evidence checklists maintained declarations and tests a
 
 # Contracts
 
-Answer one checklist item per H2 in the declaration's doc comment. A package's `evidence.config.json` selects the checklists, and `pnpm evidence` checks coverage.
+Answer one checklist item per H2 in the declaration's doc comment. The `evidence.config.json` of each package and test suite selects the files, declaration kinds and checklists. `pnpm evidence` checks coverage.
 
 | Checklist                     | Selected declarations                   |
 | ----------------------------- | --------------------------------------- |
@@ -26,8 +26,6 @@ Write `@evidence contracts/<file>.md#<anchor> <reason>` after a blank comment li
 Update the answers in the same commit as the declaration.
 
 ## Selection
-
-`evidence.config.json` in each package and test suite selects the files and declaration kinds.
 
 From a package, run `pnpm exec evidence list` or `pnpm exec evidence inspect '<target>'`. `Claims: 3/4 active` means a selector matched nothing, which may lack a diagnostic. `Coverage` counts checklist sections, not declarations.
 

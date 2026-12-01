@@ -1,19 +1,25 @@
-# Operator Boundary
+# Operator boundary
 
-What you, the operator, may and may not change. A cell's limits are in [integrity.md](integrity.md).
+These are the operator's limits; a cell's are in [integrity](integrity.md).
 
 Never change, whatever you find:
 
-- any `tsconfig.json` or `lint.config.ts`, or `main`, `exports`, `publishConfig`, a top-level `types`, or an export subpath of a `package.json`, under `benchmarks/evidence/template/**`;
+- under `benchmarks/evidence/template/**`:
+  - any `tsconfig.json` or `lint.config.ts`;
+  - a `package.json`'s `main`, `exports` or `publishConfig`;
+  - a `package.json`'s top-level `types` or an export subpath;
 - `benchmarks/evidence/requirements/**`;
-- a measured workspace, or the cell's reasoning: no prompting, advice, weakened gates, subject answers, or Evidence material shown to Plain.
+- a measured workspace;
+- the cell's reasoning:
+  - no prompting, advice, weakened gates or subject answers;
+  - no Evidence material shown to Plain.
 
-If you believe a frozen file must change, report the file and line and wait for an instruction naming it.
+If a frozen file must change, report its file and line and wait for an instruction naming it.
 
-| Path | When you may fix it |
+| Path | When to fix it |
 | --- | --- |
-| `benchmarks/evidence/src/**` | Any time; commit first, since a resume needs a clean descendant of the cell's `benchmarkRevision`. |
-| `benchmarks/evidence/instructions/**` | Only while no live cell will reach the changed instruction. |
-| The rest of `benchmarks/evidence/template/**` | Any time; it affects future launches only. |
+| `benchmarks/evidence/src/**` | Any time, committed before a resume |
+| `benchmarks/evidence/instructions/**` | When no live cell will reach it |
+| Other `benchmarks/evidence/template/**` | Any time; affects later launches |
 
-Commit and push each correction in the campaign pull request. A defect in an instruction after `backend-start` is fixed by deriving a run ([recovery.md](recovery.md)), never by restarting.
+A resume needs a clean descendant of the cell's `benchmarkRevision`. Commit and push each correction in the campaign pull request. Fix a defective instruction after `backend-start` by deriving a run under [recovery](recovery.md), never by restarting.
