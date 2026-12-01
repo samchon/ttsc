@@ -113,7 +113,7 @@ export function matchesNarrowPersistentInputs(
   if (!matchesUniversalHostInputs(cached, hostValidation, proof)) {
     return false;
   }
-  // A complete snapshot another member of this round proved covers every input
+  // A complete snapshot another member of this round read covers every input
   // the narrow selection could name.
   if (proof?.frontier?.snapshot === true) return true;
   const verified =
@@ -176,13 +176,9 @@ export function matchesNarrowPersistentInputs(
     if (hostValidation.covered.has(path.resolve(input))) {
       continue;
     }
-    // Another member of this delivery's drain round already proved it after
-    // the round ended, which postdates this delivery's start.
-    if (proof?.frontier?.inputs.has(input) === true) continue;
-    if (!matchesProvenInput(cached, state, input)) {
+    if (!matchesProvenInput(cached, state, input, proof?.frontier)) {
       return false;
     }
-    proof?.frontier?.inputs.add(input);
   }
   return true;
 }

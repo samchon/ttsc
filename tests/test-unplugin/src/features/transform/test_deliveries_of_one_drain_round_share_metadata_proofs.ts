@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -25,12 +26,13 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * round ended postdates every member's start, so it stands for all of them.
  *
  * 1. Observe a generation whose two modules import one hard-linked external
- *    declaration no notification covers, and earn its metadata witness.
- * 2. Settle twice concurrently and deliver both modules, counting the
- *    declaration's metadata reads.
+ *    declaration no notification covers, with one existing and one absent
+ *    universal input, and earn their metadata witnesses.
+ * 2. Settle twice concurrently and deliver both modules, counting the metadata
+ *    reads of the declaration and the universal inputs.
  * 3. Settle again after the round ended and deliver once more.
  * 4. Withdraw the host tracker's authority, then fail it, and expect one complete
- *    snapshot per round.
+ *    snapshot per round, as for a result that carries no graph.
  * 5. Write through the other link, settle twice concurrently, and expect both
  *    deliveries to read and reject.
  *
@@ -51,20 +53,44 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
   fs.mkdirSync(path.dirname(external), { recursive: true });
   fs.writeFileSync(store, "export declare const value: 1;\n");
   fs.linkSync(store, external);
-  for (const file of [fixture.file, second, external])
+  const descriptor = path.join(root, "node_modules", "plugin", "index.mjs");
+  const absent = path.join(path.dirname(descriptor), "absent.json");
+  fs.mkdirSync(path.dirname(descriptor), { recursive: true });
+  fs.writeFileSync(descriptor, "export default {};\n");
+  for (const file of [fixture.file, second, external, descriptor])
     fs.utimesSync(file, new Date(0), new Date(0));
   const probes = TestProject.tmpdir("ttsc-drain-round-clock-");
   let reads = 0;
+  let walks = 0;
+  const universal = { absent: 0, descriptor: 0 };
   const filesystem = transformFilesystem(
     createTtscTransformCache({
       lstat(file) {
         if (file === external) ++reads;
+        if (file === descriptor) ++universal.descriptor;
         return fs.lstatSync(file, { bigint: true });
+      },
+      readdir(directory) {
+        if (directory === path.join(root, "src")) ++walks;
+        return fs.readdirSync(directory, { withFileTypes: true });
+      },
+      stat(file) {
+        if (file === absent) ++universal.absent;
+        return fs.statSync(file);
       },
     }),
   );
   const result = {
     ...fixture.good.result,
+    hostInputs: [descriptor],
+    hostInputHashes: {
+      [descriptor]: createHash("sha256")
+        .update(fs.readFileSync(descriptor))
+        .digest("hex"),
+    },
+    hostInputRealpaths: {
+      [descriptor]: fs.realpathSync.native(descriptor),
+    },
     graph: {
       edges: { "src/main.ts": [external], "src/second.ts": [external] },
       configs: [],
@@ -84,6 +110,7 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
   });
   try {
     const cached = observeValidationUnitGeneration(root, result);
+    cached.hostInputValidation!.directMissing!.add(absent);
     TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.set(cached, probes);
     const project = tracker([fixture.file, second]);
     cached.projectMutationTracker = project;
@@ -116,9 +143,13 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     ]);
     assert.equal(first, joined, "concurrent settlements join one round");
     reads = 0;
+    Object.assign(universal, { absent: 0, descriptor: 0 });
     assert.equal(deliver(fixture.file, fixture.source, first), true);
+    const proven = { ...universal };
+    assert.ok(proven.absent > 0 && proven.descriptor > 0);
     assert.equal(deliver(second, secondSource, joined), true);
     assert.equal(reads, 1, "one read per round");
+    assert.deepEqual(universal, proven, "universal inputs are shared too");
 
     // 3. A later round proves again.
     const later = await settleProjectMutationEvents(cached);
@@ -156,6 +187,28 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
       assert.ok(reads > 0, `${lost}: a later round proves again`);
       host[lost] = false;
     }
+
+    // A result without a graph always proves the complete snapshot.
+    const graphless = { ...result, graph: undefined };
+    TRANSFORM_RESULT_FILESYSTEM.set(graphless, filesystem);
+    const whole = observeValidationUnitGeneration(root, graphless);
+    TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.set(whole, probes);
+    const rounds = await Promise.all([
+      settleProjectMutationEvents(whole),
+      settleProjectMutationEvents(whole),
+    ]);
+    const shared = rounds.map((frontier) => {
+      walks = 0;
+      assert.equal(
+        matchesCachedSource(whole, fixture.file, fixture.source, undefined, {
+          ...TtscGenerationProof.create(whole, fixture.file, undefined, true),
+          frontier,
+        }),
+        true,
+      );
+      return walks > 0;
+    });
+    assert.deepEqual(shared, [true, false], "one snapshot per round");
 
     // A gap heard after a member's walk is not closed by that walk.
     const [walking, gapped] = await Promise.all([

@@ -23,9 +23,9 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * stream no probe proves delivered (samchon/ttsc#1453), used to send every
  * universal input back to the disk on every delivery.
  *
- * Deliveries that joined one watcher drain round share the entry and probe
- * proof, which reads only metadata and absence; native config predicates and
- * plugin trees are proven by each delivery (samchon/ttsc#1967).
+ * Deliveries that joined one watcher drain round share the entries and probes
+ * one of them read; a tracker's silence, native config predicates and plugin
+ * trees are judged by each delivery (samchon/ttsc#1967).
  *
  * @evidence contracts/common.md#principled-implementation Exact healthy notifications qualify covered source spellings, while tree environment checks remain mandatory because external build authority is independent of native source events.
  * @evidence contracts/common.md#clear-and-simple-design One coordinator combines existing-entry, missing-name and tree authority without duplicating their native observations.
@@ -42,8 +42,6 @@ export function matchesUniversalHostInputs(
   proof?: TtscGenerationProof.Transaction,
 ): boolean {
   if (!nativeInputPredicatesHold(cached, proof)) return false;
-  if (proof?.frontier?.universal === true || proof?.frontier?.snapshot === true)
-    return matchesUniversalHostInputTrees(cached, validation, proof);
   let notificationsProveAll = true;
   for (const input of validation.covered) {
     if (!trackerProvesInputUnchanged(cached.hostInputMutationTracker, input)) {
@@ -54,11 +52,10 @@ export function matchesUniversalHostInputs(
   if (
     !notificationsProveAll &&
     !(
-      matchesUniversalHostInputEntries(cached, validation) &&
+      matchesUniversalHostInputEntries(cached, validation, proof) &&
       matchesUniversalHostInputProbes(cached, validation, proof)
     )
   )
     return false;
-  if (proof?.frontier !== undefined) proof.frontier.universal = true;
   return matchesUniversalHostInputTrees(cached, validation, proof);
 }

@@ -27,9 +27,9 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * native clock reference before this operation; this validator does not mint a
  * reference itself.
  *
- * Deliveries that joined one watcher drain round share one successful snapshot;
- * native config predicates and plugin trees are proven by each delivery
- * (samchon/ttsc#1967).
+ * Deliveries that joined one watcher drain round share one successful snapshot
+ * that was read throughout; native config predicates and plugin trees are
+ * proven by each delivery (samchon/ttsc#1967).
  *
  * @evidence contracts/common.md#principled-implementation Universal authority, project membership, and external content and targets must all be proven before adoption. A grouped delivery accepts exact external watch coverage only after checking current tracker health and directory location.
  * @evidence contracts/common.md#clear-and-simple-design One complete-proof boundary composes domain validators and adopts aggregate project/external witnesses after combined success, while universal entry qualification stays with its owner.
@@ -71,19 +71,15 @@ export function matchesCompleteInputSnapshot(
   const hostValidation = cached.hostInputValidation;
   if (
     hostValidation === undefined ||
-    !matchesUniversalHostInputTrees(cached, hostValidation, proof)
-  ) {
-    return false;
-  }
-  // Another member of this delivery's drain round proved the rest after the
-  // round ended, which postdates this delivery's start.
-  if (proof?.frontier?.snapshot === true) return true;
-  if (
-    !matchesUniversalHostInputEntries(cached, hostValidation) ||
+    !matchesUniversalHostInputTrees(cached, hostValidation, proof) ||
+    !matchesUniversalHostInputEntries(cached, hostValidation, proof) ||
     !matchesUniversalHostInputProbes(cached, hostValidation, proof)
   ) {
     return false;
   }
+  // Another member of this delivery's drain round read the rest after the
+  // round ended, which postdates this delivery's start.
+  if (proof?.frontier?.snapshot === true) return true;
   const current = matchesProjectWalkSnapshot(cached);
   if (current === undefined) return false;
   // Re-hash the out-of-walk inputs the compiler reported for this generation
@@ -96,12 +92,19 @@ export function matchesCompleteInputSnapshot(
   // walk above already detects.
   // A loss of project or candidate coverage can require the full comparison
   // while the independently drained host tracker still proves exact inputs.
+  let heard = false;
   const provenExternal =
     proof?.cached === cached &&
     proof.groupedWatchInputs === true &&
     proof.locations !== undefined
-      ? (file: string) =>
-          trackerProvesInputUnchanged(cached.hostInputMutationTracker, file)
+      ? (file: string) => {
+          const proven = trackerProvesInputUnchanged(
+            cached.hostInputMutationTracker,
+            file,
+          );
+          heard ||= proven;
+          return proven;
+        }
       : undefined;
   const externalCurrent = matchesCachedExternalInputs(cached, provenExternal);
   if (
@@ -128,7 +131,8 @@ export function matchesCompleteInputSnapshot(
   ]) {
     if (tracker !== undefined) tracker.unverified = false;
   }
-  if (proof?.frontier !== undefined) proof.frontier.snapshot = true;
+  // A tracker's silence says nothing for another member of the round.
+  if (proof?.frontier !== undefined && !heard) proof.frontier.snapshot = true;
   return true;
 }
 

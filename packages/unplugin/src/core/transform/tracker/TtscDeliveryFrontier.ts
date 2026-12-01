@@ -14,10 +14,13 @@
  * instead, which covers every recorded input at once, so one member's success
  * stands for the others in either validator.
  *
- * Only successful proofs are recorded.
+ * Only successful proofs that were read are recorded. A tracker's silence
+ * proves nothing for another member: trackers drain separately, and a member
+ * that joins while one is still draining drains the finished ones again, so it
+ * can hear a change that the earlier silence predates.
  *
- * @evidence contracts/common.md#principled-implementation A proof read after the round ended postdates the start of every member, so it stands for each of them; a failure is never recorded.
- * @evidence contracts/common.md#clear-and-simple-design One record per round holds the proven input spellings, the universal metadata verdict and the complete snapshot verdict; settling owns rounds and validators own proofs.
+ * @evidence contracts/common.md#principled-implementation A proof read after the round ended postdates the start of every member, so it stands for each of them; a failure or a tracker's silence is never recorded.
+ * @evidence contracts/common.md#clear-and-simple-design One record per round holds the read input and universal spellings and the walk, probe and snapshot verdicts; settling owns rounds and validators own proofs.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Native config predicates and plugin trees are not recorded here and stay mandatory on each delivery.
  * @evidence contracts/common.md#meaningful-documentation The comment defines a round, its membership, the freshness argument and what is recorded.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The record holds lexical spellings and flags; it has no native boundary.
@@ -29,18 +32,19 @@ export interface TtscDeliveryFrontier {
   /** Whether a member proved the project walk after the round ended. */
   walk: boolean;
 
-  /** Input spellings a member proved unchanged after the round ended. */
+  /** Input spellings a member read as unchanged after the round ended. */
   readonly inputs: Set<string>;
 
-  /**
-   * Whether a member proved the universal entries and absence probes; native
-   * predicates and plugin trees are not covered.
-   */
-  universal: boolean;
+  /** Universal entry spellings a member read after the round ended. */
+  readonly entries: Set<string>;
+
+  /** Whether a member probed the universal absences after the round ended. */
+  probes: boolean;
 
   /**
-   * Whether a member proved the complete snapshot; native predicates and plugin
-   * trees are not covered.
+   * Whether a member read the walk and every external input of the complete
+   * snapshot; universal inputs, native predicates and plugin trees are not
+   * covered.
    */
   snapshot: boolean;
 }

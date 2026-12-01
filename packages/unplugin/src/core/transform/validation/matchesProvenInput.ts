@@ -6,6 +6,7 @@ import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation"
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
+import type { TtscDeliveryFrontier } from "../tracker/TtscDeliveryFrontier";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
@@ -47,7 +48,7 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *   following stats and formats bigint fields. Failed shortcuts replay the
  *   required codec/predicates, costing selected bytes/listings and realpath
  *   checks, followed by metadata recapture after successful replay.
- * @evidence contracts/performance.md#reuse-equivalent-work Successful comparison refreshes only this generation's exact spelling signature, permitting sibling consumers to reuse it while metadata and clock ordering hold.
+ * @evidence contracts/performance.md#reuse-equivalent-work Successful comparison refreshes only this generation's exact spelling signature, permitting sibling consumers to reuse it while metadata and clock ordering hold. Members of one drain round also share what one of them read, never what a tracker's silence proved.
  */
 export function matchesProvenInput(
   /** Generation supplying recorded predicates/content and live proof owners. */
@@ -56,7 +57,16 @@ export function matchesProvenInput(
   state: TtscEnvelopeDerivation,
   /** Exact input spelling whose recorded state is being validated. */
   input: string,
+  /** Drain round whose members share what one of them read. */
+  frontier?: TtscDeliveryFrontier,
 ): boolean {
+  // Another member of this delivery's drain round read it after the round
+  // ended, which postdates this delivery's start (samchon/ttsc#1967).
+  if (frontier?.inputs.has(input) === true) return true;
+  const read = (): true => {
+    frontier?.inputs.add(input);
+    return true;
+  };
   if (
     trackerProvesInputUnchanged(cached.projectMutationTracker, input) ||
     trackerProvesInputUnchanged(cached.hostInputMutationTracker, input)
@@ -73,7 +83,7 @@ export function matchesProvenInput(
       return true;
     }
     const filesystem = resultFilesystem(cached.result);
-    if (provesRecordedAbsence(input, observation, filesystem)) return true;
+    if (provesRecordedAbsence(input, observation, filesystem)) return read();
     const spelling = path.resolve(input);
     const before = inputMetadataEvidence(input, filesystem);
     if (
@@ -81,7 +91,7 @@ export function matchesProvenInput(
       before.separable &&
       cached.externalInputSignatures?.[spelling] === before.signature
     ) {
-      return true;
+      return read();
     }
     if (!matchesRecordedInput(cached, input)) return false;
     const after = inputMetadataSignature(input, filesystem);
@@ -91,11 +101,11 @@ export function matchesProvenInput(
     } else {
       delete signatures[spelling];
     }
-    return true;
+    return read();
   }
   const slot = inputSignatureSlot(cached, state, input);
   if (slot === undefined) {
-    return matchesRecordedInput(cached, input);
+    return matchesRecordedInput(cached, input) && read();
   }
   if (slot.recorded === MISSING_INPUT_STATE && notifiesAbsence(cached, input)) {
     // The generation's watcher holds this exact name, and the caller already
@@ -112,7 +122,7 @@ export function matchesProvenInput(
     before.separable &&
     slot.signatures[slot.key] === before.signature
   ) {
-    return true;
+    return read();
   }
   if (!matchesRecordedInput(cached, input)) {
     return false;
@@ -129,5 +139,5 @@ export function matchesProvenInput(
   } else {
     delete slot.signatures[slot.key];
   }
-  return true;
+  return read();
 }

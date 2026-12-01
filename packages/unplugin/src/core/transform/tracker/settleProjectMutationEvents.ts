@@ -63,9 +63,10 @@ export async function settleProjectMutationEvents(
   let frontier = PENDING_FRONTIERS.get(cached);
   if (frontier === undefined) {
     frontier = {
+      entries: new Set(),
       inputs: new Set(),
+      probes: false,
       snapshot: false,
-      universal: false,
       walk: false,
     };
     PENDING_FRONTIERS.set(cached, frontier);
