@@ -18,7 +18,7 @@ State only the conditions, exceptions and checks that change what the reader doe
 
 ## Wording
 
-Delete every word whose removal leaves the meaning and grammar intact. Use the shortest wording that keeps the meaning, such as "some" for "a number of".
+Delete every word whose removal leaves the meaning and grammar intact. Use the shortest wording that keeps the meaning.
 
 ### Precision
 
@@ -26,7 +26,7 @@ Use one established term per concept and one meaning per term. Define or link un
 
 Use each word in its literal, primary sense. Name the object, action or quantity instead of a metaphor, idiom or other figure of speech.
 
-Replace a vague qualifier, such as "where needed", "usually", "large" or "properly", with the condition or value it stands for. Delete a qualifier that stands for nothing.
+Replace a vague qualifier with the condition or value it stands for. Delete a qualifier that stands for nothing.
 
 ### Sentences
 
@@ -47,7 +47,7 @@ Keep each list item and table row on one source line of at most 80 characters. C
 
 Use prose when the reader needs the reasoning behind a conclusion or the relationships between points.
 
-Lead each paragraph with its point. Start a new paragraph whenever the topic changes. Saving a line break has no value.
+Lead each paragraph with its point. Start a new paragraph whenever the topic changes.
 
 ### Lists
 

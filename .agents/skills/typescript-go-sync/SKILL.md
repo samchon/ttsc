@@ -9,65 +9,42 @@ The shims are the only compiler surface plugins use, one tree per compiler targe
 
 ## Targets
 
-TypeScript 7.0:
+| Target | Shims                 | Audit baseline      |
+| ------ | --------------------- | ------------------- |
+| 7.0    | `shim/`               | `baseline.json`     |
+| 7.1    | `targets/7.1/bridge/` | `baseline-7.1.json` |
 
-- Shims: `packages/ttsc/shim/<name>`
-- Modules: `github.com/microsoft/typescript-go/shim/<name>`
-- Compiler: `github.com/microsoft/typescript-go`
-- Generator flags: the defaults
-- Audit baseline: `tools/shim_audit/baseline.json`
+Shims are under `packages/ttsc`, and baselines under its `tools/shim_audit/`. 7.0 compiles against `github.com/microsoft/typescript-go`, and 7.1 against `github.com/microsoft/TypeScript/tsc`.
 
-TypeScript 7.1:
+Only the 7.1 bridges may reach the compiler's `internal/` packages. The facades in `targets/7.1/facade/` alias the bridges at the 7.0 module paths. Run Go commands in the 7.1 modules with `GOWORK=off`.
 
-- Bridges: `packages/ttsc/targets/7.1/bridge/<name>`
-- Bridge modules: `github.com/microsoft/TypeScript/tsc/shim/<name>`
-- Facades: `targets/7.1/facade/<name>`, at the 7.0 module paths
-- Compiler: `github.com/microsoft/TypeScript/tsc`
-- Generator flags:
-  - `-shim ./targets/7.1/bridge`
-  - `-internal github.com/microsoft/TypeScript/tsc/internal/`
-- Audit baseline: `baseline-7.1.json`
+## Generating
 
-Go imports a module's `internal/` tree only from paths under that module. 7.1 code that reaches the compiler therefore lives in the bridges, and the facades only alias them. Run Go commands in the 7.1 modules with `GOWORK=off`.
-
-## Adding an API
-
-Find the symbol under the target's compiler module in `$(go env GOMODCACHE)`.
-
-If the generator derives it, run the generator in `packages/ttsc` with the target's flags. Never edit generated files; `-check` reports drift.
+Run the generator in `packages/ttsc`, adding `-shim ./targets/7.1/bridge -internal github.com/microsoft/TypeScript/tsc/internal/` for 7.1. Never edit its output; `-check` reports drift.
 
 ```bash
 go run '-modfile=tools/gen_shims/go.mod' ./tools/gen_shims/main.go
 ```
 
-Otherwise list the symbol in the directory's `extra-shim.json`, or write it in a file marked `// gen_shims:hand-maintained`. Declare an unexported symbol with a bodiless `//go:linkname` and `import _ "unsafe"`.
-
-After a 7.1 bridge changes, regenerate its facades with `pnpm --filter ttsc shim:facade`.
+List a symbol the generator does not derive in the directory's `extra-shim.json`, or write it in a file marked `// gen_shims:hand-maintained`. Declare an unexported symbol with a bodiless `//go:linkname` and `import _ "unsafe"`. After a bridge changes, run `pnpm --filter ttsc shim:facade`.
 
 ## Bumping a compiler
 
 1. Set the same compiler `require` in every shim, bridge and pinning consumer.
-2. Refresh sums through the real module or workspace resolution.
+2. Refresh the sums through module or workspace resolution.
 3. Run the generator with `GOWORK=off`.
 4. Run `pnpm --filter ttsc shim:audit -fix`.
 5. Regenerate the 7.1 facades.
 6. Fix hand-maintained files and `extra-shim.json` for upstream changes.
+7. Document public migrations in the [AST and Checker guide](../../../website/src/content/docs/development/concepts/tsgo.mdx).
 
-Never add a permanent absolute `replace`. When `go work sync` leaves a module stale, set its requirements with `go mod edit -require` and run `go mod download`.
+Never add a permanent absolute `replace`. When `go work sync` leaves a module stale, set its requirements with `go mod edit -require` and run `go mod download`. Keep previously exported enum families. For 7.1, set `tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json` to the `typescript` nightly whose `gitHead` is the new commit.
 
-Upstream changes include renames, signature changes and export flips. Keep previously exported enum families, and document public migrations in the [AST and Checker guide](../../../website/src/content/docs/development/concepts/tsgo.mdx).
+## Verifying
 
-For 7.1, set `tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json` to the `typescript` nightly whose `gitHead` is the new commit. The installation and 7.1 E2E lanes install it.
-
-## Audit
-
-CI runs `pnpm --filter ttsc shim:audit` on every target, which checks each bodiless `go:linkname` against its target's signature. CI also runs the Go suites per target with `pnpm run test:go` and `pnpm run test:go:7.1`, and an E2E lane on the pinned 7.1 nightly.
-
-Accept a new gap into a baseline with `-write-baseline` only on purpose. Give every `producer_exemptions` entry a rationale.
+CI runs `pnpm --filter ttsc shim:audit` on both targets, the Go suites through `pnpm run test:go` and `pnpm run test:go:7.1`, and an E2E lane on the pinned 7.1 nightly. Accept a new gap with `-write-baseline` only on purpose, and give every `producer_exemptions` entry a rationale.
 
 The audit proves only that code compiles. For each new graph-walk operation, add a runtime probe in `packages/lint/linthost/` that walks a Checker loaded through `loadProgram`.
-
-## Consumer validation
 
 Only a downstream plugin passing against a shim change proves it. Build and pack with your platform package, install the tarballs into `../typia` or another consumer, and run a test that uses the API:
 

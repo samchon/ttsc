@@ -27,17 +27,12 @@ Update the answers in the same commit as the declaration.
 
 ## Selection
 
-From a package, run `pnpm exec evidence list` or `pnpm exec evidence inspect '<target>'`. `Claims: 3/4 active` means a selector matched nothing, which may lack a diagnostic. `Coverage` counts checklist sections, not declarations.
+From a package, `pnpm exec evidence list` and `pnpm exec evidence inspect '<target>'` show what each selector reaches. An inactive claim means an unmatched selector, which may lack a diagnostic. `Coverage` counts checklist sections, not declarations.
 
-Never narrow a selector or lower severity to pass the check. Exclude from selection only:
-
-- Generated, copied or dependency material with verified provenance.
-- Files the adapter cannot address.
-
-Answer a declaration the adapter cannot address on the nearest owner that `list` and `inspect` show. Review what no owner covers, such as `packages/evidence/native`, a `declare module "@ttsc/lint"` augmentation, anonymous callbacks and dynamic registrations.
+Never narrow a selector or lower severity to pass the check. Exclude from selection only generated, copied or dependency material with verified provenance, and files the adapter cannot address. Answer for an unaddressable declaration on the nearest owner `inspect` shows, and review what no owner covers.
 
 Enroll tests in the existing Evidence step of `build.yml`.
 
 ## Editing the checklists
 
-Tens of thousands of tags cite these paths and H2s. Adding, renaming or removing an H2 requires an authorized migration of its Evidence references.
+Adding, renaming or removing an H2 requires an authorized migration of every tag that cites it.

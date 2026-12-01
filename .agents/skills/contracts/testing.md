@@ -8,7 +8,7 @@ Does the test exercise the operation that owns the behavior?
 
 Call the operation on the smallest fixture that makes the behavior observable. Test a composition's decisions with prepared inputs and exercise its parts directly.
 
-A check of repository arrangement is not a test; delete it. Examples are a file existing, a manifest or document containing a string, a workflow having a step, source matching a pattern and two files agreeing.
+A check that only reads committed files is not a test; delete it.
 
 ## Independent expectations
 
@@ -20,7 +20,7 @@ Derive expectations from the contract, a specification or a cited reference, nev
 
 Do the cases expose every decision the test owns?
 
-Choose cases that expose distinct decisions, including adjacent boundaries and empty, limit, malformed and failure inputs where they matter. Keep the assertion that catches each defect when reducing execution cost. State this test's contribution and the cases another test owns.
+Choose cases that expose distinct decisions, including adjacent boundaries and failures. Keep the assertion that catches each defect when reducing execution cost. State this test's contribution and the cases another test owns.
 
 ## Execution ownership
 

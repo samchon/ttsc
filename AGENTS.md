@@ -43,7 +43,7 @@ Developers, reviewers and Evidence answerers pursue perfection. Each inspects th
 
 ## Skills
 
-Open the applicable skill and only the pages it routes you to for this task. Before changing files under a folder with its own `AGENTS.md`, such as `website/` or `benchmarks/`, read that file.
+Open the applicable skill and only the pages it routes you to for this task. Before changing files under a folder with its own `AGENTS.md`, such as `tests/`, read that file.
 
 | Skill | Use when |
 | --- | --- |

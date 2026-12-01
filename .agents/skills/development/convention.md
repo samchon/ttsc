@@ -12,11 +12,7 @@ A TypeScript source file exports one symbol named after it, right after the impo
 
 ## Inputs
 
-Trust declared types; callers match the contract.
-
-- Never test a typed value for its type, shape or `NaN`.
-- Decode external input by its grammar alone.
-  - External input includes user configuration, files and process output.
+Trust declared types; callers match the contract. Never test a typed value for its type, shape or `NaN`. Decode external input by its grammar alone.
 
 Branch at runtime only to:
 
@@ -34,10 +30,10 @@ Port each algorithm whole from its paper or from MIT, BSD, Apache-2.0, zlib or I
 
 Update the matching guide under `website/src/content/docs/` in the same change.
 
-A package README gives what the package is, when to use it, installation, the smallest working setup and a link to its guide. The guide holds internals, protocols and edge cases.
+A package README gives what the package is, when to use it, installation, the smallest working setup and a link to its guide. Everything else belongs in the guide.
 
 ## Comments
 
 Write doc comments under the [writing rules](../prompting/documentation.md). A maintained declaration's doc comment answers its [contracts](../contracts/SKILL.md).
 
-Comment non-obvious logic with why it takes that approach. Record the assumptions, invariants and cost bounds future changes must preserve, citing the issue that set each one, such as `samchon/ttsc#1246`.
+Comment non-obvious logic with why it takes that approach. Record the assumptions, invariants and cost bounds future changes must preserve, with the issue that set each one.
