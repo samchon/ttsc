@@ -4,6 +4,8 @@ package main
 
 import (
   "errors"
+  "path/filepath"
+  "strings"
   "unsafe"
 
   "golang.org/x/sys/windows"
@@ -13,7 +15,7 @@ import (
 // links. os.FileInfo carries no ChangeTime on Windows, and an ordinary write
 // cannot restore it, so the opened handle supplies it.
 func readDiskMetadata(path string) diskMetadata {
-  pointer, err := windows.UTF16PtrFromString(path)
+  pointer, err := windows.UTF16PtrFromString(extendedPath(path))
   if err != nil {
     return diskMetadata{status: diskMissing}
   }
@@ -66,6 +68,22 @@ func readDiskMetadata(path string) diskMetadata {
     modified: basic.modified,
     changed:  basic.changed,
   }
+}
+
+// extendedPath is the extended-length form of a path too long for an ordinary
+// call. The call would otherwise depend on the host's long path support and
+// report an existing file as missing, where os.ReadFile extends the path too.
+func extendedPath(path string) string {
+  const limit = 248 // a directory's limit, the shortest one
+  if len(path) < limit || !filepath.IsAbs(path) ||
+    strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) {
+    return path
+  }
+  cleaned := filepath.Clean(path)
+  if rest, unc := strings.CutPrefix(cleaned, `\\`); unc {
+    return `\\?\UNC\` + rest
+  }
+  return `\\?\` + cleaned
 }
 
 // clockOwnerSuffix is empty where the temporary directory belongs to one user.
