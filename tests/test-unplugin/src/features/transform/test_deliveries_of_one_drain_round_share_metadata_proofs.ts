@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
+import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
+import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
+import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../../../../../packages/unplugin/src/core/transform/clock/TRANSFORM_CLOCK_REFERENCE_DIRECTORIES";
+import type { TtscDeliveryFrontier } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscDeliveryFrontier";
+import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
+import { settleProjectMutationEvents } from "../../../../../packages/unplugin/src/core/transform/tracker/settleProjectMutationEvents";
+import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
+import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
+import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
+
+/**
+ * Verifies deliveries that joined one watcher drain round share successful
+ * metadata proofs, and a later round or a failed proof does not
+ * (samchon/ttsc#1967).
+ *
+ * Concurrent module requests settle the generation's trackers together, then
+ * each used to prove the same uncovered inputs again. A proof read after the
+ * round ended postdates every member's start, so it stands for all of them.
+ *
+ * 1. Observe a generation whose two modules import one hard-linked external
+ *    declaration no notification covers, and earn its metadata witness.
+ * 2. Settle twice concurrently and deliver both modules, counting the
+ *    declaration's metadata reads.
+ * 3. Settle again after the round ended and deliver once more.
+ * 4. Write through the other link, settle twice concurrently, and expect both
+ *    deliveries to read and reject.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production settleProjectMutationEvents forms rounds and matchesCachedSource decides each delivery over a real hard link through the cache filesystem seam.
+ * @evidence contracts/testing.md#independent-expectations One read per round for an unchanged input, one more for a later round, and a read by each member after a real write follow from the issue's required behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Concurrent members of one round, a later round and a failed proof are separate rows.
+ * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records drain through the production fallback in process; no watcher, compiler or host runs.
+ */
+export async function test_deliveries_of_one_drain_round_share_metadata_proofs(): Promise<void> {
+  const fixture = createCachedDeliveryUnitFixture();
+  const root = path.dirname(path.dirname(fixture.file));
+  const second = path.join(root, "src", "second.ts");
+  const secondSource = "export const second = 2;\n";
+  const store = path.join(root, "store", "index.d.ts");
+  const external = path.join(root, "node_modules", "external", "index.d.ts");
+  fs.writeFileSync(second, secondSource);
+  fs.mkdirSync(path.dirname(store), { recursive: true });
+  fs.mkdirSync(path.dirname(external), { recursive: true });
+  fs.writeFileSync(store, "export declare const value: 1;\n");
+  fs.linkSync(store, external);
+  for (const file of [fixture.file, second, external])
+    fs.utimesSync(file, new Date(0), new Date(0));
+  const probes = TestProject.tmpdir("ttsc-drain-round-clock-");
+  let reads = 0;
+  const filesystem = transformFilesystem(
+    createTtscTransformCache({
+      lstat(file) {
+        if (file === external) ++reads;
+        return fs.lstatSync(file, { bigint: true });
+      },
+    }),
+  );
+  const result = {
+    ...fixture.good.result,
+    graph: {
+      edges: { "src/main.ts": [external], "src/second.ts": [external] },
+      configs: [],
+      globals: [],
+    },
+  };
+  TRANSFORM_RESULT_FILESYSTEM.set(result, filesystem);
+  const tracker = (covered: string[]): TtscProjectMutationTracker => ({
+    changes: new Set<string>(),
+    changesOmitted: false,
+    close: () => undefined,
+    contentAuthoritative: true,
+    covered: new Set(covered),
+    failed: false,
+    membershipChanged: false,
+    unverified: false,
+  });
+  try {
+    const cached = observeValidationUnitGeneration(root, result);
+    TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.set(cached, probes);
+    cached.projectMutationTracker = tracker([fixture.file, second]);
+    cached.hostInputMutationTracker = tracker([]);
+    const deliver = (
+      file: string,
+      source: string,
+      frontier: TtscDeliveryFrontier,
+    ) =>
+      matchesCachedSource(cached, file, source, undefined, {
+        ...TtscGenerationProof.create(cached, file, undefined, true),
+        frontier,
+      });
+
+    // 1. Earn the external declaration's metadata witness.
+    assert.equal(
+      deliver(
+        fixture.file,
+        fixture.source,
+        await settleProjectMutationEvents(cached),
+      ),
+      true,
+    );
+
+    // 2. Two members of one round read the declaration once.
+    const [first, joined] = await Promise.all([
+      settleProjectMutationEvents(cached),
+      settleProjectMutationEvents(cached),
+    ]);
+    assert.equal(first, joined, "concurrent settlements join one round");
+    reads = 0;
+    assert.equal(deliver(fixture.file, fixture.source, first), true);
+    assert.equal(deliver(second, secondSource, joined), true);
+    assert.equal(reads, 1, "one read per round");
+
+    // 3. A later round proves again.
+    const later = await settleProjectMutationEvents(cached);
+    assert.notEqual(
+      later,
+      first,
+      "a settlement after the round starts another",
+    );
+    assert.equal(deliver(second, secondSource, later), true);
+    assert.equal(reads, 2);
+
+    // 4. A failed proof is not shared.
+    fs.writeFileSync(store, "export declare const value: 22;\n");
+    const [failing, member] = await Promise.all([
+      settleProjectMutationEvents(cached),
+      settleProjectMutationEvents(cached),
+    ]);
+    reads = 0;
+    assert.equal(deliver(fixture.file, fixture.source, failing), false);
+    assert.equal(deliver(second, secondSource, member), false);
+    assert.equal(reads, 2, "each member reads after a failure");
+  } finally {
+    fixture.dispose();
+  }
+}

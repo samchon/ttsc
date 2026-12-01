@@ -256,12 +256,13 @@ async function runTransformTtsc(
       if (!transformCacheTrustsNotifications(cache)) {
         withdrawGenerationNotifications(cached);
       }
-      if (epoch === undefined) {
-        await settleProjectMutationEvents(cached);
-        if (cache?.get(key) !== transformed) {
-          if (preparing) return undefined;
-          continue;
-        }
+      const frontier =
+        epoch === undefined
+          ? await settleProjectMutationEvents(cached)
+          : undefined;
+      if (frontier !== undefined && cache?.get(key) !== transformed) {
+        if (preparing) return undefined;
+        continue;
       }
       const grouped = hooks?.watchGeneration !== undefined;
       let proof =
@@ -276,6 +277,7 @@ async function runTransformTtsc(
         }
         proof = TtscGenerationProof.create(cached, file, epoch, grouped);
       }
+      if (frontier !== undefined) proof = { ...proof, frontier };
       // No await between this observation and synchronous admission.
       const action = selectCachedGenerationAction({
         proof,

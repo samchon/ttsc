@@ -61,7 +61,8 @@ const uncoveredInputs = new WeakMap<
  *   share the exact coverage decision. A candidate watcher only proves a
  *   recorded file-unavailability predicate. The native gate has already
  *   replayed direct external inputs. Other unproven inputs need the module's
- *   own selection.
+ *   own selection. Members of one watcher drain round skip inputs another
+ *   member proved after the round ended (samchon/ttsc#1967).
  */
 export function matchesNarrowPersistentInputs(
   /**
@@ -148,9 +149,13 @@ export function matchesNarrowPersistentInputs(
     if (hostValidation.covered.has(path.resolve(input))) {
       continue;
     }
+    // Another member of this delivery's drain round already proved it after
+    // the round ended, which postdates this delivery's start.
+    if (proof?.frontier?.inputs.has(input) === true) continue;
     if (!matchesProvenInput(cached, state, input)) {
       return false;
     }
+    proof?.frontier?.inputs.add(input);
   }
   return true;
 }
