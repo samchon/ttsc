@@ -1,20 +1,41 @@
 # Testing
 
-Test behavior at the layer that owns it. Keep portable semantics in unit tests; add an E2E check only when direct unit calls cannot verify a real connection. The [test contracts](../contracts/testing.md) define the evidence every test must provide.
+## Layers
 
-## Unit Tests
+Test behavior at the layer that owns it, under the [test contracts](../contracts/testing.md).
 
-| Kind | Location and owner |
-| --- | --- |
-| Go unit | A `*_test.go` beside its Go package, with one `Test*` entry per file. The Go test runner executes it in the package process. |
-| TypeScript unit | A `test_<name>.ts` under `tests/test-*/src/features/`, exporting `test_<name>` and calling maintained source directly. The suite's unit runner discovers it. |
+| Kind            | Location                                               |
+| --------------- | ------------------------------------------------------ |
+| Go unit         | A `*_test.go` beside its package, one `Test*` per file |
+| TypeScript unit | `tests/test-*/src/features/test_<name>.ts`             |
+| E2E             | `tests/test-e2e/src/features/test_e2e_*.ts`            |
 
-## E2E Tests
+A TypeScript unit file exports `test_<name>`. An E2E entry keeps its scenarios under `<package>/scenes/case_*.ts` and shared inputs under `tests/test-e2e/fixtures/<package>/`. Add a compatible scenario to an existing batch under the [E2E contracts](../contracts/e2e.md).
 
-An E2E entry lives at `tests/test-e2e/src/features/test_e2e_*.ts`, with scenarios under `<package>/scenes/case_*.ts` and shared static inputs under `tests/test-e2e/fixtures/<package>/`. Add compatible scenarios to an existing batch; do not give every semantic case a separate native run and fixture project. Follow the [E2E contracts](../contracts/e2e.md) for preparation, isolation, and coverage.
+## Tests
 
-## Test Conventions
+### Cases
 
-- Observe behavior through product seams or product output; tests must not replace `fs` functions or `process.env`.
-- Start each test case with a `Verifies` headline, a short reason, and two to four numbered steps.
-- Reuse `tests/utils` and the suite's own `internal/`, never another suite's.
+Open each case's doc comment with a `Verifies` headline and a short reason, then two to four numbered steps.
+
+### Assertions
+
+Observe through the product's entry points or its own output, and never replace `fs` functions, globals or `process.env` in a test.
+
+Reuse `tests/utils` and the suite's own `internal/`, never another suite's.
+
+### Running
+
+Start with the smallest case that fails. Locally, run only the cases the change affects, all in one invocation:
+
+```powershell
+pnpm --filter @ttsc/test-unplugin start --include=x,y
+```
+
+Each term selects every case whose name contains it. Run `pnpm build` before a filtered E2E run.
+
+Never run the full suite locally; CI runs it. Never install a toolchain only for a local run.
+
+## CI
+
+Run `pnpm test:units` as its own CI command, because `pnpm test` skips units when Go fails. Never meet the ten-minute job target by dropping cases or splitting jobs.

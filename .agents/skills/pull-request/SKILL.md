@@ -1,15 +1,35 @@
 ---
 name: pull-request
-description: Branches, commits, pushes, opens, updates, and merges ttsc pull requests. Use only when the user asks for one of those actions or a mandate names delivery.
+description: Opens, updates and merges ttsc pull requests when authorized.
 ---
 
-# Pull Request
+# Pull request
 
-Pushing, opening, and merging each need the user's request or a mandate that names them.
+Use this workflow when the user or a delivery mandate authorizes the action. A request to open a pull request includes committing and pushing its changes. Leave version bumps, tags and releases to the maintainer.
 
-- Branch `<type>/<scope>` from `master` in the current checkout. Never commit to `master` or use another clone or worktree, and stage only your own paths.
-- Commit as `<type>(<scope>): <imperative lowercase subject>`.
-- Write the body once: intent, scope, deferred items, local verification, and skipped checks. Record later fixes and [Self-Review](../review/SKILL.md) rounds as `COMMENT` reviews, with line findings inline, never as ordinary comments, `APPROVE`, or `REQUEST_CHANGES`.
-- Push a correction only after every check of the current head has settled, because a push cancels the running checks.
-- Squash-merge once required checks are green on the exact head, plus a clean [Overall Self-Review](../review/SKILL.md#overall-self-review) on it for an [issue campaign](../issue-campaign/SKILL.md). Under a delivery mandate, merge without asking. `nestia.yml` is not a merge gate. Report a branch-protection block instead of bypassing it.
-- Never bump versions, tag, or publish; releases belong to the maintainer.
+## Opening a pull request
+
+Create a `<type>/<scope>` branch from `master` in the current checkout and stage only paths you own. Commit as `<type>(<scope>): <imperative lowercase subject>`. Push the branch and open the pull request against `master`.
+
+### Body
+
+State the intent, scope, deferred work, local verification and skipped checks in the opening body.
+
+Write pull requests, issues and comments under the [writing rules](../prompting/documentation.md). Save each text as UTF-8, pass the file with `--body-file` and read back the published text.
+
+## Updating a pull request
+
+Record later fixes and each [self-review](../review/SKILL.md) round in a `COMMENT` review, with findings attached to the lines they concern.
+
+While the current head's checks run, prepare and commit the next batch locally. Push only after they finish, since a push cancels them, and review their full logs.
+
+## Merging
+
+Before squash-merging:
+
+- run `pnpm format`;
+- when CI is monitored, confirm the required checks passed on the exact head;
+  - `nestia.yml` is not a required check;
+- in an issue campaign, complete an [overall self-review](../review/SKILL.md#overall-self-review) on that head.
+
+Honor branch protection and report any block. After a merge, check out `master` and run `git pull --ff-only`.

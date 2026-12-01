@@ -1,21 +1,23 @@
 # Performance
 
-Judge the owning operation together with its helpers; moving work to another layer does not remove its cost.
+Answer from the operation and its helpers; moving work to another layer does not remove its cost.
 
 ## Efficient algorithms
 
-For a function that chooses an algorithm, data structure, or processing strategy, use the most efficient correct one for the supported workload, without needless traversal or allocation.
+Does the operation do only the work its result needs, with clear ownership and bounds?
 
-State the input dimensions that drive time and space, the dominant cost, and why any full scan or rebuild is needed. Do not claim unmeasured speedups.
+Explain the division of work, the input sizes that drive its cost and the dominant cost across calls. Justify full traversals and rebuilding. Base speed claims on comparable measurements.
+
+The owner prepares common inputs once.
 
 ## Reuse equivalent work
 
-For an operation that coordinates work across requests, phases, or consumers, reuse completed or in-flight results whenever the contract permits. A matching key or a quiet watcher alone does not prove equivalence, and effectful work is not shared just because its results match.
+Does the operation reuse completed or in-flight results whenever the contract permits?
 
-State what is shared, which inputs, dependencies, and effects decide equivalence, and how identity and invalidation keep it valid.
+State what is shared, which inputs, dependencies and effects decide equivalence, and how identity and invalidation keep it valid. A matching key or a quiet watcher alone does not prove equivalence, and effectful work is not shared because its results match.
 
 ## Bound retention and release resources
 
-For an operation that owns retained state, handles, or running tasks, hold them only as long as the owner needs, and release them on completion, failure, cancellation, and transfer.
+Does the operation hold its data, handles and tasks only as long as its owner needs them?
 
-State the owner, the acquisition and release points, and what grows the retained population and its bound, keeping handles, bytes, and tasks distinct. If no bound exists, say so.
+Give the bound and identify what acquires and releases them through completion, failure, cancellation or transfer. Keep handles, bytes and tasks distinct. If no bound exists, say so.
