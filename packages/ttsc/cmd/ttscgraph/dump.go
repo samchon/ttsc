@@ -141,11 +141,11 @@ func dumpOrigin(
   if err != nil {
     return graph.DumpOrigin{}, err
   }
-  configHashes, err := hashFiles(configFiles(configs))
+  configHashes, err := hashFiles(nil, configFiles(configs))
   if err != nil {
     return graph.DumpOrigin{}, err
   }
-  _, diskDigests, err := hashProgramSources(prog)
+  _, diskDigests, err := hashProgramSources(nil, prog)
   if err != nil {
     return graph.DumpOrigin{}, err
   }

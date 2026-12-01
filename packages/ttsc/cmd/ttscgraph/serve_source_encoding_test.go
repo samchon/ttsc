@@ -91,7 +91,7 @@ func TestServeSourceEncodingKeepsRawIdentityAndDecodedResidentText(t *testing.T)
     } else if snapshot == nil || !changed {
       t.Errorf("%s did not publish its changed snapshot", stage)
     }
-    hashes, digests, err := hashProgramSources(session.compiler.Program())
+    hashes, digests, err := hashProgramSources(nil, session.compiler.Program())
     if err != nil {
       t.Fatal(err)
     }
@@ -113,7 +113,7 @@ func TestServeSourceEncodingKeepsRawIdentityAndDecodedResidentText(t *testing.T)
         t.Errorf("%s %s disk digest differs from raw bytes", stage, name)
       }
     }
-    changes, deleted, err := changedSources(hashes)
+    changes, deleted, err := changedSources(nil, hashes)
     if err != nil {
       t.Fatal(err)
     }

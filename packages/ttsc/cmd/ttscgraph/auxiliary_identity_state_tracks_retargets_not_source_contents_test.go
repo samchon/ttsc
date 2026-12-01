@@ -44,7 +44,9 @@ func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
   link := filepath.Join(root, "linked")
   createAuxiliaryDirectoryLink(t, first, link)
   selected := filepath.Join(link, "selection.ts")
-  previous := captureDiskStates([]auxiliaryInput{{path: selected, identityOnly: true}})
+  disk := newDiskWitness(root)
+  disk.begin()
+  previous := captureDiskStates(disk, []auxiliaryInput{{path: selected, identityOnly: true}})
   initial := previous[selected]
   if !initial.Exists || initial.Realpath == "" || !initial.IdentityOnly {
     t.Fatalf("initial identity state = %+v", initial)
@@ -53,7 +55,7 @@ func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
   if err := os.WriteFile(filepath.Join(first, "selection.ts"), []byte("export const value = 2;\n"), 0o644); err != nil {
     t.Fatal(err)
   }
-  if diskStatesChanged(previous) {
+  if diskStatesChanged(disk, previous) {
     t.Fatal("selected source contents leaked into identity-only auxiliary invalidation")
   }
 
@@ -66,7 +68,7 @@ func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
     t.Fatal(err)
   }
   createAuxiliaryDirectoryLink(t, second, link)
-  if !diskStatesChanged(previous) {
+  if !diskStatesChanged(disk, previous) {
     t.Fatal("same-byte lexical link retarget did not invalidate its physical identity")
   }
 
