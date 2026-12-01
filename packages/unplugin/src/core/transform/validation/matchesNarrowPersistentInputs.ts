@@ -10,6 +10,7 @@ import { generationWatchInputs } from "../watch/generationWatchInputs";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { matchesProvenInput } from "./matchesProvenInput";
 import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
+import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
 
 const uncoveredInputs = new WeakMap<
   TtscCachedProjectTransform,
@@ -34,6 +35,10 @@ const uncoveredInputs = new WeakMap<
  * discarding the generation. A reported membership event, a changed universal
  * input, or a changed derived input is evidence, and returns `false`.
  *
+ * A project tracker that alone lost its authority is re-proven by a project
+ * walk first (`reproveProjectWalkAuthority`), so external inputs keep their
+ * notification proof (samchon/ttsc#1964).
+ *
  * @evidence contracts/common.md#principled-implementation Proven membership and a universal manifest qualify derived-input validation; undefined distinguishes unavailable narrow authority from an observed mismatch.
  * @evidence contracts/common.md#clear-and-simple-design One narrow boundary composes universal and per-input proofs while its caller owns complete-snapshot fallback.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost watcher authority cannot be converted to false unchanged data or an invented dependency set.
@@ -42,7 +47,8 @@ const uncoveredInputs = new WeakMap<
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This boundary borrows generation trackers and manifests; their owners acquire and retire retained resources.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Fixed membership flag checks precede universal validation and one selected
- *   input scan. Universal costs include coverage/event comparisons, unresolved
+ *   input scan. A project tracker that alone lost authority adds one project
+ *   walk over project directories and declared project inputs. Universal costs include coverage/event comparisons, unresolved
  *   native probes/content and mandatory tree/environment qualification. A first
  *   module spelling also derives its graph/dependency union; each unskipped
  *   input pays native identity/metadata and any necessary predicate/content
@@ -70,6 +76,7 @@ export function matchesNarrowPersistentInputs(
   if (reportsMembershipChange(cached)) {
     return false;
   }
+  if (reproveProjectWalkAuthority(cached) === false) return false;
   if (!notificationsProveMembership(cached)) {
     return undefined;
   }

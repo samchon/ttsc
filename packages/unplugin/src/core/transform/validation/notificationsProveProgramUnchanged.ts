@@ -6,6 +6,7 @@ import { isProjectWalkPath } from "../project/isProjectWalkPath";
 import { notificationsProveMembership } from "../tracker/notificationsProveMembership";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
+import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
 
 /**
  * Whether the generation's live notifications prove its program could not have
@@ -16,7 +17,9 @@ import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
  * generation's watchers report, a membership change, a content change of a
  * program input, or a changed universal input. While none has been reported and
  * every watcher can vouch for content, the out-of-program answer holds, and the
- * delivery skips the project walk it used to pay every time.
+ * delivery skips the project walk it used to pay every time. A project tracker
+ * that alone lost its authority is re-proven by one walk first
+ * (samchon/ttsc#1964).
  *
  * @evidence contracts/common.md#principled-implementation Proven membership and healthy complete content notifications exclude program-input changes; universal validation separately qualifies configuration and plugin-source authority.
  * @evidence contracts/common.md#clear-and-simple-design One admission predicate composes membership, relevant tracker changes and universal proof for out-of-program deliveries.
@@ -25,6 +28,7 @@ import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
  * @evidence contracts/portability.md#os-neutral-implementation Actual watcher content authority, compiler membership policy and same-device clock references qualify native observations without OS-name-derived case rules.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Trackers and clock references belong to the generation owner; this predicate retains no history or resource.
  * @evidence contracts/performance.md#efficient-algorithms
+ *   A project tracker that alone lost authority first costs one project walk.
  *   Scans the three trackers' recorded changes until a relevant event. Each
  *   project event pays lexical policy checks and native lstat along its path;
  *   costs follow event count, path components and policy matching. Admission
@@ -45,6 +49,7 @@ export function notificationsProveProgramUnchanged(
   cached: TtscCachedProjectTransform,
   proof?: TtscGenerationProof.Transaction,
 ): boolean {
+  if (reproveProjectWalkAuthority(cached) === false) return false;
   if (!notificationsProveMembership(cached)) return false;
   for (const tracker of [
     cached.projectMutationTracker,
