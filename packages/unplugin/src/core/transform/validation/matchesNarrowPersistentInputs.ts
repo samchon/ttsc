@@ -62,7 +62,8 @@ const uncoveredInputs = new WeakMap<
  *   recorded file-unavailability predicate. The native gate has already
  *   replayed direct external inputs. Other unproven inputs need the module's
  *   own selection. Members of one watcher drain round skip inputs another
- *   member proved after the round ended (samchon/ttsc#1967).
+ *   member proved after the round ended, and all of them once a member proved
+ *   the complete snapshot (samchon/ttsc#1967).
  */
 export function matchesNarrowPersistentInputs(
   /**
@@ -89,6 +90,9 @@ export function matchesNarrowPersistentInputs(
   if (!matchesUniversalHostInputs(cached, hostValidation, proof)) {
     return false;
   }
+  // A complete snapshot another member of this round proved covers every input
+  // the narrow selection could name.
+  if (proof?.frontier?.snapshot === true) return true;
   const verified =
     proof?.cached === cached &&
     proof.groupedWatchInputs === true &&

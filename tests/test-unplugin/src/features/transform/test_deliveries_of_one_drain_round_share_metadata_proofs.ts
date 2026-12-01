@@ -29,12 +29,14 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * 2. Settle twice concurrently and deliver both modules, counting the
  *    declaration's metadata reads.
  * 3. Settle again after the round ended and deliver once more.
- * 4. Write through the other link, settle twice concurrently, and expect both
+ * 4. Withdraw the host tracker's authority, then fail it, and expect one complete
+ *    snapshot per round.
+ * 5. Write through the other link, settle twice concurrently, and expect both
  *    deliveries to read and reject.
  *
  * @evidence contracts/testing.md#behavioral-verification The production settleProjectMutationEvents forms rounds and matchesCachedSource decides each delivery over a real hard link through the cache filesystem seam.
  * @evidence contracts/testing.md#independent-expectations One read per round for an unchanged input, one more for a later round, and a read by each member after a real write follow from the issue's required behavior.
- * @evidence contracts/testing.md#distinguishing-cases Concurrent members of one round, a later round and a failed proof are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases Concurrent members of one round, a later round, a round on the complete snapshot and a failed proof of either validator are separate rows.
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records drain through the production fallback in process; no watcher, compiler or host runs.
  */
 export async function test_deliveries_of_one_drain_round_share_metadata_proofs(): Promise<void> {
@@ -84,7 +86,8 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     const cached = observeValidationUnitGeneration(root, result);
     TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.set(cached, probes);
     cached.projectMutationTracker = tracker([fixture.file, second]);
-    cached.hostInputMutationTracker = tracker([]);
+    const host = tracker([]);
+    cached.hostInputMutationTracker = host;
     const deliver = (
       file: string,
       source: string,
@@ -126,7 +129,34 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     assert.equal(deliver(second, secondSource, later), true);
     assert.equal(reads, 2);
 
-    // 4. A failed proof is not shared.
+    // 4. A lost host proof sends the round to one complete snapshot, whether
+    // the tracker recovers with it or has failed for good.
+    for (const lost of ["unverified", "failed"] as const) {
+      host[lost] = true;
+      const [complete, sharing] = await Promise.all([
+        settleProjectMutationEvents(cached),
+        settleProjectMutationEvents(cached),
+      ]);
+      reads = 0;
+      assert.equal(deliver(fixture.file, fixture.source, complete), true, lost);
+      assert.ok(reads > 0, `${lost}: the complete snapshot reads`);
+      reads = 0;
+      assert.equal(deliver(second, secondSource, sharing), true, lost);
+      assert.equal(reads, 0, `${lost}: its round shares the snapshot`);
+      assert.equal(
+        deliver(
+          second,
+          secondSource,
+          await settleProjectMutationEvents(cached),
+        ),
+        true,
+        lost,
+      );
+      assert.ok(reads > 0, `${lost}: a later round proves again`);
+      host[lost] = false;
+    }
+
+    // 5. A failed proof is not shared, by either validator.
     fs.writeFileSync(store, "export declare const value: 22;\n");
     const [failing, member] = await Promise.all([
       settleProjectMutationEvents(cached),
@@ -136,6 +166,15 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     assert.equal(deliver(fixture.file, fixture.source, failing), false);
     assert.equal(deliver(second, secondSource, member), false);
     assert.equal(reads, 2, "each member reads after a failure");
+    host.failed = true;
+    const [rejecting, rejected] = await Promise.all([
+      settleProjectMutationEvents(cached),
+      settleProjectMutationEvents(cached),
+    ]);
+    assert.equal(deliver(fixture.file, fixture.source, rejecting), false);
+    reads = 0;
+    assert.equal(deliver(second, secondSource, rejected), false);
+    assert.ok(reads > 0, "a failed snapshot is not shared");
   } finally {
     fixture.dispose();
   }

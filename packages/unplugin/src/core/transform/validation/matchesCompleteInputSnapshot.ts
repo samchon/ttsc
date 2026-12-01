@@ -27,6 +27,10 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * native clock reference before this operation; this validator does not mint a
  * reference itself.
  *
+ * Deliveries that joined one watcher drain round share one successful snapshot;
+ * native config predicates and plugin trees are proven by each delivery
+ * (samchon/ttsc#1967).
+ *
  * @evidence contracts/common.md#principled-implementation Universal authority, project membership, and external content and targets must all be proven before adoption. A grouped delivery accepts exact external watch coverage only after checking current tracker health and directory location.
  * @evidence contracts/common.md#clear-and-simple-design One complete-proof boundary composes domain validators and adopts aggregate project/external witnesses after combined success, while universal entry qualification stays with its owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed notifications neither prove unchanged state nor force recompilation when direct recorded-state validation can establish the same generation.
@@ -34,13 +38,13 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * @evidence contracts/portability.md#os-neutral-implementation The recorded compiler membership policy and identity context qualify the native walk and lexical alias targets rather than assumed OS case rules.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current directory observations are replaced; earned signatures merge into generation records, which may retain older entries rather than deleting every unearned witness. Storage follows that generation's directory/input spelling population and lazy identity/selection indexes, without an independent historical snapshot collection or new watcher handle here.
  * @evidence contracts/performance.md#efficient-algorithms Every admission first replays all generation-owned typed config predicates; this mandatory cost includes native queries, file bytes or directory membership independently of watcher/epoch qualification.
- *   Universal entries/probes/tree environments precede a native membership
+ *   Tree environments and universal entries/probes precede a native membership
  *   walk. Declared keys avoid irrelevant byte hashes but do not skip directory
  *   enumeration. The external scans check exact watch coverage before direct
  *   metadata, content, and identity work. Costs follow the native paths,
  *   adopted signatures, and any remaining bytes or listings. Early rejection
  *   skips subsequent domains.
- * @evidence contracts/performance.md#reuse-equivalent-work Typed config predicates remain mandatory on every delivery. An exact-generation synchronous transaction may share their current replay across nested validators, but no pass or notification shortcut authorizes a later delivery to skip them.  Qualified separable signatures avoid repeated content reads under the caller's refreshed clock. Successful aggregate proof adopts earned project/external signatures and clears unverified flags; it neither clears recorded changes/failed flags nor makes later quiet notifications sufficient without their other admission conditions.
+ * @evidence contracts/performance.md#reuse-equivalent-work Typed config predicates remain mandatory on every delivery. An exact-generation synchronous transaction may share their current replay across nested validators, but no pass or notification shortcut authorizes a later delivery to skip them.  Qualified separable signatures avoid repeated content reads under the caller's refreshed clock. Successful aggregate proof adopts earned project/external signatures and clears unverified flags; it neither clears recorded changes/failed flags nor makes later quiet notifications sufficient without their other admission conditions. Members of one drain round reuse one successful snapshot; a failure is not recorded.
  */
 export function matchesCompleteInputSnapshot(
   /**
@@ -67,9 +71,16 @@ export function matchesCompleteInputSnapshot(
   const hostValidation = cached.hostInputValidation;
   if (
     hostValidation === undefined ||
-    !matchesUniversalHostInputEntries(cached, hostValidation) ||
-    !matchesUniversalHostInputProbes(cached, hostValidation, proof) ||
     !matchesUniversalHostInputTrees(cached, hostValidation, proof)
+  ) {
+    return false;
+  }
+  // Another member of this delivery's drain round proved the rest after the
+  // round ended, which postdates this delivery's start.
+  if (proof?.frontier?.snapshot === true) return true;
+  if (
+    !matchesUniversalHostInputEntries(cached, hostValidation) ||
+    !matchesUniversalHostInputProbes(cached, hostValidation, proof)
   ) {
     return false;
   }
@@ -117,6 +128,7 @@ export function matchesCompleteInputSnapshot(
   ]) {
     if (tracker !== undefined) tracker.unverified = false;
   }
+  if (proof?.frontier !== undefined) proof.frontier.snapshot = true;
   return true;
 }
 

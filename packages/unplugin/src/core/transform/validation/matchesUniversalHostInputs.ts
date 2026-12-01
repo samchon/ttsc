@@ -42,7 +42,7 @@ export function matchesUniversalHostInputs(
   proof?: TtscGenerationProof.Transaction,
 ): boolean {
   if (!nativeInputPredicatesHold(cached, proof)) return false;
-  if (proof?.frontier?.universal === true)
+  if (proof?.frontier?.universal === true || proof?.frontier?.snapshot === true)
     return matchesUniversalHostInputTrees(cached, validation, proof);
   let notificationsProveAll = true;
   for (const input of validation.covered) {

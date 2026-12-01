@@ -62,7 +62,7 @@ export async function settleProjectMutationEvents(
 ): Promise<TtscDeliveryFrontier> {
   let frontier = PENDING_FRONTIERS.get(cached);
   if (frontier === undefined) {
-    frontier = { inputs: new Set(), universal: false };
+    frontier = { inputs: new Set(), snapshot: false, universal: false };
     PENDING_FRONTIERS.set(cached, frontier);
   }
   try {
