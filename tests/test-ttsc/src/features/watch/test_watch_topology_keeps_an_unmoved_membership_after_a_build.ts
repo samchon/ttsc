@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
+import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
+import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
+import {
+  deliverWatchEvent,
+  recordWatchers,
+  settleWatchEvents,
+} from "../../../../utils/src/RecordedWatchers";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies the refresh after a build costs no work of the program's size when
+ * the build reported the same membership (samchon/ttsc#1974).
+ *
+ * Each rebuild mapped every reported file to a path key again, which probed the
+ * case policy of every program directory, and listed each referenced project
+ * with a compiler process.
+ *
+ * 1. Refresh with a report equal to the last membership, and assert no listing and
+ *    no case probe of a directory below the sources.
+ * 2. Report a member more, and assert its edit is heard.
+ * 3. Edit a source of the referenced project, and assert the next refresh lists
+ *    that project alone and watches what it gained.
+ * 4. Change the selection, and assert the referenced project is listed again.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects; listings and case probes counted through its supplied operations, and reported input changes, are the observed behavior.
+ * @evidence contracts/testing.md#independent-expectations The fixture fixes which membership moved, so the listing counts, the absent probes and the heard edits are authored from it.
+ * @evidence contracts/testing.md#distinguishing-cases An equal report, a report with one member more, an edited referenced source and a changed selection are separate rows.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
+ */
+export async function test_watch_topology_keeps_an_unmoved_membership_after_a_build(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-unmoved-membership-"),
+  );
+  const write = (name: string, text: string) => {
+    const file = path.join(root, ...name.split("/"));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  const main = write("app/src/deep/main.ts", "export const main = 1;\n");
+  const added = write("app/src/deep/added.ts", "export const added = 1;\n");
+  const shared = write("lib/src/deep/shared.ts", "export const shared = 1;\n");
+  const gained = write("lib/src/deep/gained.ts", "export const gained = 1;\n");
+  write(
+    "lib/tsconfig.json",
+    JSON.stringify({ compilerOptions: { composite: true, noEmit: true } }),
+  );
+  const config = write(
+    "app/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: { noEmit: true },
+      references: [{ path: "../lib" }],
+    }),
+  );
+  const libraryMembers = [shared];
+  const listed: string[] = [];
+  let probes: string[] = [];
+  const changes: WatchInputChange[] = [];
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const topology = new WatchTopology(
+    {
+      cwd: path.dirname(config),
+      emit: false,
+      files: [],
+      projectRoot: path.dirname(config),
+      tsconfig: config,
+    },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: (change) => changes.push(change),
+      onTopologyChange: () => undefined,
+    },
+    recorder.openDirectoryWatch,
+    recorder.openFileWatch,
+    fs.readdirSync,
+    (project) => {
+      const name = path.basename(path.dirname(project.path));
+      listed.push(name);
+      return name === "lib" ? [...libraryMembers] : [main];
+    },
+    (operations) => {
+      const observe = createCaseSensitivityObservations(operations);
+      return (directory) => {
+        probes.push(directory);
+        return observe(directory);
+      };
+    },
+  );
+  const refresh = async (members: string[]) => {
+    listed.length = 0;
+    probes = [];
+    topology.refresh(true, members);
+    await settleWatchEvents();
+  };
+  const heard = async (file: string, text = "export const more = 1;\n") => {
+    changes.length = 0;
+    fs.appendFileSync(file, text);
+    deliverWatchEvent(recorder.watchers, file, "change");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await settleWatchEvents();
+    return changes.some((change) => "path" in change && change.path === file);
+  };
+  try {
+    topology.refresh(false, [main]);
+    await settleWatchEvents();
+
+    // 1. An equal report keeps the topology.
+    await refresh([main]);
+    assert.deepEqual(listed, []);
+    assert.deepEqual(
+      probes.filter((directory) =>
+        directory.split(path.sep).some((name) => name === "src"),
+      ),
+      [],
+      "no program directory is probed again",
+    );
+
+    // 2. A moved report is applied.
+    await refresh([main, added]);
+    assert.deepEqual(listed, []);
+    assert.ok(await heard(added), "the gained member is watched");
+
+    // 3. A referenced project is listed again once its own source moved.
+    assert.ok(await heard(shared));
+    libraryMembers.push(gained);
+    await refresh([main, added]);
+    assert.deepEqual(listed, ["lib"]);
+    assert.ok(await heard(gained), "what the project gained is watched");
+
+    // 4. A changed selection asks again.
+    await refresh([main, added]);
+    await refresh([main, added]);
+    assert.equal(listed.length, 0);
+    write(
+      "lib/tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { composite: true, noEmit: true, strict: true },
+      }),
+    );
+    assert.ok(await heard(path.join(root, "lib", "tsconfig.json"), "\n"));
+    await refresh([main, added]);
+    assert.ok(listed.includes("lib"));
+  } finally {
+    topology.close();
+  }
+  assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+}
