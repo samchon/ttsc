@@ -66,18 +66,44 @@ export function refreshFilesystemClockReference(
   if (referenceDirectory !== undefined)
     mint(referenceDirectory, "clock-reference", filesystem);
   if (projectRoot === undefined) return;
-  try {
-    const device = filesystem.statBigInt(projectRoot).dev;
-    if (filesystemClockReferences(filesystem).has(device)) return;
-  } catch {
+  const device = projectDevice(projectRoot, filesystem);
+  if (device === undefined || filesystemClockReferences(filesystem).has(device))
     return;
-  }
   const directory = projectClockDirectory(projectRoot);
   if (directory !== undefined)
     // Threads share the process's directory, and one removing the other's probe
     // would withdraw its reference.
     mint(directory, `clock-reference-${threadId}`, filesystem);
 }
+
+/**
+ * The device a project was first seen on in this view. A delivery already reads
+ * its root once to verify the watch on it, and reads no watched directory twice
+ * (samchon/ttsc#1735). A project that moved to another device meanwhile finds
+ * no reference there and is read by content.
+ */
+function projectDevice(
+  projectRoot: string,
+  filesystem: TtscTransformFilesystemOperations,
+): bigint | undefined {
+  let devices = PROJECT_DEVICES.get(filesystem);
+  if (devices === undefined)
+    PROJECT_DEVICES.set(filesystem, (devices = new Map()));
+  let device = devices.get(projectRoot);
+  if (device === undefined)
+    try {
+      device = filesystem.statBigInt(projectRoot).dev;
+      devices.set(projectRoot, device);
+    } catch {
+      // An unreadable root is asked again next time.
+    }
+  return device;
+}
+
+const PROJECT_DEVICES = new WeakMap<
+  TtscTransformFilesystemOperations,
+  Map<string, bigint>
+>();
 
 /** Record the stamp a fresh probe gets in one directory; a failure adds none. */
 function mint(

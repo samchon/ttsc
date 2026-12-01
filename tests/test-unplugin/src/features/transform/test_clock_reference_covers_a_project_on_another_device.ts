@@ -51,6 +51,8 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   const clocks = path.join(modules, ".cache", "ttsc", "temp");
   const directory = path.join(clocks, `ttsc-clock-${process.pid}`);
 
+  let rootReads = 0;
+
   /** The native view, with the project renumbered to another device. */
   const view = (elsewhere: boolean): TtscTransformFilesystemOperations => {
     const renumber = (file: string, stats: fs.BigIntStats) =>
@@ -60,7 +62,10 @@ export async function test_clock_reference_covers_a_project_on_another_device():
     return {
       ...DEFAULT_FILESYSTEM_OPERATIONS,
       lstat: (file) => renumber(file, fs.lstatSync(file, { bigint: true })),
-      statBigInt: (file) => renumber(file, fs.statSync(file, { bigint: true })),
+      statBigInt: (file) => {
+        if (file === root) ++rootReads;
+        return renumber(file, fs.statSync(file, { bigint: true }));
+      },
     };
   };
 
@@ -77,6 +82,7 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   refreshFilesystemClockReference(temporary, elsewhere, root);
   assert.equal(inputMetadataEvidence(input, elsewhere)?.separable, true);
   assert.equal(fs.readdirSync(directory).length, 1, "one probe is kept");
+  assert.equal(rootReads, 1, "a delivery's own root check is not repeated");
   assert.ok(
     filesystemListingDevices(elsewhere).size <= 2,
     "a device is admitted at most once",
