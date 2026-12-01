@@ -6,6 +6,7 @@ import {
   pluginSourceCovers,
 } from "ttsc/plugin-source";
 
+import { isClockProbePath } from "../transform/clock/isClockProbePath";
 import { refreshProcessClockReference } from "../transform/clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscProjectSpellings } from "../transform/filesystem/TtscProjectSpellings";
@@ -698,7 +699,7 @@ export function createInputObserver(
     eventType: string,
     file: string,
   ): void => {
-    if (passesOver(path.resolve(file))) return;
+    if (isClockProbePath(file) || passesOver(path.resolve(file))) return;
     recordChange(eventType, path.resolve(file));
     scope.lastEventAt = changeSequence;
     // Native event names can be aliases absent from the lexical indexes, even

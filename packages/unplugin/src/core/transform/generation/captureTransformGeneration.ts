@@ -509,6 +509,7 @@ export async function captureTransformGeneration(props: {
     refreshFilesystemClockReference(
       clockReferenceDirectory ?? scratchDirectory,
       props.filesystem,
+      projectRoot,
     );
     // Every context capturing this generation below shares the generation's
     // directory case answers, rather than each asking again (samchon/ttsc#1742).
