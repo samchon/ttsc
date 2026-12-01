@@ -114,7 +114,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
 
     // 1. An equal report keeps the topology.
     await refresh([main]);
-    assert.deepEqual(listed, []);
+    assert.equal(listed.length, 0);
     assert.deepEqual(
       probes.filter((directory) =>
         directory.split(path.sep).some((name) => name === "src"),
@@ -125,7 +125,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
 
     // 2. A moved report is applied.
     await refresh([main, added]);
-    assert.deepEqual(listed, []);
+    assert.equal(listed.length, 0);
     assert.ok(await heard(added), "the gained member is watched");
 
     // 3. A referenced project is listed again once its own source moved.

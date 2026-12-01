@@ -310,12 +310,18 @@ export class WatchTopology {
       programFiles === undefined || programFiles.length === 0
         ? undefined
         : [...programFiles];
+    const built = reported !== undefined;
+    let moved = false;
     const next = resolveWatchTopology(
       this.options,
       this.lexicalIdentities,
       (project, options) => {
         const question = listingQuestion(project, options);
         const last = this.compilerListings.get(project.path);
+        const selection = JSON.stringify(project);
+        // Resolved root first, so a referenced project sees whether any config
+        // before it moved. A build can report before that config's event.
+        moved ||= last?.selection !== selection;
         const root = reported;
         reported = undefined;
         // A build's report answers for the root project. A referenced project
@@ -324,7 +330,7 @@ export class WatchTopology {
         // (samchon/ttsc#1974).
         const reuse =
           last?.question === question &&
-          (reuseListings || (programFiles !== undefined && !last.stale));
+          (reuseListings || (built && !moved && !last.stale));
         if (
           process.env.TTSC_WATCH_DEBUG_INPUTS &&
           (root !== undefined || !reuse)
@@ -343,6 +349,7 @@ export class WatchTopology {
         listings.set(project.path, {
           inputs,
           question,
+          selection,
           stale: reuse && root === undefined && last!.stale,
         });
         return inputs;
@@ -351,7 +358,7 @@ export class WatchTopology {
       // it stands on the case policy of a directory that holds a program file,
       // and a policy changes only while its directory is empty (#1742), so the
       // same membership under the same selection resolves to the same keys.
-      programFiles === undefined ? undefined : this.resolved,
+      built ? this.resolved : undefined,
     );
     this.resolved = next;
     this.compilerListings = listings;
@@ -2584,6 +2591,8 @@ type CompilerListing = {
   /** The reader's own array, which the topology never mutates. */
   inputs: string[];
   question: string;
+  /** The parsed config the listing was asked under. */
+  selection: string;
   /** Whether one of its files or a config changed since the compiler answered. */
   stale: boolean;
 };
