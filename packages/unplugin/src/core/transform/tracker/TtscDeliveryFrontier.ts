@@ -26,6 +26,16 @@
  * @evidence contracts/performance.md#bound-retention-and-release-resources A record lives while a member's proof transaction holds it and is bounded by the generation's input spellings; it holds no handle.
  */
 export interface TtscDeliveryFrontier {
+  /**
+   * Whether the round drained its trackers, so their silence can be proof. One
+   * that did not proves its inputs by reading them instead
+   * (samchon/ttsc#1968).
+   */
+  readonly drained: boolean;
+
+  /** Whether a member proved the project walk after the round ended. */
+  walk: boolean;
+
   /** Input spellings a member proved unchanged after the round ended. */
   readonly inputs: Set<string>;
 

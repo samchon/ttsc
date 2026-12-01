@@ -532,19 +532,25 @@ export async function test_cached_delivery_shares_one_owner_and_repeats_watch_ha
             },
           ],
         );
-        assert.equal(
-          selectCachedGenerationAction({
-            environment: {},
-            cache: fixture.cache,
-            cached: outObserved,
-            epoch: undefined,
-            file: modules[0]!,
-            generation: outOwner,
-            key: fixture.key,
-            source: fixture.source,
-          }),
-          "capture",
-        );
+        // A module that does not depend on the changed source keeps its output,
+        // with or without watchers (samchon/ttsc#1971); the changed one does not.
+        for (const [file, action] of [
+          [modules[0]!, "serve"],
+          [externalSources[0]!, "capture"],
+        ] as const)
+          assert.equal(
+            selectCachedGenerationAction({
+              environment: {},
+              cache: fixture.cache,
+              cached: outObserved,
+              epoch: undefined,
+              file,
+              generation: outOwner,
+              key: fixture.key,
+              source: fs.readFileSync(file, "utf8"),
+            }),
+            action,
+          );
         assert.equal(fixture.cache.has(fixture.key), false);
         const fresh = observeValidationUnitGeneration(root, {
           ...outResult,

@@ -49,7 +49,7 @@ export function test_project_tracker_gap_is_closed_by_a_walk_alone(): void {
   const filesystem = transformFilesystem(
     createTtscTransformCache({
       realpath(file) {
-        if (file === external) ++resolutions;
+        if (file === external || file === path.dirname(external)) ++resolutions;
         return fs.realpathSync.native(file);
       },
     }),

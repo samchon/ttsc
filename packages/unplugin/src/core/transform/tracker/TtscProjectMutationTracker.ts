@@ -100,6 +100,20 @@ export interface TtscProjectMutationTracker {
   unverified?: boolean;
 
   /**
+   * Whether a drain of this tracker waits out its backend's delivery latency
+   * rather than a message round-trip, as FSEvents does (samchon/ttsc#1968).
+   */
+  drainLatent?: boolean;
+
+  /**
+   * Whether the delivery being validated did not drain this tracker, so what it
+   * has not heard proves nothing yet, while what it heard is still evidence.
+   * Each delivery sets it before its synchronous validation
+   * (`admitDeliveryFrontier`).
+   */
+  undrained?: boolean;
+
+  /**
    * The watched directories, in the walk's own spelling, whose backend the last
    * drain could not prove delivered (samchon/ttsc#1453): a macOS stream with no
    * probe directory below its root, which FSEvents delivers with a latency no

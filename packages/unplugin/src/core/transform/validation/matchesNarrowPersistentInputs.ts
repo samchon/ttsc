@@ -10,6 +10,7 @@ import { generationWatchInputs } from "../watch/generationWatchInputs";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { matchesProvenInput } from "./matchesProvenInput";
 import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
+import { provesProjectWalk } from "./provesProjectWalk";
 import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
 
 const uncoveredInputs = new WeakMap<
@@ -39,6 +40,11 @@ const uncoveredInputs = new WeakMap<
  * walk first (`reproveProjectWalkAuthority`), so external inputs keep their
  * notification proof (samchon/ttsc#1964).
  *
+ * A delivery without trusted notifications stays narrow: a project walk proves
+ * membership, and the module's own inputs are proven by metadata
+ * (samchon/ttsc#1971). The complete snapshot instead proved every input of the
+ * program, which the delivered module does not depend on.
+ *
  * @evidence contracts/common.md#principled-implementation Proven membership and a universal manifest qualify derived-input validation; undefined distinguishes unavailable narrow authority from an observed mismatch.
  * @evidence contracts/common.md#clear-and-simple-design One narrow boundary composes universal and per-input proofs while its caller owns complete-snapshot fallback.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost watcher authority cannot be converted to false unchanged data or an invented dependency set.
@@ -47,8 +53,9 @@ const uncoveredInputs = new WeakMap<
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This boundary borrows generation trackers and manifests; their owners acquire and retire retained resources.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Fixed membership flag checks precede universal validation and one selected
- *   input scan. A project tracker that alone lost authority adds one project
- *   walk over project directories and declared project inputs. Universal costs include coverage/event comparisons, unresolved
+ *   input scan. A project tracker that alone lost authority, or trackers
+ *   that prove nothing, add one project walk per round over project directories
+ *   and declared project inputs. Universal costs include coverage/event comparisons, unresolved
  *   native probes/content and mandatory tree/environment qualification. A first
  *   module spelling also derives its graph/dependency union; each unskipped
  *   input pays native identity/metadata and any necessary predicate/content
@@ -78,9 +85,25 @@ export function matchesNarrowPersistentInputs(
   if (reportsMembershipChange(cached)) {
     return false;
   }
-  if (reproveProjectWalkAuthority(cached) === false) return false;
+  if (reproveProjectWalkAuthority(cached, proof) === false) return false;
   if (!notificationsProveMembership(cached)) {
-    return undefined;
+    // A tracker that still hears regains its authority from one complete
+    // snapshot, so the deliveries after it are quiet again.
+    if (
+      [
+        cached.projectMutationTracker,
+        cached.hostInputMutationTracker,
+        cached.candidateMutationTracker,
+      ].some(
+        (tracker) =>
+          tracker !== undefined && !tracker.failed && tracker.unverified,
+      )
+    )
+      return undefined;
+    // One that failed, never opened or was not drained regains nothing. The
+    // walk proves membership in its place, and the module's own inputs are
+    // proven by metadata below (samchon/ttsc#1971).
+    if (!provesProjectWalk(cached, proof)) return false;
   }
   const state = envelopeDerivation(cached);
   const hostValidation = cached.hostInputValidation;
@@ -173,6 +196,7 @@ function quietCoverage(
 ): ReadonlySet<string> | undefined {
   return tracker?.contentAuthoritative === true &&
     !tracker.failed &&
+    !tracker.undrained &&
     !tracker.unverified &&
     !tracker.changesOmitted &&
     !tracker.membershipChanged &&

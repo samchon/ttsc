@@ -55,8 +55,9 @@ export function notificationsProveProgramUnchanged(
   refreshFilesystemClockReference(
     TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
     resultFilesystem(cached.result),
+    cached.projectRoot,
   );
-  if (reproveProjectWalkAuthority(cached) === false) return false;
+  if (reproveProjectWalkAuthority(cached, proof) === false) return false;
   if (!notificationsProveMembership(cached)) return false;
   for (const tracker of [
     cached.projectMutationTracker,

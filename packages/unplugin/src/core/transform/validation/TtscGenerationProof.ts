@@ -224,6 +224,47 @@ export namespace TtscGenerationProof {
     const identities = envelopeDerivation(cached).identityContext;
     const identity = pathIdentityKey(file, identities);
     if (cached.servedFiles?.has(identity)) return false;
+    return recordsSource(cached, file);
+  }
+
+  /**
+   * Whether the delivered module's own inputs can prove a persistent delivery,
+   * so it needs no silent tracker: the generation has a graph and a complete
+   * walk, and recorded the module's source. A module outside the program is
+   * proven by the whole program instead.
+   *
+   * @evidence contracts/common.md#principled-implementation The graph selects the inputs that can affect the module and the recorded walk can prove membership, which are the facts narrow validation consumes.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate answers settling before validation chooses its route.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A generation without a graph or a module without a baseline never claims narrow proof.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the facts and the excluded case.
+   * @evidence contracts/portability.md#os-neutral-implementation The generation's identity context compares paths.
+   * @evidence contracts/performance.md#efficient-algorithms Constant field checks and indexed lookups precede any drain.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is recomputed per delivery from generation fields.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained or acquired.
+   */
+  export function provesNarrowly(
+    cached: TtscCachedProjectTransform,
+    file: string,
+  ): boolean {
+    return (
+      cached.result.type === "success" &&
+      cached.result.graph !== undefined &&
+      cached.hostInputValidation !== undefined &&
+      cached.projectSnapshotComplete === true &&
+      cached.projectDirectories !== undefined &&
+      cached.snapshotDeliveryOnly !== true &&
+      cached.freshDeliveryOnly !== true &&
+      recordsSource(cached, file)
+    );
+  }
+
+  /** Whether the generation recorded the text the module was compiled from. */
+  function recordsSource(
+    cached: TtscCachedProjectTransform,
+    file: string,
+  ): boolean {
+    const identities = envelopeDerivation(cached).identityContext;
+    const identity = pathIdentityKey(file, identities);
     const key = toProjectKey(cached.projectRoot, file, identities);
     return (
       cached.sourceHashes?.[identity] !== undefined ||

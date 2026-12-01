@@ -25,6 +25,7 @@ import { TtscUnstableGenerationError } from "./errors/TtscUnstableGenerationErro
 import { transformProject } from "./generation/transformProject";
 import { preparePluginBuildEnvironments } from "./inputs/preparePluginBuildEnvironments";
 import { TRANSFORM_CACHE_SESSIONS } from "./session/TRANSFORM_CACHE_SESSIONS";
+import { admitDeliveryFrontier } from "./tracker/admitDeliveryFrontier";
 import { settleProjectMutationEvents } from "./tracker/settleProjectMutationEvents";
 import { resolveCompilerEnvironment } from "./tsconfig/resolveCompilerEnvironment";
 import { resolveProjectSelection } from "./tsconfig/resolveProjectSelection";
@@ -258,13 +259,17 @@ async function runTransformTtsc(
       }
       const frontier =
         epoch === undefined
-          ? await settleProjectMutationEvents(cached)
+          ? await settleProjectMutationEvents(
+              cached,
+              TtscGenerationProof.provesNarrowly(cached, file),
+            )
           : undefined;
       if (frontier !== undefined && cache?.get(key) !== transformed) {
         if (preparing) return undefined;
         continue;
       }
       const grouped = hooks?.watchGeneration !== undefined;
+      if (frontier !== undefined) admitDeliveryFrontier(cached, frontier);
       let proof =
         grouped && epoch === undefined
           ? TtscGenerationProof.currentWatch(cached, file)
@@ -277,7 +282,11 @@ async function runTransformTtsc(
         }
         proof = TtscGenerationProof.create(cached, file, epoch, grouped);
       }
-      if (frontier !== undefined) proof = { ...proof, frontier };
+      if (frontier !== undefined) {
+        // Another delivery may have validated during the preparation.
+        admitDeliveryFrontier(cached, frontier);
+        proof = { ...proof, frontier };
+      }
       // No await between this observation and synchronous admission.
       const action = selectCachedGenerationAction({
         proof,

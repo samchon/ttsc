@@ -1,5 +1,6 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
-import { matchesProjectWalkSnapshot } from "./matchesProjectWalkSnapshot";
+import type { TtscGenerationProof } from "./TtscGenerationProof";
+import { provesProjectWalk } from "./provesProjectWalk";
 
 /**
  * Restore the project tracker's authority by walking the project, when that
@@ -20,9 +21,9 @@ import { matchesProjectWalkSnapshot } from "./matchesProjectWalkSnapshot";
  * cleared. The caller refreshes the generation's clock reference first, once
  * for this walk and the proofs that follow it.
  *
- * @evidence contracts/common.md#principled-implementation An unverified tracker still hears every later event, and the walk proves the project state it covers, so clearing the flag after a matching walk restores exactly the authority the gap withdrew. Host-input and candidate authority must already hold.
- * @evidence contracts/common.md#clear-and-simple-design One operation decides applicability, walks and adopts the project witnesses; the clock belongs to the caller and the walk comparison to matchesProjectWalkSnapshot.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed tracker or any other lost authority keeps the complete snapshot; the flag is cleared only after a matching walk.
+ * @evidence contracts/common.md#principled-implementation An unverified tracker still hears every later event, and the walk proves the project state it covers, so clearing the flag after a matching walk restores exactly the authority the gap withdrew. A host-input or candidate tracker that only lost its authority keeps the complete snapshot; one that failed has no proof the gap could have touched.
+ * @evidence contracts/common.md#clear-and-simple-design One operation decides applicability and clears the flag; the clock belongs to the caller and the walk with its witnesses to provesProjectWalk.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed project tracker or another tracker's lost authority is left alone; the flag is cleared only after a matching walk.
  * @evidence contracts/common.md#meaningful-documentation The comment names the triggering event, the authority restored, the scope left to other trackers and the three outcomes.
  * @evidence contracts/portability.md#os-neutral-implementation The walk uses the generation's filesystem view, membership policy and identity context; no platform branch exists here.
  * @evidence contracts/performance.md#efficient-algorithms Cost is one project walk, proportional to project directories and declared project inputs; external inputs are not read.
@@ -32,6 +33,7 @@ import { matchesProjectWalkSnapshot } from "./matchesProjectWalkSnapshot";
 export function reproveProjectWalkAuthority(
   /** Generation with a caller-refreshed clock whose trackers decide this. */
   cached: TtscCachedProjectTransform,
+  proof?: TtscGenerationProof.Transaction,
 ): boolean | undefined {
   const project = cached.projectMutationTracker;
   const host = cached.hostInputMutationTracker;
@@ -40,22 +42,24 @@ export function reproveProjectWalkAuthority(
     project === undefined ||
     project.failed ||
     project.unverified !== true ||
-    host === undefined ||
-    host.failed ||
-    host.unverified === true ||
-    candidates?.failed === true ||
-    candidates?.unverified === true ||
+    lostAuthority(host) ||
+    lostAuthority(candidates) ||
     cached.result.type !== "success" ||
     cached.projectSnapshotComplete !== true ||
     cached.projectDirectories === undefined
   )
     return undefined;
-  const current = matchesProjectWalkSnapshot(cached);
-  if (current === undefined) return false;
-  const signatures = (cached.inputSignatures ??= {});
-  for (const [key, signature] of Object.entries(current.provenSignatures))
-    signatures[key] = signature;
-  cached.projectDirectories = current.projectDirectories;
+  if (!provesProjectWalk(cached, proof)) return false;
   project.unverified = false;
   return true;
+}
+
+/**
+ * Whether a tracker lost an authority only a complete snapshot restores. One
+ * that failed or never opened has none to lose, so its inputs are read anyway.
+ */
+function lostAuthority(
+  tracker: TtscCachedProjectTransform["hostInputMutationTracker"],
+): boolean {
+  return tracker?.failed !== true && tracker?.unverified === true;
 }
