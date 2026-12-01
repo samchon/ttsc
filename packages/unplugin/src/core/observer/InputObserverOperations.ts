@@ -55,6 +55,21 @@ export interface InputObserverOperations {
   caseSensitive?(directory: string): boolean;
 
   /**
+   * Whether the clock that stamps writes may have moved back since the last
+   * answer. The default compares the wall clock with the monotonic one.
+   *
+   * @evidence contracts/common.md#principled-implementation A wall clock that advanced less than the monotonic one was set back, which is the only way a later write can reuse an earlier stamp.
+   * @evidence contracts/common.md#clear-and-simple-design The observer asks one question before it trusts recorded signatures.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Doubt answers true, which costs a fresh reference and proves nothing.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the question and the default's source.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The callback has no native boundary of its own.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The provider owns the comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The provider owns its state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The provider owns its state.
+   */
+  clockMoved?(): boolean;
+
+  /**
    * The view through which content conditions are captured and their metadata
    * signatures compared against a clock reference minted in it
    * (samchon/ttsc#1965). Defaults to the native filesystem.

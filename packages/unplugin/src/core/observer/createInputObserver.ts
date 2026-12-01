@@ -169,7 +169,7 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   fallback poll checks uncovered inputs.
  *   Changed condition keys lose their
  *   previous ownership, and rename/removal/reanchor boundaries retire stale
- *   path memos. One clock reference is minted per check that reads content metadata or a plugin tree, and an entry's signature serves later checks until a new condition, a retargeted link or a failed scope clears it.
+ *   path memos. One clock reference is minted per check that reads content or a plugin tree or follows a rolled-back clock, and an entry's signature serves later checks until a new condition, a retargeted link or a failed scope clears it.
  *   Ordinary checks share namespace facts only within each fresh synchronous
  *   phase, never between phases or turns. Delayed reports retain registration
  *   identity, so a replaced or forgotten owner cannot receive an old effect.
@@ -256,6 +256,7 @@ export function createInputObserver(
   const platform = operations.platform ?? process.platform;
   const contentFilesystem =
     operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
+  const clockMoved = operations.clockMoved ?? wallClockMovedBack();
   const createCaseIdentities = () =>
     createFilesystemPathIdentityContext({
       ...(operations.caseSensitive === undefined
@@ -521,39 +522,53 @@ export function createInputObserver(
         [...entry.conditions.values()].some(provesContent),
       ),
     );
-    // Minted before the first metadata or plugin source this check reads, as a
-    // delivery mints before its reads: a stamp stands for bytes only against a
-    // reference minted since any rollback. The observer holds no generation,
-    // so it mints in the probe directory this process keeps.
+    // A stamp stands for bytes only against a reference minted since any
+    // rollback, and before the content it is recorded with was read. The
+    // observer holds no generation, so it mints in the probe directory this
+    // process keeps. A recorded signature stands on an earlier reference while
+    // the clock has not moved back, so an idle poll writes nothing.
     let referenceMinted = false;
+    let contentMinted = false;
     const first = contentEntries.values().next().value;
-    if (first !== undefined) {
+    const mintContentReference = (): void => {
+      if (first === undefined || contentMinted) return;
+      contentMinted = true;
       refreshProcessClockReference(
         projectRoot ?? first.file,
         contentFilesystem,
       );
       if (contentFilesystem === DEFAULT_FILESYSTEM_OPERATIONS)
         referenceMinted = true;
-    }
+    };
+    // Asked only when the answer is used, because asking consumes it.
+    if (first !== undefined && clockMoved()) mintContentReference();
     // An entry whose separable signature still equals the one recorded when
     // its content last held needs no read (samchon/ttsc#1965). A poll tick or
     // an event recheck of unchanged inputs then costs metadata alone.
-    const metadata = new Map(
-      [...contentEntries].map((entry) => [
-        entry,
-        inputMetadataEvidence(entry.file, contentFilesystem),
-      ]),
-    );
-    const quiet = new Set(
-      [...contentEntries].filter((entry) => {
-        const evidence = metadata.get(entry);
-        return (
+    const metadata = new Map<
+      InputEntry,
+      ReturnType<typeof inputMetadataEvidence>
+    >();
+    const quiet = new Set<InputEntry>();
+    const observeMetadata = (): void => {
+      for (const entry of contentEntries) {
+        if (quiet.has(entry)) continue;
+        const evidence = inputMetadataEvidence(entry.file, contentFilesystem);
+        metadata.set(entry, evidence);
+        if (
           entry.signature !== undefined &&
           evidence?.separable === true &&
           evidence.signature === entry.signature
-        );
-      }),
-    );
+        )
+          quiet.add(entry);
+      }
+    };
+    observeMetadata();
+    // Every other entry is read below, so its stamp needs a newer reference.
+    if (quiet.size !== contentEntries.size && !contentMinted) {
+      mintContentReference();
+      observeMetadata();
+    }
     const baselines = captureWatchInputBaselines(
       [...contentEntries]
         .filter((entry) => !quiet.has(entry))
@@ -1629,6 +1644,24 @@ export function createInputObserver(
 const MAX_EXTERNAL_WATCH_SCOPES = 16;
 
 const MAX_CHANGE_HISTORY = 100_000;
+
+/**
+ * Whether the wall clock, which stamps writes, was set back since the last
+ * call: it then advanced less than the monotonic one. The first call answers
+ * true. A clock being slewed also answers true at times, which costs one
+ * probe.
+ */
+function wallClockMovedBack(): () => boolean {
+  let wall = Infinity;
+  let monotonic = 0;
+  return () => {
+    const now = { monotonic: performance.now(), wall: Date.now() };
+    const moved = now.wall - wall < Math.floor(now.monotonic - monotonic) - 1;
+    wall = now.wall;
+    monotonic = now.monotonic;
+    return moved;
+  };
+}
 
 /** Whether a condition is proven by the input's captured content baseline. */
 function provesContent(condition: InputCondition): boolean {

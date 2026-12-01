@@ -20,14 +20,15 @@ import { createTickPinnedFilesystem } from "../../internal/transform-project-cac
  *
  * 1. Register a hard-linked input and tick the poll until its signature is
  *    recorded, counting content reads.
- * 2. Tick again and expect no read and no report.
+ * 2. Tick again and expect no read, no probe write and no report, then a probe
+ *    write once the clock was rolled back.
  * 3. Write through the other link and expect one reload of the owner.
  * 4. Retarget a link to another path of the same inode and expect its event to
  *    report the owner.
  * 5. Pin every stamp into one clock tick and expect a read on every tick.
  *
  * @evidence contracts/testing.md#behavioral-verification The production observer polls a real hard-linked file through its injected poll and filesystem view, and reports owners through its callback.
- * @evidence contracts/testing.md#independent-expectations Zero reads for an unchanged separable signature, a reload after a real write through the other link, a reload after a real retarget that moves no stamp, and reads on every tick when no stamp is separable follow from the issue's required behavior, not from observer output.
+ * @evidence contracts/testing.md#independent-expectations Zero reads and probe writes for an unchanged separable signature, a probe write after a rollback, a reload after a real write through the other link, a reload after a real retarget that moves no stamp, and reads on every tick when no stamp is separable follow from the issue's required behavior, not from observer output.
  * @evidence contracts/testing.md#distinguishing-cases An unchanged input, a write through the other link, a link retargeted to the same inode and a filesystem whose stamps never leave one tick are separate rows.
  * @evidence contracts/testing.md#execution-ownership Unit test: the observer runs in process with stub watch and poll seams over a temporary project; no native watcher or host runs, and the observer is disposed in finally.
  */
@@ -57,6 +58,12 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     const observer = createInputObserver(
       ({ reload }) => reloads.push(...reload),
       {
+        // An answer is consumed, as the default's is.
+        clockMoved: () => {
+          const moved = rolledBack;
+          rolledBack = false;
+          return moved;
+        },
         filesystem,
         poll: (listener) => {
           tick = listener;
@@ -77,8 +84,14 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
 
   let reads = 0;
   const retargetable = path.join(root, "node_modules", "linked", "index.d.ts");
+  let mints = 0;
+  let rolledBack = false;
   const counted: TtscTransformFilesystemOperations = {
     ...DEFAULT_FILESYSTEM_OPERATIONS,
+    lstat(file) {
+      if (path.basename(file).startsWith("clock-reference")) ++mints;
+      return DEFAULT_FILESYSTEM_OPERATIONS.lstat(file);
+    },
     readFile(file) {
       if ([input, retargetable].includes(path.resolve(file))) ++reads;
       return DEFAULT_FILESYSTEM_OPERATIONS.readFile(file);
@@ -91,9 +104,18 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     assert.ok(reads > 0, "the first tick captures content");
 
     // 2. Later ticks read nothing while the signature holds.
-    reads = 0;
+    reads = mints = 0;
     for (let index = 0; index < 3; index++) separable.tick();
     assert.equal(reads, 0, "an unchanged input costs metadata alone");
+    assert.equal(mints, 0, "an idle observer writes no probe");
+    rolledBack = true;
+    separable.tick();
+    assert.ok(mints > 0, "a clock rolled back is minted again");
+    mints = 0;
+    rolledBack = true;
+    separable.notify("change", path.join("src", "main.ts"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(mints > 0, "whichever check asks first");
     assert.deepEqual(separable.reloads, []);
 
     // 3. A write through the other link moves the signature.
