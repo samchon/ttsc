@@ -34,4 +34,4 @@ Never change:
 
 Report a frozen file that must change, with its line, and wait for an instruction naming it.
 
-Fix `benchmarks/evidence/src/**` at any time, and commit it before a resume; a resume needs a clean descendant of the cell's `benchmarkRevision`. Fix `benchmarks/evidence/instructions/**` only while no live cell will reach the change. Fix a defective instruction after `backend-start` by deriving a run under [recovery](recovery.md), never by restarting. Fix other template files at any time; they take effect at the next launch. Commit and push each fix in the campaign pull request.
+Fix `benchmarks/evidence/src/**` at any time, and commit it before a resume; a resume needs a clean descendant of the cell's `benchmarkRevision`. Fix `benchmarks/evidence/instructions/**` only while no live cell will reach the change. Fix other template files at any time; they take effect at the next launch. Commit and push each fix in the campaign pull request.
