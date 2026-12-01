@@ -10,6 +10,7 @@ import {
 } from "ttsc";
 
 import { GraphProcessTrace } from "../internal/GraphProcessTrace";
+import { ArtifactFileStates } from "./ArtifactFileStates";
 import type { IArtifactDirectory } from "./IArtifactDirectory";
 import type { IArtifactInputs } from "./IArtifactInputs";
 import type { IPublishedArtifacts } from "./IPublishedArtifacts";
@@ -413,6 +414,9 @@ export async function artifactsAreStaleResident(
   return artifactInputsAreStale(published);
 }
 
+/** The file states of each live publication, released with its inputs. */
+const FILE_STATES = new WeakMap<IArtifactInputs, ArtifactFileStates>();
+
 function artifactInputsAreStale(
   published: Omit<IPublishedArtifacts, "discovery">,
 ): boolean {
@@ -427,7 +431,18 @@ function artifactInputsAreStale(
   // fingerprint was taken, so folding its size or time into that state would
   // report stale forever.
   if (published.file !== null && !fs.existsSync(published.file)) return true;
-  return fingerprintInputs(published.inputs) !== published.fingerprint;
+  let states = FILE_STATES.get(published.inputs);
+  if (states === undefined) {
+    states = new ArtifactFileStates(
+      path.dirname(
+        published.inputs.files[0] ??
+          published.inputs.directories[0]?.path ??
+          "",
+      ),
+    );
+    FILE_STATES.set(published.inputs, states);
+  }
+  return fingerprintInputs(published.inputs, states) !== published.fingerprint;
 }
 
 /**
@@ -623,27 +638,34 @@ function absolute(target: string, cwd: string): string {
  * The state of every input, as one comparable string.
  *
  * Files are hashed by content so same-size edits with restored modification
- * times remain observable. Directory membership is walked conservatively from
- * declared roots; matching remains the sidecar's responsibility.
+ * times remain observable; a caller that compares repeatedly passes the states
+ * that keep a hash while the file's metadata stands for its bytes. Directory
+ * membership is walked conservatively from declared roots; matching remains the
+ * sidecar's responsibility.
  *
  * @evidence contracts/common.md#principled-implementation The fingerprint includes input paths and regular-file bytes; sorted records make enumeration order irrelevant while missing paths retain an explicit marker.
  * @evidence contracts/common.md#clear-and-simple-design File state and conservative directory traversal share one record representation before the final digest.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Metadata equality, hidden-directory skipping and arbitrary depth limits do not stand in for declared input identity.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unqualified metadata equality, hidden-directory skipping and arbitrary depth limits do not stand in for declared input identity.
  * @evidence contracts/common.md#meaningful-documentation Native prose states content hashing, conservative membership and sidecar ownership of actual matching.
- * @evidence contracts/performance.md#efficient-algorithms Cost is linear in watched regular-file bytes plus O(N log N) record sorting; broad recursive globs conservatively over-read and may invalidate unrelated edits.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work This computes one validation identity; the session compares it with the publication snapshot and decides reuse.
+ * @evidence contracts/performance.md#efficient-algorithms Cost is linear in watched regular-file bytes, or in the watched files whose passed states no longer stand for them, plus O(N log N) record sorting; broad recursive globs conservatively over-read and may invalidate unrelated edits.
+ * @evidence contracts/performance.md#reuse-equivalent-work Passed states reuse a file's hash across comparisons; without them this computes one validation identity.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous reads close their descriptors internally, and the record array exists only for this computation; no historical fingerprint state is retained here.
  * @evidence contracts/portability.md#os-neutral-implementation Native stat, read and directory APIs handle platform paths; NUL-separated fields prevent filename ambiguity without shell serialization.
  */
-export function fingerprintInputs(inputs: IArtifactInputs): string {
+export function fingerprintInputs(
+  inputs: IArtifactInputs,
+  hashes?: ArtifactFileStates,
+): string {
+  hashes?.begin();
   const parts: string[] = [];
   const states = new Map<string, string>();
-  for (const file of inputs.files) parts.push(stateOf(file, states));
+  for (const file of inputs.files) parts.push(stateOf(file, states, hashes));
   for (const directory of inputs.directories)
     for (const entryToAppend of walkState(
       directory.path,
       directory.recursive,
       states,
+      hashes,
     ))
       parts.push(entryToAppend);
   parts.sort();
@@ -657,13 +679,18 @@ export function fingerprintInputs(inputs: IArtifactInputs): string {
  * space, a file literally named `a 1 2` states the same string as a one-byte
  * file named `a`, and an edit to either would then read as no edit at all.
  */
-function stateOf(file: string, states: Map<string, string>): string {
+function stateOf(
+  file: string,
+  states: Map<string, string>,
+  hashes?: ArtifactFileStates,
+): string {
   const existing = states.get(file);
   if (existing !== undefined) return existing;
   try {
-    const stat = fs.statSync(file);
+    const stat = fs.statSync(file, { bigint: true });
     const identity = stat.isFile()
-      ? createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+      ? (hashes?.hash(file, stat) ??
+        createHash("sha256").update(fs.readFileSync(file)).digest("hex"))
       : stat.isDirectory()
         ? ["directory", fs.realpathSync.native(file)].join(SEPARATOR)
         : ["other", String(stat.size), String(stat.mtimeMs)].join(SEPARATOR);
@@ -729,17 +756,19 @@ function walkState(
   directory: string,
   recursive: boolean,
   inputStates: Map<string, string>,
+  hashes?: ArtifactFileStates,
   ancestors: ReadonlySet<string> = new Set(),
 ): string[] {
   let entries: fs.Dirent[];
   let physical: string;
   try {
     physical = fs.realpathSync.native(directory);
-    if (ancestors.has(physical)) return [stateOf(directory, inputStates)];
+    if (ancestors.has(physical))
+      return [stateOf(directory, inputStates, hashes)];
     entries = fs.readdirSync(directory, { withFileTypes: true });
   } catch (error) {
     if (!missingPath(error)) throw error;
-    return [stateOf(directory, inputStates)];
+    return [stateOf(directory, inputStates, hashes)];
   }
   const nextAncestors = new Set(ancestors);
   nextAncestors.add(physical);
@@ -756,19 +785,20 @@ function walkState(
     }
     if (directoryEntry) {
       if (!recursive) {
-        states.push(stateOf(child, inputStates));
+        states.push(stateOf(child, inputStates, hashes));
         continue;
       }
       for (const entryToAppend of walkState(
         child,
         recursive,
         inputStates,
+        hashes,
         nextAncestors,
       ))
         states.push(entryToAppend);
       continue;
     }
-    states.push(stateOf(child, inputStates));
+    states.push(stateOf(child, inputStates, hashes));
   }
   return states;
 }
