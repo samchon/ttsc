@@ -27,7 +27,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded directory notifications over real directories; listings counted through its supplied compiler operation are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The compiler reads sources, manifests and what links reach, and nothing in an empty or log directory, so the listing counts are authored from those facts.
- * @evidence contracts/testing.md#distinguishing-cases Empty, log-only and installed directories contrast with ones holding a nested source, a manifest, a link and a name below @types; a source created later contrasts with one that arrived inside.
+ * @evidence contracts/testing.md#distinguishing-cases Empty, log-only and installed directories contrast with ones holding a nested source, a manifest, a link, a first mapped file and a name below @types; a source created later contrasts with one that arrived inside.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_only_for_directories_that_can_hold_an_input(): Promise<void> {
@@ -40,7 +40,13 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   fs.writeFileSync(source, "export const a = 1;\n");
   fs.writeFileSync(
     path.join(root, "tsconfig.json"),
-    JSON.stringify({ compilerOptions: { noEmit: true } }),
+    JSON.stringify({ compilerOptions: { noEmit: true }, extends: "./base" }),
+  );
+  fs.writeFileSync(
+    path.join(root, "base.json"),
+    JSON.stringify({
+      contentMappers: [{ extensions: [".data", "view.html"], package: "m" }],
+    }),
   );
   const declared = path.join(root, "node_modules", "index.d.ts");
   const typed = path.join(root, "node_modules", "@types", "index.d.ts");
@@ -125,6 +131,18 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
       create("node_modules/dep", { "package.json": "{}\n" }),
       true,
     );
+    // A content mapper admits names no current member shows yet.
+    await expectListing(
+      "a mapped file",
+      create("mapped", { "nested/first.DATA": "x" }),
+      true,
+    );
+    const view = path.join(empty, "first.view.html");
+    fs.writeFileSync(view, "x");
+    await expectListing("a mapped file created later", view, true);
+    const page = path.join(empty, "page.html");
+    fs.writeFileSync(page, "x");
+    await expectListing("a file the mapper does not admit", page, false);
     const linked = create("linked");
     fs.symlinkSync(
       path.dirname(source),

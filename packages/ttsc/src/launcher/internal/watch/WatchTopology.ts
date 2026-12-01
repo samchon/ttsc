@@ -1085,7 +1085,11 @@ export class WatchTopology {
       this.syncDirectoryWatchers();
       observed = [];
       for (const directory of added) {
-        const current = inspectCreatedDirectory(directory, extensions);
+        const current = inspectCreatedDirectory(
+          directory,
+          extensions,
+          this.resolved?.mapped,
+        );
         if (current.holds) return true;
         observed.push(...current.directories);
       }
@@ -1110,6 +1114,7 @@ export class WatchTopology {
       event: notification.rename ? "rename" : "change",
       exists: fs.existsSync,
       inspectDirectory: inspectCreatedDirectory,
+      mapped: this.resolved?.mapped ?? [],
       isDirectory: WatchPaths.isDirectory,
       location,
       identities: this.lexicalIdentities,
@@ -2556,6 +2561,8 @@ type ResolvedWatchTopology = {
   analysisOnly: boolean;
   /** Everything the maps were resolved from; `undefined` is never equal. */
   basis: string | undefined;
+  /** Suffixes the selected configs' content mappers admit, in lower case. */
+  mapped: string[];
   directories: Map<string, string>;
   files: Map<string, string>;
   /**
@@ -2638,6 +2645,7 @@ function resolveWatchTopology(
   };
   let analysisOnly = options.emit === false;
   let basis: string | undefined;
+  let mapped: string[] = [];
   const files = new Map<string, string>();
   const fixedOutputFiles = new Map<string, string>();
   const outputFiles = new Map<string, string>();
@@ -2646,6 +2654,7 @@ function resolveWatchTopology(
   const roots: string[] = [];
   if (options.files.length !== 0) {
     const project = selection.project;
+    mapped = contentMapperSuffixes([project]);
     const inspected = watchCompilerOptions(selection, options);
     analysisOnly = watchTopologyAnalysisOnly(options, project);
     addPaths(files, inspected.responseFiles, identities);
@@ -2687,7 +2696,8 @@ function resolveWatchTopology(
       CompilerProjectSelection.assertCurrent(selection);
       return { compilerInputs, inspected, project };
     });
-    basis = JSON.stringify([options, memberships]);
+    mapped = contentMapperSuffixes(projects);
+    basis = JSON.stringify([options, memberships, mapped]);
     if (previous?.basis === basis) return previous;
     for (const { compilerInputs, inspected, project } of memberships) {
       if (project === projects[0]) {
@@ -2722,6 +2732,7 @@ function resolveWatchTopology(
   return {
     analysisOnly,
     basis,
+    mapped,
     directories: collectTopologyDirectories(files.values(), roots, identities),
     files,
     fixedOutputFiles,
@@ -2787,6 +2798,30 @@ function readReferencedProjects(
     }
   }
   return projects;
+}
+
+/**
+ * The suffixes the projects' content mappers admit, over every config in their
+ * chains: an overridden declaration only costs a listing more.
+ */
+function contentMapperSuffixes(
+  projects: readonly ITtscParsedProjectConfig[],
+): string[] {
+  const suffixes = new Set<string>();
+  for (const config of new Set(projects.flatMap((p) => p.configPaths))) {
+    let mappers: unknown;
+    try {
+      mappers = readJsoncFile(config).contentMappers;
+    } catch {
+      // An unreadable config fails the listing, which reports it.
+    }
+    for (const mapper of Array.isArray(mappers) ? mappers : [])
+      if (isRecord(mapper) && Array.isArray(mapper.extensions))
+        for (const suffix of mapper.extensions)
+          if (typeof suffix === "string" && suffix.length !== 0)
+            suffixes.add(suffix.toLowerCase());
+  }
+  return [...suffixes].sort();
 }
 
 function readProjectReferences(tsconfig: string): string[] {

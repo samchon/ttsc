@@ -9,9 +9,9 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * to watch when it cannot (samchon/ttsc#1973).
  *
  * The compiler reads source, declaration, JavaScript and JSON names and the
- * extensions a content mapper admitted, so an empty directory or one of logs
- * and caches moves no membership. Its entries were not announced when it was
- * moved in whole, so they are looked at here; entries created later announce
+ * extensions a content mapper admits, so an empty directory or one of logs and
+ * caches moves no membership. Its entries were not announced when it was moved
+ * in whole, so they are looked at here; entries created later announce
  * themselves to a recursive backend, or to a watch on each returned directory.
  *
  * Any doubt answers `holds`: a link, whose target is not walked, an entry that
@@ -33,6 +33,8 @@ export function inspectCreatedDirectory(
   directory: string,
   /** Extensions of the current members, in lower case. */
   extensions: ReadonlySet<string>,
+  /** Suffixes the configured content mappers admit, in lower case. */
+  mapped: readonly string[] = [],
 ): { directories: string[]; holds: boolean } {
   const directories: string[] = [];
   const pending = [directory];
@@ -58,7 +60,8 @@ export function inspectCreatedDirectory(
       else if (
         !entry.isFile() ||
         ProjectInputWatchRules.projectInputPathMayAffectProgram(location) ||
-        extensions.has(path.extname(location).toLowerCase())
+        extensions.has(path.extname(location).toLowerCase()) ||
+        mapped.some((suffix) => entry.name.toLowerCase().endsWith(suffix))
       )
         return { directories, holds: true };
     }

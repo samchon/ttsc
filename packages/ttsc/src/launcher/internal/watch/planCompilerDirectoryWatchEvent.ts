@@ -55,9 +55,15 @@ export function planCompilerDirectoryWatchEvent(input: {
   inspectDirectory?(
     location: string,
     extensions: ReadonlySet<string>,
+    mapped?: readonly string[],
   ): { directories: string[]; holds: boolean };
   identities?: ProjectInputPathIdentityContext;
   location: string;
+  /**
+   * Suffixes the configured content mappers admit, in lower case. A current
+   * member shows an admitted extension only after its first file was listed.
+   */
+  mapped?: readonly string[];
   /** The files the current program emits, keyed as `trackedFiles` is. */
   outputFiles?: ReadonlyMap<string, string>;
   platform: NodeJS.Platform;
@@ -144,6 +150,7 @@ function createdDirectory(
         path.extname(file).toLowerCase(),
       ),
     ),
+    input.mapped,
   );
 }
 
@@ -181,6 +188,8 @@ function namedEventMayMoveMembership(
   }
   if (ProjectInputWatchRules.projectInputPathMayAffectProgram(changed))
     return true;
+  const name = path.basename(changed).toLowerCase();
+  if (input.mapped?.some((suffix) => name.endsWith(suffix))) return true;
   const extension = path.extname(changed).toLowerCase();
   if (extension === "") return false;
   for (const file of input.trackedFiles.values())
