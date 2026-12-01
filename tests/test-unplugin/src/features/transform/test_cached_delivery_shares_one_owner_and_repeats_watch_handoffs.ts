@@ -220,6 +220,12 @@ export async function test_cached_delivery_shares_one_owner_and_repeats_watch_ha
     let reads = 0;
     let registrationAttempts = 0;
     const unavailableCache = createTtscTransformCache({
+      // An absence-only candidate is proven by one lstat (samchon/ttsc#1966),
+      // and any other observation by its stat replay; both are probes.
+      lstat: (file) => {
+        if (candidates.includes(file)) probes++;
+        return fs.lstatSync(file, { bigint: true });
+      },
       stat: (file) => {
         if (candidates.includes(file)) probes++;
         return fs.statSync(file);
