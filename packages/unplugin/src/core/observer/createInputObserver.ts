@@ -144,7 +144,8 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   retirement scans. Poll slices bound selected probes, not dependent fanout,
  *   native read bytes or proof duration. A selected input whose separable
  *   signature still holds costs one metadata read; content capture follows
- *   only a moved or unproven signature.
+ *   only a moved or unproven signature. An event slice also resolves each
+ *   distinct link its signed inputs are reached through.
  *   Native event waves also bound entries per turn, retaining their fixed
  *   population and owner-result maps until completion or disposal. Poll scope
  *   and link fanout beyond the immediate slice joins that yielding queue.
@@ -992,6 +993,23 @@ export function createInputObserver(
     polled.add(entry);
   }
 
+  /**
+   * The inputs reached through a link whose target moved since it was recorded.
+   * A retarget can reach the same inode through another path, as pnpm's
+   * content-addressed store makes likely between two versions of a package. It
+   * leaves the signature equal while the real path moved, so it is cleared.
+   */
+  const retargetedInputs = (
+    file: string,
+    link: LinkedPath,
+  ): Iterable<InputEntry> => {
+    const target = realpath(file);
+    if (target === link.target) return [];
+    link.target = target;
+    for (const entry of link.inputs) entry.signature = undefined;
+    return link.inputs;
+  };
+
   const scheduleFlush = (): void => {
     if (pending.size === 0 || flushTimer !== undefined) return;
     // Freeze this wave, leaving events arriving between turns in pending for
@@ -1010,6 +1028,19 @@ export function createInputObserver(
       }
       const chunk = selected.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
       offset += chunk.length;
+      // An event can retarget a link, so only here do signatures wait for one
+      // real-path resolution per link their inputs are reached through.
+      const linked = new Set(
+        chunk
+          .filter((entry) => entry.signature !== undefined)
+          .flatMap((entry) => [...entry.links]),
+      );
+      for (const file of linked) {
+        const link = links.get(file);
+        if (link === undefined) continue;
+        for (const entry of retargetedInputs(file, link))
+          if (!chunk.includes(entry)) pending.add(entry);
+      }
       check(chunk, (change) => {
         for (const owner of change.reload) {
           const registration = ownerRegistrations.get(owner);
@@ -1130,16 +1161,7 @@ export function createInputObserver(
         }
         if (next.done) break;
         const [file, link] = next.value;
-        const target = realpath(file);
-        if (target !== link.target) {
-          link.target = target;
-          for (const entry of link.inputs) {
-            // A retarget can reach the same inode through another path, which
-            // leaves the signature equal while the real path moved.
-            entry.signature = undefined;
-            selected.add(entry);
-          }
-        }
+        for (const entry of retargetedInputs(file, link)) selected.add(entry);
       }
       const probes = [...selected];
       // Preserve the poll's immediate bounded slice. A replaced scope or one
