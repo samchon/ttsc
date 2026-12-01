@@ -26,7 +26,7 @@ import { sweepAbandonedWatchProbes } from "../tracker/broker/sweepAbandonedWatch
  * @evidence contracts/portability.md#os-neutral-implementation The installation owner qualifies native components; no drive or platform name is inspected.
  * @evidence contracts/performance.md#efficient-algorithms The first call per root resolves the installation and lists one directory; later calls cost one mkdir attempt.
  * @evidence contracts/performance.md#reuse-equivalent-work The resolved directory serves every later mint of that root, and a removed one is created again.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One memo entry per project root and one exit listener per created directory; removal at exit is best effort.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One memo entry per project root and one exit listener per process; removal at exit is best effort.
  */
 export function projectClockDirectory(
   /** Project whose installation holds the directory. */
@@ -40,14 +40,15 @@ export function projectClockDirectory(
       sweepAbandonedWatchProbes(parent, CLOCK_DIRECTORY_PREFIX);
       directory = path.join(parent, `${CLOCK_DIRECTORY_PREFIX}${process.pid}`);
       DIRECTORIES.set(projectRoot, directory);
-      if (isMainThread) {
-        const owned = directory;
+      if (isMainThread && !exitCleanupRegistered) {
+        exitCleanupRegistered = true;
         process.once("exit", () => {
-          try {
-            fs.rmSync(owned, { force: true, recursive: true });
-          } catch {
-            // The next process to use this installation removes it.
-          }
+          for (const owned of DIRECTORIES.values())
+            try {
+              fs.rmSync(owned, { force: true, recursive: true });
+            } catch {
+              // The next process to use this installation removes it.
+            }
         });
       }
     }
@@ -60,5 +61,8 @@ export function projectClockDirectory(
 }
 
 const DIRECTORIES = new Map<string, string>();
+
+/** Whether the main thread already removes the directories on exit. */
+let exitCleanupRegistered = false;
 
 const CLOCK_DIRECTORY_PREFIX = "ttsc-clock-";

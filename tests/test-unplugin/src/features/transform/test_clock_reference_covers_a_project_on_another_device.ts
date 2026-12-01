@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { filesystemListingDevices } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemListingDevices";
 import { isClockProbePath } from "../../../../../packages/unplugin/src/core/transform/clock/isClockProbePath";
+import { projectClockDirectory } from "../../../../../packages/unplugin/src/core/transform/clock/projectClockDirectory";
 import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
@@ -28,12 +29,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Report the project on the temporary directory's device, and expect no probe
  *    in the installation.
  * 3. Withhold the installation, and expect no reference of the project's device.
- * 4. Deliver the probe's events to a tracker sink and an input observer, and
+ * 4. Ask for many projects' directories, and repeatedly for one that cannot be
+ *    created, and expect at most one exit listener.
+ * 5. Deliver the probe's events to a tracker sink and an input observer, and
  *    expect neither to act on them.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reference writer mints real probes in a real installation, observed through a view that only renumbers devices; the production sink and observer receive the probe's events.
  * @evidence contracts/testing.md#independent-expectations The renumbered devices fix which files a reference can cover, and the absence of the installation fixes that none can, without consulting the writer.
- * @evidence contracts/testing.md#distinguishing-cases Another device, the same device, no installation and foreign names beside the probe are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases Another device, the same device, no installation, many projects, a directory that cannot be created and foreign names beside the probe are separate rows.
  * @evidence contracts/testing.md#execution-ownership Unit test: the writer, the sink and the observer run in process over a temporary project; no watcher, compiler or host runs.
  */
 export async function test_clock_reference_covers_a_project_on_another_device(): Promise<void> {
@@ -101,7 +104,26 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   assert.equal(inputMetadataEvidence(input, elsewhere)?.separable, false);
   fs.rmSync(path.join(modules, ".cache"));
 
-  // 4. Neither a tracker nor an observer acts on the probe.
+  // 4. Neither more projects nor repeated failures register more listeners.
+  const listeners = process.listenerCount("exit");
+  for (let index = 0; index < 12; ++index) {
+    const project = fs.realpathSync.native(
+      TestProject.tmpdir("ttsc-clock-projects-"),
+    );
+    fs.mkdirSync(path.join(project, "node_modules"));
+    assert.ok(projectClockDirectory(project));
+  }
+  const blocked = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-clock-blocked-"),
+  );
+  const occupied = path.join(blocked, "node_modules", ".cache", "ttsc", "temp");
+  fs.mkdirSync(occupied, { recursive: true });
+  fs.writeFileSync(path.join(occupied, `ttsc-clock-${process.pid}`), "");
+  for (let count = 0; count < 12; ++count)
+    assert.equal(projectClockDirectory(blocked), undefined);
+  assert.ok(process.listenerCount("exit") <= listeners + 1);
+
+  // 5. Neither a tracker nor an observer acts on the probe.
   const probe = path.join(directory, "clock-reference-0");
   for (const file of [directory, probe]) assert.ok(isClockProbePath(file));
   for (const file of [
