@@ -4,11 +4,11 @@
 
 Plugin descriptors are JS and transform logic is Go; JS transform functions are not public contract. First-party plugin options live in a `*.config.*` file found by an upward walk from the entry. Shipped packages accept only `configFile` beyond host entry keys.
 
-A TypeScript source file exports one symbol named after it, right after the imports. Helpers of one concern become one namespace.
-
-Update the matching guide under `website/src/content/docs/` in the same change.
-
 Tests, fixtures, CI, wiring, dependencies and generated baselines are specification. Change them only on request or for a product reason, and say so.
+
+## Layout
+
+A TypeScript source file exports one symbol named after it, right after the imports. Helpers of one concern become one namespace.
 
 ## Inputs
 
@@ -29,6 +29,12 @@ Branch at runtime only to:
 Each algorithm has one owner, so search for it before writing a helper.
 
 Port each algorithm whole from its paper or from MIT, BSD, Apache-2.0, zlib or ISC source. Design one only when no paper or permissive source solves the problem, and record the searches that came up empty. Copy no source under any other license. Keep the upstream reference and required attribution beside the adapted source.
+
+## Documents
+
+Update the matching guide under `website/src/content/docs/` in the same change.
+
+A package README gives what the package is, when to use it, installation, the smallest working setup and a link to its guide. The guide holds internals, protocols and edge cases.
 
 ## Comments
 

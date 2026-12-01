@@ -21,7 +21,7 @@ Write pull requests, issues and comments under the [writing rules](../prompting/
 
 Record later fixes and each [self-review](../review/SKILL.md) round in a `COMMENT` review, with findings attached to the lines they concern.
 
-While the current head's checks run, prepare and commit the next batch locally. Push only after they finish, since a push cancels them, and review their full logs.
+While the current head's checks run, prepare and commit the next batch locally. A push cancels running checks, so push only after they finish and you have reviewed their full logs.
 
 ## Merging
 

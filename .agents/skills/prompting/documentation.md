@@ -16,10 +16,6 @@ Verify claims, names and references against their sources. Distinguish facts fro
 
 State only the conditions, exceptions and checks that change what the reader does. Give a reason only when it changes how the reader applies the rule. Rewrite wording that permits conflicting readings.
 
-### READMEs
-
-A package README introduces the package to its user: what it is, when to use it, installation, the smallest working setup and a link to its guide. Leave internals, protocols and edge cases to the guide.
-
 ## Wording
 
 Delete every word whose removal leaves the meaning and grammar intact. Use the shortest wording that keeps the meaning, such as "some" for "a number of".

@@ -10,7 +10,7 @@ Test behavior at the layer that owns it, under the [test contracts](../contracts
 | TypeScript unit | `tests/test-*/src/features/test_<name>.ts`             |
 | E2E             | `tests/test-e2e/src/features/test_e2e_*.ts`            |
 
-A TypeScript unit file exports `test_<name>`. An E2E entry keeps its scenarios under `<package>/scenes/case_*.ts` and shared inputs under `tests/test-e2e/fixtures/<package>/`. Add a compatible scenario to an existing batch under the [E2E contracts](../contracts/e2e.md).
+Each TypeScript unit file exports its `test_<name>` function. Each E2E entry keeps its scenarios under `<package>/scenes/case_*.ts` and its shared inputs under `tests/test-e2e/fixtures/<package>/`. Add a compatible scenario to an existing batch under the [E2E contracts](../contracts/e2e.md).
 
 ## Tests
 

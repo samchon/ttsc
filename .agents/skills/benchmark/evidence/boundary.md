@@ -10,9 +10,8 @@ Never change, whatever you find:
   - a `package.json`'s top-level `types` or an export subpath;
 - `benchmarks/evidence/requirements/**`;
 - a measured workspace;
-- the cell's reasoning:
-  - no prompting, advice, weakened gates or subject answers;
-  - no Evidence material shown to Plain.
+- the cell's reasoning, by prompting, advice, weakened gates or subject answers;
+- what Plain sees, by showing it Evidence material.
 
 If a frozen file must change, report its file and line and wait for an instruction naming it.
 

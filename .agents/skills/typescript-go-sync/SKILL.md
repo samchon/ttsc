@@ -9,11 +9,12 @@ The shims are the only compiler surface plugins use, one tree per compiler targe
 
 ## Targets
 
-TypeScript 7.0 uses the generator's default flags.
+TypeScript 7.0:
 
 - Shims: `packages/ttsc/shim/<name>`
 - Modules: `github.com/microsoft/typescript-go/shim/<name>`
 - Compiler: `github.com/microsoft/typescript-go`
+- Generator flags: the defaults
 - Audit baseline: `tools/shim_audit/baseline.json`
 
 TypeScript 7.1:
@@ -54,9 +55,9 @@ After a 7.1 bridge changes, regenerate its facades with `pnpm --filter ttsc shim
 
 Never add a permanent absolute `replace`. When `go work sync` leaves a module stale, set its requirements with `go mod edit -require` and run `go mod download`.
 
-For 7.1, set `tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json` to the `typescript` nightly whose `gitHead` is the new commit. The installation and 7.1 E2E lanes install it.
-
 Upstream changes include renames, signature changes and export flips. Keep previously exported enum families, and document public migrations in the [AST and Checker guide](../../../website/src/content/docs/development/concepts/tsgo.mdx).
+
+For 7.1, set `tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json` to the `typescript` nightly whose `gitHead` is the new commit. The installation and 7.1 E2E lanes install it.
 
 ## Audit
 

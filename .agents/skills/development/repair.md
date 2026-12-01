@@ -2,7 +2,7 @@
 
 ## Before editing
 
-Read the implementation, callers, contracts and tests to identify the invariants it owns. Keep each invariant and cost bound their comments record, or replace it explicitly in the same change. Group findings by cause. Trace each cause and fix through consumers, failure and recovery paths, caches, determinism and supported platforms.
+Read the implementation, callers, contracts and tests to identify the invariants the code owns. Keep each invariant and cost bound that the code's comments record, or replace it explicitly in the same change. Group findings by cause. Trace each cause and fix through consumers, failure and recovery paths, caches, determinism and supported platforms.
 
 ## The fix
 
