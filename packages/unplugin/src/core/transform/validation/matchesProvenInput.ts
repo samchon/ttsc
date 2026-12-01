@@ -8,6 +8,7 @@ import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
 import type { TtscDeliveryFrontier } from "../tracker/TtscDeliveryFrontier";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
+import { TtscInputLocations } from "./TtscInputLocations";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
 import { notifiesAbsence } from "./notifiesAbsence";
@@ -32,8 +33,10 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * behind an unchanged signature.
  *
  * The signature carries the physical identity of both the lexical path and its
- * link target ({@link inputMetadataSignature}), so retargeting a symlink or
- * junction moves it and the skipped realpath comparison cannot be evaded.
+ * link target ({@link inputMetadataSignature}), so retargeting an input that is
+ * itself a link moves it. A link above the input can be retargeted to the same
+ * inode, so the signature also needs the input's directory to be the recorded
+ * one ({@link TtscInputLocations}).
  *
  * @evidence contracts/common.md#principled-implementation Healthy exact watcher coverage or stable separable metadata can stand for recorded predicates/content; otherwise replay must succeed before a signature is re-earned.
  * @evidence contracts/common.md#clear-and-simple-design One input-proof boundary chooses notification, predicate and scalar-signature authority while matchesRecordedInput owns the fallback comparison.
@@ -47,7 +50,8 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *   identity observations; metadata proof reads nonfollowing and, for links,
  *   following stats and formats bigint fields. Failed shortcuts replay the
  *   required codec/predicates, costing selected bytes/listings and realpath
- *   checks, followed by metadata recapture after successful replay.
+ *   checks, followed by metadata recapture after successful replay. An input
+ *   whose location must be proven adds one directory resolution per round.
  * @evidence contracts/performance.md#reuse-equivalent-work Successful comparison refreshes only this generation's exact spelling signature, permitting sibling consumers to reuse it while metadata and clock ordering hold. Members of one drain round also share what one of them read, never what a tracker's silence proved.
  */
 export function matchesProvenInput(
@@ -59,20 +63,28 @@ export function matchesProvenInput(
   input: string,
   /** Drain round whose members share what one of them read. */
   frontier?: TtscDeliveryFrontier,
+  /** Where inputs lie, shared by the inputs of this delivery. */
+  locations: TtscInputLocations = frontier?.locations ??
+    new TtscInputLocations(cached),
 ): boolean {
   // Another member of this delivery's drain round read it after the round
   // ended, which postdates this delivery's start (samchon/ttsc#1967).
-  if (frontier?.inputs.has(input) === true) return true;
-  const read = (): true => {
-    frontier?.inputs.add(input);
-    return true;
-  };
+  const shared = frontier?.inputs.get(input);
+  if (shared === true) return true;
   if (
     trackerProvesInputUnchanged(cached.projectMutationTracker, input) ||
     trackerProvesInputUnchanged(cached.hostInputMutationTracker, input)
   ) {
     return true;
   }
+  const recorded = locations.recorded(input);
+  const located = recorded !== undefined && locations.needed(input, recorded);
+  // A member that read no location still answers where none is needed.
+  if (shared === false && !located) return true;
+  const read = (): true => {
+    frontier?.inputs.set(input, located);
+    return true;
+  };
   const observation = cached.externalInputObservations?.[path.resolve(input)];
   if (observation !== undefined) {
     if (
@@ -89,11 +101,14 @@ export function matchesProvenInput(
     if (
       before !== undefined &&
       before.separable &&
-      cached.externalInputSignatures?.[spelling] === before.signature
+      cached.externalInputSignatures?.[spelling] === before.signature &&
+      (!located || locations.holds(input, recorded))
     ) {
       return read();
     }
+    const directory = located ? locations.directory(input) : null;
     if (!matchesRecordedInput(cached, input)) return false;
+    locations.adopt(input, directory);
     const after = inputMetadataSignature(input, filesystem);
     const signatures = (cached.externalInputSignatures ??= {});
     if (before?.separable === true && before.signature === after) {
@@ -120,13 +135,16 @@ export function matchesProvenInput(
   if (
     before !== undefined &&
     before.separable &&
-    slot.signatures[slot.key] === before.signature
+    slot.signatures[slot.key] === before.signature &&
+    (!located || locations.holds(input, recorded))
   ) {
     return read();
   }
+  const directory = located ? locations.directory(input) : null;
   if (!matchesRecordedInput(cached, input)) {
     return false;
   }
+  locations.adopt(input, directory);
   // A recorded `missing` state can compare equal after a read fails: its
   // metadata can hold still while the bytes behind it appear. Only content a
   // read produced may be stood for.

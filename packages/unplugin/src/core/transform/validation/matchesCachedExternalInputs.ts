@@ -12,6 +12,7 @@ import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { matchesGraphInputObservation } from "../inputs/matchesGraphInputObservation";
 import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
+import { TtscInputLocations } from "./TtscInputLocations";
 
 /**
  * Re-check a cached mixed graph/dependency input set with its owning codec,
@@ -35,7 +36,8 @@ import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
  *   remaining input pays path/identity and initial native metadata work;
  *   a qualified signature skips replay and recapture. Formatting follows
  *   path/bigint text. Replay hashes selected bytes or collects predicate
- *   failures/listings, then recaptures metadata for earned signatures.
+ *   failures/listings, then recaptures metadata for earned signatures. An
+ *   observed real path adds one resolution per distinct directory.
  *   Earned signature storage grows with successful observed spellings; legacy
  *   fallback also materializes the recorded hash key array.
  * @evidence contracts/performance.md#reuse-equivalent-work The generation's unchanged separable signatures share prior content validation; changed metadata or clock ordering requires replay, read once per codec and physical file in this pass, and adopted signatures come only from a completely successful caller verdict.
@@ -45,6 +47,8 @@ export function matchesCachedExternalInputs(
   cached: TtscCachedProjectTransform,
   /** Whether this delivery's verified watcher proves this exact spelling. */
   provenByWatch?: (file: string) => boolean,
+  /** Where inputs lie, shared by the deliveries of one drain round. */
+  locations: TtscInputLocations = new TtscInputLocations(cached),
 ): {
   /** Whether every recorded external spelling still matches its authority. */
   matches: boolean;
@@ -75,10 +79,16 @@ export function matchesCachedExternalInputs(
     if (observation !== undefined) {
       if (provesRecordedAbsence(file, observation, filesystem)) continue;
       const before = inputMetadataEvidence(file, filesystem);
+      // The pass that resolves other inputs leaves these to their replay, so a
+      // skipped replay needs their location here.
+      const recorded = locations.recorded(file);
+      const directory =
+        recorded === undefined ? null : locations.directory(file);
       if (
         before !== undefined &&
         before.separable &&
-        recordedSignatures[spelling] === before.signature
+        recordedSignatures[spelling] === before.signature &&
+        (recorded === undefined || locations.holds(file, recorded))
       ) {
         signatures[spelling] = before.signature;
         continue;
@@ -90,6 +100,7 @@ export function matchesCachedExternalInputs(
         state.identityContext,
       );
       const after = inputMetadataSignature(file, filesystem);
+      if (observed) locations.adopt(file, directory);
       if (!observed) {
         matches = false;
       } else if (before?.separable === true && before.signature === after) {

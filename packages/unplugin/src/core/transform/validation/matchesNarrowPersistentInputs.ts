@@ -8,6 +8,7 @@ import { notificationsProveMembership } from "../tracker/notificationsProveMembe
 import { reportsMembershipChange } from "../tracker/reportsMembershipChange";
 import { generationWatchInputs } from "../watch/generationWatchInputs";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
+import { TtscInputLocations } from "./TtscInputLocations";
 import { matchesProvenInput } from "./matchesProvenInput";
 import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
 import { provesProjectWalk } from "./provesProjectWalk";
@@ -169,6 +170,8 @@ export function matchesNarrowPersistentInputs(
     scratchDirectory: cached.scratchDirectory,
     temporaryTsconfig: cached.temporaryTsconfig,
   });
+  const locations =
+    proof?.frontier?.locations ?? new TtscInputLocations(cached);
   for (const input of inputs) {
     // Skip by spelling, not identity: the manifest proved this exact path, and
     // an alias of the same physical file is a different input whose own
@@ -176,7 +179,7 @@ export function matchesNarrowPersistentInputs(
     if (hostValidation.covered.has(path.resolve(input))) {
       continue;
     }
-    if (!matchesProvenInput(cached, state, input, proof?.frontier)) {
+    if (!matchesProvenInput(cached, state, input, proof?.frontier, locations)) {
       return false;
     }
   }

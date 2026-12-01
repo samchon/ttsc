@@ -1,3 +1,5 @@
+import type { TtscInputLocations } from "../validation/TtscInputLocations";
+
 /**
  * The inputs proven after one watcher drain round, shared by the deliveries
  * that joined that round (samchon/ttsc#1967).
@@ -32,8 +34,15 @@ export interface TtscDeliveryFrontier {
   /** Whether a member proved the project walk after the round ended. */
   walk: boolean;
 
-  /** Input spellings a member read as unchanged after the round ended. */
-  readonly inputs: Set<string>;
+  /**
+   * Input spellings a member read as unchanged after the round ended, with
+   * whether it read the input's location too. A member whose tracker's silence
+   * excused the location cannot answer for one that has to read it.
+   */
+  readonly inputs: Map<string, boolean>;
+
+  /** Where the members found the inputs' directories after the round ended. */
+  readonly locations: TtscInputLocations;
 
   /** Universal entry spellings a member read after the round ended. */
   readonly entries: Set<string>;

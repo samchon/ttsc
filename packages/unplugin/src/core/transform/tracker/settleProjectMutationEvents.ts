@@ -1,4 +1,5 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { TtscInputLocations } from "../validation/TtscInputLocations";
 import type { TtscDeliveryFrontier } from "./TtscDeliveryFrontier";
 import { settleMutationTrackers } from "./settleMutationTrackers";
 
@@ -64,7 +65,8 @@ export async function settleProjectMutationEvents(
   if (frontier === undefined) {
     frontier = {
       entries: new Set(),
-      inputs: new Set(),
+      inputs: new Map(),
+      locations: new TtscInputLocations(cached),
       probes: false,
       snapshot: false,
       walk: false,

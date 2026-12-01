@@ -106,7 +106,11 @@ export function matchesCompleteInputSnapshot(
           return proven;
         }
       : undefined;
-  const externalCurrent = matchesCachedExternalInputs(cached, provenExternal);
+  const externalCurrent = matchesCachedExternalInputs(
+    cached,
+    provenExternal,
+    proof?.frontier?.locations,
+  );
   if (
     !externalCurrent.matches ||
     !matchesExternalInputRealpaths(cached, provenExternal)
