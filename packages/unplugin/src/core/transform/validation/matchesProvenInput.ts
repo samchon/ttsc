@@ -5,6 +5,7 @@ import { resultFilesystem } from "../cache/resultFilesystem";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
+import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
@@ -72,6 +73,7 @@ export function matchesProvenInput(
       return true;
     }
     const filesystem = resultFilesystem(cached.result);
+    if (provesRecordedAbsence(input, observation, filesystem)) return true;
     const spelling = path.resolve(input);
     const before = inputMetadataEvidence(input, filesystem);
     if (

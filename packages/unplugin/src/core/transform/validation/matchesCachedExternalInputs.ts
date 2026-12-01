@@ -10,6 +10,7 @@ import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { matchesGraphInputObservation } from "../inputs/matchesGraphInputObservation";
+import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
 
 /**
@@ -69,10 +70,10 @@ export function matchesCachedExternalInputs(
   for (const file of cached.externalInputPaths ??
     Object.keys(cached.externalInputHashes ?? {})) {
     if (provenByWatch?.(file) === true) continue;
-    const identity = derivationIdentity(state, file);
     const spelling = path.resolve(file);
     const observation = cached.externalInputObservations?.[spelling];
     if (observation !== undefined) {
+      if (provesRecordedAbsence(file, observation, filesystem)) continue;
       const before = inputMetadataEvidence(file, filesystem);
       if (
         before !== undefined &&
@@ -96,6 +97,7 @@ export function matchesCachedExternalInputs(
       }
       continue;
     }
+    const identity = derivationIdentity(state, file);
     // Reuse the recorded hash of an out-of-walk input whose signature still
     // equals the one captured around the read that proved it. The signature is
     // keyed by this exact spelling, so an alias of the same physical file
