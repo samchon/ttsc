@@ -7,6 +7,10 @@ import { ITtscGraphOverview } from "./ITtscGraphOverview";
 import { ITtscGraphTour } from "./ITtscGraphTour";
 import { ITtscGraphTrace } from "./ITtscGraphTrace";
 
+// The JSDoc below is the MCP handshake instruction. Its first 512 characters
+// say what the tool is, when to use it and why its facts hold. Measure any
+// change to it, the schema or the graph logic with the graph benchmark.
+
 /**
  * ## Code Graph MCP
  *

@@ -1,20 +1,34 @@
 ---
 name: review
-description: Runs ttsc's Overall Self-Review of a complete change, which any unqualified review request means, and an issue campaign's per-commit Individual Self-Review. Use for every review or self-review.
+description: Runs ttsc's self-review of a change.
 ---
 
 # Review
 
-## Review Law
+## Review rules
 
-- Read the whole declared surface in the current checkout, without splitting it by file, package, or concern, and follow it into consumers, tests, generated output, CI, and platforms.
-- Collect a round's findings, fix them together, then run a fresh complete round. Stop only after a complete round finds nothing.
-- For maintained code, check that each acknowledgment is true and complete for its declaration under [contracts](../contracts/SKILL.md). A passing test or renamed wrapper does not prove a cause was fixed.
+Read the declared scope as a whole in the current checkout each round. Review every feature in it, including those already considered done. Trace the scope through consumers, tests, generated output, CI and supported platforms. For a change to documents or skills only, review only its diff.
 
-## Overall Self-Review
+Judge a change by the laws it must satisfy and its measured cost, never by identity with the output it replaces.
 
-The review law over the whole change: the base-to-head diff and any uncommitted work. Report the clean round, every check that could not run, and every claim fixed in code but not yet proven on a real host. It grants no authority to push or merge.
+Fix defects introduced, worsened or already present within the scope. Report defects outside it.
 
-## Individual Self-Review
+For a finding based on the [writing rules](../prompting/documentation.md), name the misreading it causes. Discard unsupported preferences.
 
-In an [issue campaign](../issue-campaign/SKILL.md), the review of one pushed commit's diff. It never replaces Overall Self-Review.
+Review Evidence-covered code once under [contracts](../contracts/SKILL.md). Check that each answer is true and complete, and verify each fix at its cause.
+
+Review work outside Evidence in complete rounds. Fix each round's findings by cause until a round finds no defect. Give each reviewer the decisions settled in earlier rounds.
+
+When findings recur, check the design and simplify or revert it.
+
+## Overall self-review
+
+Review the base-to-head diff and uncommitted work. Report:
+
+- the single Evidence pass and the clean round for other work;
+- every check that could not run;
+- every claim fixed in code but not yet proven on a real host.
+
+## Individual self-review
+
+In an issue campaign, review one pushed commit's diff.

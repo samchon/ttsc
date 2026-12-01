@@ -1,20 +1,17 @@
 # Testing
 
-Test behavior at the layer that owns it. Keep portable semantics in unit tests; add an E2E check only when direct unit calls cannot verify a real connection. The [test contracts](../contracts/testing.md) define the evidence every test must provide.
+## Cases
 
-## Unit Tests
+Open each case's doc comment with a `Verifies` headline and its reason, then two to four numbered steps.
 
-| Kind | Location and owner |
-| --- | --- |
-| Go unit | A `*_test.go` beside its Go package, with one `Test*` entry per file. The Go test runner executes it in the package process. |
-| TypeScript unit | A `test_<name>.ts` under `tests/test-*/src/features/`, exporting `test_<name>` and calling maintained source directly. The suite's unit runner discovers it. |
+Observe through the product's entry points or output. Never replace `fs` functions, globals or `process.env` in a test.
 
-## E2E Tests
+Put a Go unit test in a `*_test.go` beside its package, with one `Test*` per file.
 
-An E2E entry lives at `tests/test-e2e/src/features/test_e2e_*.ts`, with scenarios under `<package>/scenes/case_*.ts` and shared static inputs under `tests/test-e2e/fixtures/<package>/`. Add compatible scenarios to an existing batch; do not give every semantic case a separate native run and fixture project. Follow the [E2E contracts](../contracts/e2e.md) for preparation, isolation, and coverage.
+## Runs
 
-## Test Conventions
+Start with the smallest failing case. Locally, run only the affected cases, in one invocation per test program. Never install a toolchain only for a local run.
 
-- Observe behavior through product seams or product output; tests must not replace `fs` functions or `process.env`.
-- Start each test case with a `Verifies` headline, a short reason, and two to four numbered steps.
-- Reuse `tests/utils` and the suite's own `internal/`, never another suite's.
+## CI
+
+`pnpm test` skips the TypeScript units when Go fails, so CI also runs `pnpm test:units`. Never meet the ten-minute job target by dropping cases or splitting jobs.
