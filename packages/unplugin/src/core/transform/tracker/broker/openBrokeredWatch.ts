@@ -101,8 +101,6 @@ export function openBrokeredWatch(
 ): {
   close(): void;
   drain(): Promise<boolean>;
-  /** Whether a drain waits for a probe event, one backend latency away. */
-  latent: boolean;
   ready: Promise<void>;
 } {
   const broker = getWatchBroker();
@@ -232,7 +230,6 @@ export function openBrokeredWatch(
   return {
     close,
     drain: () => drainWatchBroker(broker, undefined, id),
-    latent: broker.probes,
     ready,
   };
 }

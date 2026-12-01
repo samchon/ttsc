@@ -7,8 +7,7 @@ import type { TtscProjectMutationTracker } from "../tracker/TtscProjectMutationT
  * Whether a healthy notification scope proves one exact input unchanged: the
  * tracker is live, its silence is proven, the input is one it watches by name,
  * the watch below which the input lives was proven to deliver, and no event
- * touched the input. A tracker this delivery did not drain proves nothing by
- * silence (samchon/ttsc#1968).
+ * touched the input.
  *
  * @evidence contracts/common.md#principled-implementation Verified healthy content authority, exact covered spelling and no overlapping unproven scope or event establish this input's notification witness.
  * @evidence contracts/common.md#clear-and-simple-design One shared predicate supplies universal and derived-input validators with the same notification authority rule.
@@ -28,7 +27,6 @@ export function trackerProvesInputUnchanged(
     tracker === undefined ||
     tracker.failed ||
     tracker.unverified === true ||
-    tracker.undrained === true ||
     tracker.changesOmitted
   ) {
     return false;

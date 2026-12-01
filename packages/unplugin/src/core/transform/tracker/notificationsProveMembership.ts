@@ -5,8 +5,7 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
  * that failed to register, or that errored after the generation was produced,
  * proves nothing either way — it never proves the generation stale. Neither
  * does one whose events may have been dropped since the state was last proven
- * (samchon/ttsc#1425), until a delivery proves it again, or one this delivery
- * did not drain (samchon/ttsc#1968).
+ * (samchon/ttsc#1425), until a delivery proves it again.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Mandatory project and host coverage must both be live and verified;
@@ -35,7 +34,6 @@ export function notificationsProveMembership(
     if (
       tracker === undefined ||
       tracker.failed ||
-      tracker.undrained === true ||
       tracker.unverified === true
     ) {
       return false;

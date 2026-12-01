@@ -100,9 +100,9 @@ export function matchesNarrowPersistentInputs(
       )
     )
       return undefined;
-    // One that failed, never opened or was not drained regains nothing. The
-    // walk proves membership in its place, and the module's own inputs are
-    // proven by metadata below (samchon/ttsc#1971).
+    // One that failed or never opened regains nothing. The walk proves
+    // membership in its place, and the module's own inputs are proven by
+    // metadata below (samchon/ttsc#1971).
     if (!provesProjectWalk(cached, proof)) return false;
   }
   const state = envelopeDerivation(cached);
@@ -196,7 +196,6 @@ function quietCoverage(
 ): ReadonlySet<string> | undefined {
   return tracker?.contentAuthoritative === true &&
     !tracker.failed &&
-    !tracker.undrained &&
     !tracker.unverified &&
     !tracker.changesOmitted &&
     !tracker.membershipChanged &&

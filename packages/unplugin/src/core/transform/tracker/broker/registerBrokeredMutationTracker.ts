@@ -83,7 +83,6 @@ export async function registerBrokeredMutationTracker(
     sink: brokeredTrackerSink(tracker, options.filters),
   });
   tracker.drain = watch.drain;
-  tracker.drainLatent = watch.latent;
   tracker.close = () => {
     tracker.failed = true;
     watch.close();
