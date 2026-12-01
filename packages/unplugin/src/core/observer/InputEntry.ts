@@ -69,6 +69,15 @@ export interface InputEntry {
   /** Native observers covering the entry. */
   scopes: Set<WatchScope>;
 
+  /**
+   * Metadata signature of the path when a check last proved every content
+   * condition unchanged around a read nothing raced, against a clock reference
+   * its stamps had already left (samchon/ttsc#1965). While the current
+   * signature equals it, the content conditions hold without a read. A new
+   * condition, a retargeted link or a failed scope clears it.
+   */
+  signature?: string;
+
   /** Directory-admission keys contributed by this entry to each native scope. */
   scopeDirectories: Map<WatchScope, Set<string>>;
 }

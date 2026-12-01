@@ -11,6 +11,7 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_F
 import type { TtscProjectSpellings } from "../transform/filesystem/TtscProjectSpellings";
 import { pathIsWithin } from "../transform/filesystem/pathIsWithin";
 import { relativeToProject } from "../transform/filesystem/relativeToProject";
+import { inputMetadataEvidence } from "../transform/inputs/inputMetadataEvidence";
 import { pluginSourceHolds } from "../transform/inputs/pluginSourceHolds";
 import { validateGraphInputObservation } from "../transform/inputs/validateGraphInputObservation";
 import { isProjectWalkDirectory } from "../transform/project/isProjectWalkDirectory";
@@ -24,6 +25,7 @@ import { captureWatchInputBaseline } from "../transform/watch/captureWatchInputB
 import { captureWatchInputBaselines } from "../transform/watch/captureWatchInputBaselines";
 import { watchInputEvidenceMatchesBaseline } from "../transform/watch/watchInputEvidenceMatchesBaseline";
 import type { ITtscProjectMembershipPolicy } from "../tsconfig/ITtscProjectMembershipPolicy";
+import type { InputCondition } from "./InputCondition";
 import type { InputEntry } from "./InputEntry";
 import type { InputObserver } from "./InputObserver";
 import type { InputObserverChange } from "./InputObserverChange";
@@ -68,7 +70,10 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  * owner hears it, so an event that changed nothing the compile observed is
  * silent. Native event names can have aliases missing from lexical indexes.
  * Each settled event batch therefore rechecks all registered conditions of the
- * reporting scope; directory admission still limits native watch coverage.
+ * reporting scope; directory admission still limits native watch coverage. A
+ * recheck compares each input's metadata signature first and reads content only
+ * when the signature moved or cannot stand for the bytes, so polling or
+ * rechecking unchanged inputs costs metadata alone (samchon/ttsc#1965).
  *
  * Large event waves yield between bounded entry slices so native IPC and host
  * requests can advance. Each slice reads current facts with its own fresh
@@ -137,7 +142,9 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   and plugin-tree proofs retain path/content/entry costs. Admission scans live
  *   membership/tree conditions; one prune per changed scope avoids repeated
  *   retirement scans. Poll slices bound selected probes, not dependent fanout,
- *   native read bytes or proof duration.
+ *   native read bytes or proof duration. A selected input whose separable
+ *   signature still holds costs one metadata read; content capture follows
+ *   only a moved or unproven signature.
  *   Native event waves also bound entries per turn, retaining their fixed
  *   population and owner-result maps until completion or disposal. Poll scope
  *   and link fanout beyond the immediate slice joins that yielding queue.
@@ -160,7 +167,7 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   fallback poll checks uncovered inputs.
  *   Changed condition keys lose their
  *   previous ownership, and rename/removal/reanchor boundaries retire stale
- *   path memos. One clock reference is minted per selected plugin-tree batch.
+ *   path memos. One clock reference is minted per check that reads content metadata or a plugin tree, and an entry's signature serves later checks until a new condition, a retargeted link or a failed scope clears it.
  *   Ordinary checks share namespace facts only within each fresh synchronous
  *   phase, never between phases or turns. Delayed reports retain registration
  *   identity, so a replaced or forgotten owner cannot receive an old effect.
@@ -245,6 +252,8 @@ export function createInputObserver(
       : openRecursiveWatch);
   const openPoller = operations.poll ?? openWatchPoller;
   const platform = operations.platform ?? process.platform;
+  const contentFilesystem =
+    operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
   const createCaseIdentities = () =>
     createFilesystemPathIdentityContext({
       ...(operations.caseSensitive === undefined
@@ -505,36 +514,60 @@ export function createInputObserver(
     const current = [...selected].filter(
       (entry) => entries.get(entry.file) === entry,
     );
+    const contentEntries = new Set(
+      current.filter((entry) =>
+        [...entry.conditions.values()].some(provesContent),
+      ),
+    );
+    // Minted before the first metadata or plugin source this check reads, as a
+    // delivery mints before its reads: a stamp stands for bytes only against a
+    // reference minted since any rollback. The observer holds no generation,
+    // so it mints in the probe directory this process keeps.
+    let referenceMinted = false;
+    const first = contentEntries.values().next().value;
+    if (first !== undefined) {
+      refreshProcessClockReference(
+        projectRoot ?? first.file,
+        contentFilesystem,
+      );
+      if (contentFilesystem === DEFAULT_FILESYSTEM_OPERATIONS)
+        referenceMinted = true;
+    }
+    // An entry whose separable signature still equals the one recorded when
+    // its content last held needs no read (samchon/ttsc#1965). A poll tick or
+    // an event recheck of unchanged inputs then costs metadata alone.
+    const metadata = new Map(
+      [...contentEntries].map((entry) => [
+        entry,
+        inputMetadataEvidence(entry.file, contentFilesystem),
+      ]),
+    );
+    const quiet = new Set(
+      [...contentEntries].filter((entry) => {
+        const evidence = metadata.get(entry);
+        return (
+          entry.signature !== undefined &&
+          evidence?.separable === true &&
+          evidence.signature === entry.signature
+        );
+      }),
+    );
     const baselines = captureWatchInputBaselines(
-      current
-        .filter((entry) =>
-          [...entry.conditions.values()].some((condition) => {
-            const codec = condition.evidence?.state?.codec;
-            return (
-              codec !== "membership" &&
-              codec !== "tree" &&
-              condition.workspace === undefined &&
-              condition.recoveryTree === undefined &&
-              codec !== "predicates"
-            );
-          }),
-        )
+      [...contentEntries]
+        .filter((entry) => !quiet.has(entry))
         .map((entry) => entry.file),
+      contentFilesystem,
     );
     const reloaded = new Set<string>();
     const invalidated = new Set<string>();
     const reloadInputs = includeReloadInputs
       ? new Map<string, Set<string>>()
       : undefined;
-    // Minted before the first plugin source this check proves, as a delivery
-    // mints before its reads: the source's file metadata stands for its bytes
-    // only against a reference minted since any rollback. The observer holds no
-    // generation, so it mints in the probe directory this process keeps.
-    let referenceMinted = false;
     for (const entry of current) {
       if (entries.get(entry.file) !== entry) continue;
       const baseline = baselines.get(entry.file);
       let removedCondition = false;
+      let contentHeld = true;
       let recoveryDigest: string | null | undefined;
       for (const [key, condition] of entry.conditions) {
         const state = condition.evidence?.state;
@@ -583,11 +616,16 @@ export function createInputObserver(
               .length !== 0;
         } else {
           changed =
-            baseline === undefined ||
-            (condition.evidence?.state !== undefined
-              ? !watchInputEvidenceMatchesBaseline(condition.evidence, baseline)
-              : JSON.stringify(condition.baseline) !==
-                JSON.stringify(baseline));
+            !quiet.has(entry) &&
+            (baseline === undefined ||
+              (condition.evidence?.state !== undefined
+                ? !watchInputEvidenceMatchesBaseline(
+                    condition.evidence,
+                    baseline,
+                  )
+                : JSON.stringify(condition.baseline) !==
+                  JSON.stringify(baseline)));
+          if (changed) contentHeld = false;
         }
         if (!changed) continue;
         for (const owner of condition.owners) {
@@ -600,6 +638,18 @@ export function createInputObserver(
         }
         entry.conditions.delete(key);
         removedCondition = true;
+      }
+      if (contentEntries.has(entry) && !quiet.has(entry)) {
+        // Recorded only when every content condition held around a read
+        // nothing raced: the stamp read before the capture is read again.
+        const before = metadata.get(entry);
+        entry.signature =
+          contentHeld &&
+          before?.separable === true &&
+          inputMetadataEvidence(entry.file, contentFilesystem)?.signature ===
+            before.signature
+            ? before.signature
+            : undefined;
       }
       if (entry.conditions.size === 0) {
         remove(entry);
@@ -912,6 +962,7 @@ export function createInputObserver(
       // longer useful, and cleanup must not replace that recovery.
     }
     for (const entry of scope.entries) {
+      entry.signature = undefined;
       requirePolling(entry);
       entry.changedAt = changeSequence;
       pending.add(entry);
@@ -1083,6 +1134,9 @@ export function createInputObserver(
         if (target !== link.target) {
           link.target = target;
           for (const entry of link.inputs) {
+            // A retarget can reach the same inode through another path, which
+            // leaves the signature equal while the real path moved.
+            entry.signature = undefined;
             selected.add(entry);
           }
         }
@@ -1421,13 +1475,15 @@ export function createInputObserver(
               evidence?.state === undefined &&
               recoveryTree === undefined &&
               workspace === undefined
-                ? captureWatchInputBaseline(file)
+                ? captureWatchInputBaseline(file, contentFilesystem)
                 : undefined,
             recoveryTree,
             workspace,
             owners: new Set(),
           };
           entry.conditions.set(key, condition);
+          // A new recorded state was not part of the proof the signature holds.
+          entry.signature = undefined;
           if (state?.codec === "membership") {
             memberships.add(entry);
             entry.physical ??= realpath(entry.file) ?? entry.file;
@@ -1550,6 +1606,18 @@ export function createInputObserver(
 const MAX_EXTERNAL_WATCH_SCOPES = 16;
 
 const MAX_CHANGE_HISTORY = 100_000;
+
+/** Whether a condition is proven by the input's captured content baseline. */
+function provesContent(condition: InputCondition): boolean {
+  const codec = condition.evidence?.state?.codec;
+  return (
+    codec !== "membership" &&
+    codec !== "tree" &&
+    condition.workspace === undefined &&
+    condition.recoveryTree === undefined &&
+    codec !== "predicates"
+  );
+}
 
 const MAX_FALLBACK_PROBES_PER_TICK = 64;
 

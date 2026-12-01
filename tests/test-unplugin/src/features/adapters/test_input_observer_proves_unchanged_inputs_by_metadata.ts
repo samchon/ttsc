@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { createTickPinnedFilesystem } from "../../internal/transform-project-cache/createTickPinnedFilesystem";
+
+/**
+ * Verifies the input observer proves an unchanged polled input by its metadata
+ * signature and reads its content only when that signature moves or cannot
+ * stand for the bytes (samchon/ttsc#1965).
+ *
+ * A hard-linked file, as pnpm installs every dependency file, is polled because
+ * a write through its other link notifies no watcher of this path. Each poll
+ * tick used to read the whole file twice, so an idle dev server kept rereading
+ * unchanged declarations.
+ *
+ * 1. Register a hard-linked input and tick the poll until its signature is
+ *    recorded, counting content reads.
+ * 2. Tick again and expect no read and no report.
+ * 3. Write through the other link and expect one reload of the owner.
+ * 4. Pin every stamp into one clock tick and expect a read on every tick.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production observer polls a real hard-linked file through its injected poll and filesystem view, and reports owners through its callback.
+ * @evidence contracts/testing.md#independent-expectations Zero reads for an unchanged separable signature, a reload after a real write through the other link, and reads on every tick when no stamp is separable follow from the issue's required behavior, not from observer output.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged input, a write through the other link and a filesystem whose stamps never leave one tick are separate rows.
+ * @evidence contracts/testing.md#execution-ownership Unit test: the observer runs in process with stub watch and poll seams over a temporary project; no native watcher or host runs, and the observer is disposed in finally.
+ */
+export async function test_input_observer_proves_unchanged_inputs_by_metadata(): Promise<void> {
+  const root = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-input-observer-metadata-"),
+  );
+  TestProject.writeFiles(root, {
+    "src/main.ts": "export const value = 1;\n",
+    "tsconfig.json": JSON.stringify({ include: ["src"] }),
+    "store/index.d.ts": "export declare const value: 1;\n",
+  });
+  const store = path.join(root, "store", "index.d.ts");
+  const input = path.join(root, "node_modules", "dep", "index.d.ts");
+  fs.mkdirSync(path.dirname(input), { recursive: true });
+  fs.linkSync(store, input);
+  fs.utimesSync(input, new Date(0), new Date(0));
+  const owner = path.join(root, "owners", "main");
+
+  const observe = (filesystem: TtscTransformFilesystemOperations) => {
+    const reloads: string[] = [];
+    let tick: (() => void) | undefined;
+    const observer = createInputObserver(
+      ({ reload }) => reloads.push(...reload),
+      {
+        filesystem,
+        poll: (listener) => {
+          tick = listener;
+          return { close: () => undefined };
+        },
+        watch: () => ({ close: () => undefined }),
+      },
+    );
+    observer.open(root, false);
+    observer.replace(owner, [{ file: input }]);
+    assert.ok(tick, "a hard-linked input is polled");
+    return { observer, reloads, tick };
+  };
+
+  let reads = 0;
+  const counted: TtscTransformFilesystemOperations = {
+    ...DEFAULT_FILESYSTEM_OPERATIONS,
+    readFile(file) {
+      if (path.resolve(file) === input) ++reads;
+      return DEFAULT_FILESYSTEM_OPERATIONS.readFile(file);
+    },
+  };
+  const separable = observe(counted);
+  try {
+    // 1. The first tick reads and records the signature.
+    separable.tick();
+    assert.ok(reads > 0, "the first tick captures content");
+
+    // 2. Later ticks read nothing while the signature holds.
+    reads = 0;
+    for (let index = 0; index < 3; index++) separable.tick();
+    assert.equal(reads, 0, "an unchanged input costs metadata alone");
+    assert.deepEqual(separable.reloads, []);
+
+    // 3. A write through the other link moves the signature.
+    fs.writeFileSync(store, "export declare const value: 2;\n");
+    separable.tick();
+    assert.ok(reads > 0, "a moved signature captures content");
+    assert.deepEqual(separable.reloads, [owner]);
+  } finally {
+    await separable.observer.dispose();
+  }
+
+  // 4. Stamps that never leave one tick cannot stand for the bytes.
+  const recorded: string[] = [];
+  const pinned = createTickPinnedFilesystem({
+    device: fs.statSync(input, { bigint: true }).dev,
+    reads: recorded,
+    watch: "silent",
+  });
+  const inseparable = observe({
+    ...DEFAULT_FILESYSTEM_OPERATIONS,
+    ...(pinned.operations as Partial<TtscTransformFilesystemOperations>),
+    watch: undefined,
+  });
+  try {
+    for (let index = 0; index < 3; index++) {
+      recorded.length = 0;
+      inseparable.tick();
+      assert.ok(
+        recorded.includes(input),
+        `tick ${index}: an inseparable stamp is read`,
+      );
+    }
+  } finally {
+    await inseparable.observer.dispose();
+  }
+}
