@@ -49,6 +49,13 @@ export function notificationsProveProgramUnchanged(
   cached: TtscCachedProjectTransform,
   proof?: TtscGenerationProof.Transaction,
 ): boolean {
+  // The project walk and the universal inputs no tracker vouches for are proven
+  // by metadata, which stands for content only against a reference minted since
+  // any rollback, as every other delivery proof mints before it reads.
+  refreshFilesystemClockReference(
+    TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
+    resultFilesystem(cached.result),
+  );
   if (reproveProjectWalkAuthority(cached) === false) return false;
   if (!notificationsProveMembership(cached)) return false;
   for (const tracker of [
@@ -88,12 +95,5 @@ export function notificationsProveProgramUnchanged(
   ) {
     return false;
   }
-  // The universal inputs no tracker vouches for are proven by metadata, which
-  // stands for content only against a reference minted since any rollback, as
-  // every other delivery proof mints before it reads.
-  refreshFilesystemClockReference(
-    TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
-    resultFilesystem(cached.result),
-  );
   return matchesUniversalHostInputs(cached, cached.hostInputValidation, proof);
 }
