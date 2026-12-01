@@ -505,9 +505,10 @@ export namespace MetroResidentBoundary {
     );
     const sameRuntimeFile = (left: string, right: string): boolean => {
       try {
-        const a = fs.statSync(left),
-          b = fs.statSync(right);
-        return a.ino === 0 || b.ino === 0
+        // A Windows file ID exceeds a Number, which rounds neighbors together.
+        const a = fs.statSync(left, { bigint: true }),
+          b = fs.statSync(right, { bigint: true });
+        return a.ino === 0n || b.ino === 0n
           ? fs.realpathSync(left) === fs.realpathSync(right)
           : a.dev === b.dev && a.ino === b.ino;
       } catch {
