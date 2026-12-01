@@ -37,10 +37,14 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    for a directory without a link.
  * 4. Replace a linkless directory by a link after one member's drain, and expect
  *    the joined member that hears it to reject.
+ * 5. Retarget the link and lose the host proof after one member read its
+ *    directory, and expect the other to reject and not to restore the proof.
+ * 6. Move the link between one round's reading of its directory and a replay, and
+ *    expect a later move back to be rejected.
  *
  * @evidence contracts/testing.md#behavioral-verification The production settling and validator decide each delivery over real directory links and hard links, through the cache filesystem seam.
  * @evidence contracts/testing.md#independent-expectations The link's target is an input the compile recorded, so a moved one has to reject whatever the stamps say; the authored layout fixes which directories carry a link.
- * @evidence contracts/testing.md#distinguishing-cases Three recorded forms cross five tracker states, the restored link contrasts with the moved one, and a linkless directory contrasts with the linked one in cost and in sharing.
+ * @evidence contracts/testing.md#distinguishing-cases Three recorded forms cross five tracker states, the restored link contrasts with the moved one, a linkless directory contrasts with the linked one in cost and in sharing, and a gap and a replay each follow an earlier reading of the round.
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records run in process; no watcher, compiler or host starts.
  */
 export async function test_link_retargeted_to_the_same_inode_is_rejected(): Promise<void> {
@@ -136,6 +140,40 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     assert.equal(heard.validate(await joined), false, "the hearing member");
   } finally {
     heard.dispose();
+  }
+
+  // 5. A directory read before a gap does not close it.
+  const lost = createScene("observed");
+  try {
+    for (let count = 0; count < 2; ++count)
+      assert.equal(await lost.deliver(), true);
+    const round = await Promise.all([
+      settleProjectMutationEvents(lost.cached),
+      settleProjectMutationEvents(lost.cached),
+    ]);
+    assert.equal(lost.validate(round[0]), true);
+    lost.retarget("b");
+    lost.host.unverified = true;
+    assert.equal(lost.validate(round[1]), false, "the gap is read again");
+    assert.equal(lost.host.unverified, true, "its authority stays lost");
+  } finally {
+    lost.dispose();
+  }
+
+  // 6. A round's directory is not paired with a later resolution.
+  const paired = createScene("graph");
+  try {
+    for (let count = 0; count < 2; ++count)
+      assert.equal(await paired.deliver(), true);
+    const frontier = await settleProjectMutationEvents(paired.cached);
+    paired.retarget("b");
+    frontier.locations.directory(paired.declaration);
+    paired.retarget("a");
+    assert.equal(paired.validate(frontier), true, "the recorded link");
+    paired.retarget("b");
+    assert.equal(await paired.deliver(), false, "the moved link");
+  } finally {
+    paired.dispose();
   }
 }
 

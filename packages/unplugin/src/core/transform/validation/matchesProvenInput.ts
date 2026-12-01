@@ -106,9 +106,7 @@ export function matchesProvenInput(
     ) {
       return read();
     }
-    const directory = located ? locations.directory(input) : null;
     if (!matchesRecordedInput(cached, input)) return false;
-    locations.adopt(input, directory);
     const after = inputMetadataSignature(input, filesystem);
     const signatures = (cached.externalInputSignatures ??= {});
     if (before?.separable === true && before.signature === after) {
@@ -140,11 +138,9 @@ export function matchesProvenInput(
   ) {
     return read();
   }
-  const directory = located ? locations.directory(input) : null;
   if (!matchesRecordedInput(cached, input)) {
     return false;
   }
-  locations.adopt(input, directory);
   // A recorded `missing` state can compare equal after a read fails: its
   // metadata can hold still while the bytes behind it appear. Only content a
   // read produced may be stood for.

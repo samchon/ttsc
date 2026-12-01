@@ -29,7 +29,10 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *
  * Deliveries that joined one watcher drain round share one successful snapshot
  * that was read throughout; native config predicates and plugin trees are
- * proven by each delivery (samchon/ttsc#1967).
+ * proven by each delivery (samchon/ttsc#1967). A delivery that finds a
+ * tracker's authority lost reads everything itself: its success restores that
+ * authority, and another member's reads can precede the gap whose changes
+ * nothing heard.
  *
  * @evidence contracts/common.md#principled-implementation Universal authority, project membership, and external content and targets must all be proven before adoption. A grouped delivery accepts exact external watch coverage only after checking current tracker health and directory location.
  * @evidence contracts/common.md#clear-and-simple-design One complete-proof boundary composes domain validators and adopts aggregate project/external witnesses after combined success, while universal entry qualification stays with its owner.
@@ -69,17 +72,24 @@ export function matchesCompleteInputSnapshot(
   // than the narrow path it stands in for. A plugin's source is proven by its
   // state here too, since no walk reads it (samchon/ttsc#1487).
   const hostValidation = cached.hostInputValidation;
+  const gap = [
+    cached.projectMutationTracker,
+    cached.hostInputMutationTracker,
+    cached.candidateMutationTracker,
+  ].some((tracker) => tracker?.unverified === true);
+  const reading =
+    gap && proof !== undefined ? { ...proof, frontier: undefined } : proof;
   if (
     hostValidation === undefined ||
     !matchesUniversalHostInputTrees(cached, hostValidation, proof) ||
-    !matchesUniversalHostInputEntries(cached, hostValidation, proof) ||
-    !matchesUniversalHostInputProbes(cached, hostValidation, proof)
+    !matchesUniversalHostInputEntries(cached, hostValidation, reading) ||
+    !matchesUniversalHostInputProbes(cached, hostValidation, reading)
   ) {
     return false;
   }
   // Another member of this delivery's drain round read the rest after the
   // round ended, which postdates this delivery's start.
-  if (proof?.frontier?.snapshot === true) return true;
+  if (reading?.frontier?.snapshot === true) return true;
   const current = matchesProjectWalkSnapshot(cached);
   if (current === undefined) return false;
   // Re-hash the out-of-walk inputs the compiler reported for this generation
@@ -109,7 +119,7 @@ export function matchesCompleteInputSnapshot(
   const externalCurrent = matchesCachedExternalInputs(
     cached,
     provenExternal,
-    proof?.frontier?.locations,
+    reading?.frontier?.locations,
   );
   if (
     !externalCurrent.matches ||

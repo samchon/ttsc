@@ -19,7 +19,9 @@ import type { TtscInputLocations } from "../validation/TtscInputLocations";
  * Only successful proofs that were read are recorded. A tracker's silence
  * proves nothing for another member: trackers drain separately, and a member
  * that joins while one is still draining drains the finished ones again, so it
- * can hear a change that the earlier silence predates.
+ * can hear a change that the earlier silence predates. A proof that restores a
+ * tracker's authority reuses nothing either, because the reads can precede the
+ * gap it closes.
  *
  * @evidence contracts/common.md#principled-implementation A proof read after the round ended postdates the start of every member, so it stands for each of them; a failure or a tracker's silence is never recorded.
  * @evidence contracts/common.md#clear-and-simple-design One record per round holds the read input and universal spellings and the walk, probe and snapshot verdicts; settling owns rounds and validators own proofs.

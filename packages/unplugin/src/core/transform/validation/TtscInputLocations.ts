@@ -152,10 +152,14 @@ export class TtscInputLocations {
    * Whether an input still lies at its recorded real path. `false` leaves the
    * decision to the replay of the recorded state.
    *
+   * The round's directory and the input's own resolution are read at different
+   * times. A directory is therefore recorded as proven only when the recorded
+   * path, or the one resolution that matched it, names that same directory.
+   *
    * @evidence contracts/common.md#principled-implementation A directory already proven for this input answers; another one answers only when the input's path in it, or the input's own resolution, is the recorded one.
    * @evidence contracts/common.md#clear-and-simple-design The proven directory is recorded in the one place that compares it.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unresolved directory proves nothing, and a different spelling is resolved rather than assumed equal.
-   * @evidence contracts/common.md#meaningful-documentation The comment states who decides after a negative answer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unresolved directory proves only the spelling an observed input recorded when its own resolution failed, as replay answers; two readings of different times are never paired.
+   * @evidence contracts/common.md#meaningful-documentation The comment states who decides after a negative answer and when a directory is recorded.
    * @evidence contracts/portability.md#os-neutral-implementation Real paths compare through the generation's path identity.
    * @evidence contracts/performance.md#efficient-algorithms A proven directory costs a lookup; an unproven one adds at most one resolution of the input.
    * @evidence contracts/performance.md#reuse-equivalent-work The proven directory serves every later delivery of the generation.
@@ -163,43 +167,29 @@ export class TtscInputLocations {
    */
   public holds(input: string, recorded: string): boolean {
     const directory = this.directory(input);
-    if (directory === null) return false;
     const spelled = nativeSpelling(input);
+    if (directory === null)
+      return (
+        this.cached.externalInputObservations?.[path.resolve(input)] !==
+          undefined && nativeSpelling(recorded) === spelled
+      );
     const { proven } = generationLocations(this.cached);
     if (proven.get(spelled) === directory) return true;
-    if (
-      path.join(directory, path.basename(spelled)) !==
-        nativeSpelling(recorded) &&
-      !sameHostInputRealpath(
-        recorded,
-        hostInputRealpath(input, resultFilesystem(this.cached.result)),
-        envelopeDerivation(this.cached).identityContext,
+    let physical: string | null = path.join(directory, path.basename(spelled));
+    if (physical !== nativeSpelling(recorded)) {
+      physical = hostInputRealpath(input, resultFilesystem(this.cached.result));
+      if (
+        !sameHostInputRealpath(
+          recorded,
+          physical,
+          envelopeDerivation(this.cached).identityContext,
+        )
       )
-    )
-      return false;
-    proven.set(spelled, directory);
+        return false;
+    }
+    if (physical !== null && path.dirname(physical) === directory)
+      proven.set(spelled, directory);
     return true;
-  }
-
-  /**
-   * Record the directory, resolved before the replay, under which a replay just
-   * proved an input's recorded state.
-   *
-   * @evidence contracts/common.md#principled-implementation Replay compares the recorded real path itself, so the directory resolved before it is the proven one.
-   * @evidence contracts/common.md#clear-and-simple-design The replaying validator supplies the directory; this owner keeps it.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unresolved directory is not recorded.
-   * @evidence contracts/common.md#meaningful-documentation The comment states the required order.
-   * @evidence contracts/portability.md#os-neutral-implementation The resolver's own spelling is kept and compared exactly.
-   * @evidence contracts/performance.md#efficient-algorithms One map write.
-   * @evidence contracts/performance.md#reuse-equivalent-work Later deliveries of the generation skip the replay while the directory holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One directory per recorded spelling, released with the generation.
-   */
-  public adopt(input: string, directory: string | null): void {
-    if (directory !== null)
-      generationLocations(this.cached).proven.set(
-        nativeSpelling(input),
-        directory,
-      );
   }
 }
 

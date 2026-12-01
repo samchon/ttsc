@@ -230,6 +230,39 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     fs.rmSync(added);
     project.unverified = false;
 
+    // A lost host proof is not restored by reads made before it was lost.
+    const [reading, losing] = await Promise.all([
+      settleProjectMutationEvents(cached),
+      settleProjectMutationEvents(cached),
+    ]);
+    assert.equal(deliver(fixture.file, fixture.source, reading), true);
+    const described = fs.readFileSync(descriptor);
+    fs.writeFileSync(descriptor, "export default { changed: true };\n");
+    host.unverified = true;
+    assert.equal(
+      deliver(second, secondSource, losing),
+      false,
+      "a change before the gap is read",
+    );
+    assert.equal(host.unverified, true, "its authority stays lost");
+    fs.writeFileSync(descriptor, described);
+    host.unverified = false;
+    const [probing, missed] = await Promise.all([
+      settleProjectMutationEvents(cached),
+      settleProjectMutationEvents(cached),
+    ]);
+    assert.equal(deliver(fixture.file, fixture.source, probing), true);
+    fs.writeFileSync(absent, "{}\n");
+    host.unverified = true;
+    assert.equal(
+      deliver(second, secondSource, missed),
+      false,
+      "a file that appeared before the gap is probed",
+    );
+    assert.equal(host.unverified, true);
+    fs.rmSync(absent);
+    host.unverified = false;
+
     // 5. A failed proof is not shared, by either validator.
     fs.writeFileSync(store, "export declare const value: 22;\n");
     const [failing, member] = await Promise.all([

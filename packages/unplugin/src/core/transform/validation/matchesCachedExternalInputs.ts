@@ -82,8 +82,6 @@ export function matchesCachedExternalInputs(
       // The pass that resolves other inputs leaves these to their replay, so a
       // skipped replay needs their location here.
       const recorded = locations.recorded(file);
-      const directory =
-        recorded === undefined ? null : locations.directory(file);
       if (
         before !== undefined &&
         before.separable &&
@@ -100,7 +98,6 @@ export function matchesCachedExternalInputs(
         state.identityContext,
       );
       const after = inputMetadataSignature(file, filesystem);
-      if (observed) locations.adopt(file, directory);
       if (!observed) {
         matches = false;
       } else if (before?.separable === true && before.signature === after) {
