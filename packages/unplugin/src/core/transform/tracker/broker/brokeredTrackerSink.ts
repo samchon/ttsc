@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isClockProbePath } from "../../clock/isClockProbePath";
 import type { TtscProjectMutationTracker } from "../TtscProjectMutationTracker";
 import { recordProjectChange } from "../recordProjectChange";
 import { recordProjectMutation } from "../recordProjectMutation";
@@ -81,6 +82,7 @@ export function brokeredTrackerSink(
     event(directory, filename, eventType) {
       const changed =
         filename === null ? directory : path.join(directory, filename);
+      if (isClockProbePath(changed)) return;
       if (filters.classify !== undefined) {
         const verdict = filters.classify(directory, filename, eventType);
         if (verdict === "mutation") recordProjectMutation(tracker, changed);

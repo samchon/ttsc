@@ -48,7 +48,10 @@ import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
  *   remain, so this scan imposes no count/byte bound or historical retry queue.
  *   Only temporary names are held; active probe lifetime belongs to its opener.
  */
-export function sweepAbandonedWatchProbes(parent: string): void {
+export function sweepAbandonedWatchProbes(
+  parent: string,
+  prefix: string = WATCH_PROBE_DIRECTORY_PREFIX,
+): void {
   let entries: string[];
   try {
     entries = fs.readdirSync(parent);
@@ -56,8 +59,8 @@ export function sweepAbandonedWatchProbes(parent: string): void {
     return;
   }
   for (const entry of entries) {
-    if (!entry.startsWith(WATCH_PROBE_DIRECTORY_PREFIX)) continue;
-    const suffix = entry.slice(WATCH_PROBE_DIRECTORY_PREFIX.length);
+    if (!entry.startsWith(prefix)) continue;
+    const suffix = entry.slice(prefix.length);
     if (!/^[1-9]\d*$/.test(suffix)) continue;
     const owner = Number(suffix);
     if (!Number.isSafeInteger(owner) || owner === process.pid) {

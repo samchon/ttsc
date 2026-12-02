@@ -117,8 +117,11 @@ export function test_lint_descriptor_discovers_json_candidates_without_an_evalua
   const expectedHash = createHash("sha256").update("{}\n").digest("hex");
   assert.ok(caseDescriptor.hostInputHashes);
   assert.ok(caseDescriptor.hostInputs);
-  const variantStat = fs.statSync(caseVariant);
-  const canonicalStat = fs.statSync(canonical, { throwIfNoEntry: false });
+  const variantStat = fs.statSync(caseVariant, { bigint: true });
+  const canonicalStat = fs.statSync(canonical, {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
   const aliases =
     canonicalStat !== undefined &&
     canonicalStat.dev === variantStat.dev &&

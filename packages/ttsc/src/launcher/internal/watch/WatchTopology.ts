@@ -32,6 +32,7 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchPaths } from "./WatchPaths";
+import { inspectCreatedDirectory } from "./inspectCreatedDirectory";
 import { literalGlobRoot } from "./literalGlobRoot";
 import { planCompilerDirectoryWatchEvent } from "./planCompilerDirectoryWatchEvent";
 import { projectInputActiveWatchDirectories } from "./projectInputActiveWatchDirectories";
@@ -126,6 +127,8 @@ export class WatchTopology {
    * change of plugin inputs reuses it (samchon/ttsc#1741).
    */
   private compilerListings = new Map<string, CompilerListing>();
+  /** The last resolved topology, with the selection and membership behind it. */
+  private resolved: ResolvedWatchTopology | undefined;
 
   /**
    * Notifications the current poll iteration delivered, decided together in the
@@ -146,6 +149,11 @@ export class WatchTopology {
   private fileWatchers = new Map<string, fs.FSWatcher>();
   private fixedOutputFiles = new Map<string, string>();
   private observedDirectories = new Map<string, string>();
+  /**
+   * The directories no other one contains, of the population they were found
+   * in. Containment compares path keys, which the same population fixes.
+   */
+  private outermost: { keys: Set<string>; population: string } | undefined;
   private outputFiles = new Map<string, string>();
   private ownWrites:
     | { root: string; lexical: string[]; physical: Map<string, string> }
@@ -302,15 +310,27 @@ export class WatchTopology {
       programFiles === undefined || programFiles.length === 0
         ? undefined
         : [...programFiles];
+    const built = reported !== undefined;
+    let moved = false;
     const next = resolveWatchTopology(
       this.options,
       this.lexicalIdentities,
       (project, options) => {
         const question = listingQuestion(project, options);
         const last = this.compilerListings.get(project.path);
+        const selection = JSON.stringify(project);
+        // Resolved root first, so a referenced project sees whether any config
+        // before it moved. A build can report before that config's event.
+        moved ||= last?.selection !== selection;
         const root = reported;
         reported = undefined;
-        const reuse = reuseListings && last?.question === question;
+        // A build's report answers for the root project. A referenced project
+        // keeps its listing until one of its own files or its selection moved:
+        // a created or deleted file reaches the refresh its own event starts
+        // (samchon/ttsc#1974).
+        const reuse =
+          last?.question === question &&
+          (reuseListings || (built && !moved && !last.stale));
         if (
           process.env.TTSC_WATCH_DEBUG_INPUTS &&
           (root !== undefined || !reuse)
@@ -326,10 +346,21 @@ export class WatchTopology {
             : reuse
               ? last!.inputs
               : this.getCompilerInputs(project, options);
-        listings.set(project.path, { inputs, question });
+        listings.set(project.path, {
+          inputs,
+          question,
+          selection,
+          stale: reuse && root === undefined && last!.stale,
+        });
         return inputs;
       },
+      // Only a build's own report may keep the last topology. Every path key in
+      // it stands on the case policy of a directory that holds a program file,
+      // and a policy changes only while its directory is empty (#1742), so the
+      // same membership under the same selection resolves to the same keys.
+      built ? this.resolved : undefined,
     );
+    this.resolved = next;
     this.compilerListings = listings;
     const selectionChanged =
       this.analysisOnly !== next.analysisOnly ||
@@ -844,7 +875,13 @@ export class WatchTopology {
       }
       desired.set(key, location);
     }
-    if (process.platform === "win32") {
+    const population = [...desired.keys()].join("\0");
+    if (process.platform !== "win32") {
+      // A per-directory backend watches each of them.
+    } else if (this.outermost?.population === population) {
+      for (const key of [...desired.keys()])
+        if (!this.outermost.keys.has(key)) desired.delete(key);
+    } else {
       for (const [key, location] of desired) {
         if (
           [...desired].some(
@@ -860,6 +897,7 @@ export class WatchTopology {
           desired.delete(key);
         }
       }
+      this.outermost = { keys: new Set(desired.keys()), population };
     }
     syncWatchers(
       this.directoryWatchers,
@@ -1018,6 +1056,47 @@ export class WatchTopology {
     this.refreshFromDirectories(refreshes);
   }
 
+  /**
+   * Watch directories that appeared without anything the compiler reads, where
+   * the backend does not hear below them already. An entry created before the
+   * watch opened announced nothing, so each directory is looked at again.
+   *
+   * @returns Whether one of them now needs the listing.
+   */
+  private observeCreatedDirectories(created: readonly string[]): boolean {
+    if (process.platform === "win32") return false;
+    let observed = created.filter(
+      (directory) =>
+        !this.isCompilerOutputDirectory(directory) &&
+        !this.isProjectInputDirectory(directory),
+    );
+    const extensions = new Set(
+      [...this.files.values()].map((file) => path.extname(file).toLowerCase()),
+    );
+    while (observed.length !== 0) {
+      const added: string[] = [];
+      for (const directory of observed) {
+        const key = this.pathKey(directory);
+        if (this.observedDirectories.has(key)) continue;
+        this.observedDirectories.set(key, directory);
+        added.push(directory);
+      }
+      if (added.length === 0) return false;
+      this.syncDirectoryWatchers();
+      observed = [];
+      for (const directory of added) {
+        const current = inspectCreatedDirectory(
+          directory,
+          extensions,
+          this.resolved?.mapped,
+        );
+        if (current.holds) return true;
+        observed.push(...current.directories);
+      }
+    }
+    return false;
+  }
+
   /** Decide one merged directory notification of the compiler lane. */
   private decideCompilerDirectoryNotification(
     notification: PendingNotification,
@@ -1034,6 +1113,8 @@ export class WatchTopology {
       changed,
       event: notification.rename ? "rename" : "change",
       exists: fs.existsSync,
+      inspectDirectory: inspectCreatedDirectory,
+      mapped: this.resolved?.mapped ?? [],
       isDirectory: WatchPaths.isDirectory,
       location,
       identities: this.lexicalIdentities,
@@ -1049,7 +1130,7 @@ export class WatchTopology {
     )) {
       this.reportCompilerFileChange(file);
     }
-    if (plan.refresh) {
+    if (plan.refresh || this.observeCreatedDirectories(plan.observe ?? [])) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         process.stdout.write(
           `[ttsc:debug] compiler directory refresh ${JSON.stringify({ location, changed: changed ?? null })}\n`,
@@ -1177,6 +1258,12 @@ export class WatchTopology {
    * stale file-watch notification can schedule a second build.
    */
   private reportCompilerFileChange(location: string): void {
+    const changed = path.resolve(location);
+    const listings = [...this.compilerListings.values()];
+    const owners = listings.filter(({ inputs }) => inputs.includes(changed));
+    // A path no listing names, such as a config, can move any of them.
+    for (const listing of owners.length === 0 ? listings : owners)
+      listing.stale = true;
     if (this.classifyCompilerInput(location) === "compiler") {
       if (fs.existsSync(location)) {
         if (this.projectInputMatches.size !== 0) {
@@ -2472,6 +2559,10 @@ type WatchTopologyCallbacks = {
 
 type ResolvedWatchTopology = {
   analysisOnly: boolean;
+  /** Everything the maps were resolved from; `undefined` is never equal. */
+  basis: string | undefined;
+  /** Suffixes the selected configs' content mappers admit, in lower case. */
+  mapped: string[];
   directories: Map<string, string>;
   files: Map<string, string>;
   /**
@@ -2507,6 +2598,10 @@ type CompilerListing = {
   /** The reader's own array, which the topology never mutates. */
   inputs: string[];
   question: string;
+  /** The parsed config the listing was asked under. */
+  selection: string;
+  /** Whether one of its files or a config changed since the compiler answered. */
+  stale: boolean;
 };
 
 /**
@@ -2539,6 +2634,7 @@ function resolveWatchTopology(
   options: WatchTopologyOptions,
   identities: ProjectInputPathIdentityContext,
   getCompilerInputs: typeof listCompilerInputs,
+  previous?: ResolvedWatchTopology,
 ): ResolvedWatchTopology {
   const selection = CompilerProjectSelection.read(options);
   if (selection.inspectionError !== undefined) throw selection.inspectionError;
@@ -2548,6 +2644,8 @@ function resolveWatchTopology(
     pinCompilerProject: selection.projectGuard.length !== 0,
   };
   let analysisOnly = options.emit === false;
+  let basis: string | undefined;
+  let mapped: string[] = [];
   const files = new Map<string, string>();
   const fixedOutputFiles = new Map<string, string>();
   const outputFiles = new Map<string, string>();
@@ -2556,6 +2654,7 @@ function resolveWatchTopology(
   const roots: string[] = [];
   if (options.files.length !== 0) {
     const project = selection.project;
+    mapped = contentMapperSuffixes([project]);
     const inspected = watchCompilerOptions(selection, options);
     analysisOnly = watchTopologyAnalysisOnly(options, project);
     addPaths(files, inspected.responseFiles, identities);
@@ -2591,8 +2690,16 @@ function resolveWatchTopology(
     addPaths(files, positionalInputs, identities);
   } else {
     const projects = readReferencedProjects(selection.project, identities);
-    for (const project of projects) {
+    const memberships = projects.map((project) => {
       const inspected = watchCompilerOptions(selection, options);
+      const compilerInputs = getCompilerInputs(project, options);
+      CompilerProjectSelection.assertCurrent(selection);
+      return { compilerInputs, inspected, project };
+    });
+    mapped = contentMapperSuffixes(projects);
+    basis = JSON.stringify([options, memberships, mapped]);
+    if (previous?.basis === basis) return previous;
+    for (const { compilerInputs, inspected, project } of memberships) {
       if (project === projects[0]) {
         analysisOnly = watchTopologyAnalysisOnly(inspected.options, project);
       }
@@ -2601,8 +2708,6 @@ function resolveWatchTopology(
       addPaths(reloadFiles, project.configPaths, identities);
       addPaths(files, inspected.responseFiles, identities);
       addPaths(reloadFiles, inspected.responseFiles, identities);
-      const compilerInputs = getCompilerInputs(project, options);
-      CompilerProjectSelection.assertCurrent(selection);
       const compilerOutputs = resolveCompilerOutputs(
         project,
         inspected.options,
@@ -2626,6 +2731,8 @@ function resolveWatchTopology(
   CompilerProjectSelection.assertCurrent(selection);
   return {
     analysisOnly,
+    basis,
+    mapped,
     directories: collectTopologyDirectories(files.values(), roots, identities),
     files,
     fixedOutputFiles,
@@ -2691,6 +2798,30 @@ function readReferencedProjects(
     }
   }
   return projects;
+}
+
+/**
+ * The suffixes the projects' content mappers admit, over every config in their
+ * chains: an overridden declaration only costs a listing more.
+ */
+function contentMapperSuffixes(
+  projects: readonly ITtscParsedProjectConfig[],
+): string[] {
+  const suffixes = new Set<string>();
+  for (const config of new Set(projects.flatMap((p) => p.configPaths))) {
+    let mappers: unknown;
+    try {
+      mappers = readJsoncFile(config).contentMappers;
+    } catch {
+      // An unreadable config fails the listing, which reports it.
+    }
+    for (const mapper of Array.isArray(mappers) ? mappers : [])
+      if (isRecord(mapper) && Array.isArray(mapper.extensions))
+        for (const suffix of mapper.extensions)
+          if (typeof suffix === "string" && suffix.length !== 0)
+            suffixes.add(suffix.toLowerCase());
+  }
+  return [...suffixes].sort();
 }
 
 function readProjectReferences(tsconfig: string): string[] {

@@ -5,7 +5,10 @@ import { resultFilesystem } from "../cache/resultFilesystem";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
+import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
+import type { TtscDeliveryFrontier } from "../tracker/TtscDeliveryFrontier";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
+import { TtscInputLocations } from "./TtscInputLocations";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
 import { notifiesAbsence } from "./notifiesAbsence";
@@ -30,8 +33,10 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * behind an unchanged signature.
  *
  * The signature carries the physical identity of both the lexical path and its
- * link target ({@link inputMetadataSignature}), so retargeting a symlink or
- * junction moves it and the skipped realpath comparison cannot be evaded.
+ * link target ({@link inputMetadataSignature}), so retargeting an input that is
+ * itself a link moves it. A link above the input can be retargeted to the same
+ * inode, so the signature also needs the input's directory to be the recorded
+ * one ({@link TtscInputLocations}).
  *
  * @evidence contracts/common.md#principled-implementation Healthy exact watcher coverage or stable separable metadata can stand for recorded predicates/content; otherwise replay must succeed before a signature is re-earned.
  * @evidence contracts/common.md#clear-and-simple-design One input-proof boundary chooses notification, predicate and scalar-signature authority while matchesRecordedInput owns the fallback comparison.
@@ -45,8 +50,9 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *   identity observations; metadata proof reads nonfollowing and, for links,
  *   following stats and formats bigint fields. Failed shortcuts replay the
  *   required codec/predicates, costing selected bytes/listings and realpath
- *   checks, followed by metadata recapture after successful replay.
- * @evidence contracts/performance.md#reuse-equivalent-work Successful comparison refreshes only this generation's exact spelling signature, permitting sibling consumers to reuse it while metadata and clock ordering hold.
+ *   checks, followed by metadata recapture after successful replay. An input
+ *   whose location must be proven adds one directory resolution per round.
+ * @evidence contracts/performance.md#reuse-equivalent-work Successful comparison refreshes only this generation's exact spelling signature, permitting sibling consumers to reuse it while metadata and clock ordering hold. Members of one drain round also share what one of them read, never what a tracker's silence proved.
  */
 export function matchesProvenInput(
   /** Generation supplying recorded predicates/content and live proof owners. */
@@ -55,13 +61,30 @@ export function matchesProvenInput(
   state: TtscEnvelopeDerivation,
   /** Exact input spelling whose recorded state is being validated. */
   input: string,
+  /** Drain round whose members share what one of them read. */
+  frontier?: TtscDeliveryFrontier,
+  /** Where inputs lie, shared by the inputs of this delivery. */
+  locations: TtscInputLocations = frontier?.locations ??
+    new TtscInputLocations(cached),
 ): boolean {
+  // Another member of this delivery's drain round read it after the round
+  // ended, which postdates this delivery's start (samchon/ttsc#1967).
+  const shared = frontier?.inputs.get(input);
+  if (shared === true) return true;
   if (
     trackerProvesInputUnchanged(cached.projectMutationTracker, input) ||
     trackerProvesInputUnchanged(cached.hostInputMutationTracker, input)
   ) {
     return true;
   }
+  const recorded = locations.recorded(input);
+  const located = recorded !== undefined && locations.needed(input, recorded);
+  // A member that read no location still answers where none is needed.
+  if (shared === false && !located) return true;
+  const read = (): true => {
+    frontier?.inputs.set(input, located);
+    return true;
+  };
   const observation = cached.externalInputObservations?.[path.resolve(input)];
   if (observation !== undefined) {
     if (
@@ -72,14 +95,16 @@ export function matchesProvenInput(
       return true;
     }
     const filesystem = resultFilesystem(cached.result);
+    if (provesRecordedAbsence(input, observation, filesystem)) return read();
     const spelling = path.resolve(input);
     const before = inputMetadataEvidence(input, filesystem);
     if (
       before !== undefined &&
       before.separable &&
-      cached.externalInputSignatures?.[spelling] === before.signature
+      cached.externalInputSignatures?.[spelling] === before.signature &&
+      (!located || locations.holds(input, recorded))
     ) {
-      return true;
+      return read();
     }
     if (!matchesRecordedInput(cached, input)) return false;
     const after = inputMetadataSignature(input, filesystem);
@@ -89,11 +114,11 @@ export function matchesProvenInput(
     } else {
       delete signatures[spelling];
     }
-    return true;
+    return read();
   }
   const slot = inputSignatureSlot(cached, state, input);
   if (slot === undefined) {
-    return matchesRecordedInput(cached, input);
+    return matchesRecordedInput(cached, input) && read();
   }
   if (slot.recorded === MISSING_INPUT_STATE && notifiesAbsence(cached, input)) {
     // The generation's watcher holds this exact name, and the caller already
@@ -108,9 +133,10 @@ export function matchesProvenInput(
   if (
     before !== undefined &&
     before.separable &&
-    slot.signatures[slot.key] === before.signature
+    slot.signatures[slot.key] === before.signature &&
+    (!located || locations.holds(input, recorded))
   ) {
-    return true;
+    return read();
   }
   if (!matchesRecordedInput(cached, input)) {
     return false;
@@ -127,5 +153,5 @@ export function matchesProvenInput(
   } else {
     delete slot.signatures[slot.key];
   }
-  return true;
+  return read();
 }

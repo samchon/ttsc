@@ -213,11 +213,11 @@ export async function test_ttscserver_launcher_uses_native_flag_authority(prepar
         path.isAbsolute(recorded.node),
         "native config evaluation receives an absolute runtime",
       );
-      const actualIdentity = fs.statSync(recorded.node);
-      const expectedIdentity = fs.statSync(expectedRuntime);
+      const actualIdentity = fs.statSync(recorded.node, { bigint: true });
+      const expectedIdentity = fs.statSync(expectedRuntime, { bigint: true });
       assert.equal(actualIdentity.dev, expectedIdentity.dev);
       assert.equal(actualIdentity.ino, expectedIdentity.ino);
-      if (actualIdentity.ino === 0 || expectedIdentity.ino === 0)
+      if (actualIdentity.ino === 0n || expectedIdentity.ino === 0n)
         assert.equal(
           fs.realpathSync(recorded.node),
           fs.realpathSync(expectedRuntime),

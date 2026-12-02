@@ -129,6 +129,7 @@ export function matchesCachedSource(
       refreshFilesystemClockReference(
         TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
         resultFilesystem(cached.result),
+        cached.projectRoot,
       );
       return matchesCompleteInputSnapshot(cached, proof);
     }
@@ -159,6 +160,7 @@ export function matchesCachedSource(
       refreshFilesystemClockReference(
         TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
         resultFilesystem(cached.result),
+        cached.projectRoot,
       );
       if (!matchesCompleteInputSnapshot(cached, proof)) {
         return false;
@@ -174,22 +176,21 @@ export function matchesCachedSource(
   refreshFilesystemClockReference(
     TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
     resultFilesystem(cached.result),
+    cached.projectRoot,
   );
   if (
     cached.result.type === "success" &&
     cached.result.graph !== undefined &&
     cached.projectSnapshotComplete === true &&
-    cached.projectDirectories !== undefined &&
-    cached.projectMutationTracker !== undefined &&
-    cached.hostInputMutationTracker !== undefined
+    cached.projectDirectories !== undefined
   ) {
     const narrow = matchesNarrowPersistentInputs(cached, file, proof);
     if (narrow !== undefined) {
       return narrow;
     }
-    // Notifications stopped proving membership after this generation was
-    // produced. Losing the proof is not evidence of a change, so fall through
-    // to the snapshot the entry still carries.
+    // A tracker lost its authority after this generation was produced. That
+    // is not evidence of a change, so fall through to the snapshot the entry
+    // still carries, which restores the authority.
   }
   return matchesCompleteInputSnapshot(cached, proof);
 }

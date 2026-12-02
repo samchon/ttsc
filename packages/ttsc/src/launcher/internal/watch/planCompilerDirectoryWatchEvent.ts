@@ -48,8 +48,22 @@ export function planCompilerDirectoryWatchEvent(input: {
    * path refreshes membership, the conservative answer.
    */
   isDirectory?(location: string): boolean;
+  /**
+   * What an existing directory holds now (`inspectCreatedDirectory`); absent,
+   * every directory that may need a listing gets one.
+   */
+  inspectDirectory?(
+    location: string,
+    extensions: ReadonlySet<string>,
+    mapped?: readonly string[],
+  ): { directories: string[]; holds: boolean };
   identities?: ProjectInputPathIdentityContext;
   location: string;
+  /**
+   * Suffixes the configured content mappers admit, in lower case. A current
+   * member shows an admitted extension only after its first file was listed.
+   */
+  mapped?: readonly string[];
   /** The files the current program emits, keyed as `trackedFiles` is. */
   outputFiles?: ReadonlyMap<string, string>;
   platform: NodeJS.Platform;
@@ -84,6 +98,14 @@ export function planCompilerDirectoryWatchEvent(input: {
     };
   }
   if (candidates.length === 0) {
+    const directory = createdDirectory(input, identities);
+    if (directory !== undefined)
+      return {
+        changes: [],
+        ...(directory.holds ? {} : { observe: directory.directories }),
+        rearm: [],
+        refresh: directory.holds,
+      };
     return {
       changes: [],
       rearm: [],
@@ -97,6 +119,39 @@ export function planCompilerDirectoryWatchEvent(input: {
     return { changes: candidates, rearm: candidates, refresh: false };
   }
   return { changes: candidates, rearm: [], refresh: false };
+}
+
+/**
+ * What a directory the event named holds, when it holds no tracked member and
+ * its backend may hear its entries no other way. A created directory listed the
+ * whole Program even when the compiler could read nothing in it, and tools
+ * create such directories while a session runs (samchon/ttsc#1973). An entry of
+ * `@types` is a type directive by its name alone, so it keeps the listing.
+ */
+function createdDirectory(
+  input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
+  identities: ProjectInputPathIdentityContext,
+): { directories: string[]; holds: boolean } | undefined {
+  const changed = path.resolve(input.changed!);
+  if (
+    input.inspectDirectory === undefined ||
+    path.basename(path.dirname(changed)) === "@types" ||
+    !namedEventMayMoveMembership(input, identities) ||
+    input.isDirectory?.(changed) !== true
+  )
+    return undefined;
+  for (const file of input.trackedFiles.values())
+    if (identities.lexicalIsWithin(changed, path.resolve(file)))
+      return undefined;
+  return input.inspectDirectory(
+    changed,
+    new Set(
+      [...input.trackedFiles.values()].map((file) =>
+        path.extname(file).toLowerCase(),
+      ),
+    ),
+    input.mapped,
+  );
 }
 
 /**
@@ -133,6 +188,8 @@ function namedEventMayMoveMembership(
   }
   if (ProjectInputWatchRules.projectInputPathMayAffectProgram(changed))
     return true;
+  const name = path.basename(changed).toLowerCase();
+  if (input.mapped?.some((suffix) => name.endsWith(suffix))) return true;
   const extension = path.extname(changed).toLowerCase();
   if (extension === "") return false;
   for (const file of input.trackedFiles.values())

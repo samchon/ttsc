@@ -3,7 +3,7 @@
  * compiler's inputs, as planned by {@link planCompilerDirectoryWatchEvent}.
  *
  * @evidence contracts/common.md#principled-implementation Changes, inode rearming and population refresh are separate decisions rather than treating every backend event as a content edit.
- * @evidence contracts/common.md#clear-and-simple-design Three fields carry the planner's independent actions to the topology owner.
+ * @evidence contracts/common.md#clear-and-simple-design Four fields carry the planner's independent actions to the topology owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The plan represents actual supported watcher actions without consumer or fixture identities.
  * @evidence contracts/common.md#meaningful-documentation Member paragraphs explain tracked changes, Windows rearm absence and unnamed-event refresh following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation The rearm field exposes the native backend distinction explicitly; the type performs no guessed filesystem case conversion.
@@ -14,6 +14,13 @@
 export type CompilerDirectoryWatchEventPlan = {
   /** Tracked input candidates for the caller to check before reporting changes. */
   changes: string[];
+
+  /**
+   * Directories that appeared without anything the compiler reads. A backend
+   * that watches single directories watches them with the last listing, and
+   * looks at them once more after it does.
+   */
+  observe?: string[];
 
   /**
    * Tracked files selected for per-file watcher rearming after a rename or an

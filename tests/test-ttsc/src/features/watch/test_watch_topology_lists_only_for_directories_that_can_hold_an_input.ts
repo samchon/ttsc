@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
+import {
+  deliverWatchEvent,
+  recordWatchers,
+  settleWatchEvents,
+} from "../../../../utils/src/RecordedWatchers";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies a directory created under a watched root lists the whole program
+ * only when it can hold something the compiler reads (samchon/ttsc#1973).
+ *
+ * Tools create and delete temporary directories under the project root and
+ * under `node_modules` while a session runs, and each one started a listing of
+ * the whole program.
+ *
+ * 1. Create an empty directory, a tree of logs and a directory below
+ *    `node_modules`, and assert no listing.
+ * 2. Create a source inside the first and assert its event lists.
+ * 3. Create directories that arrive holding a nested source, a manifest, a link or
+ *    a type directive name, and assert each lists.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded directory notifications over real directories; listings counted through its supplied compiler operation are the observed behavior.
+ * @evidence contracts/testing.md#independent-expectations The compiler reads sources, manifests and what links reach, and nothing in an empty or log directory, so the listing counts are authored from those facts.
+ * @evidence contracts/testing.md#distinguishing-cases Empty, log-only and installed directories contrast with ones holding a nested source, a manifest, a link, a first mapped file and a name below @types; a source created later contrasts with one that arrived inside.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
+ */
+export async function test_watch_topology_lists_only_for_directories_that_can_hold_an_input(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-created-directories-"),
+  );
+  const source = path.join(root, "src", "main.ts");
+  fs.mkdirSync(path.dirname(source), { recursive: true });
+  fs.mkdirSync(path.join(root, "node_modules", "@types"), { recursive: true });
+  fs.writeFileSync(source, "export const a = 1;\n");
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: { noEmit: true }, extends: "./base" }),
+  );
+  fs.writeFileSync(
+    path.join(root, "base.json"),
+    JSON.stringify({
+      contentMappers: [{ extensions: [".data", "view.html"], package: "m" }],
+    }),
+  );
+  const declared = path.join(root, "node_modules", "index.d.ts");
+  const typed = path.join(root, "node_modules", "@types", "index.d.ts");
+  for (const file of [declared, typed]) fs.writeFileSync(file, "export {};\n");
+  let listings = 0;
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const topology = new WatchTopology(
+    {
+      cwd: root,
+      emit: false,
+      files: [],
+      projectRoot: root,
+      tsconfig: path.join(root, "tsconfig.json"),
+    },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: () => undefined,
+      onTopologyChange: () => undefined,
+    },
+    recorder.openDirectoryWatch,
+    recorder.openFileWatch,
+    fs.readdirSync,
+    () => {
+      listings++;
+      return [source, declared, typed];
+    },
+  );
+  const expectListing = async (
+    label: string,
+    directory: string,
+    listed: boolean,
+  ) => {
+    const before = listings;
+    deliverWatchEvent(recorder.watchers, directory, "rename");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await settleWatchEvents();
+    assert.equal(listings > before, listed, label);
+  };
+  const create = (name: string, files: Record<string, string> = {}) => {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory, { recursive: true });
+    for (const [file, text] of Object.entries(files)) {
+      const location = path.join(directory, file);
+      fs.mkdirSync(path.dirname(location), { recursive: true });
+      fs.writeFileSync(location, text);
+    }
+    return directory;
+  };
+  try {
+    topology.refresh(false);
+    await settleWatchEvents();
+
+    // 1. Directories that can hold no input.
+    const empty = create("empty");
+    await expectListing("an empty directory", empty, false);
+    await expectListing(
+      "a tree of logs",
+      create("logs", { "a.log": "x", "nested/deeper/b.txt": "x" }),
+      false,
+    );
+    await expectListing(
+      "an installed cache",
+      create("node_modules/.churn", { "t0/x.txt": "x" }),
+      false,
+    );
+
+    // 2. A source created later announces itself.
+    const added = path.join(empty, "added.ts");
+    fs.writeFileSync(added, "export {};\n");
+    await expectListing("a source created later", added, true);
+
+    // 3. Directories that arrive holding an input.
+    await expectListing(
+      "a nested source",
+      create("moved", { "nested/deeper/source.ts": "export {};\n" }),
+      true,
+    );
+    await expectListing(
+      "a manifest",
+      create("node_modules/dep", { "package.json": "{}\n" }),
+      true,
+    );
+    // A content mapper admits names no current member shows yet.
+    await expectListing(
+      "a mapped file",
+      create("mapped", { "nested/first.DATA": "x" }),
+      true,
+    );
+    const view = path.join(empty, "first.view.html");
+    fs.writeFileSync(view, "x");
+    await expectListing("a mapped file created later", view, true);
+    const page = path.join(empty, "page.html");
+    fs.writeFileSync(page, "x");
+    await expectListing("a file the mapper does not admit", page, false);
+    const linked = create("linked");
+    fs.symlinkSync(
+      path.dirname(source),
+      path.join(linked, "target"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await expectListing("a link", linked, true);
+    await expectListing(
+      "a type directive name",
+      create("node_modules/@types/dep"),
+      true,
+    );
+  } finally {
+    topology.close();
+  }
+  assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+}

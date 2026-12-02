@@ -5,7 +5,9 @@ import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
+import type { TtscGenerationProof } from "./TtscGenerationProof";
 import type { TtscHostInputValidation } from "./TtscHostInputValidation";
+import { TtscInputLocations } from "./TtscInputLocations";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
@@ -26,7 +28,8 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * @evidence contracts/portability.md#os-neutral-implementation Metadata and physical targets come from the result's native filesystem operations; exact watcher coverage uses its proved capabilities rather than an OS-name assumption.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Existing entries are updated in place within one generation manifest; no per-delivery history or additional native handle is retained.
  * @evidence contracts/performance.md#efficient-algorithms
- *   One entry scan skips qualified notifications or metadata. Remaining native
+ *   One entry scan skips qualified notifications or metadata; an entry behind a
+ *   link adds one resolution of its directory per round. Remaining native
  *   target/metadata work follows path components and fields; recorded-state
  *   replay additionally costs consulted bytes or predicate entries.
  * @evidence contracts/performance.md#reuse-equivalent-work Re-earned readable/signature state is shared by all modules of this generation only after recorded content and physical target remain qualified.
@@ -34,8 +37,11 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
 export function matchesUniversalHostInputEntries(
   cached: TtscCachedProjectTransform,
   validation: TtscHostInputValidation,
+  proof?: TtscGenerationProof.Transaction,
 ): boolean {
   const filesystem = resultFilesystem(cached.result);
+  const locations =
+    proof?.frontier?.locations ?? new TtscInputLocations(cached);
   for (const entry of validation.entries.values()) {
     // An entry whose tracker proves it unchanged needs no read, whatever the
     // other inputs' watches can vouch for: one input a watch cannot prove, a
@@ -45,13 +51,23 @@ export function matchesUniversalHostInputEntries(
       trackerProvesInputUnchanged(cached.hostInputMutationTracker, entry.path)
     )
       continue;
+    // Another member of this delivery's drain round read it after the round
+    // ended (samchon/ttsc#1967).
+    const read = proof?.frontier?.entries;
+    if (read?.has(entry.path) === true) continue;
     const evidence = inputMetadataEvidence(entry.path, filesystem);
     if (
       entry.signature !== undefined &&
       evidence?.signature === entry.signature &&
-      (entry.strict === true || evidence.separable)
-    )
+      (entry.strict === true || evidence.separable) &&
+      // A link above the entry can be retargeted to the same inode.
+      (entry.realpath === null ||
+        !locations.linked(entry.path, entry.realpath) ||
+        locations.holds(entry.path, entry.realpath))
+    ) {
+      read?.add(entry.path);
       continue;
+    }
     if (entry.strict === true) return false;
     if (hostInputRealpath(entry.path, filesystem) !== entry.realpath)
       return false;
@@ -77,6 +93,7 @@ export function matchesUniversalHostInputEntries(
       entry.readable && evidence.separable && after === evidence.signature
         ? evidence.signature
         : undefined;
+    read?.add(entry.path);
   }
   return true;
 }

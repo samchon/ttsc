@@ -1,12 +1,15 @@
+import type { TtscTransformFilesystemOperations } from "../transform/filesystem/TtscTransformFilesystemOperations";
+
 /**
  * The native operations an input observer (`createInputObserver`) uses,
  * replaceable for tests.
  *
  * `watch` opens one recursive observer and `poll` opens the shared fallback
  * timer. The optional overrides let a test simulate another platform's path and
- * case inputs without changing global defaults. They do not replace the
- * observer's content/metadata filesystem reads; a supplied view must keep event
- * names, native corpus and comparison inputs coherent.
+ * case inputs without changing global defaults. `filesystem` replaces only the
+ * view through which content conditions are captured and their metadata
+ * compared; a supplied view must keep event names, native corpus and comparison
+ * inputs coherent.
  *
  * @evidence contracts/common.md#principled-implementation Watch, poll, platform, and directory-case capabilities describe the observer's native boundary without changing unrelated hosts' operations.
  * @evidence contracts/common.md#clear-and-simple-design A structural operation table exposes observation capabilities; input evidence and consumer actions remain outside the seam.
@@ -50,6 +53,28 @@ export interface InputObserverOperations {
    *   and identity resolver own computation, shared facts and retained resources.
    */
   caseSensitive?(directory: string): boolean;
+
+  /**
+   * Whether the clock that stamps writes may have moved back since the last
+   * answer. The default compares the wall clock with the monotonic one.
+   *
+   * @evidence contracts/common.md#principled-implementation A wall clock that advanced less than the monotonic one was set back, which is the only way a later write can reuse an earlier stamp.
+   * @evidence contracts/common.md#clear-and-simple-design The observer asks one question before it trusts recorded signatures.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Doubt answers true, which costs a fresh reference and proves nothing.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the question and the default's source.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The callback has no native boundary of its own.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The provider owns the comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The provider owns its state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The provider owns its state.
+   */
+  clockMoved?(): boolean;
+
+  /**
+   * The view through which content conditions are captured and their metadata
+   * signatures compared against a clock reference minted in it
+   * (samchon/ttsc#1965). Defaults to the native filesystem.
+   */
+  filesystem?: TtscTransformFilesystemOperations;
 
   /** Identity-comparison path grammar override; not a replacement filesystem. */
   platform?: NodeJS.Platform;

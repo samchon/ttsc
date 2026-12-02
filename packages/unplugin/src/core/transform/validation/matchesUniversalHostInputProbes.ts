@@ -38,6 +38,9 @@ export function matchesUniversalHostInputProbes(
   validation: TtscHostInputValidation,
   proof?: TtscGenerationProof.Transaction,
 ): boolean {
+  // Another member of this delivery's drain round probed them after the round
+  // ended (samchon/ttsc#1967).
+  if (proof?.frontier?.probes === true) return true;
   const filesystem = resultFilesystem(cached.result);
   const paths =
     (filesystem.platform ?? process.platform) === "win32"
@@ -74,6 +77,7 @@ export function matchesUniversalHostInputProbes(
       }
     }
   }
+  if (proof?.frontier !== undefined) proof.frontier.probes = true;
   return true;
 }
 

@@ -1,19 +1,13 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
-import { resultFilesystem } from "../cache/resultFilesystem";
-import { declaredProjectInputKeys } from "../envelope/declaredProjectInputKeys";
-import { envelopeDerivation } from "../envelope/envelopeDerivation";
-import { collectProjectInputSnapshot } from "../project/collectProjectInputSnapshot";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { matchesCachedExternalInputs } from "./matchesCachedExternalInputs";
 import { matchesExternalInputRealpaths } from "./matchesExternalInputRealpaths";
+import { matchesProjectWalkSnapshot } from "./matchesProjectWalkSnapshot";
 import { matchesUniversalHostInputEntries } from "./matchesUniversalHostInputEntries";
 import { matchesUniversalHostInputProbes } from "./matchesUniversalHostInputProbes";
 import { matchesUniversalHostInputTrees } from "./matchesUniversalHostInputTrees";
 import { nativeInputPredicatesHold } from "./nativeInputPredicatesHold";
-import { sameHashes } from "./sameHashes";
-import { sameProjectDirectories } from "./sameProjectDirectories";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
-import { walkSnapshotComplete } from "./walkSnapshotComplete";
 
 /**
  * Prove one generation against its entire recorded snapshot. A verified Vite
@@ -33,6 +27,13 @@ import { walkSnapshotComplete } from "./walkSnapshotComplete";
  * native clock reference before this operation; this validator does not mint a
  * reference itself.
  *
+ * Deliveries that joined one watcher drain round share one successful snapshot
+ * that was read throughout; native config predicates and plugin trees are
+ * proven by each delivery (samchon/ttsc#1967). A delivery that finds a
+ * tracker's authority lost reads everything itself: its success restores that
+ * authority, and another member's reads can precede the gap whose changes
+ * nothing heard.
+ *
  * @evidence contracts/common.md#principled-implementation Universal authority, project membership, and external content and targets must all be proven before adoption. A grouped delivery accepts exact external watch coverage only after checking current tracker health and directory location.
  * @evidence contracts/common.md#clear-and-simple-design One complete-proof boundary composes domain validators and adopts aggregate project/external witnesses after combined success, while universal entry qualification stays with its owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed notifications neither prove unchanged state nor force recompilation when direct recorded-state validation can establish the same generation.
@@ -40,13 +41,13 @@ import { walkSnapshotComplete } from "./walkSnapshotComplete";
  * @evidence contracts/portability.md#os-neutral-implementation The recorded compiler membership policy and identity context qualify the native walk and lexical alias targets rather than assumed OS case rules.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current directory observations are replaced; earned signatures merge into generation records, which may retain older entries rather than deleting every unearned witness. Storage follows that generation's directory/input spelling population and lazy identity/selection indexes, without an independent historical snapshot collection or new watcher handle here.
  * @evidence contracts/performance.md#efficient-algorithms Every admission first replays all generation-owned typed config predicates; this mandatory cost includes native queries, file bytes or directory membership independently of watcher/epoch qualification.
- *   Universal entries/probes/tree environments precede a native membership
+ *   Tree environments and universal entries/probes precede a native membership
  *   walk. Declared keys avoid irrelevant byte hashes but do not skip directory
  *   enumeration. The external scans check exact watch coverage before direct
  *   metadata, content, and identity work. Costs follow the native paths,
  *   adopted signatures, and any remaining bytes or listings. Early rejection
  *   skips subsequent domains.
- * @evidence contracts/performance.md#reuse-equivalent-work Typed config predicates remain mandatory on every delivery. An exact-generation synchronous transaction may share their current replay across nested validators, but no pass or notification shortcut authorizes a later delivery to skip them.  Qualified separable signatures avoid repeated content reads under the caller's refreshed clock. Successful aggregate proof adopts earned project/external signatures and clears unverified flags; it neither clears recorded changes/failed flags nor makes later quiet notifications sufficient without their other admission conditions.
+ * @evidence contracts/performance.md#reuse-equivalent-work Typed config predicates remain mandatory on every delivery. An exact-generation synchronous transaction may share their current replay across nested validators, but no pass or notification shortcut authorizes a later delivery to skip them.  Qualified separable signatures avoid repeated content reads under the caller's refreshed clock. Successful aggregate proof adopts earned project/external signatures and clears unverified flags; it neither clears recorded changes/failed flags nor makes later quiet notifications sufficient without their other admission conditions. Members of one drain round reuse one successful snapshot; a failure is not recorded.
  */
 export function matchesCompleteInputSnapshot(
   /**
@@ -70,45 +71,27 @@ export function matchesCompleteInputSnapshot(
   // realpaths, so without this the fallback would quietly hold a lower standard
   // than the narrow path it stands in for. A plugin's source is proven by its
   // state here too, since no walk reads it (samchon/ttsc#1487).
-  const state = envelopeDerivation(cached);
   const hostValidation = cached.hostInputValidation;
+  const gap = [
+    cached.projectMutationTracker,
+    cached.hostInputMutationTracker,
+    cached.candidateMutationTracker,
+  ].some((tracker) => tracker?.unverified === true);
+  const reading =
+    gap && proof !== undefined ? { ...proof, frontier: undefined } : proof;
   if (
     hostValidation === undefined ||
-    !matchesUniversalHostInputEntries(cached, hostValidation) ||
-    !matchesUniversalHostInputProbes(cached, hostValidation, proof) ||
-    !matchesUniversalHostInputTrees(cached, hostValidation, proof)
+    !matchesUniversalHostInputTrees(cached, hostValidation, proof) ||
+    !matchesUniversalHostInputEntries(cached, hostValidation, reading) ||
+    !matchesUniversalHostInputProbes(cached, hostValidation, reading)
   ) {
     return false;
   }
-  const declaredInputs = declaredProjectInputKeys(state, cached);
-  const current = collectProjectInputSnapshot(
-    cached.projectRoot,
-    state.identityContext,
-    resultFilesystem(cached.result),
-    cached.inputSignatures === undefined
-      ? undefined
-      : { hashes: cached.inputHashes, signatures: cached.inputSignatures },
-    {
-      // Judge membership by the rule the compile ran under, and read only the
-      // inputs this comparison actually consults.
-      declaredKeys: declaredInputs,
-      policy: cached.membershipPolicy,
-    },
-  );
-  if (!walkSnapshotComplete(current, declaredInputs)) {
-    return false;
-  }
-  if (
-    !sameProjectDirectories(
-      cached.projectDirectories,
-      current.projectDirectories,
-    )
-  ) {
-    return false;
-  }
-  if (!sameHashes(cached.inputHashes, current.hashes, declaredInputs)) {
-    return false;
-  }
+  // Another member of this delivery's drain round read the rest after the
+  // round ended, which postdates this delivery's start.
+  if (reading?.frontier?.snapshot === true) return true;
+  const current = matchesProjectWalkSnapshot(cached);
+  if (current === undefined) return false;
   // Re-hash the out-of-walk inputs the compiler reported for this generation
   // over exactly the recorded key universe, so an edit to a `node_modules`
   // declaration or a monorepo sibling source invalidates the entry even in a
@@ -119,14 +102,25 @@ export function matchesCompleteInputSnapshot(
   // walk above already detects.
   // A loss of project or candidate coverage can require the full comparison
   // while the independently drained host tracker still proves exact inputs.
+  let heard = false;
   const provenExternal =
     proof?.cached === cached &&
     proof.groupedWatchInputs === true &&
     proof.locations !== undefined
-      ? (file: string) =>
-          trackerProvesInputUnchanged(cached.hostInputMutationTracker, file)
+      ? (file: string) => {
+          const proven = trackerProvesInputUnchanged(
+            cached.hostInputMutationTracker,
+            file,
+          );
+          heard ||= proven;
+          return proven;
+        }
       : undefined;
-  const externalCurrent = matchesCachedExternalInputs(cached, provenExternal);
+  const externalCurrent = matchesCachedExternalInputs(
+    cached,
+    provenExternal,
+    reading?.frontier?.locations,
+  );
   if (
     !externalCurrent.matches ||
     !matchesExternalInputRealpaths(cached, provenExternal)
@@ -151,6 +145,8 @@ export function matchesCompleteInputSnapshot(
   ]) {
     if (tracker !== undefined) tracker.unverified = false;
   }
+  // A tracker's silence says nothing for another member of the round.
+  if (proof?.frontier !== undefined && !heard) proof.frontier.snapshot = true;
   return true;
 }
 

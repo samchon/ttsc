@@ -6,11 +6,13 @@ import {
   pluginSourceCovers,
 } from "ttsc/plugin-source";
 
+import { isClockProbePath } from "../transform/clock/isClockProbePath";
 import { refreshProcessClockReference } from "../transform/clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscProjectSpellings } from "../transform/filesystem/TtscProjectSpellings";
 import { pathIsWithin } from "../transform/filesystem/pathIsWithin";
 import { relativeToProject } from "../transform/filesystem/relativeToProject";
+import { inputMetadataEvidence } from "../transform/inputs/inputMetadataEvidence";
 import { pluginSourceHolds } from "../transform/inputs/pluginSourceHolds";
 import { validateGraphInputObservation } from "../transform/inputs/validateGraphInputObservation";
 import { isProjectWalkDirectory } from "../transform/project/isProjectWalkDirectory";
@@ -24,6 +26,7 @@ import { captureWatchInputBaseline } from "../transform/watch/captureWatchInputB
 import { captureWatchInputBaselines } from "../transform/watch/captureWatchInputBaselines";
 import { watchInputEvidenceMatchesBaseline } from "../transform/watch/watchInputEvidenceMatchesBaseline";
 import type { ITtscProjectMembershipPolicy } from "../tsconfig/ITtscProjectMembershipPolicy";
+import type { InputCondition } from "./InputCondition";
 import type { InputEntry } from "./InputEntry";
 import type { InputObserver } from "./InputObserver";
 import type { InputObserverChange } from "./InputObserverChange";
@@ -68,7 +71,10 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  * owner hears it, so an event that changed nothing the compile observed is
  * silent. Native event names can have aliases missing from lexical indexes.
  * Each settled event batch therefore rechecks all registered conditions of the
- * reporting scope; directory admission still limits native watch coverage.
+ * reporting scope; directory admission still limits native watch coverage. A
+ * recheck compares each input's metadata signature first and reads content only
+ * when the signature moved or cannot stand for the bytes, so polling or
+ * rechecking unchanged inputs costs metadata alone (samchon/ttsc#1965).
  *
  * Large event waves yield between bounded entry slices so native IPC and host
  * requests can advance. Each slice reads current facts with its own fresh
@@ -137,7 +143,10 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   and plugin-tree proofs retain path/content/entry costs. Admission scans live
  *   membership/tree conditions; one prune per changed scope avoids repeated
  *   retirement scans. Poll slices bound selected probes, not dependent fanout,
- *   native read bytes or proof duration.
+ *   native read bytes or proof duration. A selected input whose separable
+ *   signature still holds costs one metadata read; content capture follows
+ *   only a moved or unproven signature. An event slice also resolves each
+ *   distinct link its signed inputs are reached through.
  *   Native event waves also bound entries per turn, retaining their fixed
  *   population and owner-result maps until completion or disposal. Poll scope
  *   and link fanout beyond the immediate slice joins that yielding queue.
@@ -160,7 +169,7 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   fallback poll checks uncovered inputs.
  *   Changed condition keys lose their
  *   previous ownership, and rename/removal/reanchor boundaries retire stale
- *   path memos. One clock reference is minted per selected plugin-tree batch.
+ *   path memos. One clock reference is minted per check that reads content or a plugin tree or follows a rolled-back clock, and an entry's signature serves later checks until a new condition, a retargeted link or a failed scope clears it.
  *   Ordinary checks share namespace facts only within each fresh synchronous
  *   phase, never between phases or turns. Delayed reports retain registration
  *   identity, so a replaced or forgotten owner cannot receive an old effect.
@@ -245,6 +254,9 @@ export function createInputObserver(
       : openRecursiveWatch);
   const openPoller = operations.poll ?? openWatchPoller;
   const platform = operations.platform ?? process.platform;
+  const contentFilesystem =
+    operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
+  const clockMoved = operations.clockMoved ?? wallClockMovedBack();
   const createCaseIdentities = () =>
     createFilesystemPathIdentityContext({
       ...(operations.caseSensitive === undefined
@@ -505,36 +517,74 @@ export function createInputObserver(
     const current = [...selected].filter(
       (entry) => entries.get(entry.file) === entry,
     );
-    const baselines = captureWatchInputBaselines(
-      current
-        .filter((entry) =>
-          [...entry.conditions.values()].some((condition) => {
-            const codec = condition.evidence?.state?.codec;
-            return (
-              codec !== "membership" &&
-              codec !== "tree" &&
-              condition.workspace === undefined &&
-              condition.recoveryTree === undefined &&
-              codec !== "predicates"
-            );
-          }),
+    const contentEntries = new Set(
+      current.filter((entry) =>
+        [...entry.conditions.values()].some(provesContent),
+      ),
+    );
+    // A stamp stands for bytes only against a reference minted since any
+    // rollback, and before the content it is recorded with was read. The
+    // observer holds no generation, so it mints in the probe directory this
+    // process keeps. A recorded signature stands on an earlier reference while
+    // the clock has not moved back, so an idle poll writes nothing.
+    let referenceMinted = false;
+    let contentMinted = false;
+    const first = contentEntries.values().next().value;
+    const mintContentReference = (): void => {
+      if (first === undefined || contentMinted) return;
+      contentMinted = true;
+      refreshProcessClockReference(
+        projectRoot ?? first.file,
+        contentFilesystem,
+      );
+      if (contentFilesystem === DEFAULT_FILESYSTEM_OPERATIONS)
+        referenceMinted = true;
+    };
+    // Asked only when the answer is used, because asking consumes it.
+    if (first !== undefined && clockMoved()) mintContentReference();
+    // An entry whose separable signature still equals the one recorded when
+    // its content last held needs no read (samchon/ttsc#1965). A poll tick or
+    // an event recheck of unchanged inputs then costs metadata alone.
+    const metadata = new Map<
+      InputEntry,
+      ReturnType<typeof inputMetadataEvidence>
+    >();
+    const quiet = new Set<InputEntry>();
+    const observeMetadata = (): void => {
+      for (const entry of contentEntries) {
+        if (quiet.has(entry)) continue;
+        const evidence = inputMetadataEvidence(entry.file, contentFilesystem);
+        metadata.set(entry, evidence);
+        if (
+          entry.signature !== undefined &&
+          evidence?.separable === true &&
+          evidence.signature === entry.signature
         )
+          quiet.add(entry);
+      }
+    };
+    observeMetadata();
+    // Every other entry is read below, so its stamp needs a newer reference.
+    if (quiet.size !== contentEntries.size && !contentMinted) {
+      mintContentReference();
+      observeMetadata();
+    }
+    const baselines = captureWatchInputBaselines(
+      [...contentEntries]
+        .filter((entry) => !quiet.has(entry))
         .map((entry) => entry.file),
+      contentFilesystem,
     );
     const reloaded = new Set<string>();
     const invalidated = new Set<string>();
     const reloadInputs = includeReloadInputs
       ? new Map<string, Set<string>>()
       : undefined;
-    // Minted before the first plugin source this check proves, as a delivery
-    // mints before its reads: the source's file metadata stands for its bytes
-    // only against a reference minted since any rollback. The observer holds no
-    // generation, so it mints in the probe directory this process keeps.
-    let referenceMinted = false;
     for (const entry of current) {
       if (entries.get(entry.file) !== entry) continue;
       const baseline = baselines.get(entry.file);
       let removedCondition = false;
+      let contentHeld = true;
       let recoveryDigest: string | null | undefined;
       for (const [key, condition] of entry.conditions) {
         const state = condition.evidence?.state;
@@ -583,11 +633,16 @@ export function createInputObserver(
               .length !== 0;
         } else {
           changed =
-            baseline === undefined ||
-            (condition.evidence?.state !== undefined
-              ? !watchInputEvidenceMatchesBaseline(condition.evidence, baseline)
-              : JSON.stringify(condition.baseline) !==
-                JSON.stringify(baseline));
+            !quiet.has(entry) &&
+            (baseline === undefined ||
+              (condition.evidence?.state !== undefined
+                ? !watchInputEvidenceMatchesBaseline(
+                    condition.evidence,
+                    baseline,
+                  )
+                : JSON.stringify(condition.baseline) !==
+                  JSON.stringify(baseline)));
+          if (changed) contentHeld = false;
         }
         if (!changed) continue;
         for (const owner of condition.owners) {
@@ -600,6 +655,18 @@ export function createInputObserver(
         }
         entry.conditions.delete(key);
         removedCondition = true;
+      }
+      if (contentEntries.has(entry) && !quiet.has(entry)) {
+        // Recorded only when every content condition held around a read
+        // nothing raced: the stamp read before the capture is read again.
+        const before = metadata.get(entry);
+        entry.signature =
+          contentHeld &&
+          before?.separable === true &&
+          inputMetadataEvidence(entry.file, contentFilesystem)?.signature ===
+            before.signature
+            ? before.signature
+            : undefined;
       }
       if (entry.conditions.size === 0) {
         remove(entry);
@@ -647,7 +714,7 @@ export function createInputObserver(
     eventType: string,
     file: string,
   ): void => {
-    if (passesOver(path.resolve(file))) return;
+    if (isClockProbePath(file) || passesOver(path.resolve(file))) return;
     recordChange(eventType, path.resolve(file));
     scope.lastEventAt = changeSequence;
     // Native event names can be aliases absent from the lexical indexes, even
@@ -912,6 +979,7 @@ export function createInputObserver(
       // longer useful, and cleanup must not replace that recovery.
     }
     for (const entry of scope.entries) {
+      entry.signature = undefined;
       requirePolling(entry);
       entry.changedAt = changeSequence;
       pending.add(entry);
@@ -941,6 +1009,23 @@ export function createInputObserver(
     polled.add(entry);
   }
 
+  /**
+   * The inputs reached through a link whose target moved since it was recorded.
+   * A retarget can reach the same inode through another path, as pnpm's
+   * content-addressed store makes likely between two versions of a package. It
+   * leaves the signature equal while the real path moved, so it is cleared.
+   */
+  const retargetedInputs = (
+    file: string,
+    link: LinkedPath,
+  ): Iterable<InputEntry> => {
+    const target = realpath(file);
+    if (target === link.target) return [];
+    link.target = target;
+    for (const entry of link.inputs) entry.signature = undefined;
+    return link.inputs;
+  };
+
   const scheduleFlush = (): void => {
     if (pending.size === 0 || flushTimer !== undefined) return;
     // Freeze this wave, leaving events arriving between turns in pending for
@@ -959,6 +1044,19 @@ export function createInputObserver(
       }
       const chunk = selected.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
       offset += chunk.length;
+      // An event can retarget a link, so only here do signatures wait for one
+      // real-path resolution per link their inputs are reached through.
+      const linked = new Set(
+        chunk
+          .filter((entry) => entry.signature !== undefined)
+          .flatMap((entry) => [...entry.links]),
+      );
+      for (const file of linked) {
+        const link = links.get(file);
+        if (link === undefined) continue;
+        for (const entry of retargetedInputs(file, link))
+          if (!chunk.includes(entry)) pending.add(entry);
+      }
       check(chunk, (change) => {
         for (const owner of change.reload) {
           const registration = ownerRegistrations.get(owner);
@@ -1079,13 +1177,7 @@ export function createInputObserver(
         }
         if (next.done) break;
         const [file, link] = next.value;
-        const target = realpath(file);
-        if (target !== link.target) {
-          link.target = target;
-          for (const entry of link.inputs) {
-            selected.add(entry);
-          }
-        }
+        for (const entry of retargetedInputs(file, link)) selected.add(entry);
       }
       const probes = [...selected];
       // Preserve the poll's immediate bounded slice. A replaced scope or one
@@ -1421,13 +1513,15 @@ export function createInputObserver(
               evidence?.state === undefined &&
               recoveryTree === undefined &&
               workspace === undefined
-                ? captureWatchInputBaseline(file)
+                ? captureWatchInputBaseline(file, contentFilesystem)
                 : undefined,
             recoveryTree,
             workspace,
             owners: new Set(),
           };
           entry.conditions.set(key, condition);
+          // A new recorded state was not part of the proof the signature holds.
+          entry.signature = undefined;
           if (state?.codec === "membership") {
             memberships.add(entry);
             entry.physical ??= realpath(entry.file) ?? entry.file;
@@ -1550,6 +1644,36 @@ export function createInputObserver(
 const MAX_EXTERNAL_WATCH_SCOPES = 16;
 
 const MAX_CHANGE_HISTORY = 100_000;
+
+/**
+ * Whether the wall clock, which stamps writes, was set back since the last
+ * call: it then advanced less than the monotonic one. The first call answers
+ * true. A clock being slewed also answers true at times, which costs one
+ * probe.
+ */
+function wallClockMovedBack(): () => boolean {
+  let wall = Infinity;
+  let monotonic = 0;
+  return () => {
+    const now = { monotonic: performance.now(), wall: Date.now() };
+    const moved = now.wall - wall < Math.floor(now.monotonic - monotonic) - 1;
+    wall = now.wall;
+    monotonic = now.monotonic;
+    return moved;
+  };
+}
+
+/** Whether a condition is proven by the input's captured content baseline. */
+function provesContent(condition: InputCondition): boolean {
+  const codec = condition.evidence?.state?.codec;
+  return (
+    codec !== "membership" &&
+    codec !== "tree" &&
+    condition.workspace === undefined &&
+    condition.recoveryTree === undefined &&
+    codec !== "predicates"
+  );
+}
 
 const MAX_FALLBACK_PROBES_PER_TICK = 64;
 

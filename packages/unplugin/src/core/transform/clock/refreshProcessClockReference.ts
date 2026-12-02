@@ -38,7 +38,8 @@ import { refreshFilesystemClockReference } from "./refreshFilesystemClockReferen
  * Minting is an optimization's precondition, never a requirement. When the
  * directory cannot be had, either physical address cannot be resolved, or the
  * probe directory lies inside the physical `root`, every prior reference is
- * cleared anyway, so no signature is separable and the proof reads content.
+ * cleared anyway, so no signature is separable and the proof reads content. An
+ * admitted root on another device also gets a probe there (samchon/ttsc#1972).
  *
  * @param root The project or source the probe must lie outside.
  * @param filesystem The operations whose references the proof judges against.
@@ -66,7 +67,12 @@ export function refreshProcessClockReference(
       // Unknown native identity cannot establish outside-root storage.
     }
   }
-  refreshFilesystemClockReference(admitted, filesystem);
+  // A root whose containment is unknown admits no probe on its own device either.
+  refreshFilesystemClockReference(
+    admitted,
+    filesystem,
+    admitted === undefined ? undefined : root,
+  );
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   usesPreparedPluginBuildEnvironments,
 } from "../inputs/preparePluginBuildEnvironments";
 import { toProjectKey } from "../project/toProjectKey";
+import type { TtscDeliveryFrontier } from "../tracker/TtscDeliveryFrontier";
 import { verifyGenerationLocations } from "../tracker/verifyGenerationLocations";
 import type { TtscTransformHooks } from "../watch/TtscTransformHooks";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
@@ -74,6 +75,12 @@ export namespace TtscGenerationProof {
 
     /** Whether the adapter uses one generation-wide watch input set. */
     readonly groupedWatchInputs?: boolean;
+
+    /**
+     * The watcher drain round this persistent delivery joined, whose members
+     * share successful metadata proofs (samchon/ttsc#1967).
+     */
+    readonly frontier?: TtscDeliveryFrontier;
   }
 
   /**

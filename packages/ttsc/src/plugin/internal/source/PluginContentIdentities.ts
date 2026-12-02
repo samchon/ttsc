@@ -636,6 +636,41 @@ export namespace PluginContentIdentities {
   }
 
   /**
+   * The references of a project outside any store: the system temporary
+   * directory's device and, when the project lies on another one, the device of
+   * its installation's private directory.
+   *
+   * @param projectRoot Project whose device and installation are selected.
+   * @evidence contracts/common.md#principled-implementation A probe's own stamp is the only reference minted, on the device that reported it; the installation is probed only when the temporary directory's device does not cover the project.
+   * @evidence contracts/common.md#clear-and-simple-design The store's temporary selection and minting are composed; consumers outside the package reach them through projectClockReferences.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable project or a refused directory yields no reference rather than a process timestamp.
+   * @evidence contracts/common.md#meaningful-documentation The comment states both devices and their order.
+   * @evidence contracts/portability.md#os-neutral-implementation Native device numbers select the second probe without an OS branch.
+   * @evidence contracts/performance.md#efficient-algorithms At most two probe writes and a constant number of metadata calls.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A reference older than the caller's previous proof would not qualify its stamps.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed at once and the map is the caller's.
+   */
+  export function projectReferences(
+    projectRoot: string,
+  ): ReadonlyMap<bigint, bigint> {
+    const references = new Map(
+      temporaryReference(projectRoot, new Map()).references,
+    );
+    try {
+      if (!references.has(fs.statSync(projectRoot, { bigint: true }).dev)) {
+        const directory =
+          systemTempOutsideProject.installationTemp(projectRoot);
+        if (directory !== undefined)
+          for (const [device, stamp] of mint(directory).references)
+            references.set(device, stamp);
+      }
+    } catch {
+      // A project that cannot be stated keeps content comparison.
+    }
+    return references;
+  }
+
+  /**
    * {@link mintReference}, and whether the probe's directory moved both of its
    * stamps when the probe was created in it: the premise under which a
    * directory's stamps witness its entries (`IPluginSourceListing`). The

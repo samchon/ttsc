@@ -259,8 +259,8 @@ export const test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies =
 
 function sameExistingFile(left: string, right: string): boolean {
   try {
-    const leftStats = fs.statSync(left);
-    const rightStats = fs.statSync(right);
+    const leftStats = fs.statSync(left, { bigint: true });
+    const rightStats = fs.statSync(right, { bigint: true });
     return leftStats.dev === rightStats.dev && leftStats.ino === rightStats.ino;
   } catch (error) {
     if (
