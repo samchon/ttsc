@@ -6,6 +6,11 @@ const path = require("node:path");
 const { errorMonitor } = require("node:events");
 const { promisify } = require("node:util");
 
+const WRITER_LIMIT = 256 * 1024 * 1024;
+const PAYLOAD_LIMIT = 64 * 1024 * 1024;
+const { sink, begin, record } = createWriter("TTSC_E2E_TRACE");
+const { begin: beginUnit, record: recordUnit } = createWriter("TTSC_UNIT_TRACE");
+
 /**
  * Observes test-owned child primitives without replacing Node's exports.
  * Calls retain their original arguments, returned child/results, IO and errors.
@@ -13,12 +18,12 @@ const { promisify } = require("node:util");
  * coordinator root and failures never replace the observed operation's result.
  *
  * @evidence contracts/common.md#principled-implementation Supported original child primitives execute once; opt-in side-channel events never manufacture process success or alter captured output.
- * @evidence contracts/common.md#clear-and-simple-design One test-only runtime owns the shared event sink and adapters, including embedded fixture consumers.
+ * @evidence contracts/common.md#clear-and-simple-design One test-only runtime owns event encoding and adapters, including embedded fixture consumers. The unit receipt writer has its own opt-in and state.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No foreign export is patched and missing PID/events are not replaced with expected process counts.
  * @evidence contracts/common.md#meaningful-documentation Documents original result/error preservation, IO opt-in and the coordinator-owned output lifetime.
  * @evidence contracts/portability.md#os-neutral-implementation Node native child/path operations retain caller shell, environment and platform options; PID evidence does not certify arbitrary descendants.
  * @evidence contracts/performance.md#efficient-algorithms Each event serializes its actual fields once. Before direct absolute-file calls, selected-file hashing reads at most512MiB in64KiB chunks; repeated starts reobserve bytes rather than trusting metadata-only reuse. Synchronous append IO, byte hashing and raw capture are disclosed opt-in overhead.
- * @evidence contracts/performance.md#reuse-equivalent-work One process/root state shares its nonce and sequence; process outcomes and captured values are never reused.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each writer shares its nonce and sequence for its active root. A product trace root change cannot reset a unit receipt identity. Process outcomes and captured values are never reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each append/capture is synchronously closed; writer output is capped at256MiB and payloads at64MiB, with coordinator-owned retention after joins.
  */
 const E2eProcessTraceRuntime = {
@@ -47,6 +52,7 @@ const E2eProcessTraceRuntime = {
   },
   begin,
   record,
+  unitReceipts: { begin: beginUnit, record: recordUnit },
   capture,
 };
 module.exports = E2eProcessTraceRuntime;
@@ -65,50 +71,50 @@ for (const kind of ["exec", "execFile"]) {
   });
 }
 
-let state;
-const WRITER_LIMIT = 256 * 1024 * 1024;
-const PAYLOAD_LIMIT = 64 * 1024 * 1024;
+/** Gives each opt-in its own active root, sequence and bounded append budget. */
+function createWriter(marker) {
+  let state;
 
-/** Lazily initializes only the coordinator-selected absolute trace root. */
-function sink() {
-  const root = process.env.TTSC_E2E_TRACE;
-  if (!root || !path.isAbsolute(root)) return undefined;
-  if (state?.root === root) return state;
-  try {
-    if (!fs.statSync(root).isDirectory()) return undefined;
-    const instance = crypto.randomUUID();
-    state = { root, instance, sequence: 0, ordinal: 0, bytes: 0,
-      file: path.join(root, `${process.pid}-${instance}.jsonl`) };
-    record("writer-identity", `${instance}:0`, {
-      pid: process.pid, argv: process.argv, cwd: null,
-      data: { runtime: "node", runtimeVersion: process.version,
-        helperEntry: __filename, executable: process.execPath,
-        cwdObservation: "not-queried" },
-    });
-    return state;
-  } catch { return undefined; }
-}
+  function sink() {
+    const root = process.env[marker];
+    if (!root || !path.isAbsolute(root)) return undefined;
+    if (state?.root === root) return state;
+    try {
+      if (!fs.statSync(root).isDirectory()) return undefined;
+      const instance = crypto.randomUUID();
+      state = { root, instance, sequence: 0, ordinal: 0, bytes: 0,
+        file: path.join(root, `${process.pid}-${instance}.jsonl`) };
+      record("writer-identity", `${instance}:0`, {
+        pid: process.pid, argv: process.argv, cwd: null,
+        data: { runtime: "node", runtimeVersion: process.version,
+          helperEntry: __filename, executable: process.execPath,
+          cwdObservation: "not-queried" },
+      });
+      return state;
+    } catch { return undefined; }
+  }
 
-/** Identifies an actual call independently of child PID reuse. */
-function begin() {
-  const owner = sink();
-  return owner ? `${owner.instance}:${++owner.ordinal}` : undefined;
-}
+  function begin() {
+    const owner = sink();
+    return owner ? `${owner.instance}:${++owner.ordinal}` : undefined;
+  }
 
-/** Appends one bounded event; failures are retained without protocol output. */
-function record(event, invocation, fields = {}) {
-  const owner = sink();
-  if (!owner || !invocation) return;
-  try {
-    if (typeof invocation !== "string" || !invocation.startsWith(owner.instance + ":"))
-      throw new Error("trace invocation belongs to another writer instance");
-    const bytes = Buffer.from(JSON.stringify({ ...fields, schema: 1, event,
-      writerPid: process.pid, instance: owner.instance,
-      sequence: ++owner.sequence, at: new Date().toISOString(), invocation }) + "\n");
-    if (owner.bytes + bytes.length > WRITER_LIMIT) throw new Error("trace writer budget exceeded");
-    fs.appendFileSync(owner.file, bytes);
-    owner.bytes += bytes.length;
-  } catch (error) { integrity(owner, error); }
+  function record(event, invocation, fields = {}) {
+    const owner = sink();
+    if (!owner || !invocation) return;
+    try {
+      if (typeof invocation !== "string" || !invocation.startsWith(owner.instance + ":"))
+        throw new Error("trace invocation belongs to another writer instance");
+      const bytes = Buffer.from(JSON.stringify({ ...fields, schema: 1, event,
+        writerPid: process.pid, instance: owner.instance,
+        sequence: ++owner.sequence, at: new Date().toISOString(), invocation }) + "\n");
+      if (owner.bytes + bytes.length > WRITER_LIMIT) throw new Error("trace writer budget exceeded");
+      fs.appendFileSync(owner.file, bytes);
+      owner.bytes += bytes.length;
+    } catch (error) { integrity(owner, error); }
+  }
+
+  return { sink, begin, record };
 }
 
 /** Retains exact already-observed bytes, never a reconstructed reply. */

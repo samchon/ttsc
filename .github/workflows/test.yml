@@ -105,9 +105,9 @@ jobs:
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         env:
           TTSC_TEST_REQUIRE_GO_DELEGATION: "1"
-          TTSC_E2E_TRACE: ${{ runner.temp }}/test-unit-traces
+          TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces
         run: |
-          [IO.Directory]::CreateDirectory($env:TTSC_E2E_TRACE) | Out-Null
+          [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
           pnpm run test:units
           exit $LASTEXITCODE
       - name: Require migrated unit outcomes
