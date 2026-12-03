@@ -202,6 +202,7 @@ jobs:
       - run: pnpm run build --host-graph
         shell: pwsh
       - name: Run compatibility boundaries
+        id: compatibility
         uses: ./.github/actions/run-test-boundaries
         with:
           cell: ${{ matrix.cell }}
@@ -214,6 +215,15 @@ jobs:
           TTSC_CI_CACHE_MODE: ${{ env.TTSC_REHEARSAL_CACHE }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
           TTSC_TEST_REQUIRE_GO_DELEGATION: ${{ matrix.cell == 'linux-x64-typescript-7.1' && '1' || '' }}
+      - name: Save Completed Native Go Caches
+        # The unit matrix already owns Windows, Darwin and Linux x64 snapshots.
+        if: ${{ !cancelled() && matrix.cell == 'linux-arm64' && steps.compatibility.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
 
   boundary-receipts:
     name: verify boundary receipts
@@ -221,6 +231,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: boundary-observations-*-${{ github.run_attempt }}
@@ -230,30 +241,24 @@ jobs:
         env:
           TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          $cells = @('win32-x64', 'linux-arm64', 'darwin-arm64', 'linux-x64-typescript-7.1')
+          . ./.github/workflows/scripts/test-ci-observations.ps1
+          $coverage = Get-TestCiCoverage
           $failures = @()
-          foreach ($cell in $cells) {
+          foreach ($entry in $coverage.boundary.PSObject.Properties) {
+            $cell = $entry.Name
             try {
               $folder = Join-Path 'boundary-observations' "boundary-observations-$cell-$env:GITHUB_RUN_ATTEMPT"
-              $profile = Get-Content -LiteralPath (Join-Path $folder 'ci-profile.json') -Raw -ErrorAction Stop | ConvertFrom-Json
-              $receipts = Join-Path $folder 'candidate-boundaries.jsonl'
-              $rows = @(Get-Content -LiteralPath $receipts -ErrorAction Stop | ConvertFrom-Json)
-              $first = $rows[0]
-              $last = $rows[-1]
-              $cases = @($rows | Where-Object type -EQ 'case')
-              if ($profile.suite -ne 'boundary' -or $profile.cell -ne $cell -or $profile.head -ne $env:TTSC_CI_HEAD -or $profile.checkout -ne $env:GITHUB_SHA -or $profile.run -ne $env:GITHUB_RUN_ID -or $profile.attempt -ne $env:GITHUB_RUN_ATTEMPT) {
-                throw 'Mismatched execution profile'
+              $profile = Read-TestCiProfile $folder @{
+                suite = 'boundary'
+                cell = $cell
+                head = $env:TTSC_CI_HEAD
+                checkout = $env:GITHUB_SHA
+                run = $env:GITHUB_RUN_ID
+                event = $env:GITHUB_EVENT_NAME
+                attempt = $env:GITHUB_RUN_ATTEMPT
               }
-              if ($first.type -ne 'cell' -or $first.cell -ne $cell -or $first.commit -ne $profile.checkout -or $first.node -ne $profile.node.version -or $first.attempt -ne $profile.attempt) {
-                throw 'Mismatched tested checkout, runtime, or attempt'
-              }
-              if ($last.type -ne 'complete' -or $last.cell -ne $cell) {
-                throw 'Missing successful completion'
-              }
-              if ($cases.Count -ne $last.cases -or @($cases.id | Select-Object -Unique).Count -ne $cases.Count -or @($cases | Where-Object status -EQ 'returned').Count -eq 0 -or @($cases | Where-Object { $_.status -notin @('returned', 'skipped') }).Count -ne 0) {
-                throw 'Incomplete or unexpected case outcomes'
-              }
-              Write-Host "Verified boundary cell $cell"
+              $cases = (Read-TestCiBoundaryReceipts $folder $profile $entry.Value).Cases
+              Write-Host "Verified boundary cell $cell with $($cases.Count) receipts"
             } catch {
               $failures += "${cell}: $($_.Exception.Message)"
             }

@@ -7,13 +7,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$cells = [ordered]@{
-  'win32-x64' = '24.x'
-  'linux-arm64' = 'floor'
-  'darwin-arm64' = 'current'
-  'linux-x64-typescript-7.1' = '24.x'
-}
-$legacyBatches = @('runtime', 'vite', 'esbuild', 'webpack', 'bun', 'metro', 'evidence', 'graph', 'lsp', 'scenarios')
+. (Join-Path $PSScriptRoot 'test-ci-observations.ps1')
+$coverage = Get-TestCiCoverage
 
 function Get-ActionsJson([string]$Endpoint) {
   $result = gh api "repos/$Repository/actions/$Endpoint"
@@ -41,11 +36,29 @@ function Get-LastCompletion($Entries) {
   return ($Entries.completed_at | Sort-Object | Select-Object -Last 1)
 }
 
+function Get-GoCacheSaveSeconds($Job) {
+  $seconds = 0
+  foreach ($step in ($Job.steps | Where-Object {
+    $_.name -in @('Save Built Go Modules and Objects', 'Save Completed Native Go Caches') -and
+    $_.conclusion -ne 'skipped' -and $_.started_at -and $_.completed_at
+  })) {
+    $seconds += Get-Seconds $step.started_at $step.completed_at
+  }
+  return $seconds
+}
+
 function Read-Profile($Run, [string]$Prefix, [string]$Cell) {
   $folder = Get-ObservationFolder $Run $Prefix $Cell
-  $profile = Get-Content -LiteralPath (Join-Path $folder 'ci-profile.json') -Raw | ConvertFrom-Json
-  if ($profile.suite -ne $Prefix -or $profile.cell -ne $Cell -or $profile.head -ne $Run.head_sha -or $profile.run -ne $Run.id -or $profile.event -ne $Run.event -or $profile.attempt -ne '1') {
-    throw "Mismatched profile for $Prefix $Cell on run $($Run.id)"
+  $profile = Read-TestCiProfile $folder @{
+    suite = $Prefix
+    cell = $Cell
+    head = $Run.head_sha
+    run = $Run.id
+    event = $Run.event
+    attempt = '1'
+  }
+  if ($profile.node.request -cne $coverage.boundary.$Cell.node -or $profile.cache.mode -cnotin @('normal', 'cold')) {
+    throw "Unexpected runtime or cache request in $folder"
   }
   return $profile
 }
@@ -55,28 +68,30 @@ function Get-ObservationFolder($Run, [string]$Prefix, [string]$Cell) {
 }
 
 function Read-RunnerObservations([string]$Folder, [switch]$Legacy) {
+  $root = (Get-Item -LiteralPath $Folder -ErrorAction Stop).FullName
   $started = @{}
   $batchStarts = @{}
   $batches = @{}
   $fallback = [System.Collections.Generic.List[object]]::new()
   $events = '"event":"process-(?:start|result)"'
   if ($Legacy) { $events += '|"event":"(?:test-invocation|test-result|scenario-result)"' }
-  foreach ($file in (Get-ChildItem -LiteralPath $Folder -File -Filter '*.jsonl')) {
+  foreach ($file in (Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.jsonl')) {
     foreach ($line in [IO.File]::ReadLines($file.FullName)) {
       if ($line -notmatch $events) { continue }
       $row = ConvertFrom-Json -InputObject $line
+      $invocation = "$($row.instance)/$($row.invocation)"
       if ($row.event -eq 'process-start' -or ($row.event -eq 'process-result' -and $row.started)) {
-        if ($row.pid -le 0 -or -not $row.argv.Count) { continue }
-        $started[$row.invocation] = ($row.argv[0] -split '[\\/]')[-1]
-      } elseif ($row.event -eq 'scenario-result') {
+        if (-not $row.instance -or -not $row.invocation -or $row.pid -le 0 -or -not $row.argv.Count) { continue }
+        $started[$invocation] = ($row.argv[0] -split '[\\/]')[-1]
+      } elseif ($row.event -eq 'scenario-result' -and $row.data.suite -ceq 'legacy:scenarios') {
         $fallback.Add($row.data)
       } elseif ($row.data.name -cmatch '^test_e2e_\w+_batch$') {
         $name = $row.data.name
         if ($row.event -eq 'test-invocation') {
-          $batchStarts[$row.invocation] = $row.at
+          $batchStarts[$invocation] = $row.at
         } else {
           if ($batches.ContainsKey($name)) { throw "Duplicate legacy batch $name in $Folder" }
-          $start = $batchStarts[$row.invocation]
+          $start = $batchStarts[$invocation]
           if (-not $start) { throw "No start for legacy batch $name in $Folder" }
           $batches[$name] = [pscustomobject]@{
             Name = $name
@@ -93,23 +108,19 @@ function Read-RunnerObservations([string]$Folder, [switch]$Legacy) {
     Launches = [pscustomobject]@{
       ObservedStarts = $started.Count
       ByCommand = @($started.Values | Group-Object | Sort-Object Count -Descending | Select-Object Name, Count)
-      IncompleteWriters = @(Get-ChildItem -LiteralPath $Folder -File -Filter '*.jsonl.integrity' | Select-Object -ExpandProperty Name)
+      IncompleteWriters = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.jsonl.integrity' | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
     }
   }
 }
 
 function Read-BoundaryOutcomes($Run, [string]$Cell, $Profile) {
   $folder = Get-ObservationFolder $Run 'boundary' $Cell
-  $rows = @(Get-Content -LiteralPath (Join-Path $folder 'candidate-boundaries.jsonl') | ConvertFrom-Json)
-  $cases = @($rows | Where-Object type -EQ 'case')
-  if ($rows[0].commit -ne $Profile.checkout -or $rows[0].node -ne $Profile.node.version -or $rows[-1].type -ne 'complete' -or $rows[-1].cases -ne $cases.Count -or @($cases.id | Select-Object -Unique).Count -ne $cases.Count -or @($rows | Where-Object cell -NE $Cell).Count -or -not @($cases | Where-Object status -EQ 'returned').Count -or @($cases | Where-Object { $_.status -notin @('returned', 'skipped') }).Count) {
-    throw "Incomplete candidate receipts for $Cell"
-  }
+  $receipts = Read-TestCiBoundaryReceipts $folder $Profile $coverage.boundary.$Cell
   $observed = Read-RunnerObservations $folder
   return [pscustomobject]@{
-    Sdk = ($rows | Where-Object type -EQ 'sdk')
-    Targets = @($rows | Where-Object type -EQ 'compiler-target')
-    Cases = @($cases | Sort-Object elapsedMs -Descending | Select-Object id, status, reason, elapsedMs)
+    Sdk = $receipts.Sdk
+    Targets = @($receipts.Targets)
+    Cases = @($receipts.Cases | Sort-Object elapsedMs -Descending | Select-Object id, status, reason, elapsedMs)
     Launches = $observed.Launches
   }
 }
@@ -117,12 +128,24 @@ function Read-BoundaryOutcomes($Run, [string]$Cell, $Profile) {
 function Read-LegacyBatches($Run, [string]$Cell) {
   $folder = Get-ObservationFolder $Run 'e2e' $Cell
   $observed = Read-RunnerObservations $folder -Legacy
-  foreach ($batch in $legacyBatches) {
+  foreach ($batch in $coverage.legacy.batches) {
     $name = "test_e2e_${batch}_batch"
     $expectation = if ($batch -eq 'evidence' -and $Cell -eq 'linux-x64-typescript-7.1') { 'skipped' } else { 'returned' }
     if ($observed.Batches[$name].Outcome -ne $expectation) { throw "Missing $expectation result for $name in $Cell" }
   }
-  if (-not $observed.Fallback.Count) { throw "Missing legacy fallback outcomes for $Cell" }
+  if ($observed.Batches.Count -ne $coverage.legacy.batches.Count) { throw "Unexpected legacy batch in $Cell" }
+  $expected = foreach ($id in $coverage.legacy.fallback) {
+    $skip = $coverage.legacy.skips.$id
+    if ($Cell -cin $skip.cells) {
+      @{ id = $id; skipReason = 'Legacy callback returned false'; skipRequired = $skip.required }
+    } else {
+      @{ id = $id }
+    }
+  }
+  $actual = foreach ($receipt in $observed.Fallback) {
+    @{ id = $receipt.id; status = $receipt.outcome; reason = $receipt.reason }
+  }
+  Assert-TestCiCaseOutcomes $expected $actual
   return [pscustomobject]@{
     Batches = @($observed.Batches.Values | Sort-Object Seconds -Descending)
     FallbackCases = @($observed.Fallback | Sort-Object elapsedMs -Descending | Select-Object id, outcome, reason, elapsedMs)
@@ -153,8 +176,9 @@ function Compare-Run($Build, $Legacy, $Test) {
     $job
   })
   $gate = Require-Success $units 'verify boundary receipts'
-  $cellResults = foreach ($cell in $cells.Keys) {
-    $beforeJob = Require-Success $legacyJobs "e2e ($cell, Node $($cells[$cell]))"
+  $cellResults = foreach ($entry in $coverage.boundary.PSObject.Properties) {
+    $cell = $entry.Name
+    $beforeJob = Require-Success $legacyJobs "e2e ($cell, Node $($entry.Value.node))"
     $afterJob = if ($cell -eq 'win32-x64') { $unitJobs[0] } else { Require-Success $units "boundaries ($cell)" }
     $before = Read-Profile $Legacy 'e2e' $cell
     $after = Read-Profile $Test 'boundary' $cell
@@ -195,6 +219,7 @@ function Compare-Run($Build, $Legacy, $Test) {
         Environment = $before
         Executions = $oldCases
         SetupSeconds = Get-Seconds $beforeJob.started_at $beforeStep.started_at
+        GoCacheSaveSeconds = Get-GoCacheSaveSeconds $beforeJob
         TestSeconds = Get-Seconds $beforeStep.started_at $beforeStep.completed_at
         RunnerSeconds = Get-Seconds $beforeJob.started_at $beforeJob.completed_at
         Verdict = $beforeJob.completed_at
@@ -204,6 +229,7 @@ function Compare-Run($Build, $Legacy, $Test) {
         Environment = $after
         Executions = $newCases
         SetupSeconds = Get-Seconds $afterJob.started_at $afterStep.started_at
+        GoCacheSaveSeconds = Get-GoCacheSaveSeconds $afterJob
         TestSeconds = Get-Seconds $afterStep.started_at $afterStep.completed_at
         RunnerSeconds = Get-Seconds $afterJob.started_at $afterJob.completed_at
         Verdict = $afterJob.completed_at

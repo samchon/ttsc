@@ -59,15 +59,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: npm install --global yarn
       - run: pnpm run build --host-graph
-        id: build
-      - name: Save Built Go Modules and Objects
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ steps.go-objects.outputs.modules }}
-            ${{ steps.go-objects.outputs.objects }}
-          key: ${{ steps.go-objects.outputs.primary-key }}
       # The repository itself builds on its own 7.0 toolchain: its packages use
       # typia's transform, whose native code compiles on 7.0 only. Only the E2E
       # consumers then switch to the 7.1 nightly.

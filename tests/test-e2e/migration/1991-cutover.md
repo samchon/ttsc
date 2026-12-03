@@ -11,12 +11,12 @@ The `test` workflow runs the replacement while the `e2e` workflow preserves the 
 
 Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. Download `unit-observations-*` to inspect the exact owner records.
 
-Boundary case failures leave partial receipts and native traces. `verify boundary receipts` requires a completed receipt from all four cells, for the same checkout and attempt.
+Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify.
 
 ## Comparison
 
 1. Collect matching first-attempt `build`, `e2e` and `test` runs per PR head.
-2. Include at least five successful heads with equivalent runner and cache data.
+2. Include at least five successful heads with the final coverage and equivalent runner and cache data.
 3. Collect one additional successful cold dependency-cache pair.
 4. Run the comparison and attach the report and excluded runs to the draft PR.
 
@@ -41,9 +41,11 @@ First-party wall time starts at the first of the three workflow creations. The l
 
 The report records cell setup, test and runner durations. Its whole-PR projections cover Actions workflows. Record external check timestamps from the PR separately. Keep cold times separate from normal medians. Include failed, cancelled, missing and retried samples in the publication.
 
-The baseline Windows unit job spent 6 minutes 19 seconds compressing a cache before another job won reservation for the same key. Read both cache-save steps before attributing elapsed time to test work. Record contention caused by running both workflows in the pair's notes.
+The baseline Windows unit job spent 6 minutes 19 seconds compressing a Go cache before another job won the reservation. Unit jobs now publish the first-party Windows x64, Darwin arm64 and Linux x64 caches. The Linux arm64 boundary publishes its cache. Legacy E2E jobs only restore. The first-party keys can fall back to the shared build snapshots. Use the reported Go cache-save durations to attribute setup time. Record any remaining cache contention with each pair.
 
-The report checks the packed SDK's compiler version and compares the selected 7.1 leaf's version and gitHead with the legacy nightly. It checks the observed second Go SDK for the Windows and 7.1 delegation lanes. Review the ranked batch and fallback case durations separately because fallback time is inside the batch. The process summary counts one observed start per invocation and lists incomplete writers. Its command names describe trace observations. Attribute native phases using domain ownership counters and report unobserved work as unknown.
+The report checks the packed SDK's compiler version and compares the selected 7.1 leaf's version and gitHead with the legacy nightly. It checks the second Go SDK for the Windows and 7.1 delegation lanes. It requires the recorded IDs for every legacy batch and fallback callback. Review batch and nested fallback durations separately. The process summary reads nested traces, counts one observed start per writer and invocation, and lists incomplete writers. Attribute native phases using domain ownership counters and report unobserved work as unknown.
+
+Use the Windows durations from baseline run `47176785190` to rank migration work. Exclude that run from the paired comparison because it lacks fallback receipts.
 
 ## Removal and backout
 
