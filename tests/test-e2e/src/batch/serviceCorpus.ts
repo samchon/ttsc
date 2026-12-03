@@ -27,7 +27,8 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/e2e.md#preserved-coverage Restores actual public service repeat/absence/FIFO/update/link/terminal and relative-runtime connections. It does not authenticate failed initial startup, exact native process totals or every old plugin combination.
  */
 export async function serviceCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Pick<BatchWorkspace.Workspace, "root" | "cache">,
+  retain: (reason: string) => void = BatchWorkspace.retain,
 ): Promise<void> {
   const root = path.join(workspace.root, "tools/service");
   const main = path.join(root, "src/main.ts");
@@ -144,9 +145,7 @@ export async function serviceCorpus(
         closed = true;
       } catch (error) {
         failures.push(error);
-        BatchWorkspace.retain(
-          "public service child closure remained unresolved",
-        );
+        retain("public service child closure remained unresolved");
       }
     }
     if (service === undefined || closed) {

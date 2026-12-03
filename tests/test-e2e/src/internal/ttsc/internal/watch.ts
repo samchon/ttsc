@@ -1,6 +1,7 @@
 import { TestProject } from "@ttsc/testing";
 import { randomUUID } from "node:crypto";
 
+import { SidecarEnvironment } from "../../../../../../packages/ttsc/lib/compiler/internal/sharedHost/SidecarEnvironment";
 import { WatchBuildObservation } from "../../../../../utils/src/WatchBuildObservation";
 import { WatchSettleReceipt } from "../../../../../utils/src/WatchSettleReceipt";
 import { waitFor } from "../../../../../utils/src/internal/waitFor";
@@ -20,7 +21,8 @@ import {
  * actual launcher/stdio close must agree before inputs can be reclaimed.
  * Callers supplying a nested project name its tracked workspace as
  * ownershipRoot and list separately tracked external inputs through
- * ownedInputRoots.
+ * ownedInputRoots. A supplied installed launcher resolves its own compiler and
+ * platform package. Watch failure retains the installation through its caller.
  *
  * A completed build marker precedes the launcher's final topology refresh.
  * Before another mutation, waitForIdle correlates its actual IPC idle receipt
@@ -41,6 +43,7 @@ export class WatchSession {
   private readonly label: string;
   private readonly observation: WatchBuildObservation;
   private readonly ownedInputRoots: readonly string[];
+  private readonly retainInstallation?: (reason: string) => void;
   private closed = false;
   private startupError: Error | undefined;
   private readonly closure: Promise<void>;
@@ -58,6 +61,8 @@ export class WatchSession {
       env?: NodeJS.ProcessEnv;
       ownershipRoot?: string;
       ownedInputRoots?: readonly string[];
+      /** Retain a separately owned installation after an unjoined close. */
+      retain?: (reason: string) => void;
       watchFlag?: string;
     } = {},
   ) {
@@ -78,12 +83,7 @@ export class WatchSession {
       ],
       {
         cwd: root,
-        env: {
-          ...process.env,
-          ...options.env,
-          TTSC_BINARY: nativeBinary,
-          TTSC_TSGO_BINARY: tsgoBinary,
-        },
+        env: watchEnvironment(options.launcher, options.env),
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         windowsHide: true,
       },
@@ -94,6 +94,7 @@ export class WatchSession {
       throw new Error("ttsc --watch must expose piped stdout and stderr");
     }
     this.child = child;
+    this.retainInstallation = options.retain;
     this.ownedInputRoots = [
       options.ownershipRoot ?? root,
       ...(options.ownedInputRoots ?? []),
@@ -290,6 +291,11 @@ export class WatchSession {
   private retainInputs(error: unknown): void {
     const reason = `${this.label} has unresolved native ownership: ${String(error)}`;
     const failures: unknown[] = [];
+    try {
+      this.retainInstallation?.(reason);
+    } catch (failure) {
+      failures.push(failure);
+    }
     for (const root of this.ownedInputRoots) {
       try {
         TestProject.retainTemporaryDirectory(root, reason);
@@ -316,4 +322,21 @@ export class WatchSession {
       `ttsc --watch must terminate without an uncaught error:\n${this.transcript()}`,
     );
   }
+}
+
+function watchEnvironment(
+  launcher: string | undefined,
+  overrides: NodeJS.ProcessEnv | undefined,
+): NodeJS.ProcessEnv {
+  return SidecarEnvironment.merge(
+    process.env,
+    overrides,
+    launcher === undefined
+      ? { TTSC_BINARY: nativeBinary, TTSC_TSGO_BINARY: tsgoBinary }
+      : {
+          NODE_PATH: undefined,
+          TTSC_BINARY: undefined,
+          TTSC_TSGO_BINARY: undefined,
+        },
+  );
 }

@@ -93,6 +93,14 @@ Other original unplugin transform watcher cardinality/build-pass and fallback en
 
 ## Verification and unresolved proofs
 
-Candidate native topology and plugin-free watch use the current workspace compiler. The installed 7.1 cell does not repeat these 7.0 workspace graphs. Coverage for target-specific native watch behavior requires a 7.1 witness or an owning direct compiler target proof.
+Candidate native topology and plugin-free watch use the current workspace compiler. `watch-installed-7.1` starts the packed launcher below the verified nightly leaf without checkout executable overrides. It checks the reported nightly version, addition, repair and removal of a compiler input, and joined close.
+
+The Linux arm64 `watch-resident-inputs` actor now adds TypeScript root insertion and deletion to its existing JSON and Markdown sequence. A live executable observation locates that resident's private cache record. Editing source must refresh the aged record without replacing the resident. Removing the executable and editing source must republish the path and start a replacement. Both extra PIDs must be gone after close.
+
+`watch-resident-check-and-transform`, `watch-replace-contributor` and `watch-emit-selection` retain their original executors and distinct cache, status and output assertions. `watch-native-go-inputs` combines native option/linker failure, external recovery, selected source, sibling package and owning-module edits in one relocated Go producer and watcher.
+
+The installed utility fixture passes the same ScriptGraph state from its actual CLI epochs to the normal raw host. The 7.1 driver retains its failed reply and repaired dependency result. Its project borrows the existing utility lint source and Go object cache.
+
+Candidate receipts for these additions remain pending. Markdown/Swagger watch profiles, lifecycle cases and platform-specific positive capability evidence still require reconciliation before cutover.
 
 A local Windows run passed topology, plugin source, directory alias, incremental state and broker in about 295, 8, 1, 16 and 17 seconds. Trace was disabled, so the native compiler, filesystem and shutdown contributions to those times are unknown. The topology actor runs two response emits and the compiler listings required by its profiles. Its native quiet checks still observe actual OS delivery. The topology idle barrier joins decisions only after a callback reaches JavaScript. Compare baseline and candidate launches, listings and rebuild cycles in same-revision CI before retiring the legacy receipts above.

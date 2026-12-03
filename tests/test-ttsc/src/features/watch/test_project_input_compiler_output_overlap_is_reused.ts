@@ -29,7 +29,9 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
   );
   const compilerInputs = new Map(outside.map((input) => [input, input]));
   const last = outside.at(-1)!;
-  const directoryOverlaps = new WeakMap();
+  const directoryOverlaps: Parameters<
+    typeof projectInputCompilerOutputContains
+  >[0]["directoryOverlaps"] = new WeakMap();
   function observe() {
     const inspected: string[] = [];
     return {

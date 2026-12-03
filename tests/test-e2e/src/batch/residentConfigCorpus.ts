@@ -30,16 +30,23 @@ import {
  * @evidence contracts/testing.md#behavioral-verification Actual public lsp-serve frames return code0 and exact old/new file membership while imported real/link modules append evaluation records. Independent helper edits must preserve the opposite value and counter; startup opt-out evaluates twice.
  * @evidence contracts/testing.md#independent-expectations Authored before/after/input paths and literal LF counter totals prescribe the result independently of resolver cache bookkeeping. Physical expected paths use the existing TestProject filesystem identity helper.
  * @evidence contracts/testing.md#distinguishing-cases Real package versus directory link, unchanged versus content-only real edit versus linked edit, settling and normal versus startup-disabled evaluation are distinct epochs. No membership change or simultaneous edit can mask the opposite helper.
- * @evidence contracts/testing.md#execution-ownership Both nativeWatchCorpus callers enter after the watcher joins and the fixture is restored. The esbuild batch supplies the ScriptGraph failure and recovery requests over the normal child. The candidate Linux arm64 receipt uses only the independent resident config fixture.
+ * @evidence contracts/testing.md#execution-ownership Both nativeWatchCorpus callers enter after the watcher joins and the fixture is restored. Legacy esbuild and the installed 7.1 utility owner supply the ScriptGraph failure and recovery requests over the normal child.
  * @evidence contracts/e2e.md#necessary-boundary Real TypeScript loader to Node package evaluation, recorded dependency validity and raw project-input publication must agree. The maintained Go resident unit owns private loads, memo invalidation, project separation and opt-out policies, not this external transport.
- * @evidence contracts/e2e.md#shared-execution One project, producer and object cache serve preparation and both children. Both callers send seven normal real/link requests and two opt-out requests. Esbuild sends two additional ScriptGraph requests over its normal child. The two startup environments require two child lifetimes.
+ * @evidence contracts/e2e.md#shared-execution One project, producer and object cache serve preparation and both children. Each caller sends seven normal real/link requests and two opt-out requests. A caller with completed ScriptGraph CLI epochs sends two more requests over its normal child. The two startup environments require two child lifetimes.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Static inputs are copied into exclusively absent owned names; the linked physical package lives in a unique owned cache namespace outside the shared input root, matching the original external target. Its resolved cleanup path is checked against only that namespace, after removing the project link. Normal child EOF/close/code0 precedes opt-out changes; both joins precede restoration. Startup environment is child-local. Failed or unknown closure retains inputs and prevents cleanup rather than mutating an active reader.
  * @evidence contracts/e2e.md#preserved-coverage The two retained resident donors map their three unchanged queries, real/link helper-only refresh, old removal/new membership, one settled query and actual counters to this body; opted-out unchanged queries and counters map to its second child. TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged retains private loads and direct policy distinctions. Original topology/project-input docs/api behavior is unchanged. Donor deletion and total independent E2E acceptance remain pending.
  */
 export async function residentConfigCorpus(
   workspace: NativeWatchWorkspace,
+  options?: {
+    scriptGraph: Parameters<typeof scriptConfigGraphResident>[0];
+    nativeCompiler: string;
+    ttsx: string;
+    compiler: typeof TtscCompiler;
+  },
 ): Promise<void> {
-  const sharedGraph = "retain" in workspace ? undefined : workspace;
+  const sharedGraph =
+    options?.scriptGraph ?? ("retain" in workspace ? undefined : workspace);
   const retain =
     "retain" in workspace ? workspace.retain : BatchWorkspace.retain;
   const root = path.join(workspace.root, "tools/native-watch");
@@ -106,8 +113,8 @@ export async function residentConfigCorpus(
     const env = SidecarEnvironment.merge(process.env, {
       TTSC_CACHE_DIR: workspace.cache,
       TTSC_GO_CACHE_DIR: TestProject.sharedGoBuildCache(),
-      TTSC_TSGO_BINARY: TestProject.TSGO_BINARY,
-      TTSC_TTSX_BINARY: TestProject.TTSX_BIN,
+      TTSC_TSGO_BINARY: options?.nativeCompiler ?? TestProject.TSGO_BINARY,
+      TTSC_TTSX_BINARY: options?.ttsx ?? TestProject.TTSX_BIN,
       TTSC_NODE_BINARY: process.execPath,
       TTSC_RESIDENT_CONTRIBUTOR: contributor,
       TTSC_E2E_TRACE:
@@ -115,7 +122,8 @@ export async function residentConfigCorpus(
           ? SidecarEnvironment.read(process.env, "TTSC_E2E_TRACE")
           : scriptConfigGraphTraceRoot(sharedGraph),
     });
-    const binaries = new TtscCompiler({
+    const Compiler = options?.compiler ?? TtscCompiler;
+    const binaries = new Compiler({
       cwd: root,
       projectRoot: root,
       pluginConfigDir: root,

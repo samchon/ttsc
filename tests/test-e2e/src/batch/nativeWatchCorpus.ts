@@ -26,21 +26,23 @@ import { residentConfigCorpus } from "./residentConfigCorpus";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual CLI first reports mixed-package setup failure with no resident telemetry, then removing only the conflicting external Go file yields a later real resident result. Existing telemetry distinguishes five JSON/Markdown transitions, duplicate plugin deliveries and forwarded TS7006 after genuine native resident death.
  * @evidence contracts/testing.md#independent-expectations Literal load/update tables distinguish root membership from bytes; source has an untyped parameter and forwarded noImplicitAny requires TS7006 even under strict:false.
- * @evidence contracts/testing.md#distinguishing-cases Cold mixed-package refusal and Go-only repair contrast with subsequent valid warm operation; failed-cycle markers are not successful resident results. Missing/present/deleted JSON, JSON versus Markdown content, single versus duplicate plugins and healthy versus actually dead resident remain separate observations.
+ * @evidence contracts/testing.md#distinguishing-cases Cold mixed-package refusal and Go-only repair contrast with subsequent warm operation. Missing/present/deleted JSON, JSON versus Markdown, single versus duplicate plugins and healthy versus dead resident remain separate observations. The Linux candidate additionally checks TypeScript root membership, same-process use recording and native binary replacement.
  * @evidence contracts/testing.md#execution-ownership The selected esbuild batch and the candidate Linux arm64 receipt each call this body once. Their fixture owns a real CLI watch and successive native residents. Config transitions and fallback require additional native calls.
  * @evidence contracts/e2e.md#necessary-boundary OS events, Go project-input registration, native resident protocol and fallback argv must agree; source-unit counters cannot prove their connection.
- * @evidence contracts/e2e.md#shared-execution The cold failure adds real descriptor/metadata/compiler diagnostic work but no valid native producer; Go-only repair restores the original upfront source/cache used by the same watcher and all thirteen original stages. Duplicate and single config epochs necessarily replace native residents; deliberate death acquires a real fallback. No extra watch session, per-case fixture preparation or plugin-cache deletion occurs.
+ * @evidence contracts/e2e.md#shared-execution Go-only repair supplies the same upfront source/cache to all original stages and the added root and cache transitions. Config and binary changes replace the resident; deliberate death acquires a fallback. All stages borrow the same watcher.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The launcher confirms idle topology before the next edit. The conflict file is initially absent from the prepared producer outside the TypeScript project. After nonce-bound watcher closure, the owner restores source, config, Markdown and module inputs. Failed closure retains the tracked allocation and both errors.
  * @evidence contracts/e2e.md#preserved-coverage Native telemetry retains the five-step JSON/Markdown sequence, duplicate buffer reuse and dead-host compiler flags. Edits to the copied lint rule and its go.mod require replacement residents and the edited diagnostic. Bytes copied under node_modules must stay quiet. The topology actor separately owns compiler listings, references, outputs and native case. After joined restoration, residentConfigCorpus runs the real/link helper and opt-out controls. The esbuild batch also supplies the shared ScriptGraph requests.
  */
 export async function nativeWatchCorpus(
   workspace: NativeWatchWorkspace,
+  runningExecutable?: (pid: number) => string,
 ): Promise<void> {
   const root = path.join(workspace.root, "tools/native-watch");
   const source = path.join(root, "src/main.ts");
   const config = path.join(root, "tsconfig.json");
   const markdown = path.join(root, "docs/spec.md");
   const json = path.join(root, "api/openapi.json");
+  const added = path.join(root, "src/added.ts");
   const producer = path.join(workspace.root, "tools/mutable-lint-producer");
   const rule = path.join(producer, "linthost/rules_var.go");
   const module = path.join(producer, "go.mod");
@@ -122,9 +124,11 @@ export async function nativeWatchCorpus(
       `Unexpected resident check count after ${stage}.\n${transcript}`,
     );
   };
+  let addedCycles = 0;
+  const retired: number[] = [];
   const cycle = async (count: number) => {
     // The original thirteen semantic stages follow one failed metadata cycle.
-    await session.waitForBuilds(count + 1);
+    await session.waitForBuilds(count + addedCycles + 1);
     await session.waitForIdle();
   };
   try {
@@ -169,6 +173,64 @@ export async function nativeWatchCorpus(
     await cycle(5);
     countSamples(5, "JSON removal");
     sample(4, pid, 3, 1, false);
+    if (runningExecutable !== undefined) {
+      const mutate = async (change: () => void) => {
+        const offset = session.transcript().length;
+        change();
+        addedCycles++;
+        await cycle(5);
+        return session.transcript().slice(offset);
+      };
+      const invalid = await mutate(() =>
+        fs.writeFileSync(added, 'export const value: number = "broken";\n'),
+      );
+      assert.match(invalid, /added\.ts[^\n]*TS2322/);
+      assert.deepEqual(samples(invalid), [
+        { pid, programLoads: 4, programUpdates: 1, reused: false },
+      ]);
+      const removed = await mutate(() => fs.unlinkSync(added));
+      assert.doesNotMatch(removed, /added\.ts[^\n]*TS2322/);
+      assert.deepEqual(samples(removed), [
+        { pid, programLoads: 5, programUpdates: 1, reused: false },
+      ]);
+
+      const binary = runningExecutable(pid);
+      const cache = TestProject.physicalPath(
+        path.join(workspace.cache, "plugins"),
+      );
+      const relative = path.relative(cache, binary);
+      assert.ok(
+        relative !== "" &&
+          relative !== ".." &&
+          !relative.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(relative),
+        binary,
+      );
+      const stamp = path.join(path.dirname(binary), ".last-used");
+      const aged = Date.now() - 40 * 24 * 60 * 60 * 1000;
+      fs.writeFileSync(stamp, `${aged}\n`);
+      const touched = await mutate(() =>
+        fs.writeFileSync(source, "var legacy = 19;\nJSON.stringify(legacy);\n"),
+      );
+      assert.match(touched, /var legacy = 19/);
+      assert.equal(samples(touched).at(-1)?.pid, pid);
+      assert.ok(
+        Number(fs.readFileSync(stamp, "utf8")) > aged + 24 * 60 * 60 * 1000,
+        touched,
+      );
+
+      fs.renameSync(binary, `${binary}.removed`);
+      assert.equal(fs.existsSync(binary), false, binary);
+      const rebuilt = await mutate(() =>
+        fs.writeFileSync(source, "var legacy = 20;\nJSON.stringify(legacy);\n"),
+      );
+      assert.match(rebuilt, /var legacy = 20/);
+      assert.ok(fs.statSync(binary).isFile(), binary);
+      const replacement = samples(rebuilt).at(-1);
+      assert.ok(replacement, rebuilt);
+      assert.notEqual(replacement.pid, pid);
+      retired.push(pid, replacement.pid);
+    }
     const project = JSON.parse(originals.get(config)!.toString());
     project.compilerOptions.plugins = [
       { transform: "@ttsc/lint" },
@@ -276,6 +338,8 @@ export async function nativeWatchCorpus(
     try {
       await session.close();
       joined = true;
+      for (const pid of retired)
+        assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     } catch (error) {
       retain("native watch did not acknowledge actual native-owner closure");
       failures.push(error);
@@ -290,6 +354,9 @@ export async function nativeWatchCorpus(
         ),
         () => {
           if (fs.existsSync(json)) fs.unlinkSync(json);
+        },
+        () => {
+          if (fs.existsSync(added)) fs.unlinkSync(added);
         },
         () => fs.unlinkSync(lintConfig),
         () => {

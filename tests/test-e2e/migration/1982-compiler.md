@@ -120,6 +120,18 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 - The editor corpus retains sidecar edits, contributor config and Evidence reload, plugin completion and runtime formatting effects. These need a native contributor and its configuration, absent from the ordinary session.
 - Terminal selection retains the five plugin-selection transitions and native flag authority. Each changes which host or descriptor starts.
 
+## Focused candidate transfers
+
+`packaging.compiler-outputs` now retains native init and no-clobber on the 7.0 SDK. Both installed leaves exercise disabled and restored `showConfig`, diagnostic gating and response-file positional publication. The emitted relative import resolves to the existing helper. The helper's aged timestamp distinguishes single-file copying from publishing the whole Program.
+
+`compiler.lsp.contributors` runs the original editor and terminal assertions on Linux arm64. It stages the editor's referenced inputs and selection islands without preparing bundlers, Metro or an installed consumer. The separate packed transport still owns actual installed compiler selection.
+
+`compiler.resident-service` uses the original public one-shot and resident body with only the service project, outside inputs and banner producer. It retains missing and linked input, stale update refusal, actual child close and post-close rejection. The same files and Go cache serve both public entry points.
+
+The Linux arm64 protocol registry requires separately recorded snapshot forwarding, resident process lifecycle and request bounds, spawn broker behavior, editor EOF, exit while stdin is open, session error ordering and default VSIX installation callbacks. The VSIX callback runs on a POSIX host.
+
+The older assertions above remain in rehearsal until these candidate receipts pass. Other compiler layouts, standalone process owners and native provenance controls still require their own recorded disposition.
+
 ## Evidence to collect before retiring the legacy paths
 
 - Obtain actual legacy and candidate receipts for each active compiler carrier.

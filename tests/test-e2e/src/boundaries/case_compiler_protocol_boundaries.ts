@@ -1,0 +1,63 @@
+import { test_residenttransformprocess_lifecycle } from "../features/ttsc/api/test_residenttransformprocess_lifecycle";
+import { test_residenttransformprocess_request_bounds } from "../features/ttsc/api/test_residenttransformprocess_request_bounds";
+import { test_spawn_sync_resilient_broker_preserves_process_contract } from "../features/ttsc/project/test_spawn_sync_resilient_broker_preserves_process_contract";
+import { case_snapshot_compiler_preserves_forwarded_arguments } from "../features/ttsc/scenes/case_snapshot_compiler_preserves_forwarded_arguments";
+import { test_ttscserver_exits_on_exit_while_stdin_stays_open } from "../features/ttsc/ttscserver/test_ttscserver_exits_on_exit_while_stdin_stays_open";
+import { test_ttscserver_exits_on_stdin_close } from "../features/ttsc/ttscserver/test_ttscserver_exits_on_stdin_close";
+import { test_ttscserver_session_reports_its_own_failure_before_its_shutdowns } from "../features/ttsc/ttscserver/test_ttscserver_session_reports_its_own_failure_before_its_shutdowns";
+import { test_vscode_install_script_installs_default_bundled_vsix } from "../features/ttsc/ttscserver/test_vscode_install_script_installs_default_bundled_vsix";
+
+/**
+ * Verifies the distinct compiler and editor process connections.
+ *
+ * 1. Run the existing snapshot, resident and broker process owners.
+ * 2. Observe each editor terminal case and the bundled installation command.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Each listed invocation calls its original real process or native compiler path, settles child outcomes and retains its independent verdict.
+ * @evidence contracts/testing.md#independent-expectations Authored output and argv, literal closure statuses, requested cancellation and original error objects remain the oracles of the invoked owners.
+ * @evidence contracts/testing.md#distinguishing-cases Snapshot options, resident rejection and shutdown, broker process behavior, server EOF, live-input exit, primary error ordering and default VSIX selection each have a separate receipt.
+ * @evidence contracts/testing.md#execution-ownership The Linux arm64 compatibility entry supplies the receipt recorder. All eight callbacks are required on that cell, including the POSIX VSIX command which is unavailable on Windows.
+ * @evidence contracts/e2e.md#necessary-boundary Direct units can observe policy but cannot prove a real process receives an argv, terminates over a pipe or forwards the installed extension path.
+ * @evidence contracts/e2e.md#shared-execution Each callback borrows built workspace artifacts and owns only the actual process lifetimes needed for its distinct terminal cases. No shared consumer preparation or package build is invoked.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Process cases use independent fixtures or ephemeral peers. The invoked owners retain uncertain inputs and settle before the next receipt.
+ * @evidence contracts/e2e.md#preserved-coverage The registered scenarios keep their actual process and stream controls. Other native process, installation and project fixtures retain independent owners.
+ */
+export async function case_compiler_protocol_boundaries(
+  run: (
+    id: string,
+    action: () => void | false | Promise<void | false>,
+  ) => Promise<void>,
+): Promise<void> {
+  await run(
+    "case_snapshot_compiler_preserves_forwarded_arguments",
+    case_snapshot_compiler_preserves_forwarded_arguments,
+  );
+  await run(
+    "test_residenttransformprocess_lifecycle",
+    test_residenttransformprocess_lifecycle,
+  );
+  await run(
+    "test_residenttransformprocess_request_bounds",
+    test_residenttransformprocess_request_bounds,
+  );
+  await run(
+    "test_spawn_sync_resilient_broker_preserves_process_contract",
+    test_spawn_sync_resilient_broker_preserves_process_contract,
+  );
+  await run(
+    "test_ttscserver_exits_on_stdin_close",
+    test_ttscserver_exits_on_stdin_close,
+  );
+  await run(
+    "test_ttscserver_exits_on_exit_while_stdin_stays_open",
+    test_ttscserver_exits_on_exit_while_stdin_stays_open,
+  );
+  await run(
+    "test_ttscserver_session_reports_its_own_failure_before_its_shutdowns",
+    test_ttscserver_session_reports_its_own_failure_before_its_shutdowns,
+  );
+  await run(
+    "test_vscode_install_script_installs_default_bundled_vsix",
+    test_vscode_install_script_installs_default_bundled_vsix,
+  );
+}

@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** Prepare one editable lint producer for the real watch and LSP fixtures. */
-export function prepareNativeWatchProject(root: string): string {
+export function prepareNativeWatchProject(
+  root: string,
+  consumer = path.join(root, "tools/native-watch"),
+): string {
   const producer = path.join(root, "tools/mutable-lint-producer");
   const owningLint = path.join(TestProject.WORKSPACE_ROOT, "packages/lint");
   fs.mkdirSync(producer, { recursive: true });
@@ -43,8 +46,8 @@ export function prepareNativeWatchProject(root: string): string {
         linkType,
       );
   }
-  const watchModules = path.join(root, "tools/native-watch/node_modules/@ttsc");
-  fs.mkdirSync(watchModules, { recursive: true });
-  fs.symlinkSync(producer, path.join(watchModules, "lint"), linkType);
+  const modules = path.join(consumer, "node_modules/@ttsc");
+  fs.mkdirSync(modules, { recursive: true });
+  fs.symlinkSync(producer, path.join(modules, "lint"), linkType);
   return producer;
 }
