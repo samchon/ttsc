@@ -24,16 +24,17 @@ type Dependencies = Pick<
 >;
 
 /**
- * Derive watch paths using only the indexed graph and dependency metadata.
+ * Derive watch paths using indexed graph and dependency metadata. Graph paths
+ * and plugin source inputs must already have normalized native spellings.
  *
- * @evidence contracts/common.md#principled-implementation The ordinary and grouped routes share every selection, exclusion and deduplication rule.
+ * @evidence contracts/common.md#principled-implementation The first lexical occurrence determines eligibility for its spelling. Physical graph inputs retain their separate identity-based admission, including exclusions for the delivered file and temporary config.
  * @evidence contracts/common.md#clear-and-simple-design Index preparation and watch selection have separate inputs so a watch group can borrow the latter.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Reads indexed graph and compiler-declared dependencies without reconstructing an envelope.
  * @evidence contracts/common.md#meaningful-documentation Names the retained metadata and shared selection.
- * @evidence contracts/portability.md#os-neutral-implementation Uses native spelling and the supplied identity context.
- * @evidence contracts/performance.md#efficient-algorithms Traverses selected graph paths and scans the resolution candidates. A first dependency selection can build the producer dependency-key index. Output and graph preparation remain with the caller.
+ * @evidence contracts/portability.md#os-neutral-implementation Uses normalized native spelling for lexical equality and the supplied identity context for physical equality. The first accepted host input retains its supplied spelling.
+ * @evidence contracts/performance.md#efficient-algorithms Graph traversal and candidate scans remain per selection. Indexed candidates and normalized dependency and plugin paths enter a single lexical Set directly. Host inputs can include raw workspace keys and are resolved at admission. A repeated normalized spelling skips scratch and identity checks. Physical graph inputs still pay their own containment and identity checks. A first dependency selection can build the producer dependency-key index.
  * @evidence contracts/performance.md#reuse-equivalent-work The supplied state shares identity and declaration indexes and the supplied graph is reused.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each call owns its transient sets and result array and retains no compiler payload.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The call-local sets retain one entry per processed lexical spelling or accepted physical identity, plus the delivery exclusions. Their text grows with the selected paths. The caller owns the result array, and shared indexes and identity observations live in the supplied state.
  */
 export function deriveWatchInputsFromIndexes(
   state: Pick<
@@ -61,27 +62,19 @@ export function deriveWatchInputsFromIndexes(
 ): string[] {
   const output: string[] = [];
   const physicalSeen = new Set<string>();
-  const lexicalSeen = new Set<string>();
+  const lexicalSeen = new Set([path.resolve(props.file)]);
   const excluded = new Set([fileIdentity]);
-  if (props.temporaryTsconfig !== undefined) {
-    excluded.add(derivationIdentity(state, props.temporaryTsconfig));
+  const { temporaryTsconfig } = props;
+  if (temporaryTsconfig !== undefined) {
+    excluded.add(derivationIdentity(state, temporaryTsconfig));
+    lexicalSeen.add(path.resolve(temporaryTsconfig));
   }
-  const currentSpelling = path.resolve(props.file);
-  const temporarySpelling =
-    props.temporaryTsconfig === undefined
-      ? undefined
-      : path.resolve(props.temporaryTsconfig);
-  const appendLexical = (input: string): void => {
-    const spelling = path.resolve(input);
-    if (
-      spelling === currentSpelling ||
-      spelling === temporarySpelling ||
-      isTransformScratchInput(spelling, props.scratchDirectory) ||
-      lexicalSeen.has(spelling)
-    ) {
-      return;
-    }
+  // Shared imports repeat resolution probes (samchon/ttsc#1917). Record even
+  // rejected lexical spellings so their repeats skip the scratch check.
+  const appendLexical = (input: string, spelling = input): void => {
+    if (lexicalSeen.has(spelling)) return;
     lexicalSeen.add(spelling);
+    if (isTransformScratchInput(spelling, props.scratchDirectory)) return;
     physicalSeen.add(derivationIdentity(state, input));
     output.push(input);
   };
@@ -109,7 +102,8 @@ export function deriveWatchInputsFromIndexes(
   // watch only the target and miss a symlink/junction retarget.
   for (const input of selectResolutionCandidateInputs(graph, state, props.file))
     appendLexical(input);
-  for (const input of selectHostInputs(dependencyProps)) appendLexical(input);
+  for (const input of selectHostInputs(dependencyProps))
+    appendLexical(input, path.resolve(input));
   // A plugin's Go source is a universal input of every module, observed as a
   // whole subtree (samchon/ttsc#1487).
   for (const input of pluginSourceInputs) appendLexical(input);
