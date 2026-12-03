@@ -51,6 +51,14 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
 
   /** Run pnpm in a directory. */
   pnpm: (args: string[], cwd: string) => void;
+
+  /** Record the actual target and source-plugin build outcomes for CI. */
+  observe?: (receipt: {
+    line: "7.0" | "7.1";
+    version: string;
+    gitHead?: string;
+    built: boolean;
+  }) => void;
 }): {
   /** The project installing `typescript@7.0.2`, through the consumer. */
   readonly "7.0": string;
@@ -131,12 +139,10 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     )?.[1];
   assert.ok(pin, "the 7.1 target pins a TypeScript/tsc commit");
   assert.equal(manifest(projects["7.1"]).version, "6.0.2");
+  const native71 = manifest(projects["7.1"], "@typescript/native");
+  assert.equal(native71.version, TYPESCRIPT_7_1);
   assert.equal(
-    manifest(projects["7.1"], "@typescript/native").version,
-    TYPESCRIPT_7_1,
-  );
-  assert.equal(
-    manifest(projects["7.1"], "@typescript/native").gitHead?.slice(0, 12),
+    native71.gitHead?.slice(0, 12),
     pin,
     `${TYPESCRIPT_7_1} must be the nightly of the 7.1 target's pinned commit`,
   );
@@ -170,6 +176,14 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
       `ttsc in the ${line} project:\n${result.stdout}\n${result.stderr}`,
     );
     assert.equal(fs.readFileSync(record, "utf8"), expected[line]);
+    input.observe?.({
+      line,
+      version: line === "7.1" ? native71.version : expected[line],
+      gitHead: line === "7.1" ? native71.gitHead : undefined,
+      built: /building source plugin "compiler-target-probe"/.test(
+        result.stderr,
+      ),
+    });
     return result.stderr;
   };
 

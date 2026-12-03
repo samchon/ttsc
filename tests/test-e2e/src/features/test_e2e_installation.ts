@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import nodeChildProcessForTrace from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { GoBoundary } from "../internal/GoBoundary";
-import { pnpmInvocation } from "../internal/pnpmInvocation";
-
-const cp = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
+import { InstalledSdk } from "../internal/InstalledSdk";
+import { installedSdkBoundaries } from "../internal/installedSdkBoundaries";
 
 /**
  * Verifies installed SDK filesystem identities and actual process lifetimes.
@@ -39,7 +34,7 @@ const cp = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
  * @evidence contracts/e2e.md#necessary-boundary The installed SDK identity, retirement, process-closure and compiler-resolution owners must agree with real filesystem, child and pipe behavior. Windows junction/short-cwd runtime and source-owned VS Code shim transport additionally cross their actual native boundaries; direct source units cannot prove these installed connections. Compiler-target selection meets the packed shim trees only in an installed source-plugin build. The graph client's line selection meets the packed per-target producers likewise only in an installation.
  * @evidence contracts/e2e.md#shared-execution Installed SDK scenes share one prepared consumer and the caller's Node process, with distinct child/pipe lifetimes. Windows selects driver/windowsjunction::TestCreateTreatsPathsAsData through the Go boundary; its direct owning operation has no SDK prerequisite. Parent calls or terminal Go status do not establish internal process/Program totals or executed coverage on an unavailable platform.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The exact created temporary root is the cleanup owner; successful setup independently checks its physical parent and prefix. Each scene owns separate inputs and closure checks. Finally attempts root removal and asserts absence, including setup failure, retaining cleanup errors; removal is not arbitrary descendant shutdown or loaded-image identity. Go inputs/environment retain their own test owners.
- * @evidence contracts/e2e.md#preserved-coverage Calls each original filesystem OS function with the candidate operation and retains the real Windows junction runtime, short-cwd compiler and both VS Code shim argv cases. The six child/pipe lifetimes also retain their exact assertions with the actual installed constructor. Independent failures are collected before reporting; no assertion, existing capability guard or failure identity is dropped and no simulated OS result is introduced.
+ * @evidence contracts/e2e.md#preserved-coverage Calls each original filesystem OS function with the candidate operation and retains the real Windows junction runtime, short-cwd compiler and both VS Code shim argv cases. The resident child and pipe scenarios keep their assertions with the actual installed constructor. The entry collects independent failures and preserves each existing capability guard.
  */
 export async function test_e2e_installation(): Promise<void> {
   const repository = path.resolve(
@@ -47,183 +42,24 @@ export async function test_e2e_installation(): Promise<void> {
   );
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cli-smoke-"));
   const failures: Error[] = [];
+  let installed: InstalledSdk.Workspace | undefined;
   try {
-    const target = `${process.platform}-${process.arch}`;
-    const pnpm = (args: string[], cwd: string) => {
-      const invocation = pnpmInvocation(args);
-      return cp.execFileSync(invocation.binary, invocation.args, {
-        cwd,
-        stdio: "inherit",
-      });
-    };
-    const overrides = {
-      [`@ttsc/${target}`]: `file:./ttsc-${target}.tgz`,
-      [`@ttsc/graph-${target}`]: `file:./graph-${target}.tgz`,
-    };
-    for (const name of ["ttsc", `ttsc-${target}`, "graph", `graph-${target}`])
-      pnpm(
-        ["pack", "--out", path.join(consumer, `${name}.tgz`)],
-        path.join(repository, "packages", name),
-      );
-    fs.writeFileSync(
-      path.join(consumer, "pnpm-workspace.yaml"),
-      JSON.stringify({ overrides }, null, 2),
-    );
-    fs.writeFileSync(
-      path.join(consumer, "package.json"),
-      JSON.stringify({
-        private: true,
-        dependencies: {
-          ttsc: "file:./ttsc.tgz",
-          ...overrides,
-          "@ttsc/graph": "file:./graph.tgz",
-          typescript: "7.0.2",
-        },
-      }),
-    );
-    pnpm(["install", "--ignore-scripts", "--no-frozen-lockfile"], consumer);
-    const physicalConsumer = fs.realpathSync.native(consumer);
-    const parent = fs.realpathSync.native(os.tmpdir());
-    const parentIdentity = (value: string): string =>
-      process.platform === "win32" ? value.toLowerCase() : value;
-    assert.equal(
-      parentIdentity(path.dirname(physicalConsumer)),
-      parentIdentity(parent),
-    );
-    assert(path.basename(physicalConsumer).startsWith("ttsc-cli-smoke-"));
-    const requireInstalled = createRequire(path.join(consumer, "package.json"));
-    const sdk = path.dirname(requireInstalled.resolve("ttsc/package.json"));
-    // Root and nested optional edges must select the same packed candidate.
-    // Version equality alone cannot establish the consumed executable bytes.
-    const candidatePlatform = path.dirname(
-      requireInstalled.resolve(`@ttsc/${target}/package.json`),
-    );
-    const candidateGraphPlatform = path.dirname(
-      requireInstalled.resolve(`@ttsc/graph-${target}/package.json`),
-    );
-    const installedGraph = requireInstalled("@ttsc/graph") as {
-      resolveGraphBinary(env: NodeJS.ProcessEnv, cwd?: string): string | null;
-    };
-    const fromInstalledSdk = createRequire(path.join(sdk, "package.json"));
-    const executableSuffix = process.platform === "win32" ? ".exe" : "";
-    const defaultNativePaths = [
-      [
-        "ttsc",
-        fromInstalledSdk("ttsc/binary").resolveBinary({ env: {} }),
-        candidatePlatform,
-        `ttsc-${target}`,
-        `bin/ttsc${executableSuffix}`,
-      ],
-      [
-        "ttscserver",
-        fromInstalledSdk(
-          path.join(sdk, "lib/launcher/internal/resolveTtscserverBinary.js"),
-        ).resolveTtscserverBinary({ env: {} }),
-        candidatePlatform,
-        `ttsc-${target}`,
-        `bin/ttscserver${executableSuffix}`,
-      ],
-      [
-        "go",
-        fromInstalledSdk(
-          path.join(sdk, "lib/plugin/internal/source/resolveGoCompiler.js"),
-        ).resolveGoCompiler({}).binary,
-        candidatePlatform,
-        `ttsc-${target}`,
-        `bin/go/bin/go${executableSuffix}`,
-      ],
-      [
-        "ttscgraph",
-        // The consumer installs TypeScript 7.0, so its line selects ttscgraph
-        // whatever line the workspace running this test is on.
-        installedGraph.resolveGraphBinary({}, consumer),
-        candidateGraphPlatform,
-        `graph-${target}`,
-        `bin/ttscgraph${executableSuffix}`,
-      ],
-    ] as const;
-    for (const [
-      name,
-      selected,
-      candidate,
-      producer,
-      relativeBinary,
-    ] of defaultNativePaths) {
-      assert.ok(
-        typeof selected === "string",
-        name + " must select the installed candidate",
-      );
-      const expected = path.join(candidate, relativeBinary);
-      const candidateIdentity = fs.statSync(expected, { bigint: true });
-      const selectedIdentity = fs.statSync(selected, { bigint: true });
-      assert.equal(
-        fs.realpathSync.native(selected),
-        fs.realpathSync.native(expected),
-        name + " must resolve the candidate physical file",
-      );
-      assert.equal(selectedIdentity.dev, candidateIdentity.dev);
-      assert.equal(selectedIdentity.ino, candidateIdentity.ino);
-      const producerBytes = fs.readFileSync(
-        path.join(repository, "packages", producer, relativeBinary),
-      );
-      assert.equal(
-        crypto
-          .createHash("sha256")
-          .update(fs.readFileSync(selected))
-          .digest("hex"),
-        crypto.createHash("sha256").update(producerBytes).digest("hex"),
-        name + " must consume the packed producer bytes",
-      );
-    }
+    const installation = (installed = InstalledSdk.prepare(
+      consumer,
+      repository,
+    ));
+    InstalledSdk.verifyDefaultBinaries(installation);
+    const {
+      root: physicalConsumer,
+      requireInstalled,
+      sdk,
+      pnpm,
+    } = installation;
 
-    const cases = [
-      [
-        "watch",
-        "case_project_input_snapshot_merge_uses_filesystem_identities",
-        "lib/compiler/internal/build/mergeProjectInputSnapshots.js",
-        "mergeProjectInputSnapshots",
-      ],
-      [
-        "watch",
-        "case_project_input_path_identity_defaults_to_platform_case_semantics",
-        "ttsc/path-identity",
-        "createProjectInputPathIdentityContext",
-      ],
-      [
-        "watch",
-        "case_project_input_path_identity_respects_directory_case_semantics",
-        "ttsc/path-identity",
-        "createProjectInputPathIdentityContext",
-      ],
-      [
-        "source-plugin",
-        "case_buildlock_retire_waits_out_a_peers_read_of_the_held_generation",
-        "lib/internal/retireLockDirectory.js",
-        "retireLockDirectory",
-      ],
-    ] as const;
-    const modules = new Map<string, Promise<Record<string, unknown>>>();
-    for (const [category, name, specifier, exportName] of cases) {
+    for (const { name, run } of installedSdkBoundaries(installation)) {
       const started = performance.now();
       try {
-        const file = specifier.startsWith("lib/")
-          ? path.join(sdk, specifier)
-          : requireInstalled.resolve(specifier);
-        const url = pathToFileURL(file).href;
-        if (!modules.has(url)) modules.set(url, import(url));
-        const operation = (await modules.get(url)!)[exportName];
-        assert.equal(
-          typeof operation,
-          "function",
-          `Installed SDK operation ${exportName}`,
-        );
-        const entry = await import(
-          new URL(
-            `./ttsc/os-boundaries/${category}/${name}.ts`,
-            import.meta.url,
-          ).href
-        );
-        await entry[name](operation);
+        await run();
         console.log(
           `${name}: PASS ${(performance.now() - started).toFixed(1)} ms`,
         );
@@ -231,39 +67,6 @@ export async function test_e2e_installation(): Promise<void> {
         failures.push(new Error(name, { cause: error }));
         console.error(name, error);
       }
-    }
-    const lifetimeCase =
-      "case_resident_check_process_joins_actual_child_lifetimes";
-    const lifetimeStarted = performance.now();
-    try {
-      const owner = await import(
-        pathToFileURL(
-          path.join(sdk, "lib/compiler/internal/ResidentCheckProcess.js"),
-        ).href
-      );
-      assert.equal(
-        typeof owner.ResidentCheckProcess,
-        "function",
-        "Installed process lifetime owner",
-      );
-      const entry = await import(
-        new URL(
-          `./ttsc/os-boundaries/process/${lifetimeCase}.ts`,
-          import.meta.url,
-        ).href
-      );
-      await entry[lifetimeCase]({
-        ResidentCheckProcess: owner.ResidentCheckProcess,
-        moduleURL: pathToFileURL(
-          path.join(sdk, "lib/compiler/internal/ResidentCheckProcess.js"),
-        ).href,
-      });
-      console.log(
-        `${lifetimeCase}: PASS ${(performance.now() - lifetimeStarted).toFixed(1)} ms`,
-      );
-    } catch (error) {
-      failures.push(new Error(lifetimeCase, { cause: error }));
-      console.error(lifetimeCase, error);
     }
     const policyCase =
       "case_installed_compiler_resolves_case_only_imports_with_its_host_policy";
@@ -330,7 +133,7 @@ export async function test_e2e_installation(): Promise<void> {
           graph: path.dirname(
             requireInstalled.resolve("@ttsc/graph/package.json"),
           ),
-          graphPlatform: candidateGraphPlatform,
+          graphPlatform: installation.graphPlatform,
           projects: lineProjects,
         });
         console.log(
@@ -447,12 +250,16 @@ export async function test_e2e_installation(): Promise<void> {
     );
   } finally {
     try {
-      fs.rmSync(consumer, { recursive: true, force: true });
-      assert.equal(
-        fs.existsSync(consumer),
-        false,
-        "Installed SDK consumer must be removed on every OS",
-      );
+      const remove = () => {
+        fs.rmSync(consumer, { recursive: true });
+        assert.equal(
+          fs.existsSync(consumer),
+          false,
+          "Installed SDK consumer must be removed on every OS",
+        );
+      };
+      if (installed) installed.archives.close(remove);
+      else remove();
     } catch (error) {
       failures.push(
         new Error("Installed SDK consumer cleanup failed", { cause: error }),
