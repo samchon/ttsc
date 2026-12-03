@@ -255,6 +255,19 @@ export namespace CaseReceipts {
    */
   export interface IProps {
     expected: readonly Expectation[];
+
+    /**
+     * Receive each settled outcome after the ledger stores it.
+     *
+     * @evidence contracts/common.md#principled-implementation The observer receives the outcome stored for that invocation. A thrown error is recorded separately and fails verification.
+     * @evidence contracts/common.md#clear-and-simple-design One optional callback receives the same discriminated receipt for success, skip or failure.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts The callback has no return value that could substitute for a case outcome.
+     * @evidence contracts/common.md#meaningful-documentation The callback is synchronous and runs only after a result has been stored.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The callback signature specifies no native operation. Its implementation owns any platform effects.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms This signature defines no traversal. Publication calls the callback once per result.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each receipt belongs to the operation that produced it.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The callback owns any resource acquired to observe the settled result.
+     */
     observe?: (receipt: Receipt) => void;
   }
 }
