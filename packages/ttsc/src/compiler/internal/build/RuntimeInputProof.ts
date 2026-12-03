@@ -151,7 +151,13 @@ export namespace RuntimeInputProof {
   export function observeHostInput(
     file: string,
   ): readonly [string | null, string | null] {
-    const entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    let entry: fs.BigIntStats | undefined;
+    try {
+      entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    } catch (error) {
+      // lstatSync still throws ENOTDIR for a regular-file parent on POSIX.
+      if (!missing(error)) throw error;
+    }
     if (entry === undefined) return [null, null];
     const beforePhysical = physical(file);
     let before = entry;
