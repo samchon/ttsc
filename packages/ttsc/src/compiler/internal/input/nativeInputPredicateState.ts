@@ -37,7 +37,7 @@ export function nativeInputPredicateState(
     realpath(file: string): string;
     readFile(file: string): Buffer;
     readdir(file: string): fs.Dirent[];
-    readdirRaw?(file: string): fs.Dirent<Buffer>[];
+    readdirRaw?(file: string): Iterable<fs.Dirent<Buffer>>;
     readlink?(file: string | Buffer): Buffer;
   },
   callbacks: {

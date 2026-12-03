@@ -17,6 +17,9 @@ import type { TtscTransformFilesystemOperations } from "./TtscTransformFilesyste
 export const DEFAULT_FILESYSTEM_OPERATIONS: TtscTransformFilesystemOperations =
   Object.freeze({
     ...nativeCompilerInputFilesystem,
+    readdirRaw: (location: string) => [
+      ...nativeCompilerInputFilesystem.readdirRaw(location),
+    ],
     exists: fs.existsSync,
     statBigInt: (location: string) => fs.statSync(location, { bigint: true }),
   });

@@ -15,19 +15,20 @@ export const nativeCompilerInputFilesystem = {
 
 /**
  * Read POSIX names as native bytes, then classify each entry without following
- * links. Node and Bun do not share a byte-name Dirent contract.
+ * links. Node and Bun do not share a byte-name Dirent contract. The iterator
+ * keeps only the current entry's metadata alive alongside the names.
  */
-function readRawDirectory(location: string): fs.Dirent<Buffer>[] {
+function* readRawDirectory(location: string): Iterable<fs.Dirent<Buffer>> {
   const directory = path.resolve(location);
   const prefix = Buffer.from(
     directory.endsWith(path.sep) ? directory : directory + path.sep,
   );
-  return fs.readdirSync(location, { encoding: "buffer" }).map((name) => {
+  for (const name of fs.readdirSync(location, { encoding: "buffer" })) {
     const stats = fs.lstatSync(Buffer.concat([prefix, name]));
-    return Object.assign(stats, {
+    yield Object.assign(stats, {
       name,
       parentPath: location,
       path: location,
     });
-  });
+  }
 }
