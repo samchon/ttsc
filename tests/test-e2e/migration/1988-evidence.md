@@ -26,9 +26,9 @@ The five legacy activation phases invoke `build:prisma` after each change, in ad
 
 | Legacy scene | Assertions and candidate owner |
 | --- | --- |
-| `case_evidence_graph_severity_controls_exit_status` | Undefined levels inherit, warning exits 0, explicit reference error fails, off reference is silent, off claim suppresses a missing population and restoring inheritance fails. `TestGraphSeverityInheritsAndOverrides` and `TestGraphSeverityOffOmitsInputs` own direct severity/disable policy. `evidence.consumer` verifies real inherited `undefined`, rendered warning with status 0 and rendered error with status 2. Keep the legacy one-shot CLI exit case until the watch and joined launcher results are confirmed equivalent for the exit assertion. |
+| `case_evidence_graph_severity_controls_exit_status` | `evidence.consumer` calls the same five one-shot checks with the same linked producer. Warnings exit 0, error overrides fail, off populations stay silent or skip loading, and undefined levels restore inheritance. `TestGraphSeverityInheritsAndOverrides` and `TestGraphSeverityOffOmitsInputs` cover direct policy. |
 | `case_evidence_graph_refreshes_changed_sources` | Initial 0, stale Alpha and missing Beta after a Markdown-only edit, 0 after correction, stale namespace property and missing renamed class method after the source edit, and final 0. `TestGraphRefreshesRenamedClaimTargets` owns all four diagnostics and all three clean states. `evidence.consumer` retains real watched transitions. |
-| `case_evidence_file_links_resolve_from_markdown_and_typescript` | Both carrier kinds resolve ancestor function, class/property and namespace links. Renamed member fails and names both carrier files. `TestFileLinksRefreshBothHostKinds` covers both carriers, stale external member, exact owed new member and recovery. `TestFileLinksResolvePublicDeclarations` and `TestFileLinksForwardNamespaceExports` cover the other accessor kinds; keep the typed/noUnusedLocals composition until the separate compiler/packaging lane proves its live transport. |
+| `case_evidence_file_links_resolve_from_markdown_and_typescript` | `evidence.consumer` runs both original checks under `noUnusedLocals`. Both carrier kinds resolve ancestor function, class and namespace paths. Renaming the member reports both hosts. `TestFileLinksRefreshBothHostKinds` owns the corresponding direct graph edit and repair. |
 | `case_evidence_graph_refreshes_a_document_edit_in_a_resident_graph_session` | Initial heading and changed name at one stable address; real joined close. The same scene remains in `evidence.consumer`. `TestGraphNodesPublishWhatACitationCanName` owns direct projection. |
 
 ## Fixed consumer rows
@@ -41,29 +41,29 @@ The five legacy activation phases invoke `build:prisma` after each change, in ad
 | `swagger-outside` | Ancestor schema normalizes and its operation is covered. `TestOutOfProjectSwaggerDocumentsAreAcceptedAndWatched` and `evidence.consumer`. |
 | `central-exclusion-carriers` | Independent claim/reference exclusions cover their own obligations. `TestGraphKeepsExclusionCarriersClaimLocal` and `TestGraphAcceptsFileLevelPrismaExclusionCarrier`. |
 | `invalid-central-exclusion-carriers` | Wrong TS declaration/carrier, Prisma ownership and discarded comment each report their actual cause. `TestGraphRejectsPrivateTypeScriptExclusionCarriers` and `TestGraphRejectsInvalidFileLevelPrismaCarrierTags`. |
-| `overlapping-prisma-claims` | Type/property claims with shared files discharge only each eligible host's obligations. Retain native parser-backed consumer until an equivalent direct receipt. |
-| `swagger-file` | Local YAML normalizes through the packaged bridge, canonical operation citation passes. `TestSwaggerOperationMaterializesCanonicalTarget`; `evidence.consumer` retains native bridge and local JSON, while exact installed YAML case stays legacy. |
+| `overlapping-prisma-claims` | `TestGraphAttributesOverlappingPrismaTargetsByHost` uses the actual Prisma bridge. Withdrawing only the property citation leaves the column owed. |
+| `swagger-file` | `TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes` normalizes Swagger 2 YAML through the built bridge and passes its canonical POST citation. |
 | `typed-config` | Public graph and base reference typing retains strict/cardinality and separate checklist. `test_evidence_config_preserves_public_rule_types` plus strict and checklist native owners above. |
-| `selected-hosts-active` | Selected TS callable, Markdown heading and Prisma model activate with scoped diagnostic counts. Keep the legacy multi-kind native callback until identical counting is proven. |
+| `selected-hosts-active` | `TestGraphActivatesEachSelectedHostKind` requires two Markdown obligations and one Prisma obligation from three independently selected hosts. |
 | `prisma-graph` | Schema model, fields and relations are acknowledged in both directions. `TestPrismaMaterializesModelColumnAndRelationUnits`; retain native Prisma transport in the backend. |
 | `class-units` | An uncited section stays owed, covered class and field stay clear. `TestEvidenceSemanticGraphReportsAnUncitedClass` and `TestTypeScriptMaterializesClassContracts`. |
-| `composed-graph` | TS and Markdown claims with a reference array pass and JSX compiler options survive. Keep the original JSX compiler family for the former consumer receipt. |
+| `composed-graph` | `evidence.consumer` uses the original TSX and Markdown fixture with JSX preserve. The complete graph stays silent. |
 | `prisma-carrier-confined` | Valid carrier remains eligible and silent. `TestGraphAcceptsFileLevelPrismaExclusionCarrier`. |
-| `prisma-carrier-misplaced` | Refused placement names the authored carrier and does not cover its target. `TestGraphRejectsInvalidFileLevelPrismaCarrierTags`; retain exact rooted repair text when it differs. |
-| `prisma-members` | Acknowledging some schema members leaves other members owed. `TestPrismaMaterializesSchemaMembers`; retain original named negative row pending an exact counterpart. |
-| `swagger-directory` | Directory is an invalid locator with shape rather than missing-path diagnostic. `test_evidence_swagger_loader_preserves_url_scheme_and_local_source_boundaries` covers directory rejection; exact native category remains legacy. |
+| `prisma-carrier-misplaced` | `TestGraphNamesTheRootedPrismaExclusionCarrier` requires the exact authored carrier path, placement error and outstanding obligation. |
+| `prisma-members` | `TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets` requires the uncited `prisma:Seller.sales` relation. |
+| `swagger-directory` | `TestSwaggerConfigurationRejectsClaimAndLocatorViolations` requires the directory shape diagnostic. The TypeScript loader unit covers source rejection independently. |
 | `prisma-line-comment` | A discarded comment fails and names the rejected form. `TestPrismaReportsDiscardedCommentAndFileLevelEvidence`. |
-| `prisma-dangling` | Nonexistent model target is unresolved. Preserve actual original native diagnostic until equivalent direct row is proven. |
-| `swagger-invalid` | Unsupported OpenAPI reports source and normalization category without empty success. Source API and `TestSwaggerReportsARejectionThatCarriesNoReason` cover failures; the original exact unsupported-version diagnostic remains legacy. |
-| `readme-cite` | Inline namespace link succeeds with a citation-only import under `noUnusedLocals`. `TestGraphResolvesInlineLinkThroughNamespaceImport`; original compiler family retains citation-only import ownership. |
-| `readme-configure` | Opening README config with all four declared rules passes. Candidate typed config and native individual rules cover components; keep original composition pending receipt. |
-| `readme-markdown-citation` | Markdown-to-Markdown file citation discharges its reference. `TestChecklistAnswersFromAMarkdownClaim` covers the graph path; keep the precise README case pending its direct counterpart. |
-| `package-population` | Unimported operation is owed and repair lists both allowed acknowledgements. `TestGraphMaterializesPackageSymbolsNothingImports`; the original repair text remains legacy. |
-| `package-population-complete` | Same-leaf operations remain distinct by full accessor. `evidence.backend` requires every generated accessor; keep the exact paired-leaf contrast until a direct case demonstrates it. |
-| `singular-config-included` | An included config reports anonymous default rather than filename mismatch. `TestSingularReportsAnonymousDefaultDeclarations`; actual config membership stays legacy. |
-| `singular-declarations` | `.d.ts` avoids the native singular verdict. Keep the consumer assertion pending exact direct coverage. |
-| `heading-annotations` | Heading-form citation, review and exclusion work and tagged headings never become owed units. Direct Markdown annotation and review tests complement the original combined callback. |
-| `heading-annotations-reported` | Targetless, example-only and unreadable heading annotations fail with different repairs. `TestMarkdownUnsupportedAnnotationHeadingsAreReported` and `TestHeadingAnnotationsInUnreadableCommentsAreReported`; keep original exact combined transport proof. |
+| `prisma-dangling` | `TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets` separately requires unresolved `prisma:Discount`. |
+| `swagger-invalid` | `TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes` requires the exact source and normalization category without an empty or missing-coverage finding. |
+| `readme-cite` | `evidence.consumer` requires the original citation-only namespace import under `noUnusedLocals`. `TestGraphResolvesInlineLinkThroughNamespaceImport` checks resolver semantics. |
+| `readme-configure` | `evidence.consumer` runs the exact opening README config with the four rules enabled. |
+| `readme-markdown-citation` | `TestGraphResolvesMarkdownCitationsFromTheProjectRoot` verifies the nested README reference and the obligation after removing its citation. |
+| `package-population` | `TestGraphDistinguishesEqualLeafPackageAccessors` requires the unimported operation at its full address and both acknowledgement options. |
+| `package-population-complete` | `TestGraphDistinguishesEqualLeafPackageAccessors` adds the second full accessor citation and requires zero findings. |
+| `singular-config-included` | `evidence.consumer` retains actual config membership and the anonymous-default diagnostic. |
+| `singular-declarations` | `evidence.consumer` checks the original multi-identity `.d.ts` without a singular finding. |
+| `heading-annotations` | `TestGraphAcceptsHeadingCitationReviewsAndExclusions` retains the authored review token and both checklist carriers in one passing graph. |
+| `heading-annotations-reported` | `TestGraphPreservesRejectedHeadingAnnotationCounts` preserves two malformed cases, an unreadable heading and two outstanding obligations. |
 | HTTP baseline | Actual fetch of `/openapi.json?revision=1`, exact requests recorded after close, and complete native response. Same server fixture in `evidence.consumer`. |
 
 `case_evidence_file_rules_share_one_consumer_check` verifies the file-rule phases and typed config rows. Default resident call identity, one original response per row, and shared `extends` membership are separate assertions. The expected outcomes live in `prepareFileRuleBatch.ts` and `graphTypingConfigurations.ts`.
@@ -81,8 +81,8 @@ The five legacy activation phases invoke `build:prisma` after each change, in ad
 | graph derives no host finding from an empty population | `TestEvidenceSemanticGraphDerivesNoHostFindingFromAnEmptyPopulation`. |
 | graph ignores an empty rooted TypeScript claim | `TestEvidenceSemanticGraphIgnoresAnEmptyRootedTypeScriptClaim`. |
 | graph keeps claims independent | `TestClaimsCannotPoolPartialCoverage`. |
-| graph names an unresolvable TypeScript root | `TestEvidenceSemanticGraphReportsAnUnreadablePopulationRoot` covers the root diagnostic family; preserve the original exact TypeScript-root row. |
-| graph refuses code evidence to a document | `TestFileLinksReportResolutionCauses` owns rejected file targets; preserve the particular type-mismatch row. |
+| graph names an unresolvable TypeScript root | The legacy typed configuration is compiled but never selected as a rule. `TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive` checks the actual missing-root policy. |
+| graph refuses code evidence to a document | The legacy fixture only compiles this Markdown claim with a TypeScript reference. Its type shape belongs to `test_evidence_config_preserves_public_rule_types`. `TestFileLinksReportResolutionCauses` checks the live resolver's distinct failures. |
 | graph reports an exclusion outside its carrier | `TestEvidenceSemanticGraphReportsAnExclusionOutsideItsCarrier`. |
 | graph reports an uncited class | `TestEvidenceSemanticGraphReportsAnUncitedClass`. |
 | graph reports an unreadable population root | `TestEvidenceSemanticGraphReportsAnUnreadablePopulationRoot`. |
@@ -92,22 +92,22 @@ The five legacy activation phases invoke `build:prisma` after each change, in ad
 
 ## Watch callbacks
 
-`case_evidence_positive_watch_consumers_share_one_watcher` awaits `PositiveWatchBatch.run` and all its authored callbacks. The watcher verifies native ready/rebuild/idle/close, named failure isolation and reset before the next phase. Keep legacy differences without exact survivors, including config refresh or same-process loader revocation.
+`case_evidence_positive_watch_consumers_share_one_watcher` awaits `PositiveWatchBatch.run` and all its authored callbacks. The candidate keeps one watcher and replaces the standalone ancestor phase with the same two real channels inside the Alpha phase. A remote query, local and external files, and cold parity share that phase. The distinct scoped configs still trigger real reloads.
 
 | Authored phase | Mutation and candidate ownership |
 | --- | --- |
-| `positive-swagger-generated` / `generatedSwagger` | Initially missing file and parent fail; creating real Swagger input succeeds and current diagnostics follow. `TestOutOfProjectSwaggerDocumentsAreAcceptedAndWatched` covers topology; keep the original missing-parent watch transition. |
-| `positive-markdown-life` / `markdownLife` | Empty physical glob, first heading adds an obligation, same file disappears, missing-set diagnostics return. `TestMarkdownCaptureRefreshesAfterConsumption` covers direct withdrawal and reuse; keep first creation and deletion through the live backend. |
-| `positive-documented-config` / `documentedConfig` | Invalid config changes to valid with distinct completed cycles, source also converges; keep the real typed configuration reload proof. |
-| `positive-review-expiry` / `reviewExpiry` | An accepted content-digest review becomes stale after content changes. `TestRequireReviewExpiresOnCitedContent` covers direct fingerprints; keep actual live notification. |
-| `positive-alpha` / `markdown` | A queued config write requires its own completion before the baseline. Unrelated edit stays quiet. Markdown rename produces old-target and new-claim output using the same native PID/load count. Candidate retains Markdown-only PID/load and current finding; keep queued and quiet controls in legacy. |
-| `positive-alpha` / `cold` | Compare resident finding multiplicity against a separate cold check in the same directory. Keep the original differential oracle. |
-| `positive-swagger` / `swaggerRefresh` | Rename local Swagger operation, require old and new findings, then restore. `evidence.consumer` witnesses actual ancestor Swagger refresh and repair. Keep the original local-only path until both topology paths are verified. |
+| `positive-swagger-generated` / `generatedSwagger` | `evidence.consumer` starts before the local parent and exact file exist, then requires the actual generated Swagger to recover the check. |
+| `positive-markdown-life` / `markdownLife` | `evidence.consumer` observes an empty physical glob, first heading obligation and deletion with the missing-set finding restored. |
+| `positive-documented-config` / `documentedConfig` | `evidence.consumer` requires one configuration diagnostic on each invalid cycle and success after repair. |
+| `positive-review-expiry` / `reviewExpiry` | `evidence.consumer` keeps the unreviewed, accepted and stale transitions. The stale finding names the old token. |
+| `positive-alpha` / `markdown` | `evidence.consumer` keeps the queued config reload, unrelated quiet interval, stale/new diagnostics, same PID and successful-load count, and repair. The same phase checks inherited warning and external input edits. |
+| `positive-alpha` / `cold` | `evidence.consumer` retains the cold check in the same directory and compares exact resident finding multiplicity. |
+| `positive-swagger` / `swaggerRefresh` | `evidence.consumer` keeps local POST-only success, GET obligation after a document edit and recovery after GET removal. |
 | `positive-outside` / `outside` | `evidence.consumer` edits a physically external Markdown glob and an external Swagger exact file through one watcher. Each edit fails with the stale target and each restore clears the finding. |
-| `positive-code-link` / `codeLink` | External member/file edits produce distinct TS evidence errors; direct `TestFileLinksRefreshBothHostKinds` separates old and new member; keep real deletion and native Windows lane. |
-| `positive-staged` / `staged` | First disabled Staged claim stays quiet, activation makes `missing-docs` current while separate Live claim remains authored. `TestGraphStagedUnlockChain` and `TestDisabledClaimSkipsLoadingAndPreservesSiblingIndex`; keep actual config transition. |
-| `positive-cache` / `caches` Prisma | Private loader physically absent, unchanged Program edit remains green, changed Prisma needs its loader, original bytes restore cached result. Existing Prisma cache and bridge tests complement the same-process legacy witness. |
-| `positive-cache` / `caches` Swagger | Same absent loader, unchanged hit, changed bytes require actual Swagger normalizer. `TestSwaggerReusesAnUnchangedDocumentWithoutSpawning` and `TestSwaggerDoesNotReuseASameLengthReplacement`; keep actual two-loader ownership contrast through cutover. |
+| `positive-code-link` / `codeLink` | `evidence.consumer` retains the external export rename and file deletion with distinct diagnostics, then restores a changed source. |
+| `positive-staged` / `staged` | `evidence.consumer` keeps the success with Staged disabled and the named first-claim failure after enabling it beside Live. |
+| `positive-cache` / `caches` Prisma | `evidence.consumer` revokes both loaders from its private library. Changed Prisma needs its loader and original bytes recover in the same process. |
+| `positive-cache` / `caches` Swagger | `evidence.consumer` observes an unchanged hit and a changed normalizer miss in the original host. Its operation path keeps those bytes separate from earlier local Swagger parses. |
 
 `test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs` in the fallback native-plugin tree keeps launch transport and change registration for the declared inputs. The generic watch/native workers own any removal. `evidence.consumer` measures the real plugin's independent notice rather than replacing a generic plugin witness.
 
@@ -117,6 +117,6 @@ The scene exports `case_evidence_bridge_preserves_observed_json_transport`, `cas
 
 The Dec 3 Windows baseline recorded 312,647 ms for the backend batch and 336,357 ms for the Evidence fallback callback. The candidate shares exact compiler archives with the installed suite. Source ownership alone cannot establish candidate duration, pack/cache counts or native Program totals. Read the paired CI phase and process receipts before retiring any legacy registration.
 
-Read `evidence.backend` as generated workspace preparation and activation. Within `evidence.consumer`, the trace reports linked-consumer preparation, watch, resident publication and cleanup separately. A local Windows watch probe still invoked `fsutil.exe` more than six minutes after watch startup. That observation establishes repeated case-policy work, but neither its total count nor the paired CI duration.
+Read `evidence.backend` as generated workspace preparation and activation. The linked compiler manifest and setup duration appear in `TTSC_EVIDENCE_LINKED_COMPILER`. The Linux nightly cell also runs `evidence.consumer` through its linked workspace compiler. An actual installed 7.1 consumer needs a separate target witness. The watch prints mutation durations, including each phase's input restoration. A local Windows watch probe still invoked `fsutil.exe` more than six minutes after watch startup. That observation establishes repeated case-policy work, but neither its total count nor the paired CI duration.
 
-The focused Windows consumer passed in 340,849 ms after the shared launcher build settled. The run covered both ancestor edits, the exact Swagger HTTP query, resident document publication and cleanup. An earlier watch run failed before issuing an HTTP request. Its nested compiler diagnostic was unavailable. A separate one-shot check passed with the same authored fixtures. These local results do not provide a paired CI timing.
+The earlier compact Windows consumer passed in 340,849 ms after the shared launcher build settled. The run covered both ancestor edits, the exact Swagger HTTP query, resident document publication and cleanup. An earlier watch run failed before issuing an HTTP request. Its nested compiler diagnostic was unavailable. A separate one-shot check passed with the same authored fixtures. These local results do not provide a paired CI timing.

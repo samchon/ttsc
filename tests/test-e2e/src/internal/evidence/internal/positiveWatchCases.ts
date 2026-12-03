@@ -95,6 +95,9 @@ export namespace positiveWatchCases {
   /** Original covered heading bytes shared by all three Alpha watch cases. */
   export const alpha = "## Alpha\n";
 
+  /** Keeps the revoked-loader miss distinct from earlier Swagger inputs. */
+  export const cacheSwaggerOperation = "/cache-members";
+
   /** Authors the original PostgreSQL datasource and one UUID-id model per name. */
   export const schema = (names: readonly string[]): string =>
     [
@@ -561,7 +564,7 @@ export namespace positiveWatchCases {
    * @evidence contracts/testing.md#distinguishing-cases Complete, widened incomplete and restored complete distinguish refresh in both directions with no TypeScript edit.
    * @evidence contracts/testing.md#execution-ownership The positive features batch invokes this callback against its real native watch session and original exact-file channel.
    * @evidence contracts/e2e.md#necessary-boundary Exact-file watch registration, packaged Node normalization and resident contributor findings must agree on changed operation bytes.
-   * @evidence contracts/e2e.md#shared-execution One watcher serves POST baseline, widening and recovery. This phase stays separate from final cache controls because Swagger memo keys are content-only and process-lifetime: parsing GET here would otherwise prewarm that later case's original miss-control bytes. A genuine config reload releases native processes before cache preparation.
+   * @evidence contracts/e2e.md#shared-execution One watcher serves POST baseline, widening and recovery. The final cache phase uses its own operation path so earlier successful parses cannot supply its revoked-loader miss.
    * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each authored JSON write follows a settled cycle and POST bytes are restored before loader revocation; batch finally owns process/fixture release.
    * @evidence contracts/e2e.md#preserved-coverage Original initial0, widened2, GET finding, restored0 and restored missing-text absence remain here.
    */
@@ -792,7 +795,7 @@ export namespace positiveWatchCases {
    * 3. Change Prisma, restore its original bytes, then change Swagger and require
    *    each distinct loader failure.
    *
-   * @evidence contracts/testing.md#behavioral-verification Both absent packaged loaders permit an unchanged-input TypeScript rebuild0; changed Prisma fails2 with Prisma schema loader, exact original Prisma reset returns0, then changed Swagger fails2 with Swagger normalizer.
+   * @evidence contracts/testing.md#behavioral-verification Both absent packaged loaders permit an unchanged-input TypeScript rebuild0; changed Prisma fails2 with Prisma schema loader, exact original Prisma reset returns0, then changed Swagger fails2 with Swagger normalizer. Each observation must retain the baseline host PID.
    * @evidence contracts/testing.md#independent-expectations Physical deletion of the private real loader modules makes a parse miss unusable. Changed-input failures independently validate the revocation control and original-byte recovery checks digest reuse.
    * @evidence contracts/testing.md#distinguishing-cases The original Prisma and Swagger cases share a compatible Sale/members/unrelated Program with exact independent src/sale.ts and src/members.ts selectors; both caches are populated at baseline; one unrelated edit tests equal bytes, and distinct changed sources test invalidation. Irreversible loader revocation runs last so it cannot determine preceding freshness outcomes.
    * @evidence contracts/testing.md#execution-ownership The positive features batch executes this last callback through the real resident contributor and its private packaged Node loader copy.
@@ -803,10 +806,27 @@ export namespace positiveWatchCases {
    */
   export async function caches(context: Context): Promise<void> {
     EvidenceProcessOwnership.assertAvailable(context.project.directory);
+    const baseline = telemetry(context.baseline);
+    assert.ok(baseline, "The cache baseline must report its real host PID.");
+    const next = async (
+      status: number,
+      marker?: string,
+    ): Promise<IRunResult> => {
+      const actual = await context.next(status, marker);
+      context.check(() =>
+        assert.equal(
+          telemetry(actual)?.pid,
+          baseline.pid,
+          "Each loader/cache observation must use the original native process.\n" +
+            actual.output,
+        ),
+      );
+      return actual;
+    };
     for (const name of ["loadPrismaModels.js", "loadSwaggerOperations.js"])
-      fs.rmSync(path.join(context.library, "internal", name));
+      fs.unlinkSync(path.join(context.library, "internal", name));
     context.write("src/unrelated.ts", "export const version = 2;\n");
-    const reused = await context.next(0);
+    const reused = await next(0);
     context.check(() =>
       assertStatus(
         reused,
@@ -815,7 +835,7 @@ export namespace positiveWatchCases {
       ),
     );
     context.write("prisma/schema.prisma", schema(["Sale", "Seller"]));
-    const changedSchema = await context.next(2, "Prisma schema loader");
+    const changedSchema = await next(2, "Prisma schema loader");
     context.check(() =>
       assertStatus(changedSchema, 2, "Changed schema must miss cache."),
     );
@@ -827,7 +847,7 @@ export namespace positiveWatchCases {
       ),
     );
     context.write("prisma/schema.prisma", schema(["Sale"]));
-    const restored = await context.next(0);
+    const restored = await next(0);
     context.check(() =>
       assertStatus(
         restored,
@@ -835,8 +855,11 @@ export namespace positiveWatchCases {
         "Original schema bytes must remain cached after the failed miss.",
       ),
     );
-    context.write("api/swagger.json", swagger(["post", "get"]));
-    const changedSwagger = await context.next(2, "Swagger normalizer");
+    context.write(
+      "api/swagger.json",
+      swagger(["post", "get"], cacheSwaggerOperation),
+    );
+    const changedSwagger = await next(2, "Swagger normalizer");
     context.check(() =>
       assertStatus(changedSwagger, 2, "Changed Swagger must miss cache."),
     );

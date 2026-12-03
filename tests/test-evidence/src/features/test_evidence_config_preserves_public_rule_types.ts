@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
  *
  * @evidence contracts/testing.md#behavioral-verification The unit compiler checks authored configs against the exported lint and Evidence types. The runtime assertion reads the real plugin descriptor and checks its literal registered rule names.
  * @evidence contracts/testing.md#independent-expectations The rule names, graph claim options and optionless severities are literal public configuration examples. The compiler requires each @ts-expect-error to correspond to a genuine rejected tuple.
- * @evidence contracts/testing.md#distinguishing-cases Bare severities are accepted for singular and review. Giving either an options tuple is rejected. A real graph, with strict and checklist flags on separate references, remains a valid option for graph.
+ * @evidence contracts/testing.md#distinguishing-cases Bare severities are accepted for singular and review. Giving either an options tuple is rejected. The graph accepts strict and checklist flags on separate references, a rooted TypeScript claim and a Markdown file claim with a TypeScript reference.
  * @evidence contracts/testing.md#execution-ownership The test-evidence program typechecks this file before discovering its named feature. The package export supplies its descriptor; the consumer and backend boundaries independently cover native loading and outcome transport.
  */
 export function test_evidence_config_preserves_public_rule_types(): void {
@@ -42,6 +42,19 @@ export function test_evidence_config_preserves_public_rule_types(): void {
             checklist: true,
           },
         ],
+      },
+      {
+        type: "typescript",
+        root: "../absent",
+        files: ["src/**/*.ts"],
+        symbol: "type",
+        reference: { type: "markdown", files: ["docs/**"], symbol: "h2" },
+      },
+      {
+        type: "markdown",
+        files: ["docs/**/*.md"],
+        symbol: "file",
+        reference: { type: "typescript", files: ["src/**/*.ts"] },
       },
     ],
   } satisfies ITtscEvidenceGraphConfig;

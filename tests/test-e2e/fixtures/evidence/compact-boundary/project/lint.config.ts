@@ -5,6 +5,16 @@ const graph: ITtscEvidenceGraphConfig = {
   claims: [
     {
       type: "typescript",
+      files: ["src/implementation.ts"],
+      symbol: "type",
+      reference: {
+        type: "markdown",
+        files: ["docs/spec.md"],
+        symbol: "h2",
+      },
+    },
+    {
+      type: "typescript",
       files: ["src/review.ts"],
       symbol: "type",
       severity: "warning",
