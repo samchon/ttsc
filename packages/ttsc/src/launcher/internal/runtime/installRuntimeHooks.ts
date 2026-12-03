@@ -2933,10 +2933,11 @@ const unreferencedConfigs = new Map<string, string>();
 const nearestConfigs = new Map<string, string | null>();
 
 /** Reference roots `owningTsconfig` expanded in this process, by config. */
-const ownerExpansions = new Map<
-  string,
-  { files: readonly string[]; takenAt: number }
->();
+const ownerExpansions: NonNullable<
+  Parameters<
+    typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
+  >[0]["expansions"]
+> = new Map();
 
 function readFileOrNull(file: string | null): string | null {
   if (file === null) {

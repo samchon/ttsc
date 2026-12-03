@@ -1,7 +1,7 @@
-import type fs from "node:fs";
 import path from "node:path";
 import {
   type IPluginSourceListing,
+  pluginSourceDirectoryEvidence,
   pluginSourceFilesSignature,
   provenPluginSourceDigest,
 } from "ttsc/plugin-source";
@@ -49,7 +49,7 @@ import { inputMetadataEvidence } from "./inputMetadataEvidence";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A quiet tracker or equal timestamps alone cannot certify reuse; changed or unavailable evidence requires the real source digest rather than expected output or a compensating cache exception.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain population invalidation, before/after proof, fresh clock ordering, native-view assumptions and unbounded retained entries, with separated tags following documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation OS-neutral native source paths use Node resolution and ttsc's native selector; injected metadata must observe those paths. A different filesystem view or path dialect is not supported by the native enumeration/read calls here.
- * @evidence contracts/performance.md#efficient-algorithms Reuse with a held listing stats D directories and F files without enumerating any; without one it enumerates D directories. A miss performs two metadata walks and one O(B) byte digest. Selection sorts its population, and temporary storage follows the file list and largest file buffer.
+ * @evidence contracts/performance.md#efficient-algorithms Reuse with a held listing stats D directories and F files without enumerating any. A miss delegates digest acquisition to ttsc. Only a separable pre-read signature needs a second metadata pass, which replays the pre-read listing while its stamps hold.
  * @evidence contracts/performance.md#reuse-equivalent-work All calls share DIGESTS by resolved directory spelling; current separable metadata must match the signature recorded around the producer read. The key does not partition filesystem owners, so sharing assumes one native source view. A miss of a caller naming its project takes the digest the load recorded in that project's plugin cache, across processes.
  * @evidence contracts/performance.md#bound-retention-and-release-resources DIGESTS is module-owned and retains one digest/signature per encountered key until failed stabilization deletes that key or the process ends; no historical-directory bound or explicit teardown currently exists.
  */
@@ -64,9 +64,13 @@ export function pluginSourceFilesDigest(
    * The filesystem must observe the same source tree the selector enumerates.
    */
   const evidence = (file: string) => inputMetadataEvidence(file, filesystem);
+  const references = filesystemClockReferences(filesystem);
+  const listings = filesystemListingDevices(filesystem);
+  const directoryEvidence = (entry: string) =>
+    pluginSourceDirectoryEvidence(entry, references, listings, filesystem);
   const known = DIGESTS.get(key);
   const before = pluginSourceFilesSignature(key, evidence, {
-    directory: (entry) => directoryEvidence(entry, filesystem),
+    directory: directoryEvidence,
     known: known?.listing,
   });
   if (
@@ -80,9 +84,13 @@ export function pluginSourceFilesDigest(
     return known.digest;
   }
   const digest = provenPluginSourceDigest(key, projectRoot);
-  const after = pluginSourceFilesSignature(key, evidence, {
-    directory: (entry) => directoryEvidence(entry, filesystem),
-  });
+  const after =
+    before?.separable === true
+      ? pluginSourceFilesSignature(key, evidence, {
+          directory: directoryEvidence,
+          known: before.listing,
+        })
+      : undefined;
   if (
     before !== undefined &&
     after !== undefined &&
@@ -108,46 +116,3 @@ const DIGESTS = new Map<
   string,
   { digest: string; signature: string; listing?: IPluginSourceListing }
 >();
-
-/**
- * A directory's metadata signature when its stamps witness its entries in this
- * view: a device the view admitted (`filesystemListingDevices`), and both
- * stamps strictly older than the view's reference on it.
- */
-function directoryEvidence(
-  directory: string,
-  filesystem: TtscTransformFilesystemOperations,
-): string | undefined {
-  const stated = (stats: fs.BigIntStats): string | undefined => {
-    const reference = filesystemClockReferences(filesystem).get(stats.dev);
-    return filesystemListingDevices(filesystem).has(stats.dev) &&
-      reference !== undefined &&
-      stats.mtimeNs < reference &&
-      stats.ctimeNs < reference
-      ? [
-          stats.dev,
-          stats.ino,
-          stats.mode,
-          stats.nlink,
-          stats.mtimeNs,
-          stats.ctimeNs,
-        ].join(":")
-      : undefined;
-  };
-  try {
-    const entry = filesystem.lstat(directory);
-    // A source root reached through a link is stated by the link and by the
-    // directory it names: a retarget moves the first, an entry change the
-    // second.
-    const target = entry.isSymbolicLink()
-      ? filesystem.statBigInt(directory)
-      : entry;
-    if (!target.isDirectory()) return undefined;
-    const own = stated(entry);
-    if (own === undefined || target === entry) return own;
-    const named = stated(target);
-    return named === undefined ? undefined : `${own}>${named}`;
-  } catch {
-    return undefined;
-  }
-}

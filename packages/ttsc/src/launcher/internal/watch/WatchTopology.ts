@@ -420,7 +420,10 @@ export class WatchTopology {
       if (!this.compilerFileSnapshots.has(key)) {
         this.compilerFileSnapshots.set(
           key,
-          compilerFileSnapshot(file, fingerprintProjectInputFile(file)),
+          compilerFileSnapshot(
+            readWatchFileStat(file),
+            fingerprintProjectInputFile(file),
+          ),
         );
       }
     }
@@ -831,7 +834,7 @@ export class WatchTopology {
   ): CompilerFileMovement {
     const key = this.pathKey(location);
     const previous = this.compilerFileSnapshots.get(key);
-    const metadata = compilerFileSnapshot(location, "");
+    const metadata = compilerFileSnapshot(readWatchFileStat(location), "");
     const read =
       strong ||
       previous === undefined ||
@@ -3335,18 +3338,24 @@ function projectInputDeclarationKey(
  * integer range; they also identify a POSIX per-file watcher's owner.
  */
 function compilerFileSnapshot(
-  location: string,
+  stats: fs.BigIntStats | undefined,
   fingerprint: string,
 ): CompilerFileSnapshot {
+  return stats === undefined
+    ? { content: "", fingerprint: "", owner: "" }
+    : {
+        content: `${stats.mtimeNs}:${stats.size}`,
+        fingerprint,
+        owner: `${stats.dev}:${stats.ino}`,
+      };
+}
+
+/** Classify the entry and supply its fingerprint metadata in one query. */
+function readWatchFileStat(location: string): fs.BigIntStats | undefined {
   try {
-    const stats = fs.statSync(location, { bigint: true });
-    return {
-      content: `${stats.mtimeNs}:${stats.size}`,
-      fingerprint,
-      owner: `${stats.dev}:${stats.ino}`,
-    };
+    return fs.statSync(location, { bigint: true, throwIfNoEntry: false });
   } catch {
-    return { content: "", fingerprint: "", owner: "" };
+    return undefined;
   }
 }
 
@@ -3554,14 +3563,15 @@ function fingerprintProjectInputMatches(
   const fingerprints = new Map<string, string>();
   const snapshots = new Map<string, CompilerFileSnapshot>();
   for (const [key, location] of matches) {
-    if (WatchPaths.isDirectory(location)) {
+    const stats = readWatchFileStat(location);
+    if (stats?.isDirectory()) {
       fingerprints.set(
         key,
         fingerprintProjectInputDirectory(location, readDirectory),
       );
       continue;
     }
-    const metadata = compilerFileSnapshot(location, "");
+    const metadata = compilerFileSnapshot(stats, "");
     const before = previous?.snapshots.get(key);
     const kept = previous?.fingerprints.get(key);
     const fingerprint =

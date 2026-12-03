@@ -1,14 +1,16 @@
+import {
+  compilerInputTextHash,
+  listCompilerEntries,
+  nativeInputPredicateState,
+} from "ttsc/internal/compiler-input";
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
-import { compilerAccessibleEntries } from "../inputs/compilerAccessibleEntries";
 import { compilerInputRealpathObservation } from "../inputs/compilerInputRealpathObservation";
-import { compilerInputTextHash } from "../inputs/compilerInputTextHash";
 import { compilerStatKind } from "../inputs/compilerStatKind";
-import { nativeInputPredicateState } from "../inputs/nativeInputPredicateState";
 import { pluginSourceState } from "../inputs/pluginSourceState";
 import { hashText } from "../utils/hashText";
 import { stableStringify } from "../utils/stableStringify";
@@ -133,7 +135,12 @@ function capture(
   return {
     ...(Object.keys(nativePredicates).length === 0 ? {} : { nativePredicates }),
     ...(options.accessibleEntries === true
-      ? { accessibleEntries: compilerAccessibleEntries(file, filesystem) }
+      ? {
+          accessibleEntries: listCompilerEntries(file, filesystem) ?? {
+            directories: [],
+            files: [],
+          },
+        }
       : {}),
     directoryExists: stat === "directory",
     fileExists: stat === "file",

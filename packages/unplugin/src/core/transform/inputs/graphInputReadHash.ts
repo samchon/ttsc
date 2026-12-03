@@ -1,6 +1,7 @@
+import { compilerInputTextHash } from "ttsc/internal/compiler-input";
+
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { compilerInputTextHash } from "./compilerInputTextHash";
 import { compilerStatKind } from "./compilerStatKind";
 
 /**

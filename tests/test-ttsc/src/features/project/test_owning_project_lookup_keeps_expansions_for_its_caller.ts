@@ -58,10 +58,9 @@ export function test_owning_project_lookup_keeps_expansions_for_its_caller(): vo
   };
   const first = module("first");
   const second = module("second");
-  const expansions = new Map<
-    string,
-    { files: readonly string[]; takenAt: number }
-  >();
+  const expansions: NonNullable<
+    Parameters<typeof resolveOwningProjectConfig>[0]["expansions"]
+  > = new Map();
   const lookup = (file: string) =>
     resolveOwningProjectConfig({ expansions, file, tsconfig: solution });
 

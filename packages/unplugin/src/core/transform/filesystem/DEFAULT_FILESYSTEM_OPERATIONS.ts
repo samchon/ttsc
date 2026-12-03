@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import path from "node:path";
+import { nativeCompilerInputFilesystem } from "ttsc/internal/compiler-input";
 
 import type { TtscTransformFilesystemOperations } from "./TtscTransformFilesystemOperations";
 
@@ -16,43 +16,10 @@ import type { TtscTransformFilesystemOperations } from "./TtscTransformFilesyste
  */
 export const DEFAULT_FILESYSTEM_OPERATIONS: TtscTransformFilesystemOperations =
   Object.freeze({
+    ...nativeCompilerInputFilesystem,
+    readdirRaw: (location: string) => [
+      ...nativeCompilerInputFilesystem.readdirRaw(location),
+    ],
     exists: fs.existsSync,
-    readlink: (location: string | Buffer) =>
-      fs.readlinkSync(location, { encoding: "buffer" }),
-    readdirRaw: readRawDirectory,
-    lstat: (location: string) => fs.lstatSync(location, { bigint: true }),
-    readFile: (location: string) => fs.readFileSync(location),
-    readdir: (location: string) =>
-      fs.readdirSync(location, { withFileTypes: true }),
-    realpath: fs.realpathSync.native,
-    stat: fs.statSync,
     statBigInt: (location: string) => fs.statSync(location, { bigint: true }),
   });
-
-/**
- * Read names as native bytes and classify each entry without following links.
- * The raw-name and withFileTypes combination is not a common Dirent contract
- * across supported runtimes. Separate byte listing and lstat keep that boundary
- * explicit; errors still refuse the caller's generation proof.
- */
-function readRawDirectory(location: string): fs.Dirent<Buffer>[] {
-  const directory = path.resolve(location);
-  const prefix = Buffer.from(
-    directory.endsWith(path.sep) ? directory : directory + path.sep,
-  );
-  return fs.readdirSync(location, { encoding: "buffer" }).map((name) => {
-    const stats = fs.lstatSync(Buffer.concat([prefix, name]));
-    return {
-      name,
-      parentPath: location,
-      path: location,
-      isFile: () => stats.isFile(),
-      isDirectory: () => stats.isDirectory(),
-      isSymbolicLink: () => stats.isSymbolicLink(),
-      isBlockDevice: () => stats.isBlockDevice(),
-      isCharacterDevice: () => stats.isCharacterDevice(),
-      isFIFO: () => stats.isFIFO(),
-      isSocket: () => stats.isSocket(),
-    };
-  });
-}

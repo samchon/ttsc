@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
+import type fs from "node:fs";
 import path from "node:path";
-import type { ITtscCompilerTransformation } from "ttsc";
 
-import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 
 /** Native contributor kinds retain their producer's version-one byte codec. */
 type Kind = NonNullable<
@@ -30,7 +30,16 @@ type Kind = NonNullable<
 export function nativeInputPredicateState(
   file: string,
   kind: Kind,
-  filesystem: TtscTransformFilesystemOperations,
+  filesystem: {
+    platform?: NodeJS.Platform;
+    lstat(file: string): fs.BigIntStats;
+    stat(file: string): fs.Stats;
+    realpath(file: string): string;
+    readFile(file: string): Buffer;
+    readdir(file: string): fs.Dirent[];
+    readdirRaw?(file: string): Iterable<fs.Dirent<Buffer>>;
+    readlink?(file: string | Buffer): Buffer;
+  },
   callbacks: {
     readFile?: () => Buffer;
     realpath?: (value: string | null) => boolean;

@@ -9,6 +9,7 @@ import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { pluginSourceCovers } from "./pluginSourceCovers";
 import { pluginSourceDigest } from "./pluginSourceDigest";
+import { pluginSourceDirectoryEvidence } from "./pluginSourceDirectoryEvidence";
 import { pluginSourceFilesSignature } from "./pluginSourceFilesSignature";
 import { recordCacheFileUse } from "./recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
@@ -353,8 +354,15 @@ export namespace PluginContentIdentities {
     const value = read();
     // Only a separable pre-read observation can authorize publication; skip the
     // post-read observation when the record cannot be written anyway.
+    // On a miss, a listing borrowed from disk cannot supply both sides of
+    // publication. Confirm its population with a fresh walk.
     const after =
-      before?.separable === true ? observe(store.references) : undefined;
+      before?.separable === true
+        ? observe(
+            store.references,
+            before.listing === known?.listing ? undefined : before.listing,
+          )
+        : undefined;
     const recorded =
       before?.separable === true &&
       after?.separable === true &&
@@ -402,7 +410,7 @@ export namespace PluginContentIdentities {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Links and unreadable files fail as the content reader would; no metadata stands for a file the digest does not read, and a directory whose stamps moved is listed again.
    * @evidence contracts/common.md#meaningful-documentation Native prose names the shared population and the listing kept with it.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat device/inode/link/mode/size/stamps form each file's and directory's signature; directory stamps witness entries only on a device the store saw move them.
-   * @evidence contracts/performance.md#efficient-algorithms A hit with a held listing stats D directories and F files without listing or reading; a hit without one enumerates D directories; a miss also reads B bytes and walks again.
+   * @evidence contracts/performance.md#efficient-algorithms A hit with a held listing stats D directories and F files without listing or reading. A miss reads B bytes from a fresh walk. On a separable miss the final metadata pass replays a listing gathered in this call while its stamps hold. A listing borrowed from disk requires a fresh walk for publication.
    * @evidence contracts/performance.md#reuse-equivalent-work Loads in any process share a directory digest while its separable signature holds, and its listing while its directories' stamps do.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Storage belongs to digest.
    */
@@ -417,62 +425,12 @@ export namespace PluginContentIdentities {
       resolved,
       (references, known) =>
         pluginSourceFilesSignature(resolved, sourceEvidence(references), {
-          directory: directoryEvidence(references, store!.listings),
+          directory: (entry) =>
+            pluginSourceDirectoryEvidence(entry, references, store!.listings),
           known,
         }),
       () => pluginSourceDigest(resolved),
     );
-  }
-
-  /**
-   * One directory's metadata signature when its stamps witness its entries: on
-   * a device that moved a directory's stamps when the store created an entry,
-   * with both stamps strictly older than that device's reference.
-   *
-   * @param references The store's device references.
-   * @param listings The store's devices whose directory stamps move.
-   * @evidence contracts/common.md#principled-implementation Device, inode, mode, link count and both stamps identify the directory and its last entry change; only a device that showed the premise and stamps whose tick ended before the reference are offered.
-   * @evidence contracts/common.md#clear-and-simple-design One closure carries one proof's references, as sourceEvidence does for files.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A non-directory, a failure, an unknown device or an unseparable stamp yields no witness, so the population is enumerated; a link is stated only together with the directory it names.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states both conditions of a witness.
-   * @evidence contracts/portability.md#os-neutral-implementation Native bigint lstat supplies the device, identity and nanosecond stamps; the premise is per device.
-   * @evidence contracts/performance.md#efficient-algorithms One native lstat, a second stat for a link, and fixed formatting per directory.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A fresh observation.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The closure retains the supplied maps only.
-   */
-  export function directoryEvidence(
-    references: ReadonlyMap<bigint, bigint>,
-    listings: ReadonlySet<bigint>,
-  ): (directory: string) => string | undefined {
-    const stated = (stats: fs.BigIntStats): string | undefined =>
-      listings.has(stats.dev) && separable(references, stats, true)
-        ? [
-            stats.dev,
-            stats.ino,
-            stats.mode,
-            stats.nlink,
-            stats.mtimeNs,
-            stats.ctimeNs,
-          ].join(":")
-        : undefined;
-    return (directory) => {
-      try {
-        const entry = fs.lstatSync(directory, { bigint: true });
-        // A source root reached through a link, as a package manager installs
-        // one, is stated by the link and by the directory it names, so a
-        // retarget moves the first and an entry change the second.
-        const target = entry.isSymbolicLink()
-          ? fs.statSync(directory, { bigint: true })
-          : entry;
-        if (!target.isDirectory()) return undefined;
-        const own = stated(entry);
-        if (own === undefined || target === entry) return own;
-        const named = stated(target);
-        return named === undefined ? undefined : `${own}>${named}`;
-      } catch {
-        return undefined;
-      }
-    };
   }
 
   /**

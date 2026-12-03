@@ -61,7 +61,7 @@ import { selectReferencedProject } from "./selectReferencedProject";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Solution handling follows references and actual compiler root lists rather than guessed include patterns or named project layouts; stale cross-request answers are not preserved by compensating target checks.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership order, fallback, callbacks and lookup-scoped reuse, with parameter explanations separated from acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Node path operations select native config spellings, actual filesystem identity compares target and roots, and spawnNative owns executable representation rather than applying OS-name case guesses.
- * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry; ctime can change for metadata updates as well as creation. Direct config reads/parsing, reference path text/stat work, delegated identity/case probes and binary selection precede or accompany compiler execution. Root-list decoding and membership scans cost their bytes and entries; DFS stack depth follows the reference chain and native recursion limits still apply. The no-reference path avoids a compiler subprocess, not config I/O.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry. Decoding indexes each reported root spelling once per expansion. Exact membership costs one set lookup; an alias can require a scan with native identity queries. DFS stack depth follows the reference chain.
  * @evidence contracts/performance.md#reuse-equivalent-work The lookup reuses discovered reference edges and filesystem identity observations; visited keys prevent expansion of a repeated observed identity, while later requests rerun because paths alone cannot prove unchanged inheritance, directory membership or compiler selection, unless the caller keeps expansions for a lifetime its own builds already assume. A caller may also keep the configs that declare no reference: such an answer depends on that file alone, so it is reused only while the file's identity, size and both stamps are the ones it was read under. Best-effort identity cannot guarantee deduplication of every physical alias.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Identity maps, visited keys and root observations are lookup-local; only caller-supplied maps retain anything: root lists, one per config, and one metadata signature per config without references, for the caller's lifetime. Synchronous expansion delegates capture cleanup to spawnNative's finally path, whose cleanup failures are suppressed; output storage and child duration have no configured ceiling here. A nonterminating child prevents the lookup from finishing, rather than being released by this graph traversal.
  */
@@ -90,7 +90,7 @@ export function resolveOwningProjectConfig(props: {
    * lifetime: ttsx builds each owning project once per process
    * (samchon/ttsc#1747).
    */
-  expansions?: Map<string, { files: readonly string[]; takenAt: number }>;
+  expansions?: Map<string, RootFiles>;
 
   /**
    * Configs found to declare no reference, by path, with the metadata they had
@@ -127,17 +127,19 @@ export function resolveOwningProjectConfig(props: {
   const identities = createFilesystemPathIdentityContext({
     throwOnRealpathError: false,
   });
-  const target = identities.resolve(path.resolve(props.file)).key;
+  const file = path.resolve(props.file);
   /**
    * Compare a compiler root observation with this lookup's target identity.
    *
-   * Equal keys compare this lookup's best-effort identity observations; native
-   * lookup failures do not prove physical equivalence. A scan shares the
-   * identity context; no guessed suffix matching, separate membership index or
-   * historical cache is introduced for this one target.
+   * An exact spelling answers from the expansion's set. Alias lookups compare
+   * current identities, since a link can change after the expansion.
    */
   function listed(roots: RootFiles): boolean {
-    return roots.files.some((root) => identities.resolve(root).key === target);
+    if (roots.files.has(file)) return true;
+    const target = identities.resolve(file).key;
+    for (const root of roots.files)
+      if (identities.resolve(root).key === target) return true;
+    return false;
   }
 
   /**
@@ -251,13 +253,11 @@ function configSignature(config: string): string | undefined {
  * One compiler root-list observation and its wall-clock start time. The
  * timestamp permits one retry when the target was created during expansion.
  *
- * Native root paths remain an array because the consumer compares one target
- * with a short-circuit scan. This carrier neither proves reuse validity nor
- * owns cache lifetime; the current containment call owns its observation.
+ * The set indexes the compiler's spellings. The caller owns its lifetime.
  */
 interface RootFiles {
   /** Absolute paths, as the compiler listed them. */
-  files: readonly string[];
+  files: ReadonlySet<string>;
 
   /** `Date.now()` just before the compiler was asked. */
   takenAt: number;
@@ -289,7 +289,7 @@ function rootFiles(
   env: NodeJS.ProcessEnv | undefined,
 ): RootFiles {
   const takenAt = Date.now();
-  let files: string[] = [];
+  const files = new Set<string>();
   try {
     const directory = path.dirname(config);
     const tsgo = resolveTsgo({ binary, cwd: directory, env });
@@ -303,13 +303,13 @@ function rootFiles(
         files?: unknown;
       };
       if (Array.isArray(shown.files)) {
-        files = shown.files
-          .filter((file): file is string => typeof file === "string")
-          .map((file) => path.resolve(directory, file));
+        for (const file of shown.files)
+          if (typeof file === "string")
+            files.add(path.resolve(directory, file));
       }
     }
   } catch {
-    files = [];
+    files.clear();
   }
   const roots = { files, takenAt };
   return roots;

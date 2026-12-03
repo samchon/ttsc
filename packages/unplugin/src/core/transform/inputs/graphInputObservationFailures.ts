@@ -1,8 +1,8 @@
 import type { ITtscCompilerTransformation } from "ttsc";
+import { listCompilerEntries } from "ttsc/internal/compiler-input";
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { compilerAccessibleEntries } from "./compilerAccessibleEntries";
 import { compilerInputRealpathObservation } from "./compilerInputRealpathObservation";
 import { compilerStatKind } from "./compilerStatKind";
 import { graphInputReadHash } from "./graphInputReadHash";
@@ -37,7 +37,10 @@ export function graphInputObservationFailures(
     }
   }
   if (observation.accessibleEntries !== undefined) {
-    const current = compilerAccessibleEntries(file, filesystem);
+    const current = listCompilerEntries(file, filesystem) ?? {
+      directories: [],
+      files: [],
+    };
     if (
       JSON.stringify(current) !== JSON.stringify(observation.accessibleEntries)
     ) {

@@ -21,6 +21,7 @@ export * from "../plugin/internal/source/IPluginSourceListing";
 export * from "../plugin/internal/source/collectPluginSourceFiles";
 export * from "../plugin/internal/source/pluginBuildVersions";
 export * from "../plugin/internal/source/pluginSourceCovers";
+export * from "../plugin/internal/source/pluginSourceDirectoryEvidence";
 export * from "../plugin/internal/source/pluginSourceFilesSignature";
 export * from "../plugin/internal/source/pluginSourceProofStorage";
 export * from "../plugin/internal/source/pluginSourceDigest";
