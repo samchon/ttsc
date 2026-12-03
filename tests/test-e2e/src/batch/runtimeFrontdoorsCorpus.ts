@@ -10,6 +10,8 @@ import { case_ttsx_response_watch_refusal } from "../features/ttsc/ttsx-runtime/
 import { runRuntimeSignalSessions } from "../features/ttsc/ttsx-runtime/test_ttsx_forwards_termination_signals_and_cleans_up_on_posix";
 import { STANDARD_DECORATOR_OUTPUT } from "../internal/ttsc/internal/ttsx-decorators";
 import { BatchWorkspace } from "./BatchWorkspace";
+import type { RuntimeBoundaryWorkspace } from "./RuntimeBoundaryWorkspace";
+import { runtimeTraceDirectory } from "./runtimeTraceDirectory";
 
 /**
  * Retain irreducible Node startup and terminal contracts on one staged graph.
@@ -38,8 +40,9 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/e2e.md#preserved-coverage Restores baseline selected native main/fatal/register/import-preload/JavaScript/ESM builtin meanings with one upfront island instead of per-case fixtures. On POSIX the same owning signal helper adds three real detached launcher/entry sessions for handled SIGTERM, unhandled SIGTERM and exactly-once group SIGINT with all three empty runtime-index assertions; Windows supplies no POSIX coverage. Those six additional Node lifetimes and repeated native checks remain costs. The same handled CLI carries all four require spellings, scoped/subpath preloads, typed TS/TSX outside include, exact preload order and post-entry option tokens. A separate mistyped preload must reject before main; that irreducible failed-startup actor adds at least one launcher and potentially an entry child, with native costs unmeasured. Existing fatal actors also carry constant-source orphan enum/package-format transitions. Separately seeded stale generations use the preceding actually joined actor PID and a fresh ESRCH/hostname proof; real register startup and real ttsx startup must each sweep their own seed. No extra PID-establishing child is added. An overall single-digit process budget remains uncertified.
  */
 export async function runtimeFrontdoorsCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: RuntimeBoundaryWorkspace,
 ): Promise<void> {
+  const retain = workspace.retain ?? BatchWorkspace.retain;
   const root = path.join(workspace.root, "tools/runtime-frontdoors");
   const register = path.resolve(
     path.dirname(workspace.installedTtsx),
@@ -61,6 +64,10 @@ export async function runtimeFrontdoorsCorpus(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     TTSC_CACHE_DIR: workspace.cache,
+    TTSC_BINARY: undefined,
+    TTSC_TSGO_BINARY: undefined,
+    NODE_OPTIONS: undefined,
+    NODE_PATH: undefined,
   };
   for (const name of [
     "TTSX_RUNTIME_MANIFEST",
@@ -137,20 +144,25 @@ export async function runtimeFrontdoorsCorpus(
       "decorated source must stay byte-identical across imported values and package formats",
     );
   };
+  let request = 0;
   const run = (args: string[], actorEnv: NodeJS.ProcessEnv = env) => {
     if (ownershipUnresolved)
       throw new Error("runtime actor cannot reuse unresolved input ownership");
     const result = E2eProcessTrace.spawnSync(process.execPath, args, {
       cwd: root,
-      env: actorEnv,
+      env: {
+        ...actorEnv,
+        TTSC_E2E_TRACE: runtimeTraceDirectory(
+          workspace.cache,
+          `runtime-frontdoor-${++request}`,
+        ),
+      },
       encoding: "utf8",
       windowsHide: true,
     });
     if (!isOrdinarilyClosedReadonlyLauncher(result)) {
       ownershipUnresolved = true;
-      BatchWorkspace.retain(
-        "native runtime frontdoor closure remained unresolved",
-      );
+      retain("native runtime frontdoor closure remained unresolved");
       throw new Error("native runtime frontdoor closure remained unresolved", {
         cause:
           result.error ??
@@ -172,15 +184,11 @@ export async function runtimeFrontdoorsCorpus(
         lastDepartedPid = result.pid;
         return result;
       }
-      BatchWorkspace.retain(
-        "runtime frontdoor PID closure could not be observed",
-      );
+      retain("runtime frontdoor PID closure could not be observed");
       ownershipUnresolved = true;
       throw error;
     }
-    BatchWorkspace.retain(
-      "runtime frontdoor PID remained live after synchronous return",
-    );
+    retain("runtime frontdoor PID remained live after synchronous return");
     ownershipUnresolved = true;
     throw new Error(
       "runtime frontdoor PID remained live after synchronous return",
@@ -488,9 +496,7 @@ export async function runtimeFrontdoorsCorpus(
           fs.writeFileSync(file, bytes);
         } catch (error) {
           ownershipUnresolved = true;
-          BatchWorkspace.retain(
-            "orphan input restoration failed after actual closures",
-          );
+          retain("orphan input restoration failed after actual closures");
           throw error;
         }
       });
@@ -514,6 +520,10 @@ export async function runtimeFrontdoorsCorpus(
           TTSC_CACHE_DIR: undefined,
           TTSC_BINARY: undefined,
           TTSC_TSGO_BINARY: undefined,
+          TTSC_E2E_TRACE: runtimeTraceDirectory(
+            workspace.cache,
+            "runtime-frontdoor-signals",
+          ),
         },
       );
     } catch (error) {
@@ -522,9 +532,7 @@ export async function runtimeFrontdoorsCorpus(
       );
     } finally {
       if (pending !== 0)
-        BatchWorkspace.retain(
-          "native signal session closure remained unresolved",
-        );
+        retain("native signal session closure remained unresolved");
     }
   }
   if (failures.length)

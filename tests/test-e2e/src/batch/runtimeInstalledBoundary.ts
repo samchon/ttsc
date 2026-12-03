@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
 import { readE2eTraceMeasurements } from "../internal/readE2eTraceMeasurements";
+import { runtimeTraceDirectory } from "./runtimeTraceDirectory";
 
 /**
  * Verifies installed ttsx transfers completed output and hooks to real Node
@@ -23,7 +24,7 @@ import { readE2eTraceMeasurements } from "../internal/readE2eTraceMeasurements";
  * @evidence contracts/testing.md#execution-ownership The installed compatibility runner awaits this named case against its prepared SDK and required runtime cells. Portable input-movement and cache-admission distinctions belong to the unit population.
  * @evidence contracts/e2e.md#necessary-boundary Bare package registration, inherited runtime hooks, Node's native resolution and map consumption, and cache reuse across process exits cannot be observed by direct calls to the source operations.
  * @evidence contracts/e2e.md#shared-execution All four installed launches share one SDK, authored fixture and cache. Two CLI processes are required for cross-process reuse, and the two public register processes exercise independent CJS and ESM startup.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each invocation has a separate trace directory. Cold starts in a new fixture cache, warm uses the same project and same cache, and registration starts only after that pair. Synchronous children settle before cleanup. An indeterminate launch preserves its fixture for the installation owner.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each invocation has a separate trace directory. CI retains those traces outside the consumer. Cold starts in a new fixture cache, warm uses the same project and same cache, and registration starts only after that pair. Synchronous children settle before cleanup. An indeterminate launch preserves its fixture for the installation owner.
  * @evidence contracts/e2e.md#preserved-coverage The review record in migration/1981-runtime.md identifies the exact retained witnesses and direct operation owners. The legacy paths still execute wider source-ownership, concurrency, invalidation and failure distinctions during rehearsal.
  */
 export function runtimeInstalledBoundary(workspace: {
@@ -133,8 +134,7 @@ export function runtimeInstalledBoundary(workspace: {
       args: string[],
       extraEnv?: NodeJS.ProcessEnv,
     ) => {
-      const trace = path.join(owner, `trace-${name}`);
-      fs.mkdirSync(trace);
+      const trace = runtimeTraceDirectory(owner, `runtime-installed-${name}`);
       const result = E2eProcessTrace.spawnSync(process.execPath, args, {
         cwd: root,
         env: { ...env, ...extraEnv, TTSC_E2E_TRACE: trace },
