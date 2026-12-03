@@ -25,13 +25,16 @@ import {
  * @evidence contracts/testing.md#behavioral-verification Built CLI, loader, resident session and MCP execute a real framed Node mapper; defaults and explicit false fail, mapped declarations/imports resolve, unchanged requests reuse their model, and source/config/schema changes refresh it.
  * @evidence contracts/testing.md#independent-expectations Authored numeric inputs prescribe literal 42/43 sets on the exported type alias; changing the schema to number removes the finite set. Permission denial must retain upstream's runExternalCode message.
  * @evidence contracts/testing.md#distinguishing-cases Covers omitted versus true/false permission, inherited true withdrawn by false, nonidentity mapping, unchanged reuse, mapped source edits, structural reload and external mapper-input changes.
- * @evidence contracts/testing.md#execution-ownership Discovered through test_e2e_graph_batch; one private project shares the built 7.1 native binary and graph package across CLI/API/MCP boundary checks.
+ * @evidence contracts/testing.md#execution-ownership The legacy Graph batch and candidate graph.mapper-permission receipt invoke this case. One private project uses a 7.1 producer through CLI, API and MCP.
  * @evidence contracts/e2e.md#necessary-boundary Actual flag transport, compiler permission, external mapper IO and resident snapshot publication cannot be proven by parser-only units.
- * @evidence contracts/e2e.md#shared-execution Reuses the batch's built graph SDK and producer; all mapper cases share one authored project and one resident edit/reload sequence, without installing or building a host per case.
+ * @evidence contracts/e2e.md#shared-execution The candidate passes its verified packed launcher and producer. The legacy caller uses the built 7.1 executable. All mapper cases share one authored project and one resident edit/reload sequence.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The project and mapper log are private. Session close and MCP stdin/exit joins finish before exit-owned fixture cleanup; unresolved closure retains the inputs.
  * @evidence contracts/e2e.md#preserved-coverage Adds the previously missing content-mapper boundary while existing graph scenes retain ordinary native, permission-repair and cancellation coverage.
  */
-export async function case_graph_content_mappers_require_invocation_permission(): Promise<void> {
+export async function case_graph_content_mappers_require_invocation_permission(target?: {
+  launcher: string;
+  binary: string;
+}): Promise<void> {
   const authored = FixtureFiles.read("graph/content-mappers");
   const files = Object.fromEntries(
     Object.entries(authored).map(([name, text]) => [
@@ -42,11 +45,13 @@ export async function case_graph_content_mappers_require_invocation_permission()
     ]),
   );
   const root = TestProject.createProject(files);
-  const binary = path.join(
-    path.dirname(resolveTtscgraphBinary()),
-    process.platform === "win32" ? "ttscgraph-7.1.exe" : "ttscgraph-7.1",
-  );
-  const launcher = resolveGraphLauncher();
+  const binary =
+    target?.binary ??
+    path.join(
+      path.dirname(resolveTtscgraphBinary()),
+      process.platform === "win32" ? "ttscgraph-7.1.exe" : "ttscgraph-7.1",
+    );
+  const launcher = target?.launcher ?? resolveGraphLauncher();
   const nativeEnv = {
     TTSC_GRAPH_BINARY: binary,
     TTSC_TSGO_ARGS: undefined,
