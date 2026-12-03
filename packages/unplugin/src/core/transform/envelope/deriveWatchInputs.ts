@@ -26,13 +26,13 @@ import { selectPluginSourceInputs } from "./selectPluginSourceInputs";
  * @evidence contracts/performance.md#efficient-algorithms
  *   First use can build the shared graph and declaration/key indexes; selection
  *   then traverses reachable edges/importers and scans selected dependency,
- *   resolver, host and plugin lists. A distinct lexical input string pays one
- *   native resolution, a new spelling one scratch check and an emitted one a
- *   keyed text query; a repeated string costs one Set lookup. Each graph input
- *   occurrence pays the scratch check and keyed text query, with cold physical
- *   spellings adding native identity observations. Local sets and output grow
- *   with selected inputs and their text; delegated temporary populations remain
- *   part of this computation rather than disappearing behind append helpers.
+ *   resolver, host and plugin lists. At admission, already-normalized lexical
+ *   paths use one Set lookup per occurrence. Host input keys may need native
+ *   resolution. Unseen lexical spellings pay a scratch check, and emitted ones
+ *   also query the identity memo. Each physical graph occurrence pays its own
+ *   scratch and identity checks. Cold identities add native observations.
+ *   Local sets, selector arrays and the output scale with selected paths and
+ *   their text.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Lexical duplicates share one emitted entry, while distinct lexical aliases
  *   remain separate. Graph inputs reuse an already-emitted physical identity.

@@ -11,8 +11,7 @@ import { createHostPathIdentityContext } from "../../../../../packages/unplugin/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a resolution candidate repeated by every importer of a closure costs
- * no path work after its first occurrence in one watch derivation.
+ * Verifies repeated watch paths need one scratch check per normalized spelling.
  *
  * Each importer records the same module-resolution probes for a shared import,
  * so an app's candidate list repeats each spelling once per importer. In the
@@ -23,13 +22,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author eight modules and one candidate list: absent probes, a directory link
  *    alias with its target, and a probe inside the scratch tree.
  * 2. Derive the entry's watch inputs with every module listing the candidates,
- *    then with only the entry listing them.
- * 3. Compare both outputs with the expected inputs, and their scratch-root reads
- *    with each other.
+ *    including a workspace key for the same scratch path with a dot segment.
+ * 3. Repeat with only the entry's candidates and without that workspace key.
+ *    Compare the ordered outputs and scratch-root reads.
  *
- * @evidence contracts/testing.md#behavioral-verification Two deriveWatchInputs calls over literal envelopes return the seven reached modules and the eight candidate spellings outside the scratch tree, and must read the supplied scratch root equally often whether one or all eight importers list the candidates.
- * @evidence contracts/testing.md#independent-expectations The expected list is enumerated from the fixture: graph targets plus every candidate spelling outside the scratch tree, each once. Equal reads follow from deduplication: a repeated occurrence cannot change the result, so it needs no scratch check. Oracle limit: the native resolution of a repeated candidate is not observable without replacing `node:path`, and a derivation that read the scratch root outside its per-input check would leave only the output assertions.
- * @evidence contracts/testing.md#distinguishing-cases The scratch-tree probe never enters the seen spellings, so its repeats separate skipping a repeated input from only moving the seen-spelling check ahead; it must still be excluded. The link alias and its target share a physical identity and must both stay, which rejects physical deduplication of lexical inputs. The per-delivery realpath bound belongs to test_transformttsc_bounds_watch_derivation_probes_per_module.
+ * @evidence contracts/testing.md#behavioral-verification Two deriveWatchInputs calls return the same ordered graph targets, candidates and independent workspace key. The second call omits seven candidate lists and a workspace spelling of the scratch probe. Both calls must read the scratch root equally often.
+ * @evidence contracts/testing.md#independent-expectations The fixture lists the graph targets in recorded order, the candidates outside scratch in input order and the workspace key as supplied. A dot segment leaves its path unchanged, so the second scratch spelling needs no second containment check. Reads count containment checks under the current scratch access pattern and do not measure path.resolve calls.
+ * @evidence contracts/testing.md#distinguishing-cases The rejected scratch candidate repeats across importers and as a workspace key. Rechecking it under another raw spelling fails the read bound. The link and its target both survive, while the workspace form of a kept candidate is deduplicated. An independent workspace key preserves its original spelling. The per-delivery realpath bound belongs to test_transformttsc_bounds_watch_derivation_probes_per_module.
  * @evidence contracts/testing.md#execution-ownership Unit test: the source-only runner calls deriveWatchInputs by direct import over a small temporary corpus with one directory link; no compiler, plugin, watcher or host runs.
  */
 export function test_watch_derivation_checks_each_distinct_resolution_candidate_once(): void {
@@ -60,7 +59,10 @@ export function test_watch_derivation_checks_each_distinct_resolution_candidate_
   ];
   const candidates = [...kept, "scratch/tsconfig.json"];
   const entry = path.join(root, main);
-  const derive = (importers: string[]) => {
+  const workspaceKey = [root, ".", "go.work"].join(path.sep);
+  const candidateKey = [root, ".", kept[0]].join(path.sep);
+  const scratchKey = [scratch, ".", "tsconfig.json"].join(path.sep);
+  const derive = (importers: string[], workspaceKeys: string[]) => {
     const result: ITtscCompilerTransformation.ISuccess = {
       type: "success",
       typescript: Object.fromEntries(
@@ -74,6 +76,9 @@ export function test_watch_derivation_checks_each_distinct_resolution_candidate_
           importers.map((file) => [file, candidates]),
         ),
       },
+      workspaceInputs: Object.fromEntries(
+        workspaceKeys.map((key) => [key, { entries: [] }]),
+      ),
     };
     const identityContext = createHostPathIdentityContext(
       DEFAULT_FILESYSTEM_OPERATIONS,
@@ -102,19 +107,19 @@ export function test_watch_derivation_checks_each_distinct_resolution_candidate_
     return { inputs, reads };
   };
 
-  // 1-2. Every importer lists the candidates, then only the entry does.
-  const repeated = derive(modules);
-  const single = derive([main]);
+  const repeated = derive(modules, [workspaceKey, candidateKey, scratchKey]);
+  const single = derive([main], [workspaceKey, candidateKey]);
 
   // 3. Same inputs, and repeats cost no scratch check.
-  const expected = [...siblings, ...kept]
-    .map((file) => path.join(root, file))
-    .sort();
-  assert.deepEqual([...repeated.inputs].sort(), expected);
+  const expected = [
+    ...[...siblings, ...kept].map((file) => path.join(root, file)),
+    workspaceKey,
+  ];
+  assert.deepEqual(repeated.inputs, expected);
   assert.deepEqual(repeated.inputs, single.inputs);
   assert.equal(
     repeated.reads,
     single.reads,
-    `7 repeated candidate lists read the scratch root ${repeated.reads - single.reads} more times`,
+    "Repeated spellings should need no additional scratch checks",
   );
 }
