@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import { listCompilerEntries } from "../input/listCompilerEntries";
 import { readJsoncFile } from "../project/readJsoncFile";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
-import { RuntimeInputProof } from "./RuntimeInputProof";
 
 /**
  * Turn what the upstream compiler says about one project into the filesystem
@@ -380,7 +380,7 @@ export namespace CompilerTraceObservations {
     const pending = [root];
     while (pending.length !== 0) {
       const directory = pending.pop()!;
-      const entries = RuntimeInputProof.listEntries(directory);
+      const entries = listCompilerEntries(directory);
       if (entries === undefined) {
         at(directory).directoryExists = false;
         continue;

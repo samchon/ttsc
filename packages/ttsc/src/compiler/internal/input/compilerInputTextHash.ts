@@ -1,4 +1,4 @@
-import { hashText } from "../utils/hashText";
+import { createHash } from "node:crypto";
 
 /**
  * Hash one observed byte buffer under the compiler's BOM decoding rules. UTF-16
@@ -34,4 +34,8 @@ export function compilerInputTextHash(bytes: Buffer): string {
       ? bytes.subarray(3)
       : bytes,
   );
+}
+
+function hashText(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }

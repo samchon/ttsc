@@ -1,9 +1,9 @@
 import type { ITtscCompilerTransformation } from "ttsc";
+import { nativeInputPredicateState } from "ttsc/internal/compiler-input";
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import { traceInvocation } from "../../tracing/traceInvocation";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { nativeInputPredicateState } from "./nativeInputPredicateState";
 import { sameHostInputRealpath } from "./sameHostInputRealpath";
 
 /**

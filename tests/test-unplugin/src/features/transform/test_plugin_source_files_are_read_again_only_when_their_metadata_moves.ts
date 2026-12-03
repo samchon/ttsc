@@ -43,7 +43,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls pluginSourceFilesDigest against controlled lstat and compares current digests with ttsc pluginSourceDigest; checks retained old bytes, rereads after edits, nonseparable stamps, refreshed clock, file addition/removal and absent clock reference.
  * @evidence contracts/testing.md#independent-expectations ttsc pluginSourceDigest reads current file content independently of the adapter metadata memo; changed bytes must disagree with a retained old digest. Shared upstream source discovery remains an oracle limitation for omissions common to both digest providers.
- * @evidence contracts/testing.md#distinguishing-cases Owns old/separable versus current/nonseparable stamps, metadata-held byte changes, a newer reference, changed file set and reference removal. Explicit old/new digest disagreement distinguishes reread from accidental identical content.
+ * @evidence contracts/testing.md#distinguishing-cases Covers separable and nonseparable stamps, metadata-held byte changes, renewed and removed references, and file set changes. With no reference, each source file supplies metadata only once because publication is already refused.
  * @evidence contracts/testing.md#execution-ownership The test-unplugin feature runner calls authored pluginSourceFilesDigest and refreshFilesystemClockReference directly. Native fixture enumeration and byte hashing are portable filesystem operations; neither pluginSourceDigest nor its selector starts Go, compiles a binary, installs a consumer or starts a product host.
  */
 export async function test_plugin_source_files_are_read_again_only_when_their_metadata_moves(): Promise<void> {
@@ -73,11 +73,15 @@ export async function test_plugin_source_files_are_read_again_only_when_their_me
   };
 
   const held = new Map<string, fs.BigIntStats>();
+  const observed = new Set<string>();
+  let fileObservations = 0;
   const filesystem: TtscTransformFilesystemOperations = {
     ...DEFAULT_FILESYSTEM_OPERATIONS,
-    lstat: (location) =>
-      held.get(path.resolve(location)) ??
-      DEFAULT_FILESYSTEM_OPERATIONS.lstat(location),
+    lstat: (location) => {
+      const key = path.resolve(location);
+      if (observed.has(key)) fileObservations++;
+      return held.get(key) ?? DEFAULT_FILESYSTEM_OPERATIONS.lstat(location);
+    },
   };
   /** Hold every present file's metadata where it stands now. */
   const hold = () => {
@@ -146,9 +150,15 @@ export async function test_plugin_source_files_are_read_again_only_when_their_me
   edit("// four\n");
   assert.equal(digest(), before, "kept under a reference");
   refreshFilesystemClockReference(undefined, filesystem);
+  for (const file of files()) observed.add(path.resolve(file));
   assert.equal(
     digest(),
     pluginSourceDigest(source),
     "a signature no reference separates is not reused, as after a clock rollback",
+  );
+  assert.equal(
+    fileObservations,
+    observed.size,
+    "an unseparable digest needs no post-read metadata walk",
   );
 }

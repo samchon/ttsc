@@ -34,6 +34,10 @@
       "types": "./src/internal/systemTempOutsideProject.ts",
       "default": "./lib/internal/systemTempOutsideProject.js"
     },
+    "./internal/compiler-input": {
+      "types": "./src/internal/compilerInput.ts",
+      "default": "./lib/internal/compilerInput.js"
+    },
     "./register": {
       "types": "./src/register.ts",
       "default": "./lib/register.js"
@@ -67,6 +71,10 @@
       "./internal/system-temp": {
         "types": "./lib/internal/systemTempOutsideProject.d.ts",
         "default": "./lib/internal/systemTempOutsideProject.js"
+      },
+      "./internal/compiler-input": {
+        "types": "./lib/internal/compilerInput.d.ts",
+        "default": "./lib/internal/compilerInput.js"
       },
       "./register": {
         "types": "./lib/register.d.ts",

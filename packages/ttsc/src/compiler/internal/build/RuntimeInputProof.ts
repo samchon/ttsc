@@ -5,6 +5,10 @@ import path from "node:path";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { compilerInputTextHash } from "../input/compilerInputTextHash";
+import { listCompilerEntries } from "../input/listCompilerEntries";
+import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
+import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
@@ -15,7 +19,7 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  * Failed or unsupported observations withhold reuse.
  *
  * @evidence contracts/common.md#principled-implementation Replay compares generation witnesses with current existence, stat, decoded text, physical identity and directory membership. Native version-one file, optional-file, entry and directory codecs use explicit tags, raw file/link bytes and sorted nul-delimited records. Compiler text strips UTF-8 BOM or decodes even UTF-16LE/BE bytes before SHA-256; host directory presence uses its separate domain marker.
- * @evidence contracts/common.md#clear-and-simple-design One namespace separates result admission, declared host inputs, compiler predicates and the native version-one codec. Private physical/absence and SHA-256 helpers serve the codecs without merging their meanings.
+ * @evidence contracts/common.md#clear-and-simple-design Result admission and declared host inputs stay here. Compiler text, directory listings and native predicate bytes share the bundler's readers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown codecs, failed reads and producer proof failures decline admission. Only ENOENT/ENOTDIR prove absence; other physical-resolution errors remain unavailable. Following stat classifies compiler views while lstat retains native link kinds; only the producer private output subtree is excluded.
  * @evidence contracts/common.md#meaningful-documentation Native prose identifies generation proof, codec ownership and refusal semantics; private helper comments identify query, byte, decoded-text and null/error boundaries.
  * @evidence contracts/portability.md#os-neutral-implementation Native stat, lstat and realpath retain actual kinds, targets and spellings without case assumptions. POSIX realpath comparisons preserve byte identity, including when older records with decoded replacements must be rejected. Compiler directory entries sort by UTF-8 bytes.
@@ -85,6 +89,9 @@ export namespace RuntimeInputProof {
       for (const [name, observed] of Object.entries(
         graph?.inputObservations ?? {},
       )) {
+        // Compiler replay already covered the graph's compiler predicates.
+        if (compilerReplayed && observed.nativePredicates === undefined)
+          continue;
         const file = path.resolve(projectRoot, name);
         const relative = path.relative(emitDir, file);
         if (
@@ -93,11 +100,6 @@ export namespace RuntimeInputProof {
             relative !== ".." &&
             !relative.startsWith(".." + path.sep))
         )
-          continue;
-        // The graph's compiler predicates are a projection of the population
-        // the caller replays whole, so only a native contributor's own
-        // predicates, which that population never carries, are replayed here.
-        if (compilerReplayed && observed.nativePredicates === undefined)
           continue;
         if (
           !observationHolds(
@@ -118,7 +120,7 @@ export namespace RuntimeInputProof {
         let current: string | null = null;
         try {
           if (fs.statSync(file).isFile())
-            current = textHash(fs.readFileSync(file));
+            current = compilerInputTextHash(fs.readFileSync(file));
         } catch (error) {
           if (!missing(error)) return false;
         }
@@ -134,25 +136,27 @@ export namespace RuntimeInputProof {
    * Observe a declared host input under its existing raw-file or directory-kind
    * codec. Descriptor resolution can declare directories as presence inputs;
    * those are distinct from compiler source reads and directory enumeration.
-   * Native identity and metadata bracket the observation. Missing paths carry
-   * null witnesses, while unavailable or changing observations throw.
+   * Native identity and metadata bracket existing inputs. An absent lexical
+   * entry needs one lstat. A link still needs its target checked separately.
    *
    * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and full native metadata checked before and after.
    * @evidence contracts/common.md#clear-and-simple-design One observer supplies the same declared-host codec to input capture and retained-result admission, independently of compiler text and enumeration predicates.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only ENOENT/ENOTDIR establish absence; unsupported entry kinds, read failures and changing witnesses refuse reuse instead of becoming empty content.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes directory presence from directory membership, states the producer codec and explains failure semantics.
    * @evidence contracts/portability.md#os-neutral-implementation Native following stat, realpath and byte reads retain actual host links and physical spellings without OS-name or separator guesses.
-   * @evidence contracts/performance.md#efficient-algorithms File observations hash their complete byte buffer and bracket native metadata; directory presence hashes a fixed marker without scanning members.
+   * @evidence contracts/performance.md#efficient-algorithms An absent lexical entry uses one lstat and no realpath. Present input metadata serves the opening bracket, with following stat for links. File observations hash their actual bytes; directory presence hashes a fixed marker.
    * @evidence contracts/performance.md#reuse-equivalent-work Capture and admission share the producer's codec, but every invocation observes current witnesses and retains no path-only truth.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Read buffers and stat records are call-local; synchronous filesystem calls leave no retained handle or watcher.
    */
   export function observeHostInput(
     file: string,
   ): readonly [string | null, string | null] {
+    const entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (entry === undefined) return [null, null];
     const beforePhysical = physical(file);
-    let before: fs.BigIntStats;
+    let before = entry;
     try {
-      before = fs.statSync(file, { bigint: true });
+      if (entry.isSymbolicLink()) before = fs.statSync(file, { bigint: true });
     } catch (error) {
       if (!missing(error)) throw error;
       if (beforePhysical !== null || physical(file) !== null)
@@ -241,7 +245,7 @@ export namespace RuntimeInputProof {
    * @evidence contracts/portability.md#os-neutral-implementation As replay.
    * @evidence contracts/performance.md#efficient-algorithms As replay, with one yield per batch.
    * @evidence contracts/performance.md#reuse-equivalent-work As replay.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The generator holds its resolved-directory map until it completes or is dropped.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The generator holds the ordered predicates until it completes or is dropped. The caller owns the content session and its directory memo.
    */
   export function* replaySteps(
     observations: Readonly<
@@ -269,26 +273,13 @@ export namespace RuntimeInputProof {
           : /[\\/]node_modules[\\/]/.test(file)
             ? 2
             : 1;
-    const ordered: Record<
-      string,
-      ITtscCompilerTransformation.IInputObservation
-    > = Object.create(null);
-    for (const level of [0, 1, 2, 3])
-      for (const [file, observed] of Object.entries(observations))
-        if (rank(file, observed) === level) ordered[file] = observed;
-    observations = ordered;
-    const resolved = new Map<string, string | null>();
-    const native = (file: string): string | null => {
-      let current = resolved.get(file);
-      if (current === undefined) {
-        current = physical(file);
-        resolved.set(file, current);
-      }
-      return current;
-    };
+    const ordered: [string, ITtscCompilerTransformation.IInputObservation][][] =
+      [[], [], [], []];
+    for (const entry of Object.entries(observations))
+      ordered[rank(...entry)]!.push(entry);
     let visited = 0;
     try {
-      for (const [file, observed] of Object.entries(observations)) {
+      for (const [file, observed] of ordered.flat()) {
         if (++visited % 256 === 0) yield;
         const relative = path.relative(excluded, file);
         if (
@@ -337,7 +328,7 @@ export namespace RuntimeInputProof {
             (((row?.[1] ?? null) !== observed.realpath.path ||
               (process.platform !== "win32" &&
                 observed.realpath.path.includes("\ufffd"))) &&
-              native(file) !== observed.realpath.path)
+              physical(file) !== observed.realpath.path)
           )
             return file;
         }
@@ -362,7 +353,7 @@ export namespace RuntimeInputProof {
    */
   export const textCodec: RuntimeInputContents.Codec = {
     name: "compiler-text",
-    digest: (bytes) => textHash(bytes),
+    digest: compilerInputTextHash,
   };
 
   /** Compare a recorded directory listing with the compiler's current view. */
@@ -370,96 +361,62 @@ export namespace RuntimeInputProof {
     file: string,
     recorded: { directories: string[]; files: string[] },
   ): boolean {
-    const current = listEntries(file) ?? { directories: [], files: [] };
+    const current = listCompilerEntries(file) ?? { directories: [], files: [] };
     return JSON.stringify(current) === JSON.stringify(recorded);
   }
 
-  /**
-   * A directory's entries as the compiler's enumeration sees them: names of
-   * subdirectories and files, links classified by their targets, inaccessible
-   * targets omitted, each list sorted by UTF-8 bytes. Undefined when the
-   * directory cannot be listed.
-   *
-   * @evidence contracts/common.md#principled-implementation The view follows links and omits unclassifiable entries as the compiler's own enumeration does, so a recorded and a current listing compare the same thing.
-   * @evidence contracts/common.md#clear-and-simple-design One projection serves recording and replay.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A listing failure is reported, not turned into an empty directory, so a recorder can record absence instead.
-   * @evidence contracts/common.md#meaningful-documentation The prose states classification, omission, order and the failure result.
-   * @evidence contracts/portability.md#os-neutral-implementation Native readdir and following stat classify entries; names are compared as returned, ordered by UTF-8 bytes.
-   * @evidence contracts/performance.md#efficient-algorithms One readdir, one stat per link and an O(n log n) sort of the names.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A fresh observation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The returned lists belong to the caller; no handle is retained.
-   */
-  export function listEntries(
-    file: string,
-  ): { directories: string[]; files: string[] } | undefined {
-    const directories: string[] = [];
-    const files: string[] = [];
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(file, { withFileTypes: true });
-    } catch {
-      return undefined;
-    }
-    for (const entry of entries) {
-      try {
-        const stat = entry.isSymbolicLink()
-          ? fs.statSync(path.join(file, entry.name))
-          : entry;
-        if (stat.isDirectory()) directories.push(entry.name);
-        else if (stat.isFile()) files.push(entry.name);
-      } catch {
-        /* Compiler enumeration omits inaccessible link targets. */
-      }
-    }
-    const compare = (a: string, b: string): number =>
-      Buffer.compare(Buffer.from(a), Buffer.from(b));
-    return {
-      directories: directories.sort(compare),
-      files: files.sort(compare),
-    };
-  }
-  /** Compare one compiler query record with the corresponding current queries. */
+  /** Compare recorded predicates with the current compiler and native views. */
   function observationHolds(
     file: string,
     observed: ITtscCompilerTransformation.IInputObservation,
   ): boolean {
-    for (const predicate of observed.nativePredicates ?? [])
-      if (
-        predicate.version !== 1 ||
-        !predicate.identityStable ||
-        physical(file) !== predicate.realpath ||
-        nativeDigest(file, predicate.kind) !== predicate.digest
-      )
+    for (const predicate of observed.nativePredicates ?? []) {
+      if (predicate.version !== 1 || !predicate.identityStable) return false;
+      const current = nativeInputPredicateState(
+        file,
+        predicate.kind,
+        nativeView,
+        {
+          realpath: (value) => value === predicate.realpath,
+        },
+      );
+      if (current === undefined || current.digest !== predicate.digest)
         return false;
-    let kind: "file" | "directory" | "missing" = "missing";
-    try {
-      const stat = fs.statSync(file);
-      kind = stat.isDirectory() ? "directory" : "file";
-    } catch (error) {
-      if (!missing(error)) return false;
     }
     if (
-      observed.fileExists !== undefined &&
-      observed.fileExists !== (kind === "file")
-    )
-      return false;
-    if (
-      observed.directoryExists !== undefined &&
-      observed.directoryExists !== (kind === "directory")
-    )
-      return false;
-    if (observed.stat !== undefined && observed.stat !== kind) return false;
-    if (observed.readFile !== undefined) {
-      let hash: string | null = null;
-      try {
-        if (kind !== "directory") hash = textHash(fs.readFileSync(file));
-      } catch {
-        /* Compiler read failed. */
-      }
+      observed.fileExists !== undefined ||
+      observed.directoryExists !== undefined ||
+      observed.stat !== undefined ||
+      observed.readFile !== undefined
+    ) {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      const kind =
+        stat === undefined
+          ? "missing"
+          : stat.isDirectory()
+            ? "directory"
+            : "file";
       if (
-        observed.readFile.ok ? hash !== observed.readFile.hash : hash !== null
+        (observed.fileExists !== undefined &&
+          observed.fileExists !== (kind === "file")) ||
+        (observed.directoryExists !== undefined &&
+          observed.directoryExists !== (kind === "directory")) ||
+        (observed.stat !== undefined && observed.stat !== kind)
       )
         return false;
+      if (observed.readFile !== undefined) {
+        let hash: string | null = null;
+        try {
+          if (kind !== "directory")
+            hash = compilerInputTextHash(fs.readFileSync(file));
+        } catch {
+          // The compiler read failed.
+        }
+        if (
+          observed.readFile.ok ? hash !== observed.readFile.hash : hash !== null
+        )
+          return false;
+      }
     }
     if (observed.realpath !== undefined) {
       const current = physical(file);
@@ -470,137 +427,16 @@ export namespace RuntimeInputProof {
       )
         return false;
     }
-    if (observed.accessibleEntries !== undefined) {
-      const directories: string[] = [];
-      const files: string[] = [];
-      let entries: fs.Dirent[] = [];
-      try {
-        entries = fs.readdirSync(file, { withFileTypes: true });
-      } catch {
-        /* Compiler enumeration returns an empty view. */
-      }
-      for (const entry of entries) {
-        try {
-          const stat = entry.isSymbolicLink()
-            ? fs.statSync(path.join(file, entry.name))
-            : entry;
-          if (stat.isDirectory()) directories.push(entry.name);
-          else if (stat.isFile()) files.push(entry.name);
-        } catch {
-          /* Compiler enumeration omits inaccessible link targets. */
-        }
-      }
-      const compare = (a: string, b: string): number =>
-        Buffer.compare(Buffer.from(a), Buffer.from(b));
-      if (
-        JSON.stringify({
-          directories: directories.sort(compare),
-          files: files.sort(compare),
-        }) !== JSON.stringify(observed.accessibleEntries)
-      )
-        return false;
-    }
-    return true;
-  }
-
-  /**
-   * Reproduce native version-one file, optional-file, entry and directory
-   * bytes.
-   */
-  function nativeDigest(file: string, kind: string): string {
-    if (kind === "file") return digest(fs.readFileSync(file));
-    if (kind === "optional-file") {
-      try {
-        return fs.statSync(file).isFile()
-          ? digest(
-              Buffer.concat([Buffer.from("file\0"), fs.readFileSync(file)]),
-            )
-          : digest("missing\0");
-      } catch (error) {
-        if (missing(error)) return digest("missing\0");
-        throw error;
-      }
-    }
-    if (kind === "entry") {
-      try {
-        const entry = fs.lstatSync(file);
-        return entry.isSymbolicLink()
-          ? digest(
-              Buffer.concat([
-                Buffer.from("symlink\0"),
-                fs.readlinkSync(file, { encoding: "buffer" }),
-              ]),
-            )
-          : digest(
-              (entry.isDirectory()
-                ? "directory"
-                : entry.isFile()
-                  ? "file"
-                  : "other") + "\0",
-            );
-      } catch (error) {
-        if (missing(error)) return digest("missing\0");
-        throw error;
-      }
-    }
-    if (kind !== "directory") throw new Error("unsupported native input codec");
-    const records: Buffer[] = [];
-    const names =
-      process.platform === "win32"
-        ? fs.readdirSync(file).map((name) => Buffer.from(name))
-        : fs.readdirSync(file, { encoding: "buffer" });
-    for (const name of names) {
-      const target =
-        process.platform === "win32"
-          ? path.join(file, name.toString())
-          : Buffer.concat([Buffer.from(file + path.sep), name]);
-      const entry = fs.lstatSync(target);
-      const entryKind = entry.isDirectory()
-        ? "directory"
-        : entry.isFile()
-          ? "file"
-          : entry.isSymbolicLink()
-            ? "symlink"
-            : "other";
-      const link = entry.isSymbolicLink()
-        ? fs.readlinkSync(target, { encoding: "buffer" })
-        : Buffer.alloc(0);
-      records.push(
-        Buffer.concat([name, Buffer.from("\0" + entryKind + "\0"), link]),
-      );
-    }
-    records.sort(Buffer.compare);
-    return digest(
-      Buffer.concat(
-        records.flatMap((record, index) =>
-          index === 0 ? [record] : [Buffer.from([0]), record],
-        ),
-      ),
+    return (
+      observed.accessibleEntries === undefined ||
+      entriesHold(file, observed.accessibleEntries)
     );
   }
 
-  /** Hash compiler-decoded text, retaining the BOM and UTF-16 producer policy. */
-  function textHash(bytes: Buffer): string {
-    if (
-      bytes.length >= 2 &&
-      ((bytes[0] === 0xff && bytes[1] === 0xfe) ||
-        (bytes[0] === 0xfe && bytes[1] === 0xff))
-    ) {
-      const text = Buffer.from(
-        bytes.subarray(2, 2 + Math.floor((bytes.length - 2) / 2) * 2),
-      );
-      if (bytes[0] === 0xfe) text.swap16();
-      return digest(Buffer.from(text.toString("utf16le"), "utf8"));
-    }
-    return digest(
-      bytes.length >= 3 &&
-        bytes[0] === 0xef &&
-        bytes[1] === 0xbb &&
-        bytes[2] === 0xbf
-        ? bytes.subarray(3)
-        : bytes,
-    );
-  }
+  const nativeView = {
+    ...nativeCompilerInputFilesystem,
+    realpath: RuntimeFilesystem.realpathWitness,
+  };
 
   /** Obtain a physical comparison witness, with null only for native absence. */
   function physical(file: string): string | null {
