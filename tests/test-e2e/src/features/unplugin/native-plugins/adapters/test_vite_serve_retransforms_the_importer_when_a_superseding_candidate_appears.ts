@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { waitFor } from "../../../../../../utils/src/internal/waitFor";
 import { createLinkedWorkspaceFixture } from "../../../../internal/unplugin/internal/adapter-vite-serve/createLinkedWorkspaceFixture";
@@ -18,18 +20,20 @@ import { startViteServer } from "../../../../internal/unplugin/internal/adapter-
  * reload.
  *
  * 1. Start a dev server and request the entry module.
- * 2. Create the superseding TypeScript candidate.
- * 3. Assert the importer is invalidated and a full reload reaches the client.
+ * 2. Create an unrelated file outside the app and require the same cached
+ *    transform.
+ * 3. Create the superseding candidate, require invalidation and observe a full
+ *    reload.
  * 4. Request the entry module again.
  *
- * @evidence contracts/testing.md#behavioral-verification Preferred candidate creation clears cached importer, sends full-reload and permits another entry request.
- * @evidence contracts/testing.md#independent-expectations Resolver priority of fixture supersedingSource fixes invalidation requirement; literal HMR event type checks notification.
- * @evidence contracts/testing.md#distinguishing-cases Missing preferred path becoming real, cached importer invalidation and subsequent request.
+ * @evidence contracts/testing.md#behavioral-verification An unrelated creation keeps the exact cached transform after several poll intervals. Preferred candidate creation clears it, sends full-reload and permits another entry request.
+ * @evidence contracts/testing.md#independent-expectations The unrelated sibling is outside the app and compiler observations. Resolver priority of supersedingSource requires invalidation on its creation. Literal full-reload identifies the client's event.
+ * @evidence contracts/testing.md#distinguishing-cases An unrecorded creation preserves the live generation, while creation of the recorded preferred candidate invalidates it and forces a new delivery.
  * @evidence contracts/testing.md#execution-ownership The legacy scenarios batch and the candidate unplugin.vite-serve receipt both await this function. The actual Vite server, compiler watcher and HMR client own the invalidation proof.
  * @evidence contracts/e2e.md#necessary-boundary Actual Vite server/compiler watcher/HMR client connection detects missing-candidate subscription loss.
  * @evidence contracts/e2e.md#shared-execution One server and one fixture serve the cold request and the request after the preferred candidate appears. Both use the same native artifacts.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private fixture paths separate mutable inputs and cache identity across entries. The original client closes before the server. Body and closure failures retain their own causes. Tracked roots end at process exit.
- * @evidence contracts/e2e.md#preserved-coverage Retained assertions: preferred candidate creation clears cached importer, sends full-reload and permits another entry request. No portable assertion is transferred or waived; the stated boundary and oracle limitations remain.
+ * @evidence contracts/e2e.md#preserved-coverage The same server retains the 1.6 second unrelated-file control from test_vite_serve_ignores_an_unrelated_missing_file_creation, the preferred-candidate invalidation, full reload and successful re-request. The separate legacy control remains during rehearsal.
  */
 export async function test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears(): Promise<void> {
   const fixture = createLinkedWorkspaceFixture();
@@ -39,9 +43,19 @@ export async function test_vite_serve_retransforms_the_importer_when_a_supersedi
   try {
     await requestMainModule(server);
     const node = await mainModuleNode(server);
-    assert.ok(
-      node.transformResult !== null && node.transformResult !== undefined,
-      "the first request must leave a cached transform on the module node",
+    const original = node.transformResult;
+    assert.ok(original, "the first request must cache the importer");
+    fs.writeFileSync(
+      path.join(path.dirname(fixture.app), "unrelated.ts"),
+      "export const unrelated: number = 1;\n",
+      "utf8",
+    );
+    // Keep the old control's observation window across the 500ms fallback poll.
+    await delay(1_600);
+    assert.equal(
+      node.transformResult,
+      original,
+      "an unrelated creation must keep the cached importer",
     );
     events = await observeReloadEvents(server);
 
