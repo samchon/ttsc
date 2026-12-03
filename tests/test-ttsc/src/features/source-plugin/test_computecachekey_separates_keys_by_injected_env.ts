@@ -7,30 +7,17 @@ import {
 } from "../../internal/source-build-unit";
 
 /**
- * Verifies computeCacheKey separates cache keys by its injected `env` argument,
- * independently of `process.env`.
+ * Verifies the injected Go settings partition native plugin cache keys.
  *
- * A programmatic `TtscCompiler` passes its effective instance environment (`{
- * ...process.env, ...context.env }`) into the source-build cache key so two
- * instances that pin different Go build variables never reuse one another's
- * plugin binaries. The key must fold in the passed `env`, not the ambient
- * `process.env`; otherwise instances with contradictory `context.env` collide
- * on one cache entry.
+ * 1. Compute one key for the authored source and an explicit build environment.
+ * 2. Change one Go setting at a time and require a different key for each.
+ * 3. Vary temporary paths, repeat the original request and require reuse.
+ * 4. Change the compiler target and then the source bytes in separate requests.
  *
- * Transformation direction with a boundary twin: two `env` objects differing
- * only in `GOFLAGS` must yield different keys, while a repeat with an identical
- * `env` must yield the same key. Neither call touches `process.env` or spawns a
- * Go toolchain, so the difference can only come from the injected argument.
- *
- * 1. Compute the key for a plugin source with `env.GOFLAGS = "-tags=alpha"`.
- * 2. Compute it again with `env.GOFLAGS = "-tags=beta"`, then a third time
- *    re-using the first `env`.
- * 3. Assert the first two differ and the first and third match.
- *
- * @evidence contracts/testing.md#behavioral-verification computeCacheKey is called three times on one Go module with injected env objects {GOFLAGS: '-tags=alpha'}, {GOFLAGS: '-tags=beta'} and alpha again: the alpha and beta keys must differ and the repeated alpha call must reproduce the first key.
- * @evidence contracts/testing.md#independent-expectations The programmatic compiler contract uses its injected effective environment; distinct GOFLAGS affect the build while equal effective options denote equivalent input.
- * @evidence contracts/testing.md#distinguishing-cases Alpha versus beta GOFLAGS are the changing property and a repeated alpha is the same-input control; because the only difference between the first two calls is the injected env, the keys prove the argument is consulted. The test does not check that process.env is untouched.
- * @evidence contracts/testing.md#execution-ownership A unit test calling computeCacheKey directly on a temp Go module with no goBinary and no go.mod replace directive, so no Go process is spawned and no native build or consumer host is involved.
+ * @evidence contracts/testing.md#behavioral-verification The actual key owner receives identical source and explicit environment except for one setting per row. Changing Go flags, target OS, architecture, SDK version, compiler version or source bytes must reject the original key, while the same inputs across private scratch paths reproduce it.
+ * @evidence contracts/testing.md#independent-expectations Go chooses different artifacts for differing target, tags or toolchain inputs. The launcher replaces each caller-supplied scratch path before running Go, so those paths cannot choose another artifact. Authored source bytes determine the content-change control.
+ * @evidence contracts/testing.md#distinguishing-cases Each keyed value changes independently. Both wholly identical and scratch-only inputs reuse, before a source edit rejects the otherwise identical request. The installed tool and delegated SDK witnesses separately prove the real output and no extra build.
+ * @evidence contracts/testing.md#execution-ownership TestExecutor runs this named source unit. The real key owner reads one temporary stdlib-free module without a selected Go executable or replacement directive, so no Go toolchain or consumer starts.
  */
 export function test_computecachekey_separates_keys_by_injected_env() {
   const root = TestProject.tmpdir("ttsc-source-plugin-");
@@ -58,31 +45,53 @@ export function test_computecachekey_separates_keys_by_injected_env() {
     "package main\n",
   );
 
-  const alphaEnv: NodeJS.ProcessEnv = { GOFLAGS: "-tags=alpha" };
-  const betaEnv: NodeJS.ProcessEnv = { GOFLAGS: "-tags=beta" };
+  const env = {
+    GOFLAGS: "-tags=alpha",
+    GOOS: "linux",
+    GOARCH: "amd64",
+    GOVERSION: "go1.26.0",
+    TEMP: path.join(root, "first-temp"),
+  };
+  const inputs = {
+    dir: plugin,
+    entry: ".",
+    env,
+    ttscVersion: "1.0.0",
+    tsgoVersion: "7.0.0-dev",
+  };
+  const original = computeCacheKey(inputs);
+  assert.match(original, /^[0-9a-f]{32}$/);
+  for (const [name, value] of Object.entries({
+    GOFLAGS: "-tags=beta",
+    GOOS: "windows",
+    GOARCH: "arm64",
+    GOVERSION: "go1.26.1",
+  }))
+    assert.notEqual(
+      computeCacheKey({ ...inputs, env: { ...env, [name]: value } }),
+      original,
+      `${name} must choose another artifact key`,
+    );
 
-  const alpha = computeCacheKey({
-    dir: plugin,
-    entry: ".",
-    env: alphaEnv,
-    ttscVersion: "1.0.0",
-    tsgoVersion: "7.0.0-dev",
-  });
-  const beta = computeCacheKey({
-    dir: plugin,
-    entry: ".",
-    env: betaEnv,
-    ttscVersion: "1.0.0",
-    tsgoVersion: "7.0.0-dev",
-  });
-  const alphaAgain = computeCacheKey({
-    dir: plugin,
-    entry: ".",
-    env: alphaEnv,
-    ttscVersion: "1.0.0",
-    tsgoVersion: "7.0.0-dev",
-  });
-
-  assert.notEqual(alpha, beta);
-  assert.equal(alpha, alphaAgain);
+  const scratch = path.join(root, "other-temp");
+  assert.equal(
+    computeCacheKey({
+      ...inputs,
+      env: {
+        ...env,
+        GOTMPDIR: scratch,
+        TEMP: scratch,
+        TMP: scratch,
+        TMPDIR: scratch,
+      },
+    }),
+    original,
+  );
+  assert.equal(computeCacheKey(inputs), original);
+  assert.notEqual(
+    computeCacheKey({ ...inputs, tsgoVersion: "7.1.0-dev" }),
+    original,
+  );
+  fs.appendFileSync(path.join(plugin, "main.go"), "// changed plugin source\n");
+  assert.notEqual(computeCacheKey(inputs), original);
 }
