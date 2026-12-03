@@ -11,7 +11,7 @@ import { CaseReceipts } from "../../../../utils/src/CaseReceipts";
  *
  * @evidence contracts/testing.md#behavioral-verification Uses the real case ledger with awaited in-process callbacks. It observes the same verification and outcome hooks used by the candidate boundary entry.
  * @evidence contracts/testing.md#independent-expectations The authored plan, held Promise, specific skip reasons and thrown object establish independently expected outcomes and failure identity.
- * @evidence contracts/testing.md#distinguishing-cases Positive settlement, a permitted skip, required skip, early verification, asynchronous rejection, unknown and duplicate execution, missing ID, unqualified false and zero work produce distinct outcomes.
+ * @evidence contracts/testing.md#distinguishing-cases Positive settlement, permitted and required skips, malformed skip outcomes, early verification, asynchronous rejection, unknown and duplicate execution, missing ID, unqualified false and zero work produce distinct outcomes.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner discovers this export under features. No compiler, installer, host or filesystem scenario is involved.
  */
 export async function test_case_receipts_require_observed_outcomes(): Promise<void> {
@@ -103,6 +103,27 @@ export async function test_case_receipts_require_observed_outcomes(): Promise<vo
       );
       return true;
     },
+  );
+
+  const malformedOutcomes: CaseReceipts.Receipt[] = [];
+  const malformed = new CaseReceipts({
+    expected: [
+      { id: "missing-reason" },
+      { id: "blank-reason" },
+      { id: "pass" },
+    ],
+    observe: (outcome) => malformedOutcomes.push(outcome),
+  });
+  await malformed.run("missing-reason", () => ({}) as { skip: string });
+  malformed.skip("blank-reason", " ");
+  await malformed.run("pass", () => undefined);
+  check(malformed, [
+    "missing-reason: callback failed",
+    "blank-reason: callback failed",
+  ]);
+  assert.deepEqual(
+    malformedOutcomes.map(({ status }) => status),
+    ["failed", "failed", "returned"],
   );
 
   const skipped = new CaseReceipts({

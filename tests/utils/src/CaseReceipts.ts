@@ -37,7 +37,7 @@ export class CaseReceipts {
   /**
    * Awaits the selected callback and retains its outcome for verification.
    *
-   * @evidence contracts/common.md#principled-implementation The first entry claims the ID before invoking the callback. Await distinguishes a fulfilled callback from any synchronous or asynchronous failure. False is reserved for explicit non-coverage.
+   * @evidence contracts/common.md#principled-implementation The first entry claims the ID before invoking the callback. Await distinguishes a fulfilled callback from any synchronous or asynchronous failure. A skip requires a non-empty reason.
    * @evidence contracts/common.md#clear-and-simple-design The callback owns its work and resources. The returned promise settles after observation. Verification owns the collective verdict.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A duplicate or unplanned case cannot run. Original rejection values remain intact, and false never becomes a passing receipt.
    * @evidence contracts/common.md#meaningful-documentation Documents awaited settlement and distinct outcomes. The receipt stores the callback's elapsed milliseconds, excluding publication.
@@ -65,12 +65,7 @@ export class CaseReceipts {
       receipt =
         value === undefined
           ? { id, status: "returned", elapsedMs }
-          : {
-              id,
-              status: "skipped",
-              reason: value.skip,
-              elapsedMs,
-            };
+          : this.skipped(id, value?.skip, elapsedMs);
     } catch (error) {
       receipt = {
         id,
@@ -85,7 +80,7 @@ export class CaseReceipts {
   /**
    * Records an actual decision to skip a case before invoking its callback.
    *
-   * @evidence contracts/common.md#principled-implementation The skip takes one planned slot through the same admission as execution. Verification compares the supplied reason with the plan.
+   * @evidence contracts/common.md#principled-implementation The skip takes one planned slot through the same admission as execution. An absent or blank reason fails. Verification compares a valid reason with the plan.
    * @evidence contracts/common.md#clear-and-simple-design The caller supplies its capability observation as a reason. The ledger uses the plan to accept or reject the decision.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No callback or successful execution is manufactured for a skipped ID.
    * @evidence contracts/common.md#meaningful-documentation Distinguishes an explicit skip before entry from an unavailable capability discovered by a callback.
@@ -95,8 +90,7 @@ export class CaseReceipts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The skip occupies one result slot and acquires no resources.
    */
   public skip(id: string, reason: string): void {
-    if (this.enter(id))
-      this.publish({ id, status: "skipped", reason, elapsedMs: 0 });
+    if (this.enter(id)) this.publish(this.skipped(id, reason, 0));
   }
 
   /**
@@ -124,7 +118,10 @@ export class CaseReceipts {
           new Error(`${id}: callback failed`, { cause: result.error }),
         );
       } else if (result.status === "skipped") {
-        if (result.reason !== expectation.skipReason)
+        if (
+          expectation.skipReason === undefined ||
+          result.reason !== expectation.skipReason
+        )
           errors.push(new Error(`${id}: unplanned skip: ${result.reason}`));
       } else if (expectation.skipRequired) {
         errors.push(
@@ -143,7 +140,7 @@ export class CaseReceipts {
    * @evidence contracts/common.md#principled-implementation The trace runtime owns the absolute output root, writer sequence and integrity markers. Each callback outcome supplies its own status and elapsed milliseconds.
    * @evidence contracts/common.md#clear-and-simple-design One observer adapts outcome fields to the existing test trace. It never runs or verifies a callback.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Disabled tracing creates no output. Error formatting has no authority over the actual failure retained by verification.
-   * @evidence contracts/common.md#meaningful-documentation The suite identifies a logical population within the existing trace writer.
+   * @evidence contracts/common.md#meaningful-documentation The suite identifies a logical population within the existing trace writer. Bounded failure text includes nested aggregate errors and causes.
    * @evidence contracts/portability.md#os-neutral-implementation The trace runtime resolves from its own module URL and handles native storage without shell conversion.
    * @evidence contracts/performance.md#efficient-algorithms An enabled invocation formats one settled outcome. The trace runtime appends one bounded event.
    * @evidence contracts/performance.md#reuse-equivalent-work The observer shares the existing Node module instance and writer identity. Each actual outcome has its own event.
@@ -174,7 +171,14 @@ export class CaseReceipts {
           writerRuntime: process.version,
           ...(status === "skipped" ? { reason: receipt.reason } : {}),
           ...(status === "failed"
-            ? { error: inspect(receipt.error, { customInspect: false }) }
+            ? {
+                error: inspect(receipt.error, {
+                  customInspect: false,
+                  depth: 5,
+                  maxArrayLength: 25,
+                  maxStringLength: 4096,
+                }),
+              }
             : {}),
         },
       });
@@ -191,6 +195,21 @@ export class CaseReceipts {
       return true;
     }
     return false;
+  }
+
+  private skipped(
+    id: string,
+    reason: unknown,
+    elapsedMs: number,
+  ): CaseReceipts.Receipt {
+    return typeof reason === "string" && reason.trim().length !== 0
+      ? { id, status: "skipped", reason, elapsedMs }
+      : {
+          id,
+          status: "failed",
+          error: new Error("Skipping requires a non-empty reason"),
+          elapsedMs,
+        };
   }
 
   private publish(receipt: CaseReceipts.Receipt): void {
