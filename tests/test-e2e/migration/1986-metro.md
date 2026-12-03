@@ -98,14 +98,15 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 
 ## Assertions still executed by the legacy Metro workers
 
-- One joint Metro/Turbopack generation and independent adapter callback maps.
-- Native record paths, digests, completeness and registered dependencies.
+- Native record digests, completeness and larger dependency populations.
 - Declaration/config/candidate/membership changes and excluded-write reuse.
-- Real thrown TypeScript diagnostics, failure replay and admission after repair.
+- Native rejected-publication ownership and warning counts across replay.
 - Implicit solution and separate compiler cwd, reporter order and native alias.
 - External directory listing changes and immutable old-run baselines.
 - Default and explicit cwd spelling in the sibling worker's native output key.
 
-The legacy rows above identify the source operations and expected outcomes. The new worker proves shared compilation, an external edit, a missing input, repair and retirement under actual Node processes.
+The candidate keeps the original Metro worker sharing and repair. Two additional resident Node processes reuse the original loader-pool transport and one small TypeScript project. They verify the shared native generation, independent Metro AST and Turbopack map coordinates, one record dependency, repeated type failure and repaired delivery. The legacy rows above retain larger native input populations and separate cwd and alias histories.
+
+One focused Windows run passed both Metro phases. Its local cold wall time was 350,629 ms. The original three-worker phase took 94,738 ms and recorded three successful producer invocations. This run supplies no matched CI timing.
 
 The first Windows worker probe observed three producer runs for two cold deliveries. A bare reported path outside the project lacks the evidence to publish after a first read. The candidate now asks the native fixture to report the content and physical path with its dependency edge. The assertion still requires one successful generation and forbids a second cold compile.

@@ -1,4 +1,9 @@
-import { TestUnpluginProject, TestUnpluginRuntime } from "@ttsc/testing";
+import {
+  TestLifetime,
+  TestProject,
+  TestUnpluginProject,
+  TestUnpluginRuntime,
+} from "@ttsc/testing";
 import type { TtscProjectRegistration } from "@ttsc/unplugin/api";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -40,9 +45,26 @@ const webpack = createRequire(import.meta.url)(
  * @evidence contracts/e2e.md#preserved-coverage Retains original valid adapter invalidation/cache/loader-redelivery meanings and adds actual opening-host deletion followed by same-generation persistence recovery. Pure record decisions remain in the new accepted-missing-path source unit. Fake compile/Program counts are not restored; private receipts observe real compiler API calls only. This does not certify development serve/HMR behavior.
  */
 export async function bundlerCacheCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace?: Pick<BatchWorkspace.Workspace, "cache" | "root">,
 ): Promise<void> {
-  const root = path.join(workspace.root, "tools/bundler-cache");
+  const root = workspace
+    ? path.join(workspace.root, "tools/bundler-cache")
+    : fs.realpathSync.native(TestProject.tmpdir("ttsc-bundler-cache-"));
+  if (!workspace)
+    TestProject.copyDirectory(
+      path.resolve(
+        import.meta.dirname,
+        "../../fixtures/shared/tools/bundler-cache",
+      ),
+      root,
+    );
+  const cache = workspace?.cache ?? TestProject.sharedPluginCache();
+  const retain = workspace
+    ? BatchWorkspace.retain
+    : (reason: string) => {
+        TestProject.retainTemporaryDirectory(root, reason);
+        TestProject.retainSharedPluginCache(reason);
+      };
   TestUnpluginProject.writePluginEntry(root);
   const mainFile = path.join(root, "src/main.ts");
   const originalMain = fs.readFileSync(mainFile);
@@ -54,14 +76,14 @@ export async function bundlerCacheCorpus(
     await TestUnpluginRuntime.loadUnpluginAdapter("webpack");
   const replacement = "export interface MyType { id: string; age: number }\n";
   const previousTrace = process.env.TTSC_E2E_TRACE;
-  const traceParent = previousTrace || workspace.cache;
+  const traceParent = previousTrace || cache;
   assert.ok(path.isAbsolute(traceParent));
   const traceRoot = fs.mkdtempSync(
     path.join(traceParent, "bundler-cache-observations-"),
   );
   process.env.TTSC_E2E_TRACE = traceRoot;
   const previousCache = process.env.TTSC_CACHE_DIR;
-  process.env.TTSC_CACHE_DIR = workspace.cache;
+  process.env.TTSC_CACHE_DIR = cache;
   const failures: unknown[] = [];
   let releaseUnconfirmed = false;
   const diagnosticInstance = path.basename(traceRoot);
@@ -162,9 +184,7 @@ export async function bundlerCacheCorpus(
       );
     } catch (error) {
       releaseUnconfirmed = true;
-      BatchWorkspace.retain(
-        "bundler cache compiler closure remained unresolved",
-      );
+      retain("bundler cache compiler closure remained unresolved");
       throw error;
     }
   };
@@ -229,7 +249,7 @@ export async function bundlerCacheCorpus(
               new Error(name + " fixture restoration", { cause: error }),
             );
             releaseUnconfirmed = true;
-            BatchWorkspace.retain("bundler cache fixture restoration failed");
+            retain("bundler cache fixture restoration failed");
           }
         }
       }
@@ -384,7 +404,7 @@ export async function bundlerCacheCorpus(
         } catch (error) {
           errors.push(error);
           releaseUnconfirmed = true;
-          BatchWorkspace.retain("bundler cache cwd restoration failed");
+          retain("bundler cache cwd restoration failed");
         } finally {
           if (previousPolling === undefined)
             delete process.env.WATCHPACK_POLLING;
@@ -411,102 +431,109 @@ export async function bundlerCacheCorpus(
       let firstCalls = 0;
       let callbacks = 0;
       const errors: unknown[] = [];
+      const lifetime = new TestLifetime({
+        name: "webpack polling and content frontier",
+        timeoutMs: 120_000,
+      });
       try {
-        await new Promise<void>((resolve, reject) => {
-          observeWatch("watch-start");
-          watching = compiler.watch(
-            { aggregateTimeout: 100, poll: 100 },
-            (error, stats) => {
-              callbacks++;
-              if (callbacks <= 128)
-                observeWatch("callback", {
-                  phase,
-                  callbacks,
-                  error: error ? diagnosticError(error) : null,
-                  hasStats: stats != null,
-                });
-              try {
-                if (error) throw error;
-                assert.ok(stats);
-                assert.equal(
-                  stats.hasErrors(),
-                  false,
-                  stats.toString({ errors: true }),
-                );
-                const code = fs.readFileSync(
-                  path.join(configuration.output!.path!, "bundle.js"),
-                  "utf8",
-                );
+        await lifetime.wait(
+          new Promise<void>((resolve, reject) => {
+            observeWatch("watch-start");
+            watching = compiler.watch(
+              { aggregateTimeout: 100, poll: 100 },
+              (error, stats) => {
+                callbacks++;
                 if (callbacks <= 128)
-                  observeWatch("output", {
+                  observeWatch("callback", {
                     phase,
                     callbacks,
-                    idMarker: /ID: STRING/.test(code),
-                    ageMarker: /AGE: NUMBER/.test(code),
+                    error: error ? diagnosticError(error) : null,
+                    hasStats: stats != null,
                   });
-                if (phase === 0) {
-                  assert.match(code, /ID: STRING/);
-                  firstCalls = observedCompilerCalls();
+                try {
+                  if (error) throw error;
+                  assert.ok(stats);
                   assert.equal(
-                    firstCalls - beforeCalls,
-                    1,
-                    "one actual compiler API request owns the cold adapter delivery",
+                    stats.hasErrors(),
+                    false,
+                    stats.toString({ errors: true }),
                   );
-                  phase = 1;
-                  observeWatch("same-byte-entry-write-start", {
+                  const code = fs.readFileSync(
+                    path.join(configuration.output!.path!, "bundle.js"),
+                    "utf8",
+                  );
+                  if (callbacks <= 128)
+                    observeWatch("output", {
+                      phase,
+                      callbacks,
+                      idMarker: /ID: STRING/.test(code),
+                      ageMarker: /AGE: NUMBER/.test(code),
+                    });
+                  if (phase === 0) {
+                    assert.match(code, /ID: STRING/);
+                    firstCalls = observedCompilerCalls();
+                    assert.equal(
+                      firstCalls - beforeCalls,
+                      1,
+                      "one actual compiler API request owns the cold adapter delivery",
+                    );
+                    phase = 1;
+                    observeWatch("same-byte-entry-write-start", {
+                      phase,
+                      compilerCalls: firstCalls,
+                    });
+                    // The host directly watches main. Unchanged compiler-only
+                    // helper bytes do not move its project record or require
+                    // loader delivery through an erased type-only import.
+                    fs.writeFileSync(mainFile, originalMain);
+                  } else if (phase === 1) {
+                    const rebuilt = [...stats.compilation.modules].some(
+                      (module) => {
+                        const resource = (module as { resource?: string })
+                          .resource;
+                        return (
+                          resource !== undefined &&
+                          fs.realpathSync.native(resource) ===
+                            fs.realpathSync.native(mainFile) &&
+                          stats.compilation.builtModules.has(module)
+                        );
+                      },
+                    );
+                    if (!rebuilt) return;
+                    const compilerCalls = observedCompilerCalls();
+                    observeWatch("entry-redelivered", {
+                      phase,
+                      compilerCalls,
+                    });
+                    assert.equal(
+                      compilerCalls,
+                      firstCalls,
+                      "actual loader redelivery must not invoke the compiler for unchanged bytes",
+                    );
+                    phase = 2;
+                    fs.writeFileSync(typeFile, replacement);
+                    observeWatch("changed-helper-write", { phase });
+                  } else if (/AGE: NUMBER/.test(code)) {
+                    phase = 3;
+                    observeWatch("changed-helper-published", { phase });
+                    resolve();
+                  }
+                } catch (failure) {
+                  observeWatch("callback-failed", {
                     phase,
-                    compilerCalls: firstCalls,
+                    error: diagnosticError(failure),
                   });
-                  // The host directly watches main. Unchanged compiler-only
-                  // helper bytes do not move its project record or require
-                  // loader delivery through an erased type-only import.
-                  fs.writeFileSync(mainFile, originalMain);
-                } else if (phase === 1) {
-                  const rebuilt = [...stats.compilation.modules].some(
-                    (module) => {
-                      const resource = (module as { resource?: string })
-                        .resource;
-                      return (
-                        resource !== undefined &&
-                        fs.realpathSync.native(resource) ===
-                          fs.realpathSync.native(mainFile) &&
-                        stats.compilation.builtModules.has(module)
-                      );
-                    },
-                  );
-                  if (!rebuilt) return;
-                  const compilerCalls = observedCompilerCalls();
-                  observeWatch("entry-redelivered", {
-                    phase,
-                    compilerCalls,
-                  });
-                  assert.equal(
-                    compilerCalls,
-                    firstCalls,
-                    "actual loader redelivery must not invoke the compiler for unchanged bytes",
-                  );
-                  phase = 2;
-                  fs.writeFileSync(typeFile, replacement);
-                  observeWatch("changed-helper-write", { phase });
-                } else if (/AGE: NUMBER/.test(code)) {
-                  phase = 3;
-                  observeWatch("changed-helper-published", { phase });
-                  resolve();
+                  reject(failure);
                 }
-              } catch (failure) {
-                observeWatch("callback-failed", {
-                  phase,
-                  error: diagnosticError(failure),
-                });
-                reject(failure);
-              }
-            },
-          );
-        });
+              },
+            );
+          }),
+        );
       } catch (error) {
         observeWatch("watch-failed", { phase, error: diagnosticError(error) });
         errors.push(error);
       } finally {
+        lifetime.finish();
         const closes = await Promise.allSettled([
           Promise.resolve().then(async () => {
             if (watching === undefined) return;
@@ -533,9 +560,7 @@ export async function bundlerCacheCorpus(
           );
           errors.push(close.reason);
           releaseUnconfirmed = true;
-          BatchWorkspace.retain(
-            "webpack original watcher/compiler closure unqualified",
-          );
+          retain("webpack original watcher/compiler closure unqualified");
         }
         observeWatch("watch-settled", {
           phase,
@@ -610,9 +635,7 @@ export async function bundlerCacheCorpus(
             await bundle.close();
           } catch (error) {
             releaseUnconfirmed = true;
-            BatchWorkspace.retain(
-              "Rollup retained-cache bundle closure remained unresolved",
-            );
+            retain("Rollup retained-cache bundle closure remained unresolved");
             errors.push(error);
           }
         }

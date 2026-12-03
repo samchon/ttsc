@@ -6,7 +6,7 @@ import {
   TestUnpluginProject,
   TestUnpluginRuntime,
 } from "@ttsc/testing";
-import { type PluginBuild, context } from "esbuild";
+import { type PluginBuild, build, context } from "esbuild";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -17,15 +17,21 @@ import webpack from "webpack";
 
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { OwnedE2eEntry } from "../batch/OwnedE2eEntry";
+import { bundlerCacheCorpus } from "../batch/bundlerCacheCorpus";
+import { viteServeCorpus } from "../batch/viteServeCorpus";
+import { test_bun_filter_runs_under_real_bun } from "../features/unplugin/native-plugins/adapters/test_bun_filter_runs_under_real_bun";
 import { test_bun_native_host_owns_build_and_runtime_sessions } from "../features/unplugin/native-plugins/adapters/test_bun_native_host_owns_build_and_runtime_sessions";
 import { test_rollup_build_given_a_cache_rebuilds_through_a_type_only_edge } from "../features/unplugin/native-plugins/adapters/test_rollup_build_given_a_cache_rebuilds_through_a_type_only_edge";
+import { test_rollup_disposes_at_the_right_boundary } from "../features/unplugin/native-plugins/adapters/test_rollup_disposes_at_the_right_boundary";
 import { test_turbopack_loader_proves_its_own_records_under_a_session } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_proves_its_own_records_under_a_session";
-import { test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears } from "../features/unplugin/native-plugins/adapters/test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears";
+import { test_vite_build_serves_wrapper_queries_from_the_host } from "../features/unplugin/native-plugins/adapters/test_vite_build_serves_wrapper_queries_from_the_host";
 import { case_vite_optimizer_discovers_transform_imports } from "../features/unplugin/scenes/case_vite_optimizer_discovers_transform_imports";
 import { test_transform_session_store_outlives_its_process } from "../features/unplugin/transform/test_transform_session_store_outlives_its_process";
 import { MYTYPE_V2 } from "../internal/unplugin/internal/adapter-webpack/MYTYPE_V2";
 import { createTypeEdgeProject } from "../internal/unplugin/internal/adapter-webpack/createTypeEdgeProject";
 import { programRuns } from "../internal/unplugin/internal/real-native-envelope/programRuns";
+import { originalPositionFor } from "../internal/unplugin/internal/source-map/originalPositionFor";
+import { positionOf } from "../internal/unplugin/internal/source-map/positionOf";
 
 interface IInstalledTarget {
   project: string;
@@ -37,15 +43,15 @@ interface IInstalledTarget {
  * Verifies built unplugin entries against their real hosts and native producer.
  *
  * 1. Deliver original and edited source through one native envelope cache.
- * 2. Rebuild esbuild and the retained webpack/Rspack pair through a type edit.
+ * 2. Observe host rebuilds, cache restoration and authored map delivery.
  * 3. Run focused Rollup, Vite, Bun, Turbopack and cross-process boundaries.
  *
  * @evidence contracts/testing.md#behavioral-verification The built API receives graph and source output from the native 7.1 host. Its isolated process inherits the verified installed compiler and requires an explicit 7.1-only option. Actual esbuild, webpack and Rspack bundle output is executed and the fixture producer independently records invocation counts.
  * @evidence contracts/testing.md#independent-expectations Authored declaration text and source labels supply expected outputs. The native linked contributor and protocol fixture each append one byte for their own invocation, independently of the returned bytes and host cache state.
- * @evidence contracts/testing.md#distinguishing-cases Native sibling reuse and edited text, esbuild context failure, repair and disposal, paired bundler cache sharing and stale type-only input, Vite HTTP and both optimizers, Rollup retained cache, and separate Bun build, preload, Turbopack record proof and session-store process lifetimes.
+ * @evidence contracts/testing.md#distinguishing-cases Native sibling reuse and edited text, esbuild context failure and one-shot disposal, authored coordinates in three hosts, paired bundler sharing, webpack watch and disk cache, Vite watching, restart, watcherless startup, wrapper queries and both optimizers, Rollup cache and teardown, plus Bun build, preload and filter, Turbopack records and session-store lifetimes.
  * @evidence contracts/testing.md#execution-ownership The candidate test runner supplies an awaited receipt callback for each named operation. Each call owns an actual host lifetime or session; independent operations continue when another fails.
  * @evidence contracts/e2e.md#necessary-boundary Compiled adapter exports, host rebuild and dispose callbacks, actual bundle evaluation, and native envelope and process receipts observe connections that direct policy tests omit.
- * @evidence contracts/e2e.md#shared-execution Webpack and Rspack keep one shared compatible generation per input state. Esbuild retains a single context, and other host callbacks reuse their own fixture and immutable native build artifacts.
+ * @evidence contracts/e2e.md#shared-execution Webpack and Rspack keep one compatible generation per type input state. Three map consumers share one native fixture and its compiler artifacts. Vite watches and restarts before its distinct watcherless startup. Webpack disk cache contrasts require reopened hosts with independent graph settings.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each host family owns its fixture and mutable input. Esbuild and both webpack-family owners attempt actual close after success or failure. The installed envelope borrows one leaf and the shared plugin cache until its native process owner proves retirement or explicitly retains both roots.
  * @evidence contracts/e2e.md#preserved-coverage These named witnesses cover each listed host connection during rehearsal. The migration record names portable owners and legacy cases still awaiting an equivalent candidate assertion.
  */
@@ -57,13 +63,20 @@ export async function unpluginBoundaries(
     ["unplugin.native-envelope", () => assertInstalledNativeEnvelope(target)],
     ["unplugin.esbuild-context", assertEsbuildContext],
     ["unplugin.webpack-rspack", assertWebpackFamily],
+    ["unplugin.source-maps", assertHostSourceMaps],
+    ["unplugin.webpack-cache", () => bundlerCacheCorpus()],
     [
       "unplugin.rollup-cache",
       test_rollup_build_given_a_cache_rebuilds_through_a_type_only_edge,
     ],
     [
-      "unplugin.vite-serve",
-      test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears,
+      "unplugin.rollup-lifecycle",
+      () => test_rollup_disposes_at_the_right_boundary(),
+    ],
+    ["unplugin.vite-serve", () => viteServeCorpus()],
+    [
+      "unplugin.vite-wrappers",
+      () => test_vite_build_serves_wrapper_queries_from_the_host(),
     ],
     [
       "unplugin.vite-optimizer",
@@ -77,6 +90,7 @@ export async function unpluginBoundaries(
       "unplugin.bun-sessions",
       test_bun_native_host_owns_build_and_runtime_sessions,
     ],
+    ["unplugin.bun-filter", () => test_bun_filter_runs_under_real_bun()],
     [
       "unplugin.turbopack-worker",
       test_turbopack_loader_proves_its_own_records_under_a_session,
@@ -301,6 +315,176 @@ async function assertWebpackFamily(): Promise<void> {
       },
     ],
     "webpack/Rspack builds and closes failed",
+  );
+}
+
+async function assertHostSourceMaps(): Promise<void> {
+  const source =
+    'export const value = "authored-marker";\nconsole.log(value);\n';
+  const root = fs.realpathSync.native(
+    TestUnpluginProject.createProject({
+      source,
+      plugins: [
+        { transform: "@ttsc/banner", configFile: "./banner.config.json" },
+      ],
+    }),
+  );
+  const entry = TestUnpluginProject.mainFile(root);
+  const modules = path.join(root, "node_modules/@ttsc");
+  fs.mkdirSync(modules, { recursive: true });
+  fs.symlinkSync(
+    path.join(TestProject.WORKSPACE_ROOT, "packages/banner"),
+    path.join(modules, "banner"),
+    "junction",
+  );
+  const banner = "@preserve authored map boundary\nIndependent generated line";
+  fs.writeFileSync(
+    path.join(root, "banner.config.json"),
+    JSON.stringify({ text: banner }),
+  );
+  const output = path.join(root, "dist");
+  for (const host of ["esbuild", "webpack", "rspack"])
+    fs.mkdirSync(path.join(output, host), { recursive: true });
+  const check = (code: string, data: string): void => {
+    assertBundle(code, "authored-marker");
+    assert.match(code, /@preserve authored map boundary/);
+    assert.match(code, /Independent generated line/);
+    const map = JSON.parse(data) as {
+      version: number;
+      mappings: string;
+      sources: string[];
+      sourcesContent: string[];
+    };
+    const marker = '"authored-marker"';
+    const generated = positionOf(code, marker);
+    const original = originalPositionFor(map, generated.line, generated.column);
+    assert.equal(map.version, 3);
+    assert.ok(original);
+    assert.match(original.source, /(?:^|\/)main\.ts$/);
+    assert.equal(
+      map.sourcesContent[map.sources.indexOf(original.source)],
+      source,
+    );
+    assert.deepEqual(
+      { line: original.line, column: original.column },
+      positionOf(source, marker),
+    );
+    assert.ok(
+      generated.line > original.line,
+      "the banner shifts actual generated coordinates",
+    );
+  };
+
+  const esbuildAdapter =
+    await TestUnpluginRuntime.loadUnpluginAdapter("esbuild");
+  const disposed = Promise.withResolvers<void>();
+  let observingDisposal = false;
+  let disposals = 0;
+  const esbuildPath = path.join(output, "esbuild/bundle.js");
+  await new TestFailureLedger().run(
+    async () => {
+      const result = await build({
+        absWorkingDir: root,
+        entryPoints: [entry],
+        outfile: esbuildPath,
+        bundle: true,
+        format: "iife",
+        legalComments: "inline",
+        sourcemap: "external",
+        write: false,
+        logLevel: "silent",
+        plugins: [
+          esbuildAdapter(),
+          {
+            name: "observe-map-build-disposal",
+            setup(host: PluginBuild) {
+              host.onDispose(() => {
+                disposals++;
+                disposed.resolve();
+              });
+              observingDisposal = true;
+            },
+          },
+        ],
+      });
+      assert.equal(result.outputFiles?.length, 2);
+      const code = result.outputFiles?.find(
+        (file) => file.path === esbuildPath,
+      );
+      const map = result.outputFiles?.find(
+        (file) => file.path === esbuildPath + ".map",
+      );
+      assert.ok(code && map);
+      check(code.text, map.text);
+    },
+    [
+      async () => {
+        if (!observingDisposal) return;
+        const lifetime = new TestLifetime({
+          name: "esbuild one-shot disposal",
+          timeoutMs: 30_000,
+        });
+        try {
+          await lifetime.wait(disposed.promise);
+          assert.equal(disposals, 1);
+        } finally {
+          lifetime.finish();
+        }
+      },
+    ],
+    "esbuild one-shot map and disposal failed",
+  );
+
+  const [webpackAdapter, rspackAdapter] = await Promise.all([
+    TestUnpluginRuntime.loadUnpluginAdapter("webpack"),
+    TestUnpluginRuntime.loadUnpluginAdapter("rspack"),
+  ]);
+  const configuration = {
+    context: root,
+    entry,
+    mode: "development" as const,
+    devtool: "source-map" as const,
+    cache: false as const,
+  };
+  const webpackPath = path.join(output, "webpack");
+  const rspackPath = path.join(output, "rspack");
+  const first = webpack({
+    ...configuration,
+    output: { path: webpackPath, filename: "bundle.js" },
+    plugins: [webpackAdapter()],
+  });
+  let second: NonNullable<ReturnType<typeof rspack>> | undefined;
+  await new TestFailureLedger().run(
+    async () => {
+      const owner = rspack({
+        ...configuration,
+        output: { path: rspackPath, filename: "bundle.js" },
+        plugins: [rspackAdapter()],
+      });
+      assert.ok(owner);
+      second = owner;
+      const reports = await Promise.allSettled([
+        buildHost((complete) => first.run(complete)),
+        buildHost((complete) => owner.run(complete)),
+      ]);
+      const failures = new TestFailureLedger();
+      for (const report of reports)
+        if (report.status === "rejected") failures.add(report.reason);
+      failures.throwIfFailed("webpack and Rspack native maps failed");
+      for (const directory of [webpackPath, rspackPath])
+        check(
+          fs.readFileSync(path.join(directory, "bundle.js"), "utf8"),
+          fs.readFileSync(path.join(directory, "bundle.js.map"), "utf8"),
+        );
+    },
+    [
+      () => closeHost((complete) => first.close(complete)),
+      async () => {
+        const owner = second;
+        if (owner) await closeHost((complete) => owner.close(complete));
+      },
+    ],
+    "webpack/Rspack map and closure failed",
   );
 }
 
