@@ -14,7 +14,7 @@ import { buildSourcePlugin } from "../../../../../packages/ttsc/lib/plugin/inter
  *
  * @evidence contracts/testing.md#behavioral-verification The production builder compiles and reuses a real executable, then chooses a different cache artifact after delegation changes.
  * @evidence contracts/testing.md#independent-expectations Authored main functions print distinct literal values when the selected SDK defaults enable their tags.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts cold publication, stable adoption, and changed PATH precedence with unchanged source and overlay bytes. Hosts with one installed SDK report unavailable coverage.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts cold publication, stable adoption, and changed PATH precedence with unchanged source and overlay bytes. A caller can require the exact installed alternate SDK. Otherwise hosts with one SDK report unavailable coverage subject to the CI preset.
  * @evidence contracts/testing.md#execution-ownership The legacy preparation and the native boundary both invoke this case with the built host SDK and a separate plugin cache.
  * @evidence contracts/e2e.md#necessary-boundary Real Go builds and executable outputs prove the generated workspace reading survives production cache admission.
  * @evidence contracts/e2e.md#shared-execution Borrows installed SDKs and copies only the delegated executable, with two compilations for distinct defaults.
@@ -24,6 +24,7 @@ import { buildSourcePlugin } from "../../../../../packages/ttsc/lib/plugin/inter
 export function verifyGeneratedWorkspaceBinary(
   root: string,
   binary: string,
+  expectedAlternate?: string,
 ): void | false {
   const env = { ...process.env, GOTOOLCHAIN: "local", GOROOT: undefined };
   const tools = JSON.parse(
@@ -40,6 +41,9 @@ export function verifyGeneratedWorkspaceBinary(
   const registry = path.join(tools.GOMODCACHE!, "golang.org");
   const platform = `.${tools.GOOS}-${tools.GOARCH}`;
   const prefix = "toolchain@v0.0.1-";
+  const matchesAlternate = (version: string): boolean =>
+    version !== tools.GOVERSION &&
+    (expectedAlternate === undefined || version === expectedAlternate);
   const downloaded = fs.existsSync(registry)
     ? fs
         .readdirSync(registry)
@@ -47,7 +51,7 @@ export function verifyGeneratedWorkspaceBinary(
           (entry) =>
             entry.startsWith(prefix) &&
             entry.endsWith(platform) &&
-            entry.slice(prefix.length, -platform.length) !== tools.GOVERSION &&
+            matchesAlternate(entry.slice(prefix.length, -platform.length)) &&
             fs.existsSync(
               path.join(registry, entry, "bin", path.basename(binary)),
             ),
@@ -68,10 +72,15 @@ export function verifyGeneratedWorkspaceBinary(
           GOVERSION: downloaded.slice(prefix.length, -platform.length),
           GOROOT: path.join(registry, downloaded),
         }
-      : installed?.GOVERSION === tools.GOVERSION
-        ? undefined
-        : installed;
+      : installed && matchesAlternate(installed.GOVERSION)
+        ? installed
+        : undefined;
   if (alternate === undefined) {
+    assert.equal(
+      expectedAlternate,
+      undefined,
+      `The prepared alternate SDK ${expectedAlternate} must be available`,
+    );
     assert.notEqual(
       process.env.TTSC_TEST_REQUIRE_GO_DELEGATION,
       "1",
