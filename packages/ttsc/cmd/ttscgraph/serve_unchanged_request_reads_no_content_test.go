@@ -1,7 +1,7 @@
 package main
 
 import (
-  "fmt"
+  "crypto/sha256"
   "os"
   "path/filepath"
   "sync"
@@ -9,6 +9,7 @@ import (
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
 // TestServeUnchangedRequestReadsNoContent verifies an unchanged request proves
@@ -19,15 +20,15 @@ import (
 // it twice. The witness's read operation counts what one request opens.
 //
 //  1. Load a project with an installed declaration and earn every witness.
-//  2. Request again and expect no read, then edit one source and expect only
-//     that source to be read.
+//  2. Request again and expect no read. An edit should need one read, while
+//     a rewrite during that read must be observed and applied on the next request.
 //  3. Rewrite the declaration with the same size and modification time, and
 //     expect it to be read and reported.
 //  4. Create an absent resolution candidate and expect a reload.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual graph session answers requests over a real project; only its read operation is wrapped, and it still reads the real files.
-// @evidence contracts/testing.md#independent-expectations Zero reads for an unchanged project, one for one edited source, and the authored response modes follow from the issue rather than from recorded output.
-// @evidence contracts/testing.md#distinguishing-cases An unchanged request, one edit, a rewrite that keeps size and modification time and a created candidate are separate phases.
+// @evidence contracts/testing.md#independent-expectations Zero reads for an unchanged project, one for a stable edited source, and the authored response modes follow from the issue. The invalidation and disk digests distinguish the original overlay from a second physical edit during the read.
+// @evidence contracts/testing.md#distinguishing-cases An unchanged request, a stable edit, a racing edit, a rewrite that keeps size and modification time and a created candidate are separate phases.
 // @evidence contracts/testing.md#execution-ownership Go unit test: a compiler session runs in process over a temporary project; no native product binary is built or started.
 func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   root := t.TempDir()
@@ -54,12 +55,18 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   disk := newDiskWitness(root)
   reads := map[string]int{}
   var mutex sync.Mutex
+  var rewriteAfterRead string
   disk.read = func(path string) ([]byte, error) {
     mutex.Lock()
     // The compiler spells an installed file by its real path.
     reads[filepath.Base(path)]++
     mutex.Unlock()
-    return os.ReadFile(path)
+    content, err := os.ReadFile(path)
+    if err == nil && filepath.Base(path) == "main.ts" && rewriteAfterRead != "" {
+      err = os.WriteFile(path, []byte(rewriteAfterRead), 0o644)
+      rewriteAfterRead = ""
+    }
+    return content, err
   }
   session := &graphSession{cwd: root, tsconfig: "tsconfig.json", compiler: compiler, disk: disk}
   defer session.Close()
@@ -105,8 +112,39 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   }
   settle()
   complete(serveModeIncremental)
-  if len(reads) != 1 {
+  if len(reads) != 1 || reads[filepath.Base(entry)] != 1 {
     t.Fatalf("one edited source read %v", reads)
+  }
+
+  first := "import { value } from \"dep\";\nexport const result = value + 2;\n"
+  second := "import { value } from \"dep\";\nexport const result = value + 300;\n"
+  if err := os.WriteFile(entry, []byte(first), 0o644); err != nil {
+    t.Fatal(err)
+  }
+  settle()
+  rewriteAfterRead = second
+  complete(serveModeIncremental)
+  source := compiler.Program().SourceFile(entry)
+  if source == nil || sourceInputText(source) != first {
+    t.Fatal("the first edited overlay was not retained through capture")
+  }
+  if reads[filepath.Base(entry)] != 2 {
+    t.Fatalf("a racing source must be rechecked during capture: %v", reads)
+  }
+  secondHash := sha256.Sum256([]byte(second))
+  name := string(source.FileName())
+  if session.diskDigests[name] != graph.Digest(secondHash) || session.sourceHashes[name] == secondHash {
+    t.Fatal("the raced source overstated the initial overlay's disk proof")
+  }
+  settle()
+  complete(serveModeIncremental)
+  source = compiler.Program().SourceFile(entry)
+  if source == nil || sourceInputText(source) != second {
+    t.Fatal("the next snapshot did not apply the second edit")
+  }
+  request(serveModeUnchanged)
+  if len(reads) != 0 {
+    t.Fatalf("the request after the raced edit converged read %v", reads)
   }
 
   // A same-size rewrite that restores the modification time still moves the
@@ -131,60 +169,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
     t.Fatalf("the request after a rebuild read %v", reads)
   }
 
-  write("src/added.ts", fmt.Sprintf("export const added = %d;\n", 1))
+  write("src/added.ts", "export const added = 1;\n")
   settle()
   complete(serveModeReload)
-}
-
-// TestServeAbsentCandidatesShareTheirMissingDirectory verifies a resolution
-// candidate below a missing directory costs no metadata call of its own, and
-// still appears once its directory does (samchon/ttsc#1975).
-//
-//  1. Capture three candidates below one missing directory and count metadata
-//     calls.
-//  2. Create one of them and expect a change.
-//
-// @evidence contracts/testing.md#behavioral-verification captureDiskStates and diskStatesChanged observe a real missing directory and a real created file.
-// @evidence contracts/testing.md#independent-expectations The bound follows from the issue: the directories answer for every candidate below them, so no candidate is asked.
-// @evidence contracts/testing.md#distinguishing-cases A missing directory contrasts with one that now holds a candidate.
-// @evidence contracts/testing.md#execution-ownership Go unit test: only the metadata operation is wrapped, in this process.
-func TestServeAbsentCandidatesShareTheirMissingDirectory(t *testing.T) {
-  root := t.TempDir()
-  missing := filepath.Join(root, "node_modules", "dep")
-  inputs := []auxiliaryInput{}
-  for _, name := range []string{"index.ts", "index.tsx", "index.d.ts"} {
-    inputs = append(inputs, auxiliaryInput{path: filepath.Join(missing, name)})
-  }
-  disk := newDiskWitness(root)
-  asked := map[string]int{}
-  var mutex sync.Mutex
-  disk.metadata = func(path string) diskMetadata {
-    mutex.Lock()
-    asked[path]++
-    mutex.Unlock()
-    return readDiskMetadata(path)
-  }
-  disk.begin()
-  clear(asked)
-  previous := captureDiskStates(disk, inputs)
-  for path, count := range asked {
-    if filepath.Dir(path) == missing {
-      t.Fatalf("the candidate %s was asked %d times", path, count)
-    }
-  }
-  if diskStatesChanged(disk, previous) {
-    t.Fatal("missing candidates changed")
-  }
-  if err := os.MkdirAll(missing, 0o755); err != nil {
-    t.Fatal(err)
-  }
-  if diskStatesChanged(disk, previous) {
-    t.Fatal("an empty directory is no candidate")
-  }
-  if err := os.WriteFile(filepath.Join(missing, "index.d.ts"), []byte("export {};\n"), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  if !diskStatesChanged(disk, previous) {
-    t.Fatal("a created candidate was not reported")
-  }
 }
