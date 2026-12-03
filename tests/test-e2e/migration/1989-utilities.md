@@ -14,19 +14,29 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 ## Candidate boundaries
 
 - `utility/lint-transport` checks a real contributor and a builtin finding, forwarded strict TS18047, and the unchanged input after check. An imported typed option changes the contributor finding from XXX to YYY. The actual fix and format commands check exact bytes and warm binary reuse.
+- `utility/lint-config-transport` runs the original raw payload and scope checks.
+  - Typed and CJS outcomes retain their exact exit status and diagnostics.
+  - Dependency capture retains native names and cache refusal after A-B-A.
+  - External wrappers contrast cwd fallback with wrapper precedence.
+  - The resident requests retain the failed module and repaired graph.
+- `utility/lint-write-commands` retains the six exact writes and format controls.
+  - The same format command supplies the raw typed format-only payload.
+  - Snapshots require unchanged files outside the selected write inputs.
+- `utility/paths-raw-host` retains the marker and rewritten import.
 - `utility/linked-emit` reuses the original mixed plugin case. It checks the cold build announcements for lint and its three linked transform contributors, composed JavaScript and declaration effects, source map versions and the executed `hello:ok` value.
 - `utility/banner-package` keeps the installed dependency's banner config selection, cached JavaScript source ownership and exact runtime response.
 - `utility/wasm-release` boots the built Go/WASM artifact once. It checks the runtime API against the package version, Git revision and date, and records the effective OS and architecture returned by the WASM API.
 
 ## Legacy distinctions during rehearsal
 
-- `nativeLintConfigCorpus` retains raw evaluator replies, typed and CJS transports, unnormalized output, config edit restoration, external discovery and launcher/compiler API parity. The compact check exercises the typed evaluator and imported option once per observed change.
-- `test_lint_write_commands_share_one_consumer` retains the exact six builtin, contributor and generic grammar writes, canonical and semicolon-free format outputs, untouched-file snapshots and raw typed format-only reply.
 - The historical config scenes listed in `legacy-unregistered.txt` are source references. `nativeLintConfigCorpus` runs external wrapper fallback, wrapper precedence and typed/CJS configuration graphs. Direct Go tests own the portable config decisions.
 - The historical live-buffer scene is unregistered. The compiler migration records the currently executed and installed LSP transport owners.
 - `test_ttsc_transform_host_failure_reports_its_own_program_once` retains the transform producer failure. The compiler migration owns that assertion.
-- `test_ttsc_utility_plugins_paths_side_loads_into_driver_host` retains the separate raw-host paths protocol. `utility/linked-emit` checks the linked host composition through its installed launcher.
 - Esbuild's banner and source-map coordinates remain with the adapter case. The banner dependency case keeps the distinct runtime package owner.
+
+The raw config and write cases borrow the same packed SDK and Go objects as the other utility checks. Fixture roots keep actual typed and CJS cache keys distinct. Both new transports use the installed 7.1 compiler on the Linux x64 cell. Candidate CI receipts remain required for legacy removal.
+
+A focused Windows setup check resolved both wrapper configs to their copied source files and found the resident inputs. The combined loader and resident requests still require execution in the installed Linux cell.
 
 The standalone banner and WASM files were unregistered on the baseline. Their candidate callbacks require observed results. Compare native builds and Program observations on the matched CI runs. Record absent observations as unknown.
 

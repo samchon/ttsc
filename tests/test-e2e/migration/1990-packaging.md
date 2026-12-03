@@ -38,9 +38,14 @@ Each cell packs the SDK, Graph client and their two native packages once. One ro
 | Native publisher refuses the 7.1 target's injected Go flags | `packaging.publisher-refusal-7.1` |
 | Packed producer versions, dump provenance and 7.1 executable hash | `packaging.graph-producers` |
 | Actual installed Node runtime entries and shared completed emit | `runtime.installed` |
+| Published unplugin ESM/CJS and declarations | `packaging.unplugin-declarations` |
 | Explicit unsupported Evidence backend | `evidence.backend` planned skip on the 7.1 consumer cell |
 
 The installed candidate runs compiler and Graph selection once with both target leaves. The 7.1 leaf supplies the installed runtime, LSP, native unplugin envelope and utility checks. Graph transport uses the verified 7.1 producer. The workspace-level adapter checks still build on 7.0. Further 7.1 workspace-wide behavior remains covered by the legacy lane during rehearsal. The direct 7.1 Go population and the second-SDK build proof remain independently scheduled.
+
+The declaration case extracts one additional archive in each SDK cell. Both Node module forms and all four type checks use its files and the existing installed `ttsc` peer. NodeNext and Bundler use the cell's selected native compiler. The legacy compiler repeats NodeNext and verifies the Node10 deep options import.
+
+On Windows with Node 24.18.0, the standalone declaration case passed both runtime loads and all four compiler calls in 138 seconds. That run packed both archives. The shared installed peer, selected 7.1 compiler and remaining hosts require candidate CI receipts.
 
 A missing selected runtime or unexpected absence of an awaited case prohibits a `complete` receipt. Windows short-cwd records a skip when the volume has no 8.3 alias. Compiler archive loans bind the SDK root install and Evidence backend to the same exact packed bytes. The archives and candidate root close after both readers settle.
 
