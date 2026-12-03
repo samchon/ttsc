@@ -114,15 +114,16 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
       }
       return true, nil
     }
-    if !errors.Is(err, os.ErrExist) {
+    if errors.Is(err, os.ErrExist) {
+      info, err := store.root.Lstat(lock)
+      if err != nil && !artifactEntryRemoved(store.root, nil, lock, err) {
+        return false, err
+      }
+      if err == nil && !info.Mode().IsRegular() {
+        return false, errors.New("artifact preparation lock is not an ordinary file")
+      }
+    } else if !errors.Is(err, os.ErrPermission) || !artifactEntryRemoved(store.root, nil, lock, err) {
       return false, err
-    }
-    info, err := store.root.Lstat(lock)
-    if err != nil && !errors.Is(err, os.ErrNotExist) {
-      return false, err
-    }
-    if err == nil && !info.Mode().IsRegular() {
-      return false, errors.New("artifact preparation lock is not an ordinary file")
     }
     if admittedPack(store, pack, actions) {
       return false, nil
