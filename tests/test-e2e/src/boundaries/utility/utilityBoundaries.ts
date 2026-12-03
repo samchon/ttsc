@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { nativeLintConfigCorpus } from "../../batch/nativeLintConfigCorpus";
-import { watchBoundaries } from "../../batch/watchBoundaries";
+import { watchScriptConfigGraph } from "../../batch/watchBoundaries";
 import { test_lint_write_commands_share_one_consumer } from "../../features/lint/native-plugins/fix/case_lint_write_commands_share_one_consumer";
 import { test_ttsc_utility_plugins_paths_side_loads_into_driver_host } from "../../features/ttsc/native-plugins/utility-host/test_ttsc_utility_plugins_paths_side_loads_into_driver_host";
 import { test_ttsc_utility_plugins_lint_banner_paths_and_strip_run_together_in_ttsc_build } from "../../features/ttsc/native-plugins/utility/test_ttsc_utility_plugins_lint_banner_paths_and_strip_run_together_in_ttsc_build";
@@ -57,21 +57,23 @@ export function utilityBoundaries(installation: {
     installation.retain(reason);
     TestProject.retainTemporaryDirectory(root, reason);
   };
-  const run = (launcher: string, cwd: string) => (args: string[]) => {
-    const result = spawn(launcher, cwd)(args);
-    if (
-      result.error !== undefined ||
-      result.signal !== null ||
-      result.status === null
-    ) {
-      const reason = `Utility launcher did not return normally in ${cwd}`;
-      retain(cwd, reason);
-    }
-    assert.equal(result.error, undefined);
-    assert.equal(result.signal, null);
-    assert.notEqual(result.status, null);
-    return result;
-  };
+  const run =
+    (launcher: string, cwd: string) =>
+    (args: string[], env?: NodeJS.ProcessEnv) => {
+      const result = spawn(launcher, cwd)(args, env);
+      if (
+        result.error !== undefined ||
+        result.signal !== null ||
+        result.status === null
+      ) {
+        const reason = `Utility launcher did not return normally in ${cwd}`;
+        retain(cwd, reason);
+      }
+      assert.equal(result.error, undefined);
+      assert.equal(result.signal, null);
+      assert.notEqual(result.status, null);
+      return result;
+    };
   return [
     {
       id: "utility/lint-transport",
@@ -116,7 +118,7 @@ export function utilityBoundaries(installation: {
           compiler: TtscCompiler,
         };
         nativeLintConfigCorpus(workspace, target);
-        await watchBoundaries.scriptConfigGraph(workspace, target);
+        await watchScriptConfigGraph(workspace, target);
       },
     },
     {

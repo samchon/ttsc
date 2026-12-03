@@ -5,6 +5,9 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 ## Direct tests
 
 - `TestCommandBuildGatesEmitAfterMixedDiagnostics` uses the lint command owner. It checks one source-ordered lint/type/lint stream, no output on error, and actual output when only the warning remains.
+- `TestCheckServeReusesProgramAndMatchesColdCycles` tests real Program counts.
+  - An unchanged check keeps the same diagnostics, one load and zero updates.
+  - An external-only change adds no load or update after two source edits.
 - `test_lint_config_descriptor_extractor_inherits_contributors` checks relative extends resolution, contributor ordering and invalid extends controls.
 - `test_lint_descriptor_observes_config_discovery_candidates` checks resolved config inputs and negative candidates without a native plugin build.
 - `TestResolveConfigFilePathUsesTsconfigDirectory` checks the explicit configuration anchor. `TestLoadRuleConfigResolvesLinearExtendsChain` checks Go's rule-loading inheritance.
@@ -13,7 +16,11 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 
 ## Candidate boundaries
 
-- `utility/lint-transport` checks a real contributor and a builtin finding, forwarded strict TS18047, and the unchanged input after check. An imported typed option changes the contributor finding from XXX to YYY. The actual fix and format commands check exact bytes and warm binary reuse.
+- `utility/lint-transport` compares cold and warm ordered strict diagnostics.
+  - A native disk hit must avoid the Node probe, extractor, loader and Go build.
+  - An imported marker change refreshes the YYY finding during the fix.
+  - A settled format keeps file bytes and mtime and reuses the config cache.
+  - An imported semicolon option edit refreshes the config and written output.
 - `utility/lint-config-transport` runs the original raw payload and scope checks.
   - Typed and CJS outcomes retain their exact exit status and diagnostics.
   - Dependency capture retains native names and cache refusal after A-B-A.
@@ -41,3 +48,5 @@ A focused Windows setup check resolved both wrapper configs to their copied sour
 The standalone banner and WASM files were unregistered on the baseline. Their candidate callbacks require observed results. Compare native builds and Program observations on the matched CI runs. Record absent observations as unknown.
 
 The local Windows packed consumer passed lint transport and linked emit. Its banner probe rejected a changed `ttsc/shim/checker/go.mod` witness while another pnpm installation used the shared store. The single-install banner verdict belongs to the Linux x64 TypeScript 7.1 cell.
+
+A separate Windows run passed the six lint, fix and format requests from one SDK installed by pnpm 10.6.4. The cold request recorded a plugin build. The unchanged check and settled format recorded native disk hits with zero evaluator or build attempts and starts. Both imported option edits refreshed the output. The setup took 66.2 seconds and the commands, including the cold build, took 202.8 seconds. Linux x64 TypeScript 7.1 still needs a hosted receipt for these assertions.
