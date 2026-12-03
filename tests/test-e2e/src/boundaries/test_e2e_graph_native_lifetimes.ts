@@ -1,4 +1,3 @@
-import { TtscGraphLinePeer } from "../../../../packages/graph/src/model/TtscGraphLinePeer";
 import { case_ttscgraph_line_peer_joins_actual_child_lifetimes } from "../features/graph/os-boundaries/process/case_ttscgraph_line_peer_joins_actual_child_lifetimes";
 import { case_ttscgraph_artifacts_watch_a_project_that_publishes_none } from "../features/graph/scenes/case_ttscgraph_artifacts_watch_a_project_that_publishes_none";
 import { case_ttscgraph_installed_consumers_resolve_their_own_native_binary } from "../features/graph/scenes/case_ttscgraph_installed_consumers_resolve_their_own_native_binary";
@@ -18,13 +17,17 @@ import { Scenarios } from "../internal/Scenarios";
  * @evidence contracts/testing.md#behavioral-verification The actual consumer, default adapter, native projection and line peer cross executable, compiler and Node child boundaries.
  * @evidence contracts/testing.md#independent-expectations The called cases assert authored declarations, module layout, native permissions, process and pipe closure and the selected project input. Comparison to fresh full native output is used only for resident projection equivalence.
  * @evidence contracts/testing.md#distinguishing-cases Installer, missing installation, argv, POSIX mode, reading no-publisher inputs, abort, followed recovery, active and queued closure, and projection under file mutations have separate observations.
- * @evidence contracts/testing.md#execution-ownership The candidate runner invokes the listed actual cases and preserves their independent failures. The packed-platform identity witness remains owned by the packaging entry.
+ * @evidence contracts/testing.md#execution-ownership The candidate runner invokes each case and supplies the line adapter from its installed Graph package. The packaging entry verifies the packed native executable separately.
  * @evidence contracts/e2e.md#necessary-boundary A source-unit port cannot establish real launcher resolution, executable mode, resident stdio and pipe ownership or producer equivalence through the wire.
- * @evidence contracts/e2e.md#shared-execution Installed selection, argument controls, permission and both resident scenes reuse the fixture returned by installedTargetBoundary. New real lifetimes are used only for isolated operations with separate exits or state.
+ * @evidence contracts/e2e.md#shared-execution Selection, arguments, permissions and resident cases reuse installedTargetBoundary. The line-peer case uses the runner's packed Graph client. Separate child lifetimes exercise distinct terminal states.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The invoked cases restore their original configuration only after safe retirement and withdraw shared reuse after unresolved closure. TestProject owns cleanup of allocations; the line-peer case owns its original descendants and streams.
  * @evidence contracts/e2e.md#preserved-coverage Retains legacy installation, permission, and fresh-full resident witnesses and reattaches the dormant exact no-publisher, launcher and default adapter cases. The line-peer keeps its independent child and pipe controls.
  */
-export async function test_e2e_graph_native_lifetimes(): Promise<void> {
+export async function test_e2e_graph_native_lifetimes(
+  open: NonNullable<
+    Parameters<typeof case_ttscgraph_line_peer_joins_actual_child_lifetimes>[0]
+  >,
+): Promise<void> {
   await Scenarios.collect("Graph native lifetimes", [
     [
       "installed-consumers",
@@ -52,10 +55,7 @@ export async function test_e2e_graph_native_lifetimes(): Promise<void> {
     ],
     [
       "line-peer-lifetimes",
-      () =>
-        case_ttscgraph_line_peer_joins_actual_child_lifetimes(
-          TtscGraphLinePeer.open,
-        ),
+      () => case_ttscgraph_line_peer_joins_actual_child_lifetimes(open),
     ],
   ]);
 }

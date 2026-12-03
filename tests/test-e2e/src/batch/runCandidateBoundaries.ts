@@ -408,11 +408,16 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       });
     }
     if (selected === "win32-x64" || selected === "linux-x64-typescript-7.1") {
-      await run("graph.native-lifetimes", async () => {
-        const test =
-          await import("../boundaries/test_e2e_graph_native_lifetimes");
-        await test.test_e2e_graph_native_lifetimes();
-      });
+      const sdk = installed;
+      if (sdk)
+        await run("graph.native-lifetimes", async () => {
+          const test =
+            await import("../boundaries/test_e2e_graph_native_lifetimes");
+          const { TtscGraphLinePeer } = sdk.requireInstalled(
+            path.join(sdk.graph, "lib", "model", "TtscGraphLinePeer.js"),
+          );
+          await test.test_e2e_graph_native_lifetimes(TtscGraphLinePeer.open);
+        });
       await run("evidence.consumer", async () => {
         const test = await import("../boundaries/test_e2e_evidence_boundary");
         await test.test_e2e_evidence_boundary();
