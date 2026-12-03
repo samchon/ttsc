@@ -10,7 +10,7 @@ import { inspectScenarioOwnership } from "../../../utils/src/inspectScenarioOwne
  * baseline's already dormant case files visible until their transfers have
  * executable owners. Only the actual legacy roots can claim this population.
  *
- * @evidence contracts/common.md#principled-implementation Derives roots from the runner and candidates from the feature tree. Follows actual source references and distinguishes the recorded baseline holes from newly missing registrations.
+ * @evidence contracts/common.md#principled-implementation Derives roots from the runner and candidates from the feature tree. Named calls and reviewed callback arguments establish source ownership. Baseline holes remain visible without claiming execution.
  * @evidence contracts/common.md#clear-and-simple-design Packages an authored registration index for the migration review and checks it before batch selection. Runtime settlement remains a separate observation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The baseline exception applies to exact pre-existing case paths only. New missing references fail, and dormant files cannot claim live coverage.
  * @evidence contracts/common.md#meaningful-documentation Identifies the prior discovery failure and why source discovery and executed outcomes are recorded separately.
@@ -51,6 +51,41 @@ export function assertScenarioOwnership(
       name: path.basename(file, ".ts"),
     })),
     scenarios,
+    registrations: [
+      {
+        file: "features/test_e2e_scenarios_batch.ts",
+        callee: "receipts.run",
+        argument: 1,
+      },
+      {
+        file: "features/test_e2e_evidence.ts",
+        callee: "Scenarios.collect",
+        argument: 1,
+      },
+      {
+        file: "batch/nativeCompilerTopologyCorpus.ts",
+        callee: "capture",
+        argument: 1,
+      },
+      {
+        file: "features/test_e2e_esbuild_batch.ts",
+        callee: "E2eProcessTrace.spawnSync",
+        argument: 1,
+        worker: true,
+      },
+      // The mapped table keeps the authored run functions. The assembler
+      // invokes them after staging each profile on the owned root.
+      {
+        file: "features/ttsc/ttsx-runtime/test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles.ts",
+        callee: "runCanonicalRuntimeProfiles",
+        argument: 1,
+      },
+      {
+        file: "internal/ttsc/internal/runtime-canonical-language-profiles.ts",
+        callee: "profiles.push",
+        argument: 0,
+      },
+    ].map((site) => ({ ...site, file: path.join(source, site.file) })),
     workers: new Map([
       [
         "tests/test-e2e/src/batch/nativeCompilerTopologyCorpus.ts",

@@ -2,18 +2,18 @@ import path from "node:path";
 import ts from "ts-legacy";
 
 /**
- * Indexes scenario declarations referenced from selected entry exports.
+ * Indexes scenario declarations called from selected entry exports.
  *
- * Follow named calls, callback collections and the declared worker paths used
- * by the legacy suite. A worker path must be found through a selected entry.
- * These references provide discovery only. A runner receipt proves settlement.
+ * Follow named calls and invoked array bindings. Supply reviewed call sites for
+ * other callback registrations and worker arguments. A runner receipt proves
+ * settlement.
  *
- * @evidence contracts/common.md#principled-implementation Starts only from the selected exports. The compiler binds local names, and explicit value references reach named imports and used callbacks. This is a discovery guard for the legacy registration forms.
+ * @evidence contracts/common.md#principled-implementation The compiler binds names from the selected exports. A called loop binding selects its array items or tuple position. The caller identifies the argument that a reviewed registrar executes.
  * @evidence contracts/common.md#clear-and-simple-design The input owns source collection and roots. The output distinguishes reachable source registrations from runtime coverage, which belongs to actual receipts.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Import presence is insufficient. Unused functions, type references and literal dead branches cannot certify source ownership.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Passing a callback to an arbitrary function or iterating without invoking it does not establish ownership. Runner receipts retain the execution verdict.
  * @evidence contracts/common.md#meaningful-documentation Names the supported registration forms and the limit on conditional execution proof.
  * @evidence contracts/portability.md#os-neutral-implementation Relative modules resolve with native path operations over caller-supplied file identities. The compiler reads those exact paths from memory.
- * @evidence contracts/performance.md#efficient-algorithms Parse each supplied source once. Within each entry, each binding and AST node is followed at most once in each traversal mode.
+ * @evidence contracts/performance.md#efficient-algorithms Parse each source once. Within each entry, visit each code node once per traversal mode. Each demanded iteration binding scans its authored collection once.
  * @evidence contracts/performance.md#reuse-equivalent-work All entries share one parse and binding graph for these source bytes. Changing the caller's inputs requires a new inspection.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Parsed sources and traversal state are bounded by the input bytes and reachability graph. The output retains paths and owner names without compiler objects or file handles.
  */
@@ -22,6 +22,12 @@ export function inspectScenarioOwnership(props: {
   entries: readonly { file: string; name: string }[];
   scenarios: ReadonlySet<string>;
   workers?: ReadonlyMap<string, { file: string; name: string }>;
+  registrations?: readonly {
+    file: string;
+    callee: string;
+    argument: number;
+    worker?: boolean;
+  }[];
 }): Map<string, string[]> {
   const options: ts.CompilerOptions = {
     noLib: true,
@@ -42,6 +48,12 @@ export function inspectScenarioOwnership(props: {
   const checker = program.getTypeChecker();
   const exports = new Map<string, Map<string, ts.Symbol>>();
   const owners = new Map<string, string[]>();
+  const registrations = new Map(
+    props.registrations?.map((site) => [
+      `${path.normalize(site.file)}\0${site.callee}`,
+      site,
+    ]),
+  );
 
   function exported(file: string, name: string): ts.Symbol | undefined {
     let symbols = exports.get(file);
@@ -66,6 +78,44 @@ export function inspectScenarioOwnership(props: {
     const code = new WeakSet<ts.Node>();
     const values = new WeakSet<ts.Node>();
     const scenarios = new Set<string>();
+
+    function iteration(
+      declaration: ts.VariableDeclaration,
+      index?: number,
+    ): void {
+      const loop = declaration.parent.parent;
+      if (!ts.isForOfStatement(loop)) return;
+      const seen = new Set<ts.Expression>();
+      const collect = (expression: ts.Expression): void => {
+        if (seen.has(expression)) return;
+        seen.add(expression);
+        if (
+          ts.isParenthesizedExpression(expression) ||
+          ts.isAsExpression(expression)
+        )
+          collect(expression.expression);
+        else if (ts.isIdentifier(expression)) {
+          const binding =
+            checker.getSymbolAtLocation(expression)?.valueDeclaration;
+          if (
+            binding &&
+            ts.isVariableDeclaration(binding) &&
+            binding.initializer
+          )
+            collect(binding.initializer);
+        } else if (ts.isArrayLiteralExpression(expression)) {
+          for (const item of expression.elements)
+            if (ts.isSpreadElement(item)) collect(item.expression);
+            else if (index === undefined) visit(item, true);
+            else {
+              const tuple = ts.isAsExpression(item) ? item.expression : item;
+              if (ts.isArrayLiteralExpression(tuple) && tuple.elements[index])
+                visit(tuple.elements[index]!, true);
+            }
+        }
+      };
+      collect(loop.expression);
+    }
 
     function follow(symbol: ts.Symbol): void {
       if (followed.has(symbol)) return;
@@ -100,12 +150,37 @@ export function inspectScenarioOwnership(props: {
                 /^(case|test)_/.test(symbol.name)))
           )
             scenarios.add(source);
-          if (ts.isVariableDeclaration(declaration) && declaration.initializer)
-            visit(declaration.initializer, true);
+          if (ts.isVariableDeclaration(declaration)) {
+            if (declaration.initializer) visit(declaration.initializer, true);
+            else iteration(declaration);
+          } else if (
+            ts.isBindingElement(declaration) &&
+            ts.isArrayBindingPattern(declaration.parent) &&
+            ts.isVariableDeclaration(declaration.parent.parent)
+          )
+            iteration(
+              declaration.parent.parent,
+              declaration.parent.elements.indexOf(declaration),
+            );
           else if (ts.isFunctionDeclaration(declaration) && declaration.body)
             visit(declaration.body, false);
         }
       }
+    }
+
+    function readWorker(node: ts.Node): void {
+      const worker =
+        ts.isStringLiteralLike(node) && props.workers?.get(node.text);
+      if (!worker) {
+        if (!ts.isFunctionLike(node)) ts.forEachChild(node, readWorker);
+        return;
+      }
+      const entry = exported(worker.file, worker.name);
+      if (!entry)
+        throw new Error(
+          `Missing worker export ${worker.name} in ${worker.file}`,
+        );
+      follow(entry);
     }
 
     function visit(node: ts.Node, usedAsValue: boolean): void {
@@ -115,26 +190,25 @@ export function inspectScenarioOwnership(props: {
       if (ts.isIdentifier(node)) {
         const symbol = usedAsValue && checker.getSymbolAtLocation(node);
         if (symbol) follow(symbol);
-      } else if (usedAsValue && ts.isStringLiteralLike(node)) {
-        const worker = props.workers?.get(node.text);
-        if (worker) {
-          const entry = exported(worker.file, worker.name);
-          if (!entry)
-            throw new Error(
-              `Missing worker export ${worker.name} in ${worker.file}`,
-            );
-          follow(entry);
-        }
       } else if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) {
         if (usedAsValue) visit(node.body, false);
       } else if (ts.isFunctionDeclaration(node)) {
         // A declaration's body only executes through a reference to its binding.
       } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-        visit(node.expression, true);
-        for (const argument of node.arguments ?? []) visit(argument, true);
-      } else if (ts.isForOfStatement(node)) {
-        visit(node.expression, true);
-        visit(node.statement, false);
+        if (!usedAsValue && ts.isPropertyAccessExpression(node.expression)) {
+          visit(node.expression.expression, false);
+          visit(node.expression.name, true);
+        } else visit(node.expression, true);
+        for (const argument of node.arguments ?? []) visit(argument, false);
+        const source = node.getSourceFile();
+        const site = registrations.get(
+          `${path.normalize(source.fileName)}\0${node.expression.getText(source)}`,
+        );
+        const registered = site && node.arguments?.[site.argument];
+        if (site && registered) {
+          if (site.worker) readWorker(registered);
+          else visit(registered, true);
+        }
       } else if (ts.isVariableDeclaration(node)) {
         if (node.initializer) visit(node.initializer, false);
       } else if (ts.isIfStatement(node)) {
