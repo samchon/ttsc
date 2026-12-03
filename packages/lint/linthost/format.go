@@ -26,7 +26,7 @@ const maxFormatPasses = 10
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nonconvergence returns a visible failure; default formatting is a documented command policy rather than a test-dependent activation.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes format-only edits, omission of the final diagnostic pass and visible command failures; cascade comments explain failure at the pass bound.
 // @evidence contracts/portability.md#os-neutral-implementation RunFormat delegates native cwd/config/project loading and writable source paths to the shared compiler and fix helpers; default format policy can additionally read native editor settings. Source writes use filepath-resolved names and os.WriteFile, not shell interpolation or guessed case policy. Selected finding groups are atomic within edit selection, not transactional filesystem writes.
-// @evidence contracts/performance.md#efficient-algorithms Config/default format policy and one Engine are prepared once. At most ten write-scoped cycles select format findings and apply grouped edits; each modifying pass reloads its Program from disk. Total work includes Program creation/checker needs, rule/source visits, edit/path sorting and rewritten bytes for each pass. Omitting final typecheck reporting does not remove acquisition or formatting cost, and the pass cap imposes no project-byte or evaluator-time bound.
+// @evidence contracts/performance.md#efficient-algorithms Config/default format policy and one Engine are prepared once. At most ten write-scoped cycles select format findings and apply grouped edits; each modifying pass reloads its Program from disk. Builtin-only formatting leaves unrelated lint callbacks and their checker demands out of execution. A custom formatter retains the configured project and file checks because it can consume their project results. Total work still includes Program creation, source visits, edit/path sorting and rewritten bytes for each pass. The pass cap imposes no project-byte or evaluator-time bound.
 // @evidence contracts/performance.md#reuse-equivalent-work One resolved format policy and Engine serve the cascade, with Programs refreshed after modifying passes to avoid stale source positions. The configured/default options remain the invocation's policy snapshot; config evaluation and resolver metadata have their own validity premises. No cross-command sharing of effectful source writes is inferred from matching options.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program reloads close the previous standalone checker and the deferred final close drops the current checker on normal/error returns after acquisition. Ordinary Program/finding/edit/output references become reclaimable when no longer held; Engine/resolver state lasts for the invocation and shared cache/registry state has separate owners. No source-byte cap, caller cancellation deadline or rollback of earlier file writes is established here.
 func RunFormat(args []string) int {
@@ -56,7 +56,7 @@ func runFormat(opts *subcommandOpts) int {
     fmt.Fprintln(os.Stderr, err)
     return 2
   }
-  engine := NewEngineWithResolver(resolver)
+  engine := newEngineWithResolver(resolver, true)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     return 2
@@ -125,11 +125,8 @@ type formatCommandResolver struct {
   // immutable for the whole run, so the sorted format-rule slice is computed
   // once and reused across ResolveRules (per file per pass), ActiveRuleNames,
   // and EnabledRuleConfig. The field is a pointer so a nil zero value stays
-  // valid: callers that build formatCommandResolver{inner: ...} without it
-  // (tests, lsp) fall back to direct computation, and copying the struct by
-  // value (it is stored in the engine's RuleResolver interface and passed
-  // around as a value) shares the same underlying cache rather than copying a
-  // sync.Once lock.
+  // valid. A copied resolver shares the same memo through the engine's
+  // RuleResolver interface without copying a sync.Once lock.
   ruleNames *formatRuleNamesCache
   // defaultOptions holds the always-on format rules' options (from
   // expandFormatBlock) to apply when the project config declares no `format`
@@ -140,6 +137,11 @@ type formatCommandResolver struct {
   defaultOptions RuleOptionsMap
 }
 
+// newConfiguredFormatCommandResolver promotes only configured format rules.
+func newConfiguredFormatCommandResolver(inner RuleResolver) formatCommandResolver {
+  return formatCommandResolver{inner: inner, ruleNames: &formatRuleNamesCache{}}
+}
+
 // newFormatCommandResolver wraps inner for the format command / LSP buffer path.
 // When inner declares no `format` rules (no `format` block in lint.config.*, or
 // no config file at all) it loads the documented default format rules, letting
@@ -148,10 +150,7 @@ type formatCommandResolver struct {
 // e.g. the project-wide CLI path). A configured `format` block leaves
 // defaultOptions nil so the block stays authoritative.
 func newFormatCommandResolver(inner RuleResolver, startDir string, language string) (formatCommandResolver, error) {
-  r := formatCommandResolver{
-    inner:     inner,
-    ruleNames: &formatRuleNamesCache{},
-  }
+  r := newConfiguredFormatCommandResolver(inner)
   if !hasInnerFormatRules(inner) {
     opts, err := defaultFormatOptions(editorFormatOverrides(startDir, language))
     if err != nil {

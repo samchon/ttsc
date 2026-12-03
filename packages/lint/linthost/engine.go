@@ -1014,6 +1014,14 @@ func NewEngine(config RuleConfig) *Engine {
 // @evidence contracts/performance.md#reuse-equivalent-work Stable registered rule metadata and identical option bytes define one validation input within construction; a per-rule seen set invokes validation once per distinct byte payload. Sets are not shared across rules or engine constructions; per-file resolution remains separate. Parsed configurations share their synchronized regex result cache across engines and command wrappers; other resolvers have an engine-owned cache because no stable shared owner is available.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The caller receives the engine with its resolver, project settings, enabled/unknown names, KindCount-indexed subscriptions and regex-cache owner. Validation-only sets end at constructor return. Retained dispatch/configuration grows with registered rules, configured names, project payloads and subscribed kinds; regex results grow with patterns requested from the stable live configuration. Replacing a resolver leaves its cache collectible after its last engine/context owner ends, with no process-global historical-pattern cache, native handle or task owned here.
 func NewEngineWithResolver(config RuleResolver) *Engine {
+  return newEngineWithResolver(config, false)
+}
+
+// newEngineWithResolver keeps configuration validation independent of dispatch.
+// A format-only caller can pare dispatch down to builtin formatters because
+// they use AST and source text. A custom formatter may read project results
+// populated by other configured rules, so that case retains mixed dispatch.
+func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
   if config == nil {
     config = RuleConfig{}
   }
@@ -1029,6 +1037,7 @@ func NewEngineWithResolver(config RuleResolver) *Engine {
   if eng.configError != nil {
     return eng
   }
+  projectNeedsChecker := false
   for _, name := range projectRuleNames {
     setting := eng.projectSettings[name]
     if setting.Declared && len(setting.Options) > 0 && !registeredProjectRules[name].acceptsOptions {
@@ -1041,8 +1050,7 @@ func NewEngineWithResolver(config RuleResolver) *Engine {
     // a standalone checker. An unmarked rule keeps the conservative default.
     if setting.Declared && setting.Severity != SeverityOff &&
       projectRuleNeedsTypeChecker(name) {
-      eng.needsTypeChecker = true
-      eng.needsStandalone = true
+      projectNeedsChecker = true
     }
   }
   displaySeverities := config.EnabledRuleConfig()
@@ -1065,7 +1073,23 @@ func NewEngineWithResolver(config RuleResolver) *Engine {
       }
     }
   }
-  for _, name := range config.ActiveRuleNames() {
+  activeNames := config.ActiveRuleNames()
+  if formatOnly {
+    for _, name := range activeNames {
+      rule := registered.rules[name]
+      if isFormatRule(rule) && !isBuiltInFileRule(name, rule) {
+        formatOnly = false
+        break
+      }
+    }
+  }
+  if formatOnly {
+    eng.projectSettings = nil
+  } else if projectNeedsChecker {
+    eng.needsTypeChecker = true
+    eng.needsStandalone = true
+  }
+  for _, name := range activeNames {
     rule, ok := registered.rules[name]
     if !ok {
       if _, isProjectRule := registeredProjectRules[name]; isProjectRule {
@@ -1075,6 +1099,9 @@ func NewEngineWithResolver(config RuleResolver) *Engine {
       continue
     }
     if _, invalid := invalidRuleOptions[name]; invalid {
+      continue
+    }
+    if formatOnly && !isFormatRule(rule) {
       continue
     }
     if ruleNeedsTypeChecker(rule) {

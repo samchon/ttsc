@@ -59,14 +59,12 @@ func runFix(opts *subcommandOpts) int {
   // the format rules that block configured — the same promotion `ttsc format`
   // applies to a configured block.
   //
-  // Deliberately NOT newFormatCommandResolver: fix supplies no defaultOptions, so
-  // a project with no `format` block enables no format rules and fix stays a pure
-  // lint pass. Loading the always-on default formatter is `ttsc format`'s job;
-  // doing it here would reformat every file during a plain lint fix. This
-  // divergence is the contract pinned by
+  // The configured resolver shares its format-rule roster across the fix
+  // cascade. A plain fix with no `format` block applies lint fixes alone.
+  // `ttsc format` owns the always-on default rules. This policy is pinned by
   // command_fix_skips_default_formatting_that_format_applies_test.go and the
   // website lint docs.
-  engine := NewEngineWithResolver(formatCommandResolver{inner: rules})
+  engine := NewEngineWithResolver(newConfiguredFormatCommandResolver(rules))
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     return 2

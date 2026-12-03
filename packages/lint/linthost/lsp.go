@@ -1032,7 +1032,7 @@ func lspWorkspaceEditForSeededCommand(
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
   }
-  engine := NewEngineWithResolver(rules)
+  engine := newEngineWithResolver(rules, opts.command == commandFormatDocument)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
@@ -1161,7 +1161,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
   }
-  engine := NewEngineWithResolver(resolver)
+  engine := newEngineWithResolver(resolver, true)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
