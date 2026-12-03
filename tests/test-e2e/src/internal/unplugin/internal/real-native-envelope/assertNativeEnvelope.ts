@@ -1,3 +1,4 @@
+import { TestFailureLedger } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,9 +35,18 @@ export async function assertNativeEnvelope(
       cache,
     );
   try {
-    const original = await Promise.all([deliver(first), deliver(sibling)]);
-    assert.match(original[0]?.code ?? "", /label: "0"/);
-    assert.match(original[1]?.code ?? "", /label: "1"/);
+    const original = await Promise.allSettled([
+      deliver(first),
+      deliver(sibling),
+    ]);
+    const failures = new TestFailureLedger();
+    for (const delivery of original)
+      if (delivery.status === "rejected") failures.add(delivery.reason);
+    failures.throwIfFailed("native unplugin sibling deliveries failed");
+    for (const [index, delivery] of original.entries()) {
+      assert.equal(delivery.status, "fulfilled");
+      assert.match(delivery.value?.code ?? "", new RegExp(`label: "${index}"`));
+    }
     assert.equal(programRuns(fixture.runLog), 1);
     await assertProductionEnvelope(cache, fixture);
 
