@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { WatchSession } from "../internal/ttsc/internal/watch";
 import { BatchWorkspace } from "./BatchWorkspace";
+import type { NativeWatchWorkspace } from "./NativeWatchWorkspace";
 import { residentConfigCorpus } from "./residentConfigCorpus";
 
 /**
@@ -26,14 +27,14 @@ import { residentConfigCorpus } from "./residentConfigCorpus";
  * @evidence contracts/testing.md#behavioral-verification The actual CLI first reports mixed-package setup failure with no resident telemetry, then removing only the conflicting external Go file yields a later real resident result. Existing telemetry distinguishes five JSON/Markdown transitions, duplicate plugin deliveries and forwarded TS7006 after genuine native resident death.
  * @evidence contracts/testing.md#independent-expectations Literal load/update tables distinguish root membership from bytes; source has an untyped parameter and forwarded noImplicitAny requires TS7006 even under strict:false.
  * @evidence contracts/testing.md#distinguishing-cases Cold mixed-package refusal and Go-only repair contrast with subsequent valid warm operation; failed-cycle markers are not successful resident results. Missing/present/deleted JSON, JSON versus Markdown content, single versus duplicate plugins and healthy versus actually dead resident remain separate observations.
- * @evidence contracts/testing.md#execution-ownership The selected esbuild batch calls this consolidated body once. One upfront nested project owns a real CLI watch and successive native residents; config transitions and fallback are real extra native work, not one Program or zero cost.
+ * @evidence contracts/testing.md#execution-ownership The selected esbuild batch and the candidate Linux arm64 receipt each call this body once. Their fixture owns a real CLI watch and successive native residents. Config transitions and fallback require additional native calls.
  * @evidence contracts/e2e.md#necessary-boundary OS events, Go project-input registration, native resident protocol and fallback argv must agree; source-unit counters cannot prove their connection.
  * @evidence contracts/e2e.md#shared-execution The cold failure adds real descriptor/metadata/compiler diagnostic work but no valid native producer; Go-only repair restores the original upfront source/cache used by the same watcher and all thirteen original stages. Duplicate and single config epochs necessarily replace native residents; deliberate death acquires a real fallback. No extra watch session, per-case fixture preparation or plugin-cache deletion occurs.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One initially absent conflict file is a mutation of the prepared producer's real main source, outside the TypeScript project. It is removed for recovery; finally retries its removal only after nonce-bound actual watcher closure, alongside restoration of source/config/Markdown/module inputs. Failed closure retains the shared root and refuses later mutations; body and shutdown errors are both retained.
- * @evidence contracts/e2e.md#preserved-coverage Restores original valid five-step telemetry, duplicate buffer reuse and dead-host compiler-flag meanings. Counters are native telemetry, not total Program construction proof; Actual edits to the copied selected lint module sibling Go rule and its go.mod require a replacement resident and the edited diagnostic; an owned node_modules Go-byte copy must remain quiet. Full compiler-list/refs/output/case OS topology remains separate unproved coverage. These extra epochs add two actual resident lifetimes and native rebuild work. After joined restoration, residentConfigCorpus separately owns real/link executable helper counters, raw project-input replies and startup opt-out in two additional children; a failed watch body does not block that body when closure and restoration are proven. Unknown closure or restoration failure blocks the dependent carrier. Original Go resident donors remain selected until actual acceptance.
+ * @evidence contracts/e2e.md#preserved-coverage Native telemetry retains the five-step JSON/Markdown sequence, duplicate buffer reuse and dead-host compiler flags. Edits to the copied lint rule and its go.mod require replacement residents and the edited diagnostic. Bytes copied under node_modules must stay quiet. The topology actor separately owns compiler listings, references, outputs and native case. After joined restoration, residentConfigCorpus runs the real/link helper and opt-out controls. The esbuild batch also supplies the shared ScriptGraph requests.
  */
 export async function nativeWatchCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: NativeWatchWorkspace,
 ): Promise<void> {
   const root = path.join(workspace.root, "tools/native-watch");
   const source = path.join(root, "src/main.ts");
@@ -81,6 +82,8 @@ export async function nativeWatchCorpus(
   );
   fs.writeFileSync(conflictingGo, conflictingSource);
   const failures: unknown[] = [];
+  const retain =
+    "retain" in workspace ? workspace.retain : BatchWorkspace.retain;
   let joined = false;
   let restored = false;
   const session = new WatchSession(root, {
@@ -275,9 +278,7 @@ export async function nativeWatchCorpus(
       await session.close();
       joined = true;
     } catch (error) {
-      BatchWorkspace.retain(
-        "native watch did not acknowledge actual native-owner closure",
-      );
+      retain("native watch did not acknowledge actual native-owner closure");
       failures.push(error);
     }
     const restorationStart = failures.length;
@@ -303,7 +304,7 @@ export async function nativeWatchCorpus(
         try {
           restore();
         } catch (error) {
-          BatchWorkspace.retain(
+          retain(
             "native watch authored input restoration failed after closure",
           );
           failures.push(error);

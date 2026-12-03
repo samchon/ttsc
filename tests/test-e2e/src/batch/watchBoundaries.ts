@@ -1,0 +1,103 @@
+import { TestProject } from "@ttsc/testing";
+import fs from "node:fs";
+import path from "node:path";
+
+import { test_watch_native_compiler_topology } from "../boundaries/test_watch_native_compiler_topology";
+import { test_ttsc_watch_plugin_free_check_keeps_private_incremental_state } from "../features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state";
+import { case_watch_topology_worker_owns_responsive_ordered_lifetimes } from "../features/ttsc/scenes/case_watch_topology_worker_owns_responsive_ordered_lifetimes";
+import { case_watch_coalesces_changes_during_initial_refresh } from "../features/ttsc/watch/case_watch_coalesces_changes_during_initial_refresh";
+import { test_watch_topology_classifies_config_and_plugin_reload_inputs } from "../features/ttsc/watch/test_watch_topology_classifies_config_and_plugin_reload_inputs";
+import { test_watch_topology_registers_physical_watch_paths } from "../features/ttsc/watch/test_watch_topology_registers_physical_watch_paths";
+import { test_directory_observer_watches_only_admitted_directories } from "../features/unplugin/native-plugins/transform/test_directory_observer_watches_only_admitted_directories";
+import { test_linux_trackers_watch_no_package_tree } from "../features/unplugin/native-plugins/transform/test_linux_trackers_watch_no_package_tree";
+import { test_linux_watch_helper_keeps_every_watch_honest } from "../features/unplugin/native-plugins/transform/test_linux_watch_helper_keeps_every_watch_honest";
+import { test_watch_broker_hears_what_follows_ready } from "../features/unplugin/transform/test_watch_broker_hears_what_follows_ready";
+import { nativeWatchCorpus } from "./nativeWatchCorpus";
+import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
+
+/**
+ * Verifies the host connections retained after watch policy moves to units.
+ *
+ * 1. Select the actual backend witnesses on each supported 7.0 host.
+ * 2. Await each separate verdict and run the Linux helper and resident owners.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Each named callback runs actual compiler, OS or IPC operations. Its receipt follows completed assertions and observes allowed alias capability skips.
+ * @evidence contracts/testing.md#independent-expectations The existing boundary callbacks retain authored paths, literal diagnostics and actual child or backend retirement as their oracles. This registry selects them by the CI cell.
+ * @evidence contracts/testing.md#distinguishing-cases The three native hosts retain actual watch delivery and compiler check state. Linux additionally owns its helper, topology worker transport, startup coalescing and resident reload. The 7.1 cell does not run these workspace cases.
+ * @evidence contracts/testing.md#execution-ownership The candidate boundary runner passes the explicit cell and receipt operation. The test-ttsc and test-unplugin unit runners separately invoke their authored input and policy cases.
+ * @evidence contracts/e2e.md#necessary-boundary Real filesystem mutation, child IPC and native compiler results depend on the actual OS, backend and package wiring outside the supplied-operation units.
+ * @evidence contracts/e2e.md#shared-execution The compiler topology carrier copies only its graph and response fixture. The native watch and resident config share one isolated producer and cache without the whole BatchWorkspace installation.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each callback owns its allocation and child or subscription lifetimes. One tracked allocation owns the resident project and its sibling cache, and retains both when the watcher or raw host cannot join.
+ * @evidence contracts/e2e.md#preserved-coverage The migration inventory names the direct owners and retained protocol cases. The legacy runner still contributes unverified donors and the shared resident ScriptGraph requests during rehearsal.
+ */
+export async function watchBoundaries(
+  cell:
+    | "win32-x64"
+    | "linux-arm64"
+    | "darwin-arm64"
+    | "linux-x64-typescript-7.1",
+  run: (
+    id: string,
+    action: () => void | false | Promise<void | false>,
+  ) => Promise<void>,
+): Promise<void> {
+  if (cell === "linux-x64-typescript-7.1") return;
+  await run("watch-compiler-topology", test_watch_native_compiler_topology);
+  await run(
+    "watch-plugin-source",
+    test_watch_topology_classifies_config_and_plugin_reload_inputs,
+  );
+  await run(
+    "watch-directory-alias",
+    test_watch_topology_registers_physical_watch_paths,
+  );
+  await run(
+    "watch-compiler-incremental-state",
+    test_ttsc_watch_plugin_free_check_keeps_private_incremental_state,
+  );
+  await run("watch-broker", test_watch_broker_hears_what_follows_ready);
+  if (cell !== "linux-arm64") return;
+  await run(
+    "watch-startup-coalescing",
+    case_watch_coalesces_changes_during_initial_refresh,
+  );
+  await run(
+    "watch-worker-transport",
+    case_watch_topology_worker_owns_responsive_ordered_lifetimes,
+  );
+  await run(
+    "watch-linux-helper",
+    test_linux_watch_helper_keeps_every_watch_honest,
+  );
+  await run(
+    "watch-linux-tracker-roots",
+    test_linux_trackers_watch_no_package_tree,
+  );
+  await run(
+    "watch-linux-shared-directories",
+    test_directory_observer_watches_only_admitted_directories,
+  );
+  await run("watch-resident-inputs", watchResidentInputs);
+}
+
+function watchResidentInputs(): Promise<void> {
+  const allocated = TestProject.tmpdir("ttsc-native-resident-watch-");
+  const owner = TestProject.physicalPath(allocated);
+  const root = path.join(owner, "project");
+  const cache = path.join(owner, "cache");
+  fs.cpSync(
+    path.join(
+      TestProject.WORKSPACE_ROOT,
+      "tests/test-e2e/fixtures/shared/tools/native-watch",
+    ),
+    path.join(root, "tools/native-watch"),
+    { recursive: true },
+  );
+  prepareNativeWatchProject(root);
+  fs.mkdirSync(cache);
+  return nativeWatchCorpus({
+    root,
+    cache,
+    retain: (reason) => TestProject.retainTemporaryDirectory(allocated, reason),
+  });
+}

@@ -1,0 +1,98 @@
+# Watch migration (#1984)
+
+Legacy paths below are relative to `tests/test-e2e/src/features/` unless under `batch/`. Candidate IDs are registered in `src/batch/watchBoundaries.ts`. The `test-ttsc` source units use authored compiler membership and recorded subscriptions. All legacy entries remain executable during rehearsal.
+
+## Compiler topology
+
+The fallback registers the following `ttsc/watch` scenarios. Their names also identify their direct counterparts in `test-ttsc/src/features/watch/`, except where stated.
+
+### Output and compiler membership
+
+[Authoritative inputs and products](../src/features/ttsc/watch/test_watch_topology_preserves_authoritative_inputs_and_json_outputs.ts). The direct unit retains declaration collisions, `.mjs` and `.cjs` source/product twins, JSON and JavaScript products above the root, and removed `outFile` versus real output. It retains launcher/compiler cwd distinctions, diagnostic recovery products and adjacent data. Two declared files preserve first and last admission at the public topology. The direct classifier preserves the 1,000-path containment count for mixed and product-only outputs. The native compiler topology receipt connects authored policies to actual listings and writes. The direct unit joins pending topology work after each authored event.
+
+[Output contains the project](../src/features/ttsc/watch/test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project.ts). The direct unit preserves root, ancestor, source-overlap, proper output and no-emit profiles, the admitted source edit, and quiet projected JavaScript. Declared data inside output territory retains its independent watch. `watch-compiler-topology` covers these profiles with one mutable project and one observer actor.
+
+[Case-distinct source data](../src/features/ttsc/watch/test_watch_topology_preserves_case_sensitive_project_inputs.ts) and [differently cased products](../src/features/ttsc/watch/test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs.ts). The two direct units preserve named exact/glob roots and distinguish case-sensitive directories and declaration/build-info names. `watch-compiler-topology` uses actual native case admission, including `fsutil` on Windows. An unavailable case-sensitive volume provides no sensitive-native verdict. Windows installed path-case cases separately establish candidate SDK behavior.
+
+### References, aliases and recovery
+
+[Referenced external inputs](../src/features/ttsc/watch/test_watch_topology_tracks_external_inputs_across_project_references.ts). The direct unit preserves the quiet build-info path, a same-directory JSON glob insertion and a previously missing external exact input. The native topology actor keeps both reference membership and OS delivery in one graph.
+
+[Declared paths and physical registration](../src/features/ttsc/watch/test_watch_topology_registers_physical_watch_paths.ts). The matching source unit records the physical subscription and the incoming event's declared spelling. `watch-directory-alias` delivers the actual event through a directory junction or link. A host without an admitted distinct alias returns a capability skip.
+
+[Reload symlink target and retarget](../src/features/ttsc/watch/test_watch_topology_watches_reload_symlink_targets.ts). The direct unit exercises target and lexical entry observations, target rebinding and stable aliases. The topology actor keeps a real target edit and link retarget with alternate content. A host that cannot create the link cannot prove that native row.
+
+[Config deletion and recovery](../src/features/ttsc/watch/test_watch_topology_reports_deleted_config_and_recreation.ts) owns [its child callback](../src/features/ttsc/scenes/case_watch_topology_reports_deleted_config_and_recreation.ts). The source unit retains deletion with error, recreation, replacement and post-replacement edit, plus missing/unchanged/recovery and retired handle controls. `watch-compiler-topology` retains those native mutations and the failed refresh. Its original native supervisor proves actual retirement. The legacy actor's separate 120-second policy is recorded by its original entry. It remains in rehearsal.
+
+### Ordered producers and startup
+
+- [Response-file output](../src/features/ttsc/watch/case_watch_topology_preserves_response_file_products.ts) remains inside the observer.
+- [Compiler topology corpus](../src/batch/nativeCompilerTopologyCorpus.ts) reuses the two existing fixture graphs.
+- [Plugin/config notifications](../src/features/ttsc/watch/test_watch_topology_classifies_config_and_plugin_reload_inputs.ts) remain in `watch-plugin-source`.
+- [Startup coalescing](../src/features/ttsc/watch/case_watch_coalesces_changes_during_initial_refresh.ts) remains in `watch-startup-coalescing`.
+- [Topology worker](../src/features/ttsc/scenes/case_watch_topology_worker_owns_responsive_ordered_lifetimes.ts) remains in `watch-worker-transport`.
+
+Esbuild's observer retains both response selects, actual emitted bytes, quiet selected product writes, prior output becoming declared data, source edits and config reload. The direct `test_watch_topology_preserves_response_file_output_options` owns portable response and operand matrices. The new observer callback copies its two original subtrees and does not install the legacy batch workspace. Both response compiler emits remain required.
+
+Esbuild's plugin observer retains config, changed `go.mod`, nested Go source, new directory, and pruned writes in one real subscription. The direct `test_watch_plugin_notifications_report_only_keyed_source_changes` owns quiet unchanged bytes, plugin baselines, removed registrations and excluded paths.
+
+Startup keeps one launcher and its topology thread. It asserts the added member precedes the watching banner, one build contains both sources and delayed duplicate work is absent. `test_watch_topology_reconciles_compiler_inputs_after_registration` owns swallowed, event-first, deleted-member, failed-refresh and handle-closing decisions. It starts no child.
+
+The worker case keeps normal and deliberately terminated thread lifetimes. It retains cloned project and plugin publications, ordered callbacks, stale/current membership reports, no extra listing, listing/case responsiveness, rejected listing and clone, live recovery, concurrent normal close and one terminal error identity. The direct `test_watch_topology_idle_includes_decisions_queued_by_a_decision` owns queue draining. `test_watch_topology_keeps_an_unmoved_membership_after_a_build` owns zero listings/case probes, one reference relist and fresh selection.
+
+## Resident compiler and rule watch
+
+Esbuild's [nativeWatchCorpus](../src/batch/nativeWatchCorpus.ts) runs one public watch across these stages. `watch-resident-inputs` prepares the mutable producer and worktree, then runs the watch and both resident config children on Linux arm64. The allocated parent owns sibling project and cache directories. The link resolves outside the project and both directories survive an uncertain join.
+
+- Cold mixed Go package refuses before resident and Go-only removal recovers.
+- JSON creation/removal cold-loads on the same resident PID.
+- JSON edit updates the same Program. Markdown edit preserves its counters.
+- Duplicate checks use one PID and distinct updates. A single entry replaces it.
+- Changed sibling Go source changes diagnostics and PID. `go.mod` reopens it.
+- Copied unselected `node_modules` source stays quiet.
+- Actual dead resident falls back and reissues one forwarded `TS7006`.
+- Watch shutdown joins before producer and consumer fixture restoration.
+
+[Resident config corpus](../src/batch/residentConfigCorpus.ts) preserves helper-only and link-only changed cache inputs, unchanged controls, old/new file sets, counter totals, opt-out and real EOF/exit. The selected legacy esbuild batch also runs two `scriptConfigGraphResident` replies requiring its earlier CLI epochs. This ordered foreign-fixture pair remains in legacy CI until the utility/compiler transfer preserves both requests. The focused watch preparation does not supply those epochs.
+
+Fallback watch rows kept outside the initial focused candidate include the following owners. Their distinct real claims remain required before retiring that runner.
+
+| Legacy owner | Remaining real observation |
+| --- | --- |
+| [Resident Program](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reuses_resident_program.ts) | TS root add/drop, compiler parity |
+| [Check and transform](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin.ts) | Stable dual PIDs, pass/fail, no-plugin |
+| [Removed binary](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed.ts) | Rebuild after binary removal |
+| [Binary use](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_records_use_of_its_plugin_binary.ts) | Same PID, refreshed last use |
+| [Changed contributors](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors.ts) | Alpha/beta and retired PID |
+| [Markdown/Swagger](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs.ts) | JSX/product and retired-source controls |
+| [Project rule lifecycle](../src/features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch.ts) | Distinct blocked lifecycle IDs |
+| [Emit selection](../src/features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes.ts) | Stable selection and fresh config |
+| [Selected Go source](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source.ts) and [external Go module](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package.ts) | Rebuilt output on owner edit |
+
+Duplicate entries, JSON and forwarded flag fallback have the shared candidate numbers above. Source `test_resident_check_planning_preserves_duplicate_entry_buffers`, `test_resident_check_watch_change_forwards_program_invalidation`, and watch topology membership units own their portable slices. The direct tests do not establish PID changes or actual native rebuilds.
+
+[Plugin-free incremental state](../src/features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state.ts) remains `watch-compiler-incremental-state`. Both process-scoped build-info directories, startup and saves, cold check parity, no post-startup listing, and actual cleanup remain. This is the representative real compiled project on Windows, macOS and Linux arm64. Two simultaneous sessions are required to observe state isolation.
+
+## Native watcher and IPC
+
+[Broker](../src/features/unplugin/transform/test_watch_broker_hears_what_follows_ready.ts) moves from the Vite batch to `watch-broker` in the candidate. It retains overlapping/recursive admission and removal. Windows keeps all 200 write/drain frontiers. macOS keeps pre-ready suppression, probe-ordered drain and actual root-rename gap. Disconnect, null channel, exit zero, no signal and PID disappearance remain separate from a Node stdio close event. Source broker units retain dropped and unproven drain, registration routing and named/unnamed notifications.
+
+| Linux fallback scenario                 | Candidate ID                     |
+| --------------------------------------- | -------------------------------- |
+| linux watch helper honest               | `watch-linux-helper`             |
+| linux trackers no package tree          | `watch-linux-tracker-roots`      |
+| directory observer admitted directories | `watch-linux-shared-directories` |
+
+The helper case retains real writes and drain, overflow message routing, helper exit and missing binary startup. The tracker case retains exact native watch sets, admitted directory creation and the permission control conditional on real read access. The shared directory case retains overlap, last-owner closure and narrow dependency versus subtree admission. Go `internal/watchhelper` tests own its actual kernel protocol and Windows mutation/noise behavior. No injected overflow is evidence of an actual exhausted kernel queue.
+
+Other original unplugin transform watcher cardinality/build-pass and fallback envelope cases retain real generation wiring. The unplugin issue owns their generation policy and adapter callbacks. Watch tracker policy alone cannot prove a complete host skipped acquiring native handles.
+
+## Installed path identity
+
+`test_e2e_installation` owns the three `ttsc/os-boundaries/watch` callbacks. The matching `test-ttsc` source units retain snapshot merge, native directory-case and exact absent/existing authority cases. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. OS name alone is an obsolete case-folding oracle. The direct observed-authority case instead checks the normal and absent suffixes under the actual resolved authority. The packaging owner retains candidate installation assertions through rehearsal.
+
+## Verification and unresolved proofs
+
+Candidate native topology and plugin-free watch use the current workspace compiler. The installed 7.1 cell does not repeat these 7.0 workspace graphs. Coverage for target-specific native watch behavior requires a 7.1 witness or an owning direct compiler target proof.
+
+A local Windows run passed topology, plugin source, directory alias, incremental state and broker in about 295, 8, 1, 16 and 17 seconds. Trace was disabled, so the native compiler, filesystem and shutdown contributions to those times are unknown. The topology actor runs two response emits and the compiler listings required by its profiles. Its native quiet checks still observe actual OS delivery. The topology idle barrier joins decisions only after a callback reaches JavaScript. Compare baseline and candidate launches, listings and rebuild cycles in same-revision CI before retiring the legacy receipts above.

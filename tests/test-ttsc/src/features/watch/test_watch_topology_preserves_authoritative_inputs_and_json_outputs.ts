@@ -12,7 +12,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
 const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
 const membership = new Map<string, string[]>();
 
@@ -24,13 +23,13 @@ const membership = new Map<string, string[]>();
  * 2. Contrast copied products, removed `outFile`, and execution-root outputs with
  *    independently authored non-product twins.
  * 3. Suppress out-of-root TS/JS recovery products while retaining adjacent JSON.
- * 4. Keep the last of 1,000 compiler inputs selectable for 1,000 declared JSON
- *    paths, then distinguish product-only and adjacent-input controls.
+ * 4. Preserve declared JSON paths in a mixed output directory and distinguish
+ *    product-only and adjacent-input controls.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology consumes authored compiler membership and inferred output paths. 1. Preserve declaration and JavaScript input collisions. 2. Contrast copied products, removed outFile and execution-root outputs with non-product twins. 3. Exclude out-of-root recovery products while retaining adjacent JSON. 4. Contrast 1,000-member compiler overlap, product-only and adjacent-input declarations through public operations. No private containment counter or complexity bound is asserted.
+ * @evidence contracts/testing.md#behavioral-verification WatchTopology consumes authored compiler membership and inferred output paths. It reports colliding compiler inputs and non-product twins, and suppresses copied or recovered products. Two declared JSON files stay selectable in the mixed output directory. The same declarations become quiet when the final compiler member moves out.
  * @evidence contracts/testing.md#independent-expectations Authored tsconfig options, authored compiler membership and declared input paths establish which files are authoritative compiler inputs and which are predicted products; literal reported-versus-quiet outcomes, including the adjacent JSON negative twin, enforce those roles rather than snapshotting topology output.
- * @evidence contracts/testing.md#distinguishing-cases Each predicted product is paired with a non-product twin that must wake: foo.d.ts declared as an input versus compiler products, module.js/common.js inputs versus module.mjs/common.cjs products, outDir-relative main.js and data.json versus a nearby external.json, a removed outFile bundle versus the real per-source output, launcher-relative and passthrough-relative products versus cache/external.json, out-of-root recovery .js/.js.map/.d.ts/.d.ts.map versus external.json, and a generated/ output prefix versus the adjacent generated-other/ input; the 1,000-member case contrasts a compiler member inside the output directory with the same directory once the member leaves.
- * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology consumes independently authored absolute compiler membership and actual config, output and physical-path decisions through recorded source-adapter subscriptions. No compiler child or native observer runs. The retained E2E owns compiler population and native delivery until its replacement corpus is verified.
+ * @evidence contracts/testing.md#distinguishing-cases Each predicted product is paired with a non-product twin that must wake: foo.d.ts declared as an input versus compiler products, module.js/common.js inputs versus module.mjs/common.cjs products, outDir-relative main.js and data.json versus a nearby external.json, a removed outFile bundle versus the real per-source output, launcher-relative and passthrough-relative products versus cache/external.json, out-of-root recovery .js/.js.map/.d.ts/.d.ts.map versus external.json, and a mixed generated directory versus the same directory after the member leaves and the adjacent generated-other directory.
+ * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology consumes authored membership through recorded subscriptions. The topology's idle barrier settles every claimed decision after delivery. The separate classifier unit counts membership scans, and the native topology boundary owns compiler listings and OS delivery.
  */
 export const test_watch_topology_preserves_authoritative_inputs_and_json_outputs =
   async (): Promise<void> => {
@@ -82,7 +81,12 @@ async function verifyDeclarationInputCollision(): Promise<void> {
     topology.refresh(false);
     fs.writeFileSync(declaration, "export declare const external: 2;\n");
     notify(topology, declaration);
-    await waitForCompilerChange(changes, 0, "declaration input collision");
+    await expectCompilerChange(
+      topology,
+      changes,
+      0,
+      "declaration input collision",
+    );
   } finally {
     topology.close();
   }
@@ -122,11 +126,16 @@ async function verifyJavaScriptExtensionInputs(): Promise<void> {
     topology.refresh(false);
     fs.writeFileSync(moduleInput, "export const value = 2;\n");
     notify(topology, moduleInput);
-    await waitForCompilerChange(changes, 0, ".mjs output extension");
+    await expectCompilerChange(topology, changes, 0, ".mjs output extension");
     const previous = compilerChangeCount(changes);
     fs.writeFileSync(commonInput, "export const value = 2;\n");
     notify(topology, commonInput);
-    await waitForCompilerChange(changes, previous, ".cjs output extension");
+    await expectCompilerChange(
+      topology,
+      changes,
+      previous,
+      ".cjs output extension",
+    );
 
     for (const output of [
       path.join(root, "dist", "src", "module.mjs"),
@@ -136,7 +145,7 @@ async function verifyJavaScriptExtensionInputs(): Promise<void> {
       const projectChanges = projectChangeCount(changes);
       fs.writeFileSync(output, "export const value = 2;\n");
       notify(topology, output, false);
-      await delay();
+      await topology.whenIdle();
       assert.equal(
         projectChangeCount(changes),
         projectChanges,
@@ -181,6 +190,7 @@ async function verifyJsonCopyIsProduct(): Promise<void> {
       fs.writeFileSync(output, "compiler product\n");
       notify(topology, output, false);
       await expectProjectQuiet(
+        topology,
         changes,
         `${path.basename(output)} retriggered the project-input lane`,
       );
@@ -194,7 +204,8 @@ async function verifyJsonCopyIsProduct(): Promise<void> {
     const previous = projectChangeCount(changes);
     fs.writeFileSync(nearbyNonProduct, "external data\n");
     notify(topology, nearbyNonProduct);
-    await waitForProjectChange(
+    await expectProjectChange(
+      topology,
       changes,
       previous,
       "nearby external data was classified as a product",
@@ -234,7 +245,8 @@ async function verifyRemovedOutFileLayout(): Promise<void> {
     fs.mkdirSync(path.dirname(configuredBundle), { recursive: true });
     fs.writeFileSync(configuredBundle, "external bundle\n");
     notify(topology, configuredBundle);
-    await waitForProjectChange(
+    await expectProjectChange(
+      topology,
       changes,
       0,
       "removed outFile was still classified as a product",
@@ -244,6 +256,7 @@ async function verifyRemovedOutFileLayout(): Promise<void> {
     fs.writeFileSync(actualOutput, "export const value = 1;\n");
     notify(topology, actualOutput, false);
     await expectProjectQuiet(
+      topology,
       changes,
       "actual per-source output retriggered the project-input lane",
       1,
@@ -291,6 +304,7 @@ async function verifyCompilerFacingPathsUseTheirExecutionRoots(): Promise<void> 
       fs.writeFileSync(output, "compiler product\n");
       notify(topology, output, false);
       await expectProjectQuiet(
+        topology,
         changes,
         `${output} used the wrong compiler execution root`,
       );
@@ -301,7 +315,8 @@ async function verifyCompilerFacingPathsUseTheirExecutionRoots(): Promise<void> 
     const nearbyChanges = projectChangeCount(changes);
     fs.writeFileSync(nearby, '{"external":true}\n');
     notify(topology, nearby);
-    await waitForProjectChange(
+    await expectProjectChange(
+      topology,
       changes,
       nearbyChanges,
       "nearby passthrough-relative data was classified as build info",
@@ -319,11 +334,8 @@ async function verifyOutputOverlapThroughPublicDeclarations(): Promise<void> {
   const output = path.join(root, "generated");
   fs.mkdirSync(sourceRoot);
   fs.mkdirSync(output);
-  const inputs = Array.from({ length: 1_000 }, (_, index) =>
-    index === 999
-      ? path.join(output, "compiler.ts")
-      : path.join(sourceRoot, `${index}.ts`),
-  );
+  const overlap = path.join(output, "compiler.ts");
+  const inputs = [path.join(sourceRoot, "earlier.ts"), overlap];
   for (const input of inputs)
     fs.writeFileSync(input, "export const value = 1;\n");
   const configure = (): void => {
@@ -334,9 +346,9 @@ async function verifyOutputOverlapThroughPublicDeclarations(): Promise<void> {
     membership.set(root, [...inputs]);
   };
   configure();
-  const declared = Array.from({ length: 1_000 }, (_, index) =>
-    path.join(output, `plugin-${index}.json`),
-  );
+  const first = path.join(output, "plugin-first.json");
+  const second = path.join(output, "plugin-second.json");
+  const declared = [first, second];
   const observed = recordWatchers(watchDirectoryThroughFsWatch);
   const changes: WatchInputChange[] = [];
   let liveRoots: readonly string[] = [];
@@ -397,11 +409,12 @@ async function verifyOutputOverlapThroughPublicDeclarations(): Promise<void> {
             }),
             `no project anchor covers ${candidate}`,
           );
-        for (const candidate of [declared[0]!, declared[999]!]) {
+        for (const candidate of declared) {
           const before = changes.length;
           fs.writeFileSync(candidate, '{"input":true}\n');
           notify(topology, candidate);
-          await waitForProjectChange(
+          await expectProjectChange(
+            topology,
             changes,
             projectChangeCount(changes.slice(0, before)),
             `overlapping output suppressed ${candidate}`,
@@ -420,9 +433,9 @@ async function verifyOutputOverlapThroughPublicDeclarations(): Promise<void> {
     await verify(
       "same directory becomes product-only without the compiler member",
       async () => {
-        const moved = path.join(sourceRoot, "999.ts");
-        fs.renameSync(inputs[999]!, moved);
-        inputs[999] = moved;
+        const moved = path.join(sourceRoot, "compiler.ts");
+        fs.renameSync(overlap, moved);
+        inputs[1] = moved;
         configure();
         topology.refresh(false);
         topology.setProjectInputs({
@@ -432,9 +445,9 @@ async function verifyOutputOverlapThroughPublicDeclarations(): Promise<void> {
         });
         assert.deepEqual(liveRoots, []);
         const previous = projectChangeCount(changes);
-        fs.writeFileSync(declared[0]!, '{"product":true}\n');
-        notify(topology, declared[0]!, false);
-        await delay();
+        fs.writeFileSync(first, '{"product":true}\n');
+        notify(topology, first, false);
+        await topology.whenIdle();
         assert.equal(projectChangeCount(changes), previous);
       },
     );
@@ -449,7 +462,8 @@ async function verifyOutputOverlapThroughPublicDeclarations(): Promise<void> {
       const before = changes.length;
       fs.writeFileSync(adjacent, '{"adjacent":true}\n');
       notify(topology, adjacent);
-      await waitForProjectChange(
+      await expectProjectChange(
+        topology,
         changes,
         projectChangeCount(changes.slice(0, before)),
         "output prefix suppressed adjacent input",
@@ -511,6 +525,7 @@ async function verifyOutOfRootDiagnosticRecoveryOutputs(): Promise<void> {
       fs.writeFileSync(output, "compiler recovery product\n");
       notify(topology, output, false);
       await expectProjectQuiet(
+        topology,
         changes,
         `${path.basename(output)} diagnostic-recovery emit was not excluded`,
       );
@@ -521,7 +536,8 @@ async function verifyOutOfRootDiagnosticRecoveryOutputs(): Promise<void> {
     const externalJsonChanges = projectChangeCount(changes);
     fs.writeFileSync(externalJson, '{"external":true}\n');
     notify(topology, externalJson);
-    await waitForProjectChange(
+    await expectProjectChange(
+      topology,
       changes,
       externalJsonChanges,
       "external JSON was incorrectly modeled as diagnostic-recovery emit",
@@ -580,32 +596,24 @@ function writeConfig(root: string, config: Record<string, unknown>): void {
   );
 }
 
-async function waitForCompilerChange(
+async function expectCompilerChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
   label: string,
 ): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (compilerChangeCount(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(`${label}: compiler input edit was not observed`);
-    }
-    await delay(25);
-  }
+  await topology.whenIdle();
+  assert.ok(compilerChangeCount(changes) > previous, label);
 }
 
-async function waitForProjectChange(
+async function expectProjectChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
   label: string,
 ): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (projectChangeCount(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(label);
-    }
-    await delay(25);
-  }
+  await topology.whenIdle();
+  assert.ok(projectChangeCount(changes) > previous, label);
 }
 
 function compilerChangeCount(changes: readonly WatchInputChange[]): number {
@@ -617,18 +625,13 @@ function projectChangeCount(changes: readonly WatchInputChange[]): number {
 }
 
 async function expectProjectQuiet(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   message: string,
   expectedProjectChanges = 0,
 ): Promise<void> {
-  const previous = projectChangeCount(changes);
-  await delay();
-  assert.equal(projectChangeCount(changes), previous, message);
+  await topology.whenIdle();
   assert.equal(projectChangeCount(changes), expectedProjectChanges, message);
-}
-
-function delay(milliseconds = 500): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 /**
