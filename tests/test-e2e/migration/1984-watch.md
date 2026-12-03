@@ -42,7 +42,7 @@ The worker case keeps normal and deliberately terminated thread lifetimes. It re
 
 ## Resident compiler and rule watch
 
-Esbuild's [nativeWatchCorpus](../src/batch/nativeWatchCorpus.ts) runs one public watch across these stages. `watch-resident-inputs` prepares the mutable producer and worktree, then runs the watch and both resident config children on Linux arm64. The allocated parent owns sibling project and cache directories. The link resolves outside the project and both directories survive an uncertain join.
+Esbuild's [nativeWatchCorpus](../src/batch/nativeWatchCorpus.ts) runs one public watch across these stages. The launcher acknowledges idle before the next edit. `watch-resident-inputs` prepares the mutable producer and worktree, then runs the watch and both resident config children on Linux arm64. The exact tracked allocation owns sibling project and cache directories. The link resolves outside the project and both directories survive an uncertain join.
 
 - Cold mixed Go package refuses before resident and Go-only removal recovers.
 - JSON creation/removal cold-loads on the same resident PID.

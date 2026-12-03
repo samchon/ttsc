@@ -30,7 +30,7 @@ import { residentConfigCorpus } from "./residentConfigCorpus";
  * @evidence contracts/testing.md#execution-ownership The selected esbuild batch and the candidate Linux arm64 receipt each call this body once. Their fixture owns a real CLI watch and successive native residents. Config transitions and fallback require additional native calls.
  * @evidence contracts/e2e.md#necessary-boundary OS events, Go project-input registration, native resident protocol and fallback argv must agree; source-unit counters cannot prove their connection.
  * @evidence contracts/e2e.md#shared-execution The cold failure adds real descriptor/metadata/compiler diagnostic work but no valid native producer; Go-only repair restores the original upfront source/cache used by the same watcher and all thirteen original stages. Duplicate and single config epochs necessarily replace native residents; deliberate death acquires a real fallback. No extra watch session, per-case fixture preparation or plugin-cache deletion occurs.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One initially absent conflict file is a mutation of the prepared producer's real main source, outside the TypeScript project. It is removed for recovery; finally retries its removal only after nonce-bound actual watcher closure, alongside restoration of source/config/Markdown/module inputs. Failed closure retains the shared root and refuses later mutations; body and shutdown errors are both retained.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The launcher confirms idle topology before the next edit. The conflict file is initially absent from the prepared producer outside the TypeScript project. After nonce-bound watcher closure, the owner restores source, config, Markdown and module inputs. Failed closure retains the tracked allocation and both errors.
  * @evidence contracts/e2e.md#preserved-coverage Native telemetry retains the five-step JSON/Markdown sequence, duplicate buffer reuse and dead-host compiler flags. Edits to the copied lint rule and its go.mod require replacement residents and the edited diagnostic. Bytes copied under node_modules must stay quiet. The topology actor separately owns compiler listings, references, outputs and native case. After joined restoration, residentConfigCorpus runs the real/link helper and opt-out controls. The esbuild batch also supplies the shared ScriptGraph requests.
  */
 export async function nativeWatchCorpus(
@@ -89,7 +89,7 @@ export async function nativeWatchCorpus(
   const session = new WatchSession(root, {
     args: ["--noEmit", "--diagnostics", "--noImplicitAny"],
     env: { TTSC_CACHE_DIR: workspace.cache, TTSC_WATCH_DEBUG_INPUTS: "1" },
-    ownershipRoot: workspace.root,
+    ownershipRoot: workspace.allocatedRoot,
   });
   const samples = (text: string) =>
     [
@@ -125,11 +125,11 @@ export async function nativeWatchCorpus(
   const cycle = async (count: number) => {
     // The original thirteen semantic stages follow one failed metadata cycle.
     await session.waitForBuilds(count + 1);
-    await session.waitForSettled(300);
+    await session.waitForIdle();
   };
   try {
     await session.waitForBuilds(1);
-    await session.waitForSettled(300);
+    await session.waitForIdle();
     assert.match(
       session.transcript(),
       /Go package selection failed: found packages main .* and watch_metadata_conflict/,
@@ -143,8 +143,7 @@ export async function nativeWatchCorpus(
     // No TypeScript, descriptor or config mutation may supply this retry.
     const recoveryBoundary = session.transcript().length;
     fs.unlinkSync(conflictingGo);
-    await session.waitForBuilds(2);
-    await session.waitForSettled(300);
+    await cycle(1);
     assert.ok(
       samples(session.transcript().slice(recoveryBoundary)).length > 0,
       "repairing only the external Go package must start the real resident",

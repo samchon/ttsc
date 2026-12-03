@@ -96,6 +96,7 @@ function watchResidentInputs(): Promise<void> {
   prepareNativeWatchProject(root);
   fs.mkdirSync(cache);
   return nativeWatchCorpus({
+    allocatedRoot: allocated,
     root,
     cache,
     retain: (reason) => TestProject.retainTemporaryDirectory(allocated, reason),
