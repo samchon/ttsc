@@ -47,6 +47,8 @@ The declaration case extracts one additional archive in each SDK cell. Both Node
 
 On Windows with Node 24.18.0, the standalone declaration case passed both runtime loads and all four compiler calls in 138 seconds. That run packed both archives. The shared installed peer, selected 7.1 compiler and remaining hosts require candidate CI receipts.
 
+The first Windows candidate spent about eight minutes waiting for registry metadata for the Linux arm Graph package. The SDK fixture now omits out-of-cell native packages from resolution and keeps the exact local tarball overrides for its two current-host optional edges. A fresh Windows install with pnpm 12.18.0 verified all four binary hashes, the negative locator controls and the omitted lockfile entries in 35.1 seconds. Hosted pnpm 10.6.4 still needs a paired observation. [Windows candidate](https://github.com/samchon/ttsc/actions/runs/47197195474/job/144578479128)
+
 A missing selected runtime or unexpected absence of an awaited case prohibits a `complete` receipt. Windows short-cwd records a skip when the volume has no 8.3 alias. Compiler archive loans bind the SDK root install and Evidence backend to the same exact packed bytes. The archives and candidate root close after both readers settle.
 
 The candidate JSONL records actual pack and install counts, native binary paths and hashes, compiler builds and the nightly `gitHead`. Compare it against the same-head legacy artifacts before removal. The latest stable and Linux arm64 cells require their real runners.

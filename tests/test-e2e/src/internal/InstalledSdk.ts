@@ -33,6 +33,19 @@ export namespace InstalledSdk {
       [`@ttsc/${target}`]: `file:./ttsc-${target}.tgz`,
       [`@ttsc/graph-${target}`]: `file:./graph-${target}.tgz`,
     };
+    const ignoredOptionalDependencies = ["ttsc", "graph"].flatMap((name) => {
+      const manifest = JSON.parse(
+        fs.readFileSync(
+          path.join(repository, "packages", name, "package.json"),
+          "utf8",
+        ),
+      ) as { optionalDependencies?: Record<string, string> };
+      return Object.keys(manifest.optionalDependencies ?? {}).filter(
+        (dependency) =>
+          /^@ttsc\/(?:graph-)?(?:darwin|linux|win32)-[^-]+$/.test(dependency) &&
+          !Object.hasOwn(overrides, dependency),
+      );
+    });
     const archives = CompilerArchives.create({
       repository,
       output: consumer,
@@ -48,7 +61,7 @@ export namespace InstalledSdk {
       );
     fs.writeFileSync(
       path.join(consumer, "pnpm-workspace.yaml"),
-      stringify({ overrides }),
+      stringify({ overrides, ignoredOptionalDependencies }),
     );
     fs.writeFileSync(
       path.join(consumer, "package.json"),
