@@ -490,17 +490,7 @@ export namespace SourcePublication {
       coldBuildCount,
       "the cold request's actual epochs are independently witnessed",
     );
-
-    assert.equal(execution.status, 0, execution.stderr);
-    assert.equal(
-      execution.stdout,
-      'first|"embedded bytes\\n"|example.com/plugin/main.go\n',
-    );
-    assert.equal(
-      execution.stderr.trim(),
-      "first",
-      "the published program must consume the actual deep external replacement",
-    );
+    assertPublishedOutput(first, "first");
     assert.equal(
       resolveSourceBuildCachePaths(source, undefined, env).root,
       expected,

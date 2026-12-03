@@ -13,92 +13,12 @@ import { verifyInstalledPublisherRefusal } from "../internal/ttsc/verifyInstalle
 import { verifyInstalledCompilerOutputs } from "../internal/verifyInstalledCompilerOutputs";
 import { BatchWorkspace } from "./BatchWorkspace";
 
-const COMMON = [
-  "packaging.install",
-  "packaging.native-identity",
-  "packaging.reject-candidate",
-  "runtime.installed",
-] as const;
-const WATCH = [
-  "watch-compiler-incremental-state",
-  "watch-broker",
-  "watch-compiler-topology",
-  "watch-plugin-source",
-  "watch-directory-alias",
-] as const;
-const INSTALLED = [
-  "packaging.compiler-volume-case",
-  "packaging.snapshot-merge",
-  "packaging.path-identity",
-  "packaging.directory-case",
-  "packaging.lock-retirement",
-  "packaging.resident-lifetime",
-] as const;
-const PLANS = {
-  "win32-x64": [
-    ...WATCH,
-    ...INSTALLED,
-    "compiler.lsp.transport",
-    "packaging.windows-junction-go",
-    "packaging.windows-runtime-junction",
-    "packaging.windows-short-cwd",
-    "packaging.windows-editor-install-shim",
-    "packaging.windows-editor-server-shim",
-    "metro.worker-session",
-    "graph.transport",
-    "graph.native-lifetimes",
-    "evidence.consumer",
-    "evidence.backend",
-  ],
-  "linux-arm64": [
-    ...WATCH,
-    ...INSTALLED,
-    "watch-linux-helper",
-    "watch-linux-tracker-roots",
-    "watch-linux-shared-directories",
-    "watch-startup-coalescing",
-    "watch-worker-transport",
-    "watch-resident-inputs",
-  ],
-  "darwin-arm64": [...WATCH, ...INSTALLED],
-  "linux-x64-typescript-7.1": [
-    "packaging.typescript-targets",
-    "packaging.compiler-outputs",
-    "packaging.graph-producers",
-    "packaging.publisher-refusal-7.1",
-    "compiler.lsp.transport",
-    "native_sdk_delegation",
-    "test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules",
-    "test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies",
-    "test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp",
-    "test_ttsc_descriptor_input_report_preserves_order_and_failure",
-    "test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection",
-    "test_buildsourceplugin_builds_against_the_compiler_source_a_project_declares",
-    "test_source_package_artifact_publisher_seals_real_builder_actions",
-    "test_gobuildcache_prunes_lru_objects_outside_active_build_leases",
-    "test_buildsourceplugin_waiter_reuses_binary_published_during_release",
-    "test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases",
-    "graph.transport",
-    "graph.mapper-permission",
-    "graph.native-lifetimes",
-    "evidence.consumer",
-    "evidence.backend",
-    "utility/lint-transport",
-    "utility/linked-emit",
-    "utility/banner-package",
-    "utility/wasm-release",
-    "unplugin.native-envelope",
-    "unplugin.esbuild-context",
-    "unplugin.webpack-rspack",
-    "unplugin.rollup-cache",
-    "unplugin.turbopack-worker",
-    "unplugin.vite-serve",
-    "unplugin.vite-optimizer",
-    "unplugin.vite8-optimizer",
-    "unplugin.bun-sessions",
-    "unplugin.process-session",
-  ],
-} as const;
+type BoundaryCell =
+  | "win32-x64"
+  | "linux-arm64"
+  | "darwin-arm64"
+  | "linux-x64-typescript-7.1";
+
 const EVIDENCE_SKIP =
   "typia backend activation requires the TypeScript 7.0 consumer";
 
@@ -119,11 +39,22 @@ const EVIDENCE_SKIP =
  * @evidence contracts/e2e.md#preserved-coverage The rehearsal leaves the legacy entry and its cases callable. The packaging migration inventory records the candidate owners and assertions that still need old-path execution.
  */
 export async function runCandidateBoundaries(cell: string): Promise<void> {
+  const coverage = JSON.parse(
+    fs.readFileSync(
+      new URL("../../migration/ci-coverage.json", import.meta.url),
+      "utf8",
+    ),
+  ) as {
+    version: number;
+    boundary: Record<BoundaryCell, { cases: CaseReceipts.Expectation[] }>;
+  };
+  assert.equal(coverage.version, 1, "Unsupported CI coverage ledger");
   assert.ok(
-    Object.hasOwn(PLANS, cell),
+    Object.hasOwn(coverage.boundary, cell),
     `Unknown candidate boundary cell: ${cell}`,
   );
-  const selected = cell as keyof typeof PLANS;
+  const selected = cell as BoundaryCell;
+  const expected = coverage.boundary[selected].cases;
   const repository = path.resolve(import.meta.dirname, "../../../..");
   const host = selected === "linux-x64-typescript-7.1" ? "linux-x64" : selected;
   assert.equal(
@@ -180,19 +111,9 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
     attempt: process.env.GITHUB_RUN_ATTEMPT,
     commit,
   });
-  const skipReasons: Readonly<Record<string, string>> = {
-    "watch-directory-alias": "directory alias unavailable",
-    "packaging.windows-short-cwd":
-      "8.3 alias unavailable on the consumer volume",
-  };
   const traceCase = CaseReceipts.trace(`boundary:${cell}`);
-  const caseIds = [...COMMON, ...PLANS[selected]];
   const receipts = new CaseReceipts({
-    expected: caseIds.map((id) =>
-      id === "evidence.backend" && selected === "linux-x64-typescript-7.1"
-        ? { id, skipReason: EVIDENCE_SKIP, skipRequired: true }
-        : { id, skipReason: skipReasons[id] },
-    ),
+    expected,
     observe: (receipt) => {
       traceCase(receipt);
       const { id, elapsedMs, status } = receipt;
@@ -216,6 +137,7 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
   let installed: InstalledSdk.Workspace | undefined;
   let projects: Readonly<Record<"7.0" | "7.1", string>> | undefined;
   let graph71: ReturnType<typeof InstalledSdk.verifyGraph> | undefined;
+  let compiler71Version: string | undefined;
   let retainReason: string | undefined;
   const failures: unknown[] = [];
   const retain = (reason: string): void => {
@@ -252,8 +174,11 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
                 sdk: sdk.sdk,
                 repository,
                 pnpm: sdk.pnpm,
-                observe: (receipt) =>
-                  emit({ type: "compiler-target", ...receipt }),
+                observe: (receipt) => {
+                  if (receipt.line === "7.1")
+                    compiler71Version = receipt.version;
+                  emit({ type: "compiler-target", ...receipt });
+                },
               },
             );
         });
@@ -262,6 +187,15 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           await run("packaging.compiler-outputs", () =>
             verifyInstalledCompilerOutputs(sdk, targets),
           );
+          await run("watch-installed-7.1", async () => {
+            const { case_installed_compiler_watch } =
+              await import("../boundaries/case_installed_compiler_watch");
+            await case_installed_compiler_watch({
+              launcher: sdk.installedTtsc,
+              project: targets["7.1"],
+              retain,
+            });
+          });
           await run("packaging.publisher-refusal-7.1", () =>
             verifyInstalledPublisherRefusal({
               project: targets["7.1"],
@@ -287,12 +221,61 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       const project =
         selected === "linux-x64-typescript-7.1" ? projects?.["7.1"] : sdk.root;
       if (project) {
+        let nativeCompiler: string | undefined;
+        await run("packaging.unplugin-declarations", async () => {
+          const { resolveTsgo } = sdk.fromSdk(
+            path.join(sdk.sdk, "lib/compiler/internal/resolveTsgo.js"),
+          ) as typeof import("../../../../packages/ttsc/lib/compiler/internal/resolveTsgo");
+          nativeCompiler = resolveTsgo({ cwd: project, env: {} }).binary;
+          const { verifyInstalledUnpluginDeclarations } =
+            await import("../internal/verifyInstalledUnpluginDeclarations");
+          await verifyInstalledUnpluginDeclarations(
+            sdk,
+            project,
+            nativeCompiler,
+          );
+        });
+        if (selected === "win32-x64" || selected === "linux-arm64")
+          await run("source.publication", async () => {
+            assert.ok(
+              nativeCompiler,
+              "Verified native compiler is unavailable",
+            );
+            const { case_source_publication } =
+              await import("../boundaries/case_source_publication");
+            await case_source_publication({
+              project,
+              installedTtsx: sdk.installedTtsx,
+              compiler: nativeCompiler,
+              retain,
+            });
+          });
         await run("runtime.installed", async () => {
           const test = await import("./runtimeInstalledBoundary");
           await test.runtimeInstalledBoundary({
             root: project,
             installedTtsx: sdk.installedTtsx,
             retain,
+          });
+        });
+        const runtime = {
+          "win32-x64": { id: "runtime.cache-retarget", contract: "retarget" },
+          "linux-x64-typescript-7.1": {
+            id: "runtime.source-cache",
+            contract: "cache",
+          },
+          "linux-arm64": { id: "runtime.frontdoors", contract: "frontdoors" },
+          "darwin-arm64": { id: "runtime.maps", contract: "maps" },
+        } as const;
+        const { id, contract } = runtime[selected];
+        await run(id, async () => {
+          const { case_installed_runtime_contract } =
+            await import("../boundaries/case_installed_runtime_contract");
+          await case_installed_runtime_contract({
+            root: project,
+            installedTtsx: sdk.installedTtsx,
+            retain,
+            contract,
           });
         });
         if (
@@ -349,8 +332,18 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           await test.test_e2e_graph_boundary({
             launcher: path.join(sdk.graph, "lib/bin.js"),
             binary: graph.physical,
+            project: sdk.root,
+            retain,
           });
         });
+        await run(
+          "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint",
+          async () => {
+            const test =
+              await import("../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint");
+            await test.test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint();
+          },
+        );
         await run("packaging.windows-junction-go", () =>
           GoBoundary.run("ttsc", "./driver/windowsjunction", [
             "TestCreateTreatsPathsAsData",
@@ -407,17 +400,75 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         await watchBoundaries(selected, run);
       });
     }
+    if (selected === "linux-arm64") {
+      await group(async () => {
+        const { case_compiler_protocol_boundaries } =
+          await import("../boundaries/case_compiler_protocol_boundaries");
+        await case_compiler_protocol_boundaries(run);
+      });
+      await run("compiler.lsp.contributors", async () => {
+        const { case_compiler_lsp_contributors } =
+          await import("../boundaries/case_compiler_lsp_contributors");
+        await case_compiler_lsp_contributors();
+      });
+      await run("compiler.resident-service", async () => {
+        const { case_compiler_resident_service } =
+          await import("../boundaries/case_compiler_resident_service");
+        await case_compiler_resident_service();
+      });
+    }
+    if (selected === "darwin-arm64")
+      await run("unplugin.high-descriptors", async () => {
+        const test =
+          await import("../features/unplugin/native-plugins/transform/test_transformttsc_survives_high_darwin_descriptors");
+        if (
+          (await test.test_transformttsc_survives_high_darwin_descriptors()) ===
+          false
+        )
+          return {
+            skip: "Darwin per-process descriptor cap below libuv threshold",
+          };
+        return undefined;
+      });
     if (selected === "win32-x64" || selected === "linux-x64-typescript-7.1") {
       const sdk = installed;
-      if (sdk)
-        await run("graph.native-lifetimes", async () => {
-          const test =
-            await import("../boundaries/test_e2e_graph_native_lifetimes");
-          const { TtscGraphLinePeer } = sdk.requireInstalled(
-            path.join(sdk.graph, "lib", "model", "TtscGraphLinePeer.js"),
-          );
-          await test.test_e2e_graph_native_lifetimes(TtscGraphLinePeer.open);
+      const project = selected === "win32-x64" ? sdk?.root : projects?.["7.1"];
+      if (sdk && project) {
+        const launcher = path.join(sdk.graph, "lib/bin.js");
+        const binary =
+          selected === "win32-x64"
+            ? binaries.find((entry) => entry.name === "ttscgraph")?.physical
+            : graph71?.physical;
+        if (binary) {
+          const target = { project, launcher, binary, retain };
+          await run("graph.native-lifetimes", async () => {
+            const test =
+              await import("../boundaries/test_e2e_graph_native_lifetimes");
+            const { TtscGraphLinePeer } = sdk.requireInstalled(
+              path.join(sdk.graph, "lib", "model", "TtscGraphLinePeer.js"),
+            );
+            await test.test_e2e_graph_native_lifetimes(
+              TtscGraphLinePeer.open,
+              target,
+            );
+          });
+          if (selected === "win32-x64")
+            await run("graph.cold-publisher-lifetimes", async () => {
+              const { test_e2e_graph_publisher_lifetimes } =
+                await import("../boundaries/test_e2e_graph_publisher_lifetimes");
+              await test_e2e_graph_publisher_lifetimes(target);
+            });
+        }
+        await run("graph.capability-worker", async () => {
+          const { test_e2e_graph_capability_boundary } =
+            await import("../boundaries/test_e2e_graph_capability_boundary");
+          test_e2e_graph_capability_boundary({
+            project,
+            sdkModule: sdk.requireInstalled.resolve("ttsc"),
+            retain,
+          });
         });
+      }
       await run("evidence.consumer", async () => {
         const test = await import("../boundaries/test_e2e_evidence_boundary");
         await test.test_e2e_evidence_boundary();
@@ -444,10 +495,13 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       });
       const sdk = installed;
       const binary = graph71?.physical;
-      if (sdk && binary) {
+      const project = projects?.["7.1"];
+      if (sdk && binary && project) {
         const options = {
           launcher: path.join(sdk.graph, "lib/bin.js"),
           binary,
+          project,
+          retain,
         };
         await run("graph.transport", async () => {
           const test = await import("../boundaries/test_e2e_graph_boundary");
@@ -461,7 +515,6 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           );
         });
       }
-      const project = projects?.["7.1"];
       if (project) {
         await run("evidence.backend", () => {
           const requireFromProject = createRequire(
@@ -478,11 +531,15 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           return { skip: EVIDENCE_SKIP };
         });
         await group(async () => {
+          assert.ok(
+            compiler71Version,
+            "The installed TypeScript 7.1 identity is unavailable",
+          );
           const { unpluginBoundaries } =
             await import("../boundaries/unpluginBoundaries");
           await unpluginBoundaries(run, {
             project,
-            version: "7.1.0-dev",
+            version: compiler71Version,
             retain,
           });
         });
@@ -516,5 +573,5 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
   }
   if (failures.length)
     throw new AggregateError(failures, `Boundary cell ${cell} failed`);
-  emit({ type: "complete", cases: caseIds.length });
+  emit({ type: "complete", cases: expected.length });
 }

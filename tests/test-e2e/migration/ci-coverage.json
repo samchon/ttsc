@@ -83,6 +83,24 @@
         },
         {
           "id": "evidence.backend"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "source.publication"
+        },
+        {
+          "id": "runtime.cache-retarget"
+        },
+        {
+          "id": "graph.capability-worker"
+        },
+        {
+          "id": "graph.cold-publisher-lifetimes"
+        },
+        {
+          "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
         }
       ]
     },
@@ -152,6 +170,57 @@
         },
         {
           "id": "watch-resident-inputs"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "runtime.frontdoors"
+        },
+        {
+          "id": "source.publication"
+        },
+        {
+          "id": "compiler.lsp.contributors"
+        },
+        {
+          "id": "compiler.resident-service"
+        },
+        {
+          "id": "watch-resident-check-and-transform"
+        },
+        {
+          "id": "watch-replace-contributor"
+        },
+        {
+          "id": "watch-emit-selection"
+        },
+        {
+          "id": "watch-native-go-inputs"
+        },
+        {
+          "id": "case_snapshot_compiler_preserves_forwarded_arguments"
+        },
+        {
+          "id": "test_residenttransformprocess_lifecycle"
+        },
+        {
+          "id": "test_residenttransformprocess_request_bounds"
+        },
+        {
+          "id": "test_ttscserver_exits_on_stdin_close"
+        },
+        {
+          "id": "test_ttscserver_exits_on_exit_while_stdin_stays_open"
+        },
+        {
+          "id": "test_ttscserver_session_reports_its_own_failure_before_its_shutdowns"
+        },
+        {
+          "id": "test_vscode_install_script_installs_default_bundled_vsix"
+        },
+        {
+          "id": "test_spawn_sync_resilient_broker_preserves_process_contract"
         }
       ]
     },
@@ -203,6 +272,16 @@
         },
         {
           "id": "packaging.resident-lifetime"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "runtime.maps"
+        },
+        {
+          "id": "unplugin.high-descriptors",
+          "skipReason": "Darwin per-process descriptor cap below libuv threshold"
         }
       ]
     },
@@ -327,6 +406,66 @@
         },
         {
           "id": "unplugin.process-session"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "runtime.source-cache"
+        },
+        {
+          "id": "watch-installed-7.1"
+        },
+        {
+          "id": "graph.capability-worker"
+        },
+        {
+          "id": "utility/lint-config-transport"
+        },
+        {
+          "id": "utility/lint-write-commands"
+        },
+        {
+          "id": "utility/paths-raw-host"
+        },
+        {
+          "id": "unplugin.source-maps"
+        },
+        {
+          "id": "unplugin.webpack-cache"
+        },
+        {
+          "id": "unplugin.rollup-lifecycle"
+        },
+        {
+          "id": "unplugin.vite-wrappers"
+        },
+        {
+          "id": "unplugin.bun-filter"
+        },
+        {
+          "id": "test_native_plugin_default_cache_transitions"
+        },
+        {
+          "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
+        },
+        {
+          "id": "test_plugin_missing_ttsc_export_condition_falls_back_to_default_entry"
+        },
+        {
+          "id": "test_buildsourceplugin_ignores_the_repository_around_its_scratch"
+        },
+        {
+          "id": "test_source_package_artifacts_selects_only_matching_admitted_packs"
+        },
+        {
+          "id": "test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on"
+        },
+        {
+          "id": "test_loadprojectplugins_selected_record_root_contains_parent_descriptor_scratch"
+        },
+        {
+          "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project"
         }
       ]
     }
