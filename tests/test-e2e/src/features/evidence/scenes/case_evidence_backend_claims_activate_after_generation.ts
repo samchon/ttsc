@@ -41,6 +41,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
     artifact: { name: string; archive: string };
   },
   compilerArchives?: CompilerArchives.Owner,
+  options: { reuseGeneratedClient?: boolean } = {},
 ): Promise<{ observations: unknown[]; passedClaims: string[] }> {
   const repository = TestProject.WORKSPACE_ROOT;
   const root = TestProject.tmpdir("eb-", path.join(repository, ".work"));
@@ -351,8 +352,16 @@ export async function case_evidence_backend_claims_activate_after_generation(
           hostSource: fs.readFileSync(hostLayer, "utf8"),
           expectedPublishedAccessors: claim.throughPackage ? published : [],
         });
-        const prisma = script(backend, "build:prisma", claim.name + "-prisma");
-        assert.equal(prisma.status, 0, prisma.output);
+        // Only the schema-models phase changes a generator input. Activating
+        // other claims edits lint config or TypeScript outside the schema.
+        if (claim.name === "schema-models" || !options.reuseGeneratedClient) {
+          const prisma = script(
+            backend,
+            "build:prisma",
+            claim.name + "-prisma",
+          );
+          assert.equal(prisma.status, 0, prisma.output);
+        }
         const activated = script(claim.directory, claim.script, claim.name);
         assert.notEqual(activated.status, 0, activated.output);
         const obligations = BackendActivation.obligations(

@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { CompilerTarget } from "../../../../packages/ttsc/lib/plugin/internal/source/CompilerTarget.js";
+import type { CompilerArchives } from "../../../utils/src/CompilerArchives";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
 import { case_evidence_backend_claims_activate_after_generation } from "./evidence/scenes/case_evidence_backend_claims_activate_after_generation";
 
@@ -27,11 +28,13 @@ import { case_evidence_backend_claims_activate_after_generation } from "./eviden
  * @evidence contracts/testing.md#distinguishing-cases Disabled owner success, all enabled claim populations and installed package accessor completeness remain distinct scenario assertions.
  * @evidence contracts/testing.md#execution-ownership src/index.ts explicitly selects this batch, which awaits the backend scenario; the legacy Evidence consumer cases are called by test_e2e_evidence in the scenarios batch.
  * @evidence contracts/e2e.md#necessary-boundary The scenario crosses actual materialization, pnpm workspace links, Prisma/SDK generation and compiler diagnostic transport; this entry adds no extra process.
- * @evidence contracts/e2e.md#shared-execution The existing BatchWorkspace compiler archive owner supplies the exact already packed SDK/platform bytes to the scenario's distinct generated installation; backend-only packages still pack normally and all controls and claim transitions share that generated workspace.
+ * @evidence contracts/e2e.md#shared-execution The caller's compiler archive owner supplies the exact SDK/platform bytes to the generated installation. The legacy runner obtains that owner from BatchWorkspace. The candidate runs Prisma generation once per authored schema state; backend-only packages still pack normally.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The awaited scenario owns its generated inputs and unknown-reader retention; this entry starts no parallel reader or mutation.
  * @evidence contracts/e2e.md#preserved-coverage Restores only the ordinary backend activation contract from #1599. Other legacy benchmark tests and measured campaigns remain outside this entry. The TypeScript 7.1 skip returns false, which the executor reports as skipped with no coverage claimed, so the 7.0 lanes keep the full contract.
  */
-export async function test_e2e_evidence_batch(): Promise<void | false> {
+export async function test_e2e_evidence_batch(
+  compilerArchives?: CompilerArchives.Owner,
+): Promise<void | false> {
   const typescript = (
     createRequire(path.join(TestProject.WORKSPACE_ROOT, "package.json"))(
       "typescript/package.json",
@@ -44,9 +47,9 @@ export async function test_e2e_evidence_batch(): Promise<void | false> {
     );
     return false;
   }
-  const { compilerArchives } = await BatchWorkspace.open();
   await case_evidence_backend_claims_activate_after_generation(
     undefined,
-    compilerArchives,
+    compilerArchives ?? (await BatchWorkspace.open()).compilerArchives,
+    { reuseGeneratedClient: compilerArchives !== undefined },
   );
 }
