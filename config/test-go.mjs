@@ -97,6 +97,8 @@ process.exitCode = populations.find((status) => status !== 0) ?? wasm;
 // Await each complete Go population and retain launch failures and native
 // child exit codes. No command shell interprets Go arguments or environment.
 function run(args, env = process.env) {
+  if (process.env.TTSC_CI_GO_JSON === "1")
+    args.splice(args.indexOf("test") + 1, 0, "-json");
   const result = spawnSync("go", args, { cwd: root, env, stdio: "inherit" });
   if (result.error) console.error(result.error);
   if (result.signal) console.error(`Go test terminated by ${result.signal}`);

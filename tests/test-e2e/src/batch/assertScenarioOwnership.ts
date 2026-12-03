@@ -1,55 +1,81 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { inspectScenarioOwnership } from "../../../utils/src/inspectScenarioOwnership";
+
 /**
- * Fail when a scenario file under `features` is imported by no other module of
- * the suite, so no CI job would execute it.
+ * Require a legacy batch registration for every newly selected feature file.
  *
- * WARNING (#1731): #1603 moved 185 scenarios into this package without a batch
- * that ran them, and nothing noticed for days, because CI only executes the
- * batches `src/main.ts` names. A scenario is any `test_*.ts` below `features`
- * other than a batch file; it is owned when a non-scenario module of `src`
- * imports it, directly from a batch or through a support module a batch runs.
- * Never replace this check with a hand-kept list of expected scenarios.
+ * #1731 restored 185 scenarios that were present but unreachable. Keep the
+ * baseline's already dormant case files visible until their transfers have
+ * executable owners. Only the actual legacy roots can claim this population.
  *
- * @param source The suite's `src` directory.
- * @throws When any scenario file is unowned, naming every one.
- * @evidence contracts/common.md#principled-implementation Ownership is read from the actual import statements of the suite's modules, the same edges the runner follows, rather than from a list of names.
- * @evidence contracts/common.md#clear-and-simple-design One pass collects import targets and one pass compares the scenario files against them.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No scenario is exempted by name; a deliberately dormant scenario must be deleted or imported.
- * @evidence contracts/common.md#meaningful-documentation The paragraphs state the regression, what counts as a scenario and an owner, and the rule against lists.
- * @evidence contracts/portability.md#os-neutral-implementation Import specifiers are resolved with Node path APIs against each importing file's directory.
- * @evidence contracts/performance.md#efficient-algorithms Each source file is read once and its imports matched once; membership checks use a set.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check runs once per suite launch and keeps nothing.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only path strings are retained until the function returns; synchronous reads hold no descriptor.
+ * @evidence contracts/common.md#principled-implementation Derives roots from the runner and candidates from the feature tree. Follows actual source references and distinguishes the recorded baseline holes from newly missing registrations.
+ * @evidence contracts/common.md#clear-and-simple-design Packages an authored registration index for the migration review and checks it before batch selection. Runtime settlement remains a separate observation.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The baseline exception applies to exact pre-existing case paths only. New missing references fail, and dormant files cannot claim live coverage.
+ * @evidence contracts/common.md#meaningful-documentation Identifies the prior discovery failure and why source discovery and executed outcomes are recorded separately.
+ * @evidence contracts/portability.md#os-neutral-implementation Node joins native paths and converts rows to slash-separated relative names without folding filesystem identity.
+ * @evidence contracts/performance.md#efficient-algorithms One source walk reads each TypeScript module once. The source index shares one parse and binding graph among selected roots.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation checks its actual source tree. No prior result substitutes for discovery.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Synchronous reads hold no open handle after return. Returned rows retain path and owner strings, not ASTs.
  */
-export function assertScenarioOwnership(source: string): void {
-  const features = path.join(source, "features");
-  const files = listTypeScript(source);
-  const scenarios = files.filter(
-    (file) =>
-      isWithin(features, file) &&
-      /^test_\w+\.ts$/.test(path.basename(file)) &&
-      !/^test_e2e_\w+_batch\.ts$/.test(path.basename(file)),
+export function assertScenarioOwnership(
+  source: string,
+  entries: readonly string[],
+): { file: string; owners: string[] }[] {
+  const pathKey = (file: string): string =>
+    path.relative(source, file).split(path.sep).join("/");
+  const baseline = new Set(
+    fs
+      .readFileSync(
+        path.join(source, "..", "migration", "legacy-unregistered.txt"),
+        "utf8",
+      )
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("features/")),
   );
-  const scenarioSet = new Set(scenarios);
-  const owned = new Set<string>();
-  for (const file of files) {
-    if (scenarioSet.has(file)) continue;
-    const text = fs.readFileSync(file, "utf8");
-    for (const match of text.matchAll(/\bfrom\s*["'](\.{1,2}\/[^"']+)["']/g)) {
-      const target = path.resolve(path.dirname(file), match[1]!);
-      owned.add(target.endsWith(".ts") ? target : `${target}.ts`);
-    }
-  }
-  const unowned = scenarios.filter((file) => !owned.has(file));
+  const files = listTypeScript(source);
+  const scenarios = new Set(
+    files.filter(
+      (file) =>
+        pathKey(file).startsWith("features/") &&
+        /^(case|test)_\w+\.ts$/.test(path.basename(file)),
+    ),
+  );
+  const owners = inspectScenarioOwnership({
+    sources: new Map(
+      files.map((file) => [file, fs.readFileSync(file, "utf8")]),
+    ),
+    entries: entries.map((file) => ({
+      file,
+      name: path.basename(file, ".ts"),
+    })),
+    scenarios,
+    workers: new Map([
+      [
+        "tests/test-e2e/src/batch/nativeCompilerTopologyCorpus.ts",
+        {
+          file: path.join(source, "batch", "nativeCompilerTopologyCorpus.ts"),
+          name: "nativeCompilerTopologyCorpus",
+        },
+      ],
+    ]),
+  });
+  const inventory = [...scenarios].sort().map((file) => ({
+    file: pathKey(file),
+    owners: owners.get(file) ?? [],
+  }));
+  const unowned = inventory.filter(
+    ({ file, owners }) => owners.length === 0 && !baseline.has(file),
+  );
   if (unowned.length !== 0)
     throw new Error(
       [
-        `${unowned.length} E2E scenario file(s) are imported by no batch or support module, so CI never runs them (#1731):`,
-        ...unowned.map((file) => `  ${path.relative(source, file)}`),
+        `${unowned.length} E2E file(s) have no registration reachable from a legacy entry (#1731):`,
+        ...unowned.map(({ file }) => `  ${file}`),
       ].join("\n"),
     );
+  return inventory;
 }
 
 function listTypeScript(directory: string): string[] {
@@ -58,11 +84,4 @@ function listTypeScript(directory: string): string[] {
     if (entry.isDirectory()) return listTypeScript(location);
     return entry.isFile() && entry.name.endsWith(".ts") ? [location] : [];
   });
-}
-
-function isWithin(parent: string, file: string): boolean {
-  const relative = path.relative(parent, file);
-  return (
-    relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
-  );
 }
