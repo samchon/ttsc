@@ -27,12 +27,16 @@ import { E2ETrace } from "./E2ETrace";
  * physical target, lexical/target modes and actual bytes remain in that key.
  * This allows harmless link-count or timestamp changes without equating changed
  * executable content. Other consumers retain the full metadata identity.
+ * Completed Windows compiler builds retain object identity and omit ctime from
+ * the returned key. The first command can update ctime without writing bytes.
+ * Digest records and individual reads still require unchanged ctime.
  *
  * @param runtime The executable, absolute.
  * @param identities Optional record store of the caller's plugin cache.
- * @param includeMetadata Whether the returned identity also includes observed
- *   file identity and timestamps; defaults to the existing strict identity.
- * @evidence contracts/common.md#principled-implementation The default identity joins lexical-link metadata, physical file metadata and SHA-256; the explicit content projection retains physical target, both modes and SHA-256 while omitting metadata from the returned key. Both projections stream under full metadata brackets or use a record whose separable signature still matches; descriptor and pathname observations must agree after a read.
+ * @param includeMetadata True retains the full identity. Cross-command retains
+ *   object identity, mode, size and mtime. False retains target, modes and
+ *   bytes.
+ * @evidence contracts/common.md#principled-implementation All returned keys include physical path, both modes and SHA-256. The cross-command projection also keeps device, inode, size and mtime; full metadata adds ctime. Every digest uses the full metadata bracket or a record with a current separable signature, regardless of the returned projection.
  * @evidence contracts/common.md#clear-and-simple-design This one native owner supplies the same identity to runtime capability and plugin caches; the record store owns metadata reuse and a private helper owns the bracketed stream.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Metadata alone never stands for bytes: reuse needs a record written under unchanged separable metadata around an actual read, which a same-tick rewrite or restored timestamps cannot satisfy because change time and the minted reference move.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains absolute-path scope, failure meaning, the record proof and the remaining concurrent-mutation limitation, with separate prose and tags.
@@ -44,7 +48,7 @@ import { E2ETrace } from "./E2ETrace";
 export function runtimeExecutableIdentity(
   runtime: string,
   identities?: PluginContentIdentities.Store,
-  includeMetadata = true,
+  includeMetadata: boolean | "cross-command" = true,
 ): string | undefined {
   if (!path.isAbsolute(runtime)) return undefined;
   const startedAt = new Date().toISOString();
@@ -84,8 +88,8 @@ export function runtimeExecutableIdentity(
     return includeMetadata
       ? [
           physicalPath,
-          fileIdentity(lexical),
-          fileIdentity(physical),
+          fileIdentity(lexical, includeMetadata),
+          fileIdentity(physical, includeMetadata),
           digest,
         ].join("\0")
       : [
@@ -302,13 +306,11 @@ function streamDigest(
 let identityTraceOrdinal = 0;
 
 /** Bigint metadata distinguishes file replacement and observed writes. */
-function fileIdentity(stat: fs.BigIntStats): string {
-  return [
-    stat.dev,
-    stat.ino,
-    stat.mode,
-    stat.size,
-    stat.mtimeNs,
-    stat.ctimeNs,
-  ].join("\0");
+function fileIdentity(
+  stat: fs.BigIntStats,
+  metadata: true | "cross-command" = true,
+): string {
+  const identity = [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs];
+  if (metadata === true) identity.push(stat.ctimeNs);
+  return identity.join("\0");
 }

@@ -18,7 +18,7 @@ import { readE2eTraceMeasurements } from "../internal/readE2eTraceMeasurements";
  * 4. Verify native output, host identity, compiler attempts and source isolation.
  *
  * @evidence contracts/testing.md#behavioral-verification Installed Node hosts execute enum output, run preloads in order, forward arguments, load a typed descendant and expose a mapped stack. Both registered formats load real Node builtins. The CJS entry keeps its main identity and shared require cache under an import preload. Product process attempts distinguish a warm hit from another native emit.
- * @evidence contracts/testing.md#independent-expectations Authored literal values, input bytes, argv, the filesystem's physical source coordinates and the throw's authored line define the expected results. The warm run must show a reuse decision and zero additional compiler attempts that emit or query the selected project.
+ * @evidence contracts/testing.md#independent-expectations Authored values, argv, physical source coordinates and the authored stack line define the expected output. A warm hit launches no compiler emit or project query and opens no stream of the producer executable selected by the cold run.
  * @evidence contracts/testing.md#distinguishing-cases The warm process changes argv and unread environment values while reusing the cold project and cache. CJS and ESM registration use Node's import preload. Missing bare, extensionless-relative and explicit-relative specifiers each preserve the native ESM failure code.
  * @evidence contracts/testing.md#execution-ownership The installed compatibility runner awaits this named case against its prepared SDK and required runtime cells. Portable input-movement and cache-admission distinctions belong to the unit population.
  * @evidence contracts/e2e.md#necessary-boundary Bare package registration, inherited runtime hooks, Node's native resolution and map consumption, and cache reuse across process exits cannot be observed by direct calls to the source operations.
@@ -175,8 +175,10 @@ export function runtimeInstalledBoundary(workspace: {
         )
           emits.push(args);
       }
-      const decisions = measurements.writerObservations
-        .map(({ observation }) => observation)
+      const observations = measurements.writerObservations.map(
+        ({ observation }) => observation,
+      );
+      const decisions = observations
         .filter(
           (event) =>
             event.writerPid === result.pid &&
@@ -184,11 +186,19 @@ export function runtimeInstalledBoundary(workspace: {
             event.data?.phase === "runtime-build-cache",
         )
         .map((event) => event.data);
+      const executableStreams = observations.flatMap(({ data, event }) =>
+        event === "capability-resolution" &&
+        data?.phase === "runtime-executable-identity-opened" &&
+        typeof data.physicalPath === "string"
+          ? [data.physicalPath]
+          : [],
+      );
       return {
         payload: JSON.parse(result.stdout.trim()),
         emits,
         queries,
         decisions,
+        executableStreams,
         observedChildStarts: measurements.processStarts,
       };
     };
@@ -253,6 +263,11 @@ export function runtimeInstalledBoundary(workspace: {
     );
     assert.deepEqual(warm.emits, []);
     assert.deepEqual(warm.queries, []);
+    const compiler = fs.realpathSync.native(cold.emits[0]![0]!);
+    const compilerStreams = (observation: typeof cold) =>
+      observation.executableStreams.filter((file) => file === compiler).length;
+    assert.ok(compilerStreams(cold) > 0);
+    assert.equal(compilerStreams(warm), 0);
 
     assert.deepEqual(commonjs.payload, {
       kind: "commonjs",
@@ -295,6 +310,7 @@ export function runtimeInstalledBoundary(workspace: {
                 {
                   nativeEmits: observation.emits.length,
                   projectQueries: observation.queries.length,
+                  compilerStreams: compilerStreams(observation),
                   observedChildStarts: observation.observedChildStarts,
                 },
               ],

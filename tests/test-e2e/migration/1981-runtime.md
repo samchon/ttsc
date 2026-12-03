@@ -10,6 +10,8 @@ This record inventories the runtime paths in the campaign's `d808a31b9` baseline
 
 [The unit suite](../../test-ttsc/src/features/ttsx-runtime) contains the existing named direct owners referred to below. [Project fixtures](../../test-ttsc/src/features/project) cover config selection, references and parsing. [Prior transfers](../MIGRATION.md) remain part of the runtime review record.
 
+A freshly copied Windows compiler advanced ctime at its first `--version` or `--showConfig`. The initial packed runtime refused publication with `build identity changed`, despite an unchanged physical file and digest. The completed-build key omits that timestamp while digest validation continues to check it. [The identity unit](../../test-ttsc/src/features/ttsx-runtime/test_runtime_executable_identity_preserves_cross_command_authority.ts) distinguishes a ctime-only change from edited bytes and a replaced inode. The installed case checks that the warm process opens no compiler stream.
+
 ## Baseline registrations
 
 [Fallback](../src/features/test_e2e_scenarios_batch.ts) invokes the exact labeled export named in each linked path. [Runtime batch](../src/features/test_e2e_runtime_batch.ts) calls its front-door helpers. [Canonical profiles](../src/internal/ttsc/internal/runtime-canonical-language-profiles.ts) receives prepared source groups through the fallback CommonJS corpus and calls its original labeled experiments.
