@@ -23,20 +23,20 @@ import path from "node:path";
  * 2. Check the project with the installed CLI in each; the probe records
  *    `core.Version()` of the compiler it was linked against.
  * 3. Require the two versions, two cache entries, and a second check of each that
- *    rebuilds nothing. Check that the installed SDK answer witnesses package
- *    identity without requiring metadata from every SDK file.
+ *    runs no Go tool and reuses its package selection answer. Check that the
+ *    SDK answer witnesses package identity with bounded metadata work.
  * 4. Load a descriptor under a different resolver environment and verify its warm
  *    evaluation and invalidation when a real nearer candidate appears.
  * 5. Supply conflicting compiler executables to the installed transform API. The
  *    declared Go module is refused by the line of the explicit executable.
  *
- * @evidence contracts/testing.md#behavioral-verification The installed ttsc CLI checks each project; the probe's compiler version, plugin cache entries, absence of a second build and bounded SDK dependencies are observed. An installed loader reuses a descriptor under its evaluator's search environment and re-evaluates when a real superseding candidate appears. The plugin-free transform API reports the 7.1 module requirement for an explicit 7.1 executable even when its environment supplies the 7.0 executable.
+ * @evidence contracts/testing.md#behavioral-verification The installed ttsc CLI checks each project and observes its linked version, cache entries, bounded SDK dependencies, reuse of the package selection answer and zero warm Go command attempts. An installed loader reuses a descriptor under its evaluator's search environment and re-evaluates when a real superseding candidate appears. The plugin-free transform API reports the 7.1 module requirement for an explicit 7.1 executable even when its environment supplies the 7.0 executable.
  * @evidence contracts/testing.md#independent-expectations The 7.0 project expects its installed manifest version, and the 7.1 project the 7.1.0-dev version its pinned compiler declares; the nightly's gitHead must be the commit the 7.1 target pins, read from the repository's facade go.mod.
  * @evidence contracts/testing.md#distinguishing-cases The same plugin and cache exercise ordinary 7.0 discovery and the 7.1 alias beside legacy 6.0.2. The descriptor case contrasts an irrelevant parent search root with a genuine missing evaluator candidate, repeated reuse and appearance of that candidate. The native transform case distinguishes the explicit compiler from the environment's compiler.
  * @evidence contracts/testing.md#execution-ownership test_e2e_installation supplies its packed consumer; this case installs the 7.1 project's local TypeScript packages independently of the parent workspace and runs the installed CLI four times.
  * @evidence contracts/e2e.md#necessary-boundary Target selection, the packed shim trees and the Go workspace meet only in an installed source-plugin build; no source unit links a plugin against a compiler.
  * @evidence contracts/e2e.md#shared-execution The installation and plugin cache serve all four checks and the descriptor search case, which uses the same 7.0 executable source.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The projects live in a fresh directory below the consumer, which the entry removes; the cache directory is tracked by TestProject.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The caller owns the installed project directories. TestProject tracks the private cache and stand-alone trace directories. The CI observation root owns its per-invocation traces after the CLI joins.
  * @evidence contracts/e2e.md#preserved-coverage A new boundary; no existing assertion moves or is removed.
  */
 export function case_installed_ttsc_builds_each_typescript_line_against_its_own_compiler(input: {
@@ -157,19 +157,26 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
   delete env.TTSC_TSGO_BINARY;
   delete env.TTSC_GO_BINARY;
   delete env.GOROOT;
+  env.NODE_OPTIONS = "";
   const entries = () =>
     fs
       .readdirSync(path.join(cache, "plugins"))
       .filter((name) => /^[0-9a-f]{32}$/.test(name))
       .sort();
-  const check = (line: keyof typeof projects) => {
+  const check = (line: keyof typeof projects, trace?: string) => {
     const record = path.join(projects[line], "compiler-version.txt");
     fs.rmSync(record, { force: true });
     const result = childProcess.spawnSync(
       process.execPath,
       [path.join(input.sdk, "lib", "launcher", "ttsc.js")],
-      { cwd: projects[line], encoding: "utf8", env },
+      {
+        cwd: projects[line],
+        encoding: "utf8",
+        env: trace === undefined ? env : { ...env, TTSC_E2E_TRACE: trace },
+      },
     );
+    assert.ifError(result.error);
+    assert.equal(result.signal, null, result.stderr);
     assert.equal(
       result.status,
       0,
@@ -191,12 +198,61 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     assert.match(check(line), /building source plugin "compiler-target-probe"/);
   const built = entries();
   assert.equal(built.length, 2, `one entry per target: ${built.join(", ")}`);
-  for (const line of ["7.1", "7.0"] as const)
+  const sink = process.env.TTSC_E2E_TRACE;
+  const keepTrace = sink !== undefined && path.isAbsolute(sink);
+  if (keepTrace) fs.mkdirSync(sink, { recursive: true });
+  for (const line of ["7.1", "7.0"] as const) {
+    const prefix = "installed-plugin-warm-" + line + "-";
+    const trace = keepTrace
+      ? fs.mkdtempSync(path.join(sink, prefix))
+      : TestProject.tmpdir(prefix);
     assert.doesNotMatch(
-      check(line),
+      check(line, trace),
       /building source plugin/,
       `the ${line} project reuses its own target's entry`,
     );
+    const files = fs.readdirSync(trace);
+    assert.deepEqual(
+      files.filter((name) => name.endsWith(".jsonl.integrity")),
+      [],
+      "warm trace writers completed",
+    );
+    const events = files
+      .filter((name) => name.endsWith(".jsonl"))
+      .flatMap((name) =>
+        fs
+          .readFileSync(path.join(trace, name), "utf8")
+          .trimEnd()
+          .split("\n")
+          .map(
+            (row) =>
+              JSON.parse(row) as {
+                event: string;
+                argv?: string[];
+                data?: { phase: string; kind?: string; outcome?: string };
+              },
+          ),
+      );
+    assert.ok(
+      events.some(
+        ({ event, data }) =>
+          event === "capability-resolution" &&
+          data?.phase === "plugin-load-answer" &&
+          data.kind === "go-package-selection" &&
+          data.outcome === "reused",
+      ),
+      `the ${line} project observes its warm package-selection answer`,
+    );
+    const go = events
+      .filter(({ event }) => event === "process-attempt")
+      .map(({ argv }) => argv ?? [])
+      .filter(([command]) =>
+        /^go(?:\d+\.\d+(?:\.\d+)?)?(?:\.exe)?$/i.test(
+          path.basename(command ?? ""),
+        ),
+      );
+    assert.deepEqual(go, [], `the ${line} warm launch invokes no Go command`);
+  }
   assert.deepEqual(entries(), built);
 
   const fromInstalledTtsc = createRequire(path.join(input.sdk, "package.json"));

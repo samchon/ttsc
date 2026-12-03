@@ -2,26 +2,28 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { pruneGoBuildCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/pruneGoBuildCacheRoot";
 import { prunePackageArtifactRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/prunePackageArtifactRoot";
 import { resolvePluginCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/resolvePluginCacheRoot";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
+import { withGoBuildCacheLease } from "../../../../../packages/ttsc/src/plugin/internal/source/withGoBuildCacheLease";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies Go cache maintenance respects budgets, leases and path ownership.
  *
  * 1. Seed ordered object populations and prune to literal byte budgets.
- * 2. Move a prepared lease past its grace period with the objects held fixed.
+ * 2. Contrast an expired prepared lease with a real admitted and closed lease.
  * 3. Prune after a future marker and verify the external hard-link target.
  * 4. Resolve caller-owned caches and verify the entries remain untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual cache collectors and the public root resolution used by preparation. It checks precise retained populations, external marker bytes, object content and maintenance-file absence.
  * @evidence contracts/testing.md#independent-expectations Authored byte counts and timestamps prescribe the budget and recency order. A 31-day-old artifact generation and a two-hour-old build lease exhaust their published lifetimes without using any output of the collectors as an oracle.
- * @evidence contracts/testing.md#distinguishing-cases A protected record, expired record, bounded recent cohort, oversized recent neighbor, future maintenance marker and user or explicitly selected roots remain distinct. The separate E2E owner observes actual heartbeat permissions and cross-process release.
- * @evidence contracts/testing.md#execution-ownership TestExecutor runs this named source unit. It supplies file timestamps and a prepared lease to the shipped operations on real temporary files. No compiler, toolchain or independent product process is launched. The collectors own their maintenance heartbeat.
+ * @evidence contracts/testing.md#distinguishing-cases A protected record, expired record, live lease and its release, bounded recent cohort, oversized recent neighbor, future maintenance marker and user or explicitly selected roots remain distinct. The cancellation unit owns the permission-selected child fallback.
+ * @evidence contracts/testing.md#execution-ownership TestExecutor runs this named source unit. It supplies authored timestamps to the shipped operations and joins the actual lease and maintenance heartbeat retirements. It invokes no compiler, installation or Go tool.
  */
-export function test_go_cache_pruning_respects_object_budgets_and_ownership(): void {
+export async function test_go_cache_pruning_respects_object_budgets_and_ownership(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-cache-budget-"),
   );
@@ -50,12 +52,15 @@ export function test_go_cache_pruning_respects_object_budgets_and_ownership(): v
     }),
   );
   setTimes(lease, now);
-  fs.mkdirSync(path.dirname(body), { recursive: true });
-  fs.writeFileSync(body, "retained body");
-  fs.writeFileSync(
-    path.join(artifactRoot, ".last-used"),
-    `${now - 31 * 24 * 60 * 60 * 1_000}\n`,
-  );
+  const seedArtifacts = () => {
+    fs.mkdirSync(path.dirname(body), { recursive: true });
+    fs.writeFileSync(body, "retained body");
+    fs.writeFileSync(
+      path.join(artifactRoot, ".last-used"),
+      `${now - 31 * 24 * 60 * 60 * 1_000}\n`,
+    );
+  };
+  seedArtifacts();
   const maintain = () => {
     pruneGoBuildCacheRoot(goCache, {
       force: true,
@@ -75,6 +80,30 @@ export function test_go_cache_pruning_respects_object_budgets_and_ownership(): v
   assert.deepEqual(oldObjects.map(fs.existsSync), [false, false, true]);
   assert.equal(fs.existsSync(lease), false);
   assert.equal(fs.existsSync(artifactRoot), false);
+
+  seedArtifacts();
+  const retirements = new Set<Promise<unknown>>();
+  const scope = { cancel: new SharedArrayBuffer(4), retirements };
+  try {
+    OwnedSynchronousProcess.run(scope, () => {
+      withGoBuildCacheLease(goCache, true, () => {
+        prunePackageArtifactRoot(goCache, artifactRoot, now);
+        assert.equal(fs.readFileSync(body, "utf8"), "retained body");
+      });
+    });
+    assert.ok(retirements.size > 0, "The live heartbeat must be joined");
+    await Promise.all(retirements);
+    OwnedSynchronousProcess.run(scope, () => {
+      prunePackageArtifactRoot(goCache, artifactRoot, now);
+    });
+    assert.equal(fs.existsSync(artifactRoot), false);
+  } finally {
+    const settled = await Promise.allSettled(retirements);
+    assert.deepEqual(
+      settled.filter((result) => result.status === "rejected"),
+      [],
+    );
+  }
 
   const equalCache = path.join(root, "equal-objects");
   const equal = [
