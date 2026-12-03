@@ -31,6 +31,7 @@
     "tests/test-ttsc/src/features/source-plugin/test_computecachekey_separates_keys_by_injected_env.ts",
     "tests/test-ttsc/src/features/source-plugin/test_go_cache_pruning_respects_object_budgets_and_ownership.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_runtimebuildcache_replays_only_changed_source_bytes.ts",
+    "tests/test-ttsc/src/features/ttsx-runtime/test_runtime_executable_identity_preserves_cross_command_authority.ts",
     "tests/test-ttsc/src/features/utility/test_case_receipts_require_observed_outcomes.ts",
     "tests/test-ttsc/src/features/utility/test_scenario_ownership_follows_selected_callback_registrations.ts",
     "tests/test-ttsc/src/features/watch/test_project_input_compiler_output_overlap_is_reused.ts",
