@@ -106,12 +106,6 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 - External directory listing changes and immutable old-run baselines.
 - Default and explicit cwd spelling in the sibling worker's native output key.
 
-The legacy rows above identify the source operations and expected outcomes.
-The new worker proves shared compilation, an external edit, a missing input,
-repair and retirement under actual Node processes.
+The legacy rows above identify the source operations and expected outcomes. The new worker proves shared compilation, an external edit, a missing input, repair and retirement under actual Node processes.
 
-The first Windows worker probe observed three producer runs for two cold
-deliveries. A bare reported path outside the project lacks the evidence to
-publish after a first read. The candidate now asks the native fixture to
-report the content and physical path with its dependency edge. The assertion
-still requires one successful generation and forbids a second cold compile.
+The first Windows worker probe observed three producer runs for two cold deliveries. A bare reported path outside the project lacks the evidence to publish after a first read. The candidate now asks the native fixture to report the content and physical path with its dependency edge. The assertion still requires one successful generation and forbids a second cold compile.

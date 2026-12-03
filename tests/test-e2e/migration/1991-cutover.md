@@ -2,12 +2,12 @@
 
 The `test` workflow runs the replacement while the `e2e` workflow preserves the ten legacy batches. The Windows job shares one host build between units and boundaries.
 
-| Runtime cell | Node | Installed compiler |
-| --- | --- | --- |
-| Windows x64 | 24.x | 7.0 |
-| Linux arm64 | Package floor | 7.0 |
-| macOS arm64 | Latest stable | 7.0 |
-| Linux x64 | 24.x | Pinned 7.1 nightly |
+| Runtime cell | Node          | Installed compiler |
+| ------------ | ------------- | ------------------ |
+| Windows x64  | 24.x          | 7.0                |
+| Linux arm64  | Package floor | 7.0                |
+| macOS arm64  | Latest stable | 7.0                |
+| Linux x64    | 24.x          | Pinned 7.1 nightly |
 
 Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. Download `unit-observations-*` to inspect the exact owner records.
 

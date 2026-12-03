@@ -1,22 +1,10 @@
 # Unplugin assertion owners
 
-The baseline is `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. The
-[legacy runner](../src/main.ts) selects the Vite, esbuild, webpack, Bun and
-[scenarios](../src/features/test_e2e_scenarios_batch.ts) batches. The fallback imports
-and calls the listed feature exports. Cases with another caller are identified
-below. The source units belong to `tests/test-unplugin/src/features/`.
+The baseline is `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. The [legacy runner](../src/main.ts) selects the Vite, esbuild, webpack, Bun and [scenarios](../src/features/test_e2e_scenarios_batch.ts) batches. The fallback imports and calls the listed feature exports. Cases with another caller are identified below. The source units belong to `tests/test-unplugin/src/features/`.
 
-The [candidate](../src/boundaries/unpluginBoundaries.ts) exposes ten awaited
-case IDs. Each candidate row needs a CI execution receipt. A partial match
-retains the legacy assertion until a competing deletion can prove the rest.
-These mappings supplement the transfers in [MIGRATION.md](../MIGRATION.md).
-They record ownership and retirement dependencies for #1985.
+The [candidate](../src/boundaries/unpluginBoundaries.ts) exposes ten awaited case IDs. Each candidate row needs a CI execution receipt. A partial match retains the legacy assertion until a competing deletion can prove the rest. These mappings supplement the transfers in [MIGRATION.md](../MIGRATION.md). They record ownership and retirement dependencies for #1985.
 
-The native-envelope receipt borrows the installed TypeScript 7.1 leaf. Its
-joined worker uses the physical compiler executable from the declared alias
-and requires a 7.1-only compiler option before two native generation verdicts.
-The host-specific fixtures use workspace artifacts and keep independent
-counts for their own producer lifetimes.
+The native-envelope receipt borrows the installed TypeScript 7.1 leaf. Its joined worker uses the physical compiler executable from the declared alias and requires a 7.1-only compiler option before two native generation verdicts. The host-specific fixtures use workspace artifacts and keep independent counts for their own producer lifetimes.
 
 ## Legacy files
 
@@ -98,7 +86,6 @@ counts for their own producer lifetimes.
 | [transformttsc_persistent_validation_uses_per_file_inputs](../src/features/unplugin/native-plugins/transform/test_transformttsc_persistent_validation_uses_per_file_inputs.ts) | Partitioned graph exact per-delivery stat/read/probe limits, same-dir deduplication, unrelated inputs ignored, important edits invalidate. | `test_persistent_validation_reuses_only_qualified_input_witnesses` and `test_watch_derivation_checks_each_distinct_resolution_candidate_once`; retain producer-driven partition controls. |
 | [transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart](../src/features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart.ts) | Three fresh processes yield FIRST/two, unchanged/two, and updated SECOND/three. | `test_shared_compile_identity_and_external_input_adoption` owns state policy. Retain cross-process Program reuse separately from store-open persistence. |
 
-
 ## Batch and inline histories
 
 | Baseline owner | Assertions and prerequisites | Candidate owner or retention |
@@ -126,18 +113,10 @@ counts for their own producer lifetimes.
 - Native generation races, fallback publication and watcher-scope proof.
 - Joint Metro/Turbopack generation, record and recovery in both adapter modes.
 
-The file and batch rows above retain the exact asserted outcomes and callers.
-These verdicts still require an executable owner before legacy removal.
+The file and batch rows above retain the exact asserted outcomes and callers. These verdicts still require an executable owner before legacy removal.
 
 ## Verification and costs
 
-The unchanged legacy population must run in CI. A narrowed legacy command is
-`pnpm --filter @ttsc/test-e2e start --include=vite_batch,esbuild_batch,webpack_batch,bun_batch,scenarios_batch`.
-A local source-only check selects
-`pnpm --filter @ttsc/test-unplugin start --include=cached_delivery_filesystem_work,watch_derivation_checks,drain_round`.
+The unchanged legacy population must run in CI. A narrowed legacy command is `pnpm --filter @ttsc/test-e2e start --include=vite_batch,esbuild_batch,webpack_batch,bun_batch,scenarios_batch`. A local source-only check selects `pnpm --filter @ttsc/test-unplugin start --include=cached_delivery_filesystem_work,watch_derivation_checks,drain_round`.
 
-The new named Program and fixture counters record their producer invocation,
-while the candidate receipt distinguishes host and outcome. They are not a
-total native-launch count. A phase comparison needs the legacy process traces
-and exact candidate head on comparable hosts. The investigation has no
-matched candidate timing or retirement proof yet.
+The new named Program and fixture counters record their producer invocation, while the candidate receipt distinguishes host and outcome. They are not a total native-launch count. A phase comparison needs the legacy process traces and exact candidate head on comparable hosts. The investigation has no matched candidate timing or retirement proof yet.
