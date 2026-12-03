@@ -5,7 +5,6 @@ import path from "node:path";
 
 import { FixtureFiles } from "../../../internal/FixtureFiles";
 import { installedTargetBoundary } from "../../../internal/graph/internal/installedTargetBoundary";
-import { resolveTtscgraphBinary } from "../../../internal/graph/internal/ttsgraph";
 
 interface Peer {
   alive(): boolean;
@@ -58,15 +57,17 @@ async function active(owner: Internals): Promise<Peer> {
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Original resident config temporarily applies while this distinct public session owns its cold generation. Discovery may already be warm, so cold capability discovery is not claimed. Finally awaits close and attempts every peer join before restoring config. Unconfirmed closure retains the project and blocks dependent reuse without changing inputs an unresolved process may read; restoration failure also blocks reuse.
  * @evidence contracts/e2e.md#preserved-coverage Direct policy owners include tests/test-graph/src/features/test_ttscgraph_native_request_abort_restarts_session.ts, test_ttscgraph_queued_native_request_can_abort_before_start.ts, test_ttscgraph_native_session_close_terminates_child_once.ts and test_ttscgraph_session_states_its_artifacts_on_every_request.ts, selected by the existing features runner/claim. Those authored port matrices are not actual process-survival evidence; real retirement, no-publisher discovery, stdio decoding and native recovery remain here rather than being asserted from recorded unit-port calls.
  */
-export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(): Promise<void> {
+export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
+  Session: typeof TtscGraphSession = TtscGraphSession,
+): Promise<void> {
   const target = installedTargetBoundary();
   const root = target.root;
   const configFile = path.join(root, "tsconfig.json");
   const original = fs.readFileSync(configFile);
-  const session = new TtscGraphSession({
+  const session = new Session({
     cwd: root,
     tsconfig: "tsconfig.json",
-    binary: resolveTtscgraphBinary(),
+    binary: target.binary,
   });
   const owner = session as unknown as Internals;
   const peers = new Set<Peer>();

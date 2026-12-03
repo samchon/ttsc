@@ -33,6 +33,7 @@ import { BatchWorkspace } from "../../../batch/BatchWorkspace";
 export function case_capability_worker_environment_preserves_runtime_authority(
   workspace: Pick<BatchWorkspace.Workspace, "root" | "cache">,
   sdkModule?: string,
+  retain = BatchWorkspace.retain,
 ): void {
   const root = path.join(workspace.root, "tools/capability-environment");
   const sdk =
@@ -52,9 +53,7 @@ export function case_capability_worker_environment_preserves_runtime_authority(
     { cwd: root, env },
   );
   if (!result.stdout.includes("CAPABILITY_ENVIRONMENT_RESOLVER_CLOSED"))
-    BatchWorkspace.retain(
-      "capability environment actor did not certify resolver closure",
-    );
+    retain("capability environment actor did not certify resolver closure");
   assert.equal(result.error, undefined, result.stderr);
   assert.equal(result.signal, null, result.stderr);
   assert.equal(result.status, 0, result.stderr);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { TtscGraphApplication } from "../../../../packages/graph/src/TtscGraphApplication";
+import type { ITtscGraphApplication } from "../../../../packages/graph/src/structures/ITtscGraphApplication";
 import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
 import {
   type ResolverGraphNode,
@@ -66,53 +67,67 @@ const edges = (implementations: number): ITtscGraphDump.IEdge[] => [
  * not follow the fanout and ask for `details`, which lists the implementations.
  * One fewer implementation is followed, and the same request returns the path.
  *
- * 1. Request the path from `Runner.run` to `Impl3.execute` with eleven
- *    implementations and assert the dispatch hop is returned.
- * 2. Request it with twelve and assert no path, an `inspect` continuation that
- *    asks for `details` and names the withheld fanout.
+ * 1. Request open walks of eleven and twelve implementations and count hops.
+ * 2. Request a path across each hub and check the withheld continuation.
  * 3. Assert `details` for the hub, at its largest dependency limit, lists
  *    implementations the source declares. The limit is smaller than the fanout,
  *    so the continuation can name only some of the twelve; the scenario records
  *    that and does not claim the list is complete.
  *
- * @evidence contracts/testing.md#behavioral-verification TtscGraphApplication.inspect_typescript_graph runs the real path walk over a synthetic graph: eleven dispatch implementations return the path through a dispatches hop, twelve return no path with a details continuation naming the withheld fanout, and details at its largest dependency limit lists declared implementations.
+ * @evidence contracts/testing.md#behavioral-verification TtscGraphApplication.inspect_typescript_graph runs the real open and path walks. Both observe eleven admitted and twelve withheld relationships. Details lists bounded declared implementations.
  * @evidence contracts/testing.md#independent-expectations The authored populations eleven and twelve bracket the documented hub cut, and the expected action, request and implementation names follow from the authored edges and the withheld-walk contract, not from the returned selection.
  * @evidence contracts/testing.md#distinguishing-cases Eleven implementations are the followed positive, twelve the withheld boundary, and the outside verdict is the negative the withheld result must not take; depth-bound disconnection is owned by a sibling E2E scenario.
  * @evidence contracts/testing.md#execution-ownership The src/features export is selected by the source-unit runner and calls the authored application, path walk and memory code in its Node process; no installed package, native producer or MCP host is started. The matching real-compiler heritage facts are owned by the E2E graph scenario for the same behavior.
  */
 export async function test_ttscgraph_path_reports_a_hub_withheld_walk_instead_of_an_absence(): Promise<void> {
-  const ask = async (
-    implementations: number,
-    request: Record<string, unknown>,
-  ) => {
+  const requester = (implementations: number) => {
     const application = new TtscGraphApplication(
       createSyntheticGraph(nodes(implementations), edges(implementations)),
     );
-    return application.inspect_typescript_graph({
-      question: "How does the runner reach one implementation?",
-      draft: {
-        reason: "Path mode answers two known ends.",
-        type: request.type as "trace",
-      },
-      review: "Keep the explicit request.",
-      request: request as never,
-    });
+    return (request: ITtscGraphApplication.IProps["request"]) =>
+      application.inspect_typescript_graph({
+        question: "Which implementations can the runner reach?",
+        draft: { reason: "Read admitted graph edges.", type: request.type },
+        review: "Keep the explicit request.",
+        request,
+      });
   };
+  const eleven = requester(11);
+  const twelve = requester(12);
+  for (const [ask, count, truncated] of [
+    [eleven, 11, false],
+    [twelve, 0, true],
+  ] as const) {
+    const { result } = await ask({
+      type: "trace",
+      from: "Runner.run",
+      direction: "forward",
+      focus: "execution",
+      maxDepth: 6,
+      maxNodes: 32,
+    });
+    if (result.type !== "trace") assert.fail("trace result required");
+    assert.equal(
+      result.hops.filter(({ kind }) => kind === "dispatches").length,
+      count,
+    );
+    assert.equal(result.truncated, truncated);
+  }
   const route = {
     type: "trace",
     from: "Runner.run",
     to: "Impl3.execute",
     focus: "execution",
     maxDepth: 6,
-  };
+  } as const;
 
-  const followed = await ask(11, route);
+  const followed = await eleven(route);
   assert.equal(followed.next?.action, "answer", JSON.stringify(followed.next));
   assert.equal(followed.result.type, "trace");
   if (followed.result.type !== "trace") assert.fail("trace result required");
   assert.ok(followed.result.hops.some((hop) => hop.kind === "dispatches"));
 
-  const withheld = await ask(12, route);
+  const withheld = await twelve(route);
   assert.equal(withheld.result.type, "trace");
   if (withheld.result.type !== "trace") assert.fail("trace result required");
   assert.equal(
@@ -132,7 +147,7 @@ export async function test_ttscgraph_path_reports_a_hub_withheld_walk_instead_of
     /dispatch fanout of 12 or more implementations/,
   );
 
-  const details = await ask(12, {
+  const details = await twelve({
     type: "details",
     handles: ["Hub.execute"],
     dependencyLimit: 4,
