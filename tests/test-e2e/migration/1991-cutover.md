@@ -41,6 +41,8 @@ First-party wall time starts at the first of the three workflow creations. The l
 
 The report records cell setup, test and runner durations. Its whole-PR projections cover Actions workflows. Record external check timestamps from the PR separately. Keep cold times separate from normal medians. Include failed, cancelled, missing and retried samples in the publication.
 
+The baseline Windows unit job spent 6 minutes 19 seconds compressing a cache before another job won reservation for the same key. Read both cache-save steps before attributing elapsed time to test work. Record contention caused by running both workflows in the pair's notes.
+
 The report checks the packed SDK's compiler version and compares the selected 7.1 leaf's version and gitHead with the legacy nightly. It checks the observed second Go SDK for the Windows and 7.1 delegation lanes. Review the ranked batch and fallback case durations separately because fallback time is inside the batch. The process summary counts one observed start per invocation and lists incomplete writers. Its command names describe trace observations. Attribute native phases using domain ownership counters and report unobserved work as unknown.
 
 ## Removal and backout
