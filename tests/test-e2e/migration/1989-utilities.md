@@ -29,3 +29,5 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 - Esbuild's banner and source-map coordinates remain with the adapter case. The banner dependency case keeps the distinct runtime package owner.
 
 The standalone banner and WASM files were unregistered on the baseline. Their candidate callbacks require observed results. Compare native builds and Program observations on the matched CI runs. Record absent observations as unknown.
+
+The local Windows packed consumer passed lint transport and linked emit. Its banner probe rejected a changed `ttsc/shim/checker/go.mod` witness while another pnpm installation used the shared store. The single-install banner verdict belongs to the Linux x64 TypeScript 7.1 cell.
