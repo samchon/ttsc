@@ -171,10 +171,7 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
  * so Node module resolution for its platform package starts from the
  * installation rather than from the checkout.
  */
-function installGraph(directory: string): {
-  launcher: string;
-  loadGraph(options: { cwd: string; tsconfig: string }): unknown;
-} {
+function installGraph(directory: string) {
   const source = path.dirname(require_.resolve("@ttsc/graph/package.json"));
   const target = path.join(directory, "node_modules", "@ttsc", "graph");
   fs.mkdirSync(target, { recursive: true });
@@ -204,12 +201,18 @@ function installGraph(directory: string): {
   const entry = path.join(target, "lib", "index.js");
   return {
     launcher: path.join(target, "lib", "bin.js"),
-    loadGraph: (options) =>
-      (
-        require_(entry) as {
-          loadGraph(options: { cwd: string; tsconfig: string }): unknown;
-        }
-      ).loadGraph(options),
+    loadGraph: (options: { project: string; tsconfig: string; cwd: string }) =>
+      runGraphCommand(
+        [
+          "--eval",
+          "require(process.argv[1]).loadGraph({ cwd: process.argv[2], tsconfig: process.argv[3] });",
+          "--",
+          entry,
+          options.project,
+          options.tsconfig,
+        ],
+        { cwd: options.cwd, graphBinary: "" },
+      ),
   };
 }
 
@@ -222,25 +225,35 @@ export function launch(
     launcher?: string;
     retainUnjoined?(reason: string): void;
   },
-) {
-  if (unavailable !== undefined) throw unavailable;
-  const result = TestProject.spawn(
-    process.execPath,
+): ReturnType<typeof TestProject.spawn> {
+  return runGraphCommand(
     [
       options.launcher ??
         prepared?.installed.launcher ??
         resolveGraphLauncher(),
       ...args,
     ],
-    {
-      cwd: options.cwd,
-      // The graph project selects its compiler line through package resolution.
-      env: {
-        TTSC_GRAPH_BINARY: options.graphBinary,
-        TTSC_TSGO_BINARY: "",
-      },
-    },
+    options,
   );
+}
+
+function runGraphCommand(
+  args: string[],
+  options: {
+    cwd: string;
+    graphBinary: string;
+    retainUnjoined?(reason: string): void;
+  },
+) {
+  if (unavailable !== undefined) throw unavailable;
+  const result = TestProject.spawn(process.execPath, args, {
+    cwd: options.cwd,
+    // Both facades select the compiler line from the consumer project.
+    env: {
+      TTSC_GRAPH_BINARY: options.graphBinary,
+      TTSC_TSGO_BINARY: "",
+    },
+  });
   if (result.error || result.signal !== null || result.status === null) {
     (options.retainUnjoined ?? prepared?.retainUnjoined)?.(
       "target graph facade closure remained unresolved",
