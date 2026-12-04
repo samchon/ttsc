@@ -271,6 +271,19 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             retain,
           });
         });
+        await run("runtime.workspace-type-gate", async () => {
+          const {
+            test_ttsx_fails_at_the_compile_gate_on_a_type_error_in_an_imported_workspace_package,
+          } =
+            await import("../features/ttsc/ttsx-runtime/test_ttsx_fails_at_the_compile_gate_on_a_type_error_in_an_imported_workspace_package");
+          await test_ttsx_fails_at_the_compile_gate_on_a_type_error_in_an_imported_workspace_package(
+            {
+              project,
+              launcher: sdk.installedTtsx,
+              retain,
+            },
+          );
+        });
         const runtime = {
           "win32-x64": { id: "runtime.cache-retarget", contract: "retarget" },
           "linux-x64-typescript-7.1": {

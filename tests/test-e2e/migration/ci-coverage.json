@@ -20,6 +20,9 @@
           "id": "runtime.project-ownership"
         },
         {
+          "id": "runtime.workspace-type-gate"
+        },
+        {
           "id": "watch-compiler-incremental-state"
         },
         {
@@ -127,6 +130,9 @@
         },
         {
           "id": "runtime.project-ownership"
+        },
+        {
+          "id": "runtime.workspace-type-gate"
         },
         {
           "id": "watch-compiler-incremental-state"
@@ -252,6 +258,9 @@
           "id": "runtime.project-ownership"
         },
         {
+          "id": "runtime.workspace-type-gate"
+        },
+        {
           "id": "watch-compiler-incremental-state"
         },
         {
@@ -314,6 +323,9 @@
         },
         {
           "id": "runtime.project-ownership"
+        },
+        {
+          "id": "runtime.workspace-type-gate"
         },
         {
           "id": "packaging.typescript-targets"
