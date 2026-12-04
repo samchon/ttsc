@@ -40,6 +40,14 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 
 ## Legacy distinctions during rehearsal
 
+| Legacy fallback | Surviving assertion owner |
+| --- | --- |
+| `test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings` | `TestPreferConstPreservesMigratedLexicalFixture` runs both authored files and checks all four diagnostics and the unknown-rule warning. `utility/lint-transport` checks package discovery and native diagnostic delivery. |
+| `test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check` | `TestCommandFixAppliesNativeAutofixes` checks the exact original edits and the absent JS output. `utility/lint-write-commands` retains write transport and complete-file comparisons. |
+| `test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag` | The packed `utility/lint-transport` sets `strict: false`, forwards `--strict` and requires exactly one ordered TS18047. |
+| `test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source` | `TestFormatFixtureCorpus` checks quote and semicolon normalization. `test_native_check_arguments_gate_threading_without_name_shortcuts` owns the argument. `utility/lint-write-commands` checks actual publication. The exact two-file launcher case remains during rehearsal. |
+| `test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project` | Direct linked-source lint tests cover individual ownership decisions. The fallback still joins injected and linked workspace packages, separate configs, an excluded declaration package, repaired checks and emitted JS. |
+
 - The historical config scenes listed in `legacy-unregistered.txt` are source references. `nativeLintConfigCorpus` runs external wrapper fallback, wrapper precedence and typed/CJS configuration graphs. Direct Go tests own the portable config decisions.
 - The historical live-buffer scene is unregistered. The compiler migration records the currently executed and installed LSP transport owners.
 - `test_ttsc_transform_host_failure_reports_its_own_program_once` retains the transform producer failure. The compiler migration owns that assertion.
