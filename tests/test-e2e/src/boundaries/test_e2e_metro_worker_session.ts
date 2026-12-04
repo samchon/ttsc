@@ -7,9 +7,12 @@ import {
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { readProjectRecordFile } from "../../../../packages/unplugin/lib/core/bridge/readProjectRecordFile.js";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
+import { waitFor } from "../../../utils/src/internal/waitFor";
 import { createLoaderPoolWorker } from "../batch/LoaderPoolWorker";
 import { OwnedE2eEntry } from "../batch/OwnedE2eEntry";
 import { MetroWorkspace } from "../internal/metro/internal/MetroWorkspace";
@@ -36,7 +39,7 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * @evidence contracts/e2e.md#necessary-boundary Public config resolution, inherited session state, native compilation and actual worker shutdown cross Node processes. Prepared snapshots cannot certify the connection.
  * @evidence contracts/e2e.md#shared-execution Two workers share Metro's first fixture. A third consumes its edited, failed and recovered states. One separate native configuration serves Metro and Turbopack residents through the same success, failure and repair sequence. Their shared ApplyProgram counter distinguishes independent compiles.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One owned project and session start cold. The count log sits outside the project walk. Children settle before mutation and cleanup, with unconfirmed ownership preserved on abnormal driver exit.
- * @evidence contracts/e2e.md#preserved-coverage Shared generation, authored coordinates, Turbopack callback dependency shape, genuine type failure and repaired native output have direct witnesses. Legacy native cwd/alias and broader membership/proof transitions retain their existing owners during rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Shared generation, authored coordinates, Turbopack callback dependencies, repeated notification after a declaration edit, silence after redelivery, genuine type failure and repaired native output have direct witnesses. Legacy native cwd/alias and broader membership/proof transitions retain their existing owners during rehearsal.
  */
 export async function test_e2e_metro_worker_session(): Promise<void> {
   const workspace = MetroWorkspace.open();
@@ -182,6 +185,7 @@ async function runJointNativeSession(
     "@preserve Metro authored locations\nIndependent generated line";
   const initial = 'export const value = "authored-marker";\n';
   const source = path.join(root, "src/pool-routing/map.ts");
+  const declaration = path.join(root, "src/pool-routing/types.d.ts");
   TestProject.writeFiles(root, {
     "package.json": '{"private":true,"type":"commonjs"}\n',
     "banner.config.json": JSON.stringify({ text: banner }),
@@ -204,6 +208,7 @@ async function runJointNativeSession(
             suffix: ":z",
             runLog,
             reportedProgramSources: true,
+            reportedDependencies: [declaration],
           },
         ],
       },
@@ -213,6 +218,7 @@ async function runJointNativeSession(
     "src/bundle.ts":
       'export const authoredMarker = "__TTSC_NATIVE_PIPELINE__";\n',
     "src/pool-routing/map.ts": initial,
+    "src/pool-routing/types.d.ts": "export type Observed = string;\n",
   });
   const modules = path.join(root, "node_modules/@ttsc");
   fs.mkdirSync(modules, { recursive: true });
@@ -329,6 +335,46 @@ async function runJointNativeSession(
         1,
         "the two worker PIDs share one accepted generation",
       );
+
+      const recordPath: string = second.value.dependencies[0];
+      const recordBytes = () => fs.readFileSync(recordPath, "utf8");
+      const beforeEdit = readProjectRecordFile(recordPath);
+      assert.ok(beforeEdit, recordPath);
+      const previousProof = beforeEdit.inputs[declaration];
+      assert.ok(previousProof, "the native record must name the declaration");
+      fs.writeFileSync(declaration, "export type Observed = number;\n");
+      let signal = beforeEdit.signal;
+      const waitForMove = () =>
+        waitFor(
+          () => {
+            const record = readProjectRecordFile(recordPath);
+            if (record === undefined || record.signal === signal) return false;
+            assert.deepEqual(record.inputs[declaration], previousProof);
+            signal = record.signal;
+            return true;
+          },
+          "the Turbopack record did not signal the declaration change",
+          { signal: AbortSignal.timeout(20_000) },
+        );
+      await waitForMove();
+      await waitForMove();
+      const [redeliveredMetro, redeliveredLoader] = await request(
+        "declaration-redelivery",
+      );
+      assert.equal(redeliveredMetro.error, undefined);
+      assert.equal(redeliveredLoader.error, undefined);
+      assert.match(redeliveredMetro.value.ast.source, /A:PLUGIN:z/);
+      assertLoader(redeliveredLoader.value, "authored-marker");
+      assert.deepEqual(redeliveredLoader.value.dependencies, [recordPath]);
+      assert.equal(fs.readFileSync(source, "utf8"), initial);
+      assert.equal(programRuns(runLog), 2);
+      const redelivered = recordBytes();
+      const updatedProof =
+        readProjectRecordFile(recordPath)?.inputs[declaration];
+      assert.ok(updatedProof, "redelivery must retain the declaration");
+      assert.notDeepEqual(updatedProof, previousProof);
+      await delay(5_000);
+      assert.equal(recordBytes(), redelivered, "redelivery settles the signal");
 
       fs.writeFileSync(
         source,

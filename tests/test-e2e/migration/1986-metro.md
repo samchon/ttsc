@@ -106,6 +106,8 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 
 The candidate keeps the original Metro worker sharing and repair. Two additional resident Node processes reuse the original loader-pool transport and one small TypeScript project. They verify the shared native generation, independent Metro AST and Turbopack map coordinates, one record dependency, repeated type failure and repaired delivery. The legacy rows above retain larger native input populations and the native-only predicate and alias histories.
 
+The same pair catches a declaration edit after the Turbopack loader returns and before redelivery. Two complete signal records carry the previous proof, then redelivery through both workers publishes a fresh proof with one additional native compilation. The delivered source stays byte-for-byte identical and the acknowledged record stays quiet for five seconds. The complete focused Metro and Turbopack boundary passed on Windows. An expanded hosted receipt is pending.
+
 One focused Windows run passed both Metro phases. Its local cold wall time was 350,629 ms. The original three-worker phase took 94,738 ms and recorded three successful producer invocations. This run supplies no matched CI timing.
 
 The first Windows worker probe observed three producer runs for two cold deliveries. A bare reported path outside the project lacks the evidence to publish after a first read. The candidate now asks the native fixture to report the content and physical path with its dependency edge. The assertion still requires one successful generation and forbids a second cold compile.
