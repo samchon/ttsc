@@ -20,7 +20,7 @@ Source baseline `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. Native owners below 
 
 The five legacy activation phases invoke `build:prisma` after each change, in addition to the initial generation. The candidate calls it only after the initial preparation and the changed schema. The DTO, controller and test phases change Evidence configuration or TypeScript inputs, which neither Prisma generator reads. Compiler arguments and activation diagnostics stay in the real generated workspace.
 
-The candidate runs the API and backend commands once each with claims disabled and once each after their final unlock. It checks every claim's diagnostic identity in the corresponding output. The legacy runner still checks every intermediate state through its package command.
+Both runners check each unlock through its package command. A local grouped run reported an empty installed SDK reference for `backend-tests`. The installed package resolution still needs a focused reproduction before combining these commands.
 
 `TestEvidenceSemanticStagedUnlockChainPreservesEveryIntermediateObligation` checks activation prefixes directly. It verifies exact claim identities and targets, including two package accessors and the same heading owed by separate claims. The generated consumer still checks delivered requirements, real Prisma and SDK generation, and installed accessor discovery.
 

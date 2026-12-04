@@ -23,17 +23,17 @@ import { pnpmInvocation } from "../../../internal/pnpmInvocation";
  *
  * 1. Compile the preparation API once, prepare one workspace and generate its SDK.
  * 2. Require disabled owners to compile before removing any staged marker.
- * 3. Unlock each claim in instruction order and regenerate the changed schema.
- * 4. Require named obligations and published accessors from both owners.
+ * 3. Unlock each instruction-owned claim against unacknowledged host inputs.
+ * 4. Require named obligations, delivered requirements and published accessors.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual preparation installs packed compiler/lint/unplugin/platform/Evidence artifacts; real owner scripts must pass disabled and fail enabled with named obligations, no empty reference and all generated package accessors.
  * @evidence contracts/testing.md#independent-expectations Unlock order comes from the delivered backend instruction, hosts from static probe inputs, requirement documents from delivered headings and accessor addresses from the real SDK generator's tags, independently of Evidence diagnostics.
- * @evidence contracts/testing.md#distinguishing-cases Disabled controls isolate generation from activation. Every named enabled claim must owe something, including all published accessors for the package reference. The staged runner checks each unlock separately. The grouped runner checks the final obligations of each owner. The native staged-chain unit owns the intermediate activation decisions.
+ * @evidence contracts/testing.md#distinguishing-cases Disabled positive controls separate broken generation from activation; every enabled claim must owe something, and installed-package claims must owe SDK accessors even when their Markdown reference already reports obligations.
  * @evidence contracts/testing.md#execution-ownership test_e2e_evidence_batch invokes this selected case; an explicit native build applies the benchmark's typia transform, then ordinary Node calls the actual emitted workspace API. This case judges each owning package script without launching a benchmark campaign.
  * @evidence contracts/e2e.md#necessary-boundary The pnpm workspace links, real Prisma/SDK generation and compiler-owned claim populations are the connection previously exercised by test_benchmark_evidence_backend_gates_activate_each_claim; in-process decoded-config tests cannot establish these installed populations.
- * @evidence contracts/e2e.md#shared-execution One preparation build, workspace, installation and plugin cache serve both owners. The grouped runner compiles each owner once with its final enabled configuration and regenerates Prisma only after its input changes. Its emitted preparation links the benchmark's existing dependencies. Optional caller-owned archives avoid repacking.
+ * @evidence contracts/e2e.md#shared-execution One native preparation build, generated workspace, installation and plugin cache serve both positive owners and all five staged transitions. The preparation build is necessary because typia's executable host supports explicit builds but not ttsx's required emit-provenance protocol. Its emitted modules link the benchmark's existing dependencies; no dependency install is added for preparation. Optional caller-owned archives avoid repacking when a frozen common set exists.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Generated preparation modules, logs, workspace and native scratch/cache roots belong to one short repository allocation. Its dependency directory link targets the benchmark's existing installation without writing there; recursive cleanup removes the link rather than its target. A caller-owned pnpm virtual store overrides inherited case variants and the materializer's Windows default through its supported environment boundary. Installed compiler/native package realpaths must belong to that store. The run-owned immutable compiler archive generation is physically/content-qualified before preparation and rechecked after its actual child returns; that borrower ends before generation uses the independently installed packages. Unknown closure while borrowing retains both owners. Earlier workspace layers remain intentionally enabled according to the instruction DAG. A null status, signal or spawn error retains inputs and blocks subsequent writes; normal returned results establish only direct command completion. Validated exact-root cleanup reclaims the nested store only after ownership permits it.
- * @evidence contracts/e2e.md#preserved-coverage Both runners require disabled success, nonempty obligations for every enabled claim, delivered documents when present and all published accessors. The staged runner still observes each intermediate consumer command. The native staged-chain unit checks intermediate claim semantics before the grouped runner checks the installed owners' final results.
+ * @evidence contracts/e2e.md#preserved-coverage Restores the deleted ordinary backend walk's per-claim activation, nonempty-reference, delivered-document and all-published-accessor assertions; adds disabled success controls and per-row failure collection. Other deleted benchmark feature cases and measured campaigns are outside this scenario.
  */
 export async function case_evidence_backend_claims_activate_after_generation(
   artifacts?: {
@@ -41,7 +41,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
     artifact: { name: string; archive: string };
   },
   compilerArchives?: CompilerArchives.Owner,
-  checks: "staged" | "grouped" = "staged",
+  options: { reuseGeneratedClient?: boolean } = {},
 ): Promise<{ observations: unknown[]; passedClaims: string[] }> {
   const repository = TestProject.WORKSPACE_ROOT;
   const root = TestProject.tmpdir("eb-", path.join(repository, ".work"));
@@ -283,19 +283,10 @@ export async function case_evidence_backend_claims_activate_after_generation(
       instruction,
     });
     BackendActivation.stripCitations(path.join(backend, "test/features"));
-    const owners = new Map<
-      string,
-      [BackendActivation.Claim, ...BackendActivation.Claim[]]
-    >();
-    const ownerKey = (claim: BackendActivation.Claim) =>
-      claim.directory + "\0" + claim.script;
-    for (const claim of claims) {
-      const key = ownerKey(claim);
-      const owned = owners.get(key);
-      if (owned) owned.push(claim);
-      else owners.set(key, [claim]);
-    }
-    for (const [owner] of owners.values()) {
+    const owners = new Map(
+      claims.map((claim) => [claim.directory + "\0" + claim.script, claim]),
+    );
+    for (const owner of owners.values()) {
       try {
         const disabled = script(
           owner.directory,
@@ -363,7 +354,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
         });
         // Only the schema-models phase changes a generator input. Activating
         // other claims edits lint config or TypeScript outside the schema.
-        if (claim.name === "schema-models" || checks === "staged") {
+        if (claim.name === "schema-models" || !options.reuseGeneratedClient) {
           const prisma = script(
             backend,
             "build:prisma",
@@ -371,58 +362,43 @@ export async function case_evidence_backend_claims_activate_after_generation(
           );
           assert.equal(prisma.status, 0, prisma.output);
         }
-        const owned = owners.get(ownerKey(claim))!;
-        if (checks === "grouped" && owned.at(-1) !== claim) continue;
-        const enabled = checks === "grouped" ? owned : [claim];
         const activated = script(claim.directory, claim.script, claim.name);
         assert.notEqual(activated.status, 0, activated.output);
-        for (const active of enabled) {
-          try {
-            const obligations = BackendActivation.obligations(
-              activated.output,
-              active.name,
+        const obligations = BackendActivation.obligations(
+          activated.output,
+          claim.name,
+        );
+        const targets = new Set(
+          obligations.map((obligation) => obligation.target),
+        );
+        const documents = [...targets]
+          .map((target) => target.split("#")[0]!)
+          .filter((target) => target.endsWith(".md"));
+        if (documents.length) {
+          for (const document of requirements)
+            assert.ok(
+              documents.some(
+                (target) =>
+                  target === document ||
+                  target.endsWith("/" + path.posix.basename(document)),
+              ),
+              claim.name + " did not reach " + document,
             );
-            const targets = new Set(
-              obligations.map((obligation) => obligation.target),
+          for (const document of documents)
+            assert.ok(
+              requirements.some((target) =>
+                document.endsWith(path.posix.basename(target)),
+              ),
+              "Undelivered requirement " + document,
             );
-            const documents = [...targets]
-              .map((target) => target.split("#")[0]!)
-              .filter((target) => target.endsWith(".md"));
-            if (documents.length) {
-              for (const document of requirements)
-                assert.ok(
-                  documents.some(
-                    (target) =>
-                      target === document ||
-                      target.endsWith("/" + path.posix.basename(document)),
-                  ),
-                  active.name + " did not reach " + document,
-                );
-              for (const document of documents)
-                assert.ok(
-                  requirements.some((target) =>
-                    document.endsWith(path.posix.basename(target)),
-                  ),
-                  "Undelivered requirement " + document,
-                );
-            }
-            if (active.throughPackage)
-              for (const accessor of published)
-                assert.ok(
-                  targets.has(accessor),
-                  active.name +
-                    " did not demand generated accessor " +
-                    accessor,
-                );
-            passedClaims.push(active.name);
-          } catch (error) {
-            failures.push(
-              new Error("Backend activation claim " + active.name, {
-                cause: error,
-              }),
-            );
-          }
         }
+        if (claim.throughPackage)
+          for (const accessor of published)
+            assert.ok(
+              targets.has(accessor),
+              claim.name + " did not demand generated accessor " + accessor,
+            );
+        passedClaims.push(claim.name);
       } catch (error) {
         failures.push(
           new Error("Backend activation claim " + claim.name, { cause: error }),
