@@ -39,13 +39,15 @@ Pass the build, legacy and test run ID arrays in corresponding head order.
 
 First-party wall time starts at the first of the three workflow creations. The legacy projection combines `build`, the unit verdicts and `e2e`. Windows legacy unit time ends at the last shared unit or cache save step. The replacement runs under `build` and the whole `test` workflow, including the new receipt checks. Both projections include scheduling alongside both populations. Verify actual scheduling after cutover.
 
-The report records cell setup, test and runner durations. Its whole-PR projections cover Actions workflows. Record external check timestamps from the PR separately. Keep cold times separate from normal medians. Include failed, cancelled, missing and retried samples in the publication.
+The report records cell setup, test and runner durations. The whole-PR summary reports the median and range among normal pairs with complete Actions projections. Record external check timestamps from the PR separately. Keep cold times separate from normal medians. Publish failed, cancelled, missing and retried samples with their run IDs and recorded statuses.
 
 The baseline Windows unit job spent 6 minutes 19 seconds compressing a Go cache before another job won the reservation. Unit jobs now publish the first-party Windows x64, Darwin arm64 and Linux x64 caches. The Linux arm64 boundary publishes its cache. Legacy E2E jobs only restore. The first-party keys can fall back to the shared build snapshots. Use the reported Go cache-save durations to attribute setup time. Record any remaining cache contention with each pair.
 
 The report checks the packed SDK's compiler version and compares the selected 7.1 leaf's version and gitHead with the legacy nightly. It checks the second Go SDK for the Windows and 7.1 delegation lanes. It requires the recorded IDs for every legacy batch and fallback callback. Review batch and nested fallback durations separately. The process summary reads nested traces, counts one observed start per writer and invocation, and lists incomplete writers. Attribute native phases using domain ownership counters and report unobserved work as unknown.
 
 Use the Windows durations from baseline run `47176785190` to rank migration work. Exclude that run from the paired comparison because it lacks fallback receipts.
+
+The four legacy artifacts from run `47197195260` pass the comparison's input reader. Each carries ten batch outcomes and 225 fallback receipts with the planned skips. The same head's build and candidate failed, so the report excludes it from timing.
 
 ## Regression controls
 

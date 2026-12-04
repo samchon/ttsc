@@ -20,6 +20,19 @@ function Get-ActionsJobs([long]$RunId) {
   return (Get-ActionsJson "runs/$RunId/attempts/1/jobs?per_page=100").jobs
 }
 
+function Get-RequestedRun([long]$RunId, [string]$Name) {
+  try {
+    return Get-ActionsJson "runs/$RunId"
+  } catch {
+    return [pscustomobject]@{
+      id = $RunId
+      name = $Name
+      status = 'unavailable'
+      lookupFailure = $_.Exception.Message
+    }
+  }
+}
+
 function Require-Success($Entries, [string]$Name) {
   $matches = @($Entries | Where-Object name -CEQ $Name)
   if ($matches.Count -ne 1 -or $matches[0].conclusion -ne 'success') {
@@ -296,23 +309,29 @@ if ($BuildRun.Count -ne $LegacyRun.Count -or $LegacyRun.Count -ne $TestRun.Count
 
 $excluded = @()
 $included = @(for ($i = 0; $i -lt $TestRun.Count; ++$i) {
-  $build = Get-ActionsJson "runs/$($BuildRun[$i])"
-  $legacy = Get-ActionsJson "runs/$($LegacyRun[$i])"
-  $test = Get-ActionsJson "runs/$($TestRun[$i])"
+  $build = Get-RequestedRun $BuildRun[$i] 'build'
+  $legacy = Get-RequestedRun $LegacyRun[$i] 'e2e'
+  $test = Get-RequestedRun $TestRun[$i] 'test'
+  $runs = @($build, $legacy, $test)
   try {
+    $unavailable = @($runs | Where-Object lookupFailure)
+    if ($unavailable.Count) {
+      throw ($unavailable.lookupFailure -join ', ')
+    }
     if ($build.path -ne '.github/workflows/build.yml' -or $legacy.path -ne '.github/workflows/e2e.yml' -or $test.path -ne '.github/workflows/test.yml') {
       throw 'Unexpected workflow paths for the three runs'
     }
     Compare-Run $build $legacy $test
   } catch {
     $excluded += [pscustomobject]@{
-      Runs = @($build, $legacy, $test | Select-Object name, id, head_sha, conclusion, run_attempt)
+      Runs = @($runs | Select-Object name, id, head_sha, status, conclusion, run_attempt)
       Reason = $_.Exception.Message
     }
   }
 })
 $normal = @($included | Where-Object Profile -EQ 'normal')
 $cold = @($included | Where-Object Profile -EQ 'cold')
+$wholeActions = @($normal | Where-Object { $null -ne $_.WholeActionsCandidateSeconds })
 $before = Measure-Cohort $normal.LegacySeconds
 $after = Measure-Cohort $normal.CandidateSeconds
 $reduction = if ($before -and $after) { 1 - $after.Median / $before.Median }
@@ -322,6 +341,9 @@ $reduction = if ($before -and $after) { 1 - $after.Median / $before.Median }
   ExcludedPairs = $excluded
   LegacyFirstPartySeconds = $before
   CandidateFirstPartySeconds = $after
+  WholeActionsPairs = $wholeActions.Count
+  LegacyWholeActionsSeconds = Measure-Cohort $wholeActions.WholeActionsLegacySeconds
+  CandidateWholeActionsSeconds = Measure-Cohort $wholeActions.WholeActionsCandidateSeconds
   LegacyRunnerMinutes = Measure-Cohort $normal.LegacyRunnerMinutes
   CandidateRunnerMinutes = Measure-Cohort $normal.CandidateRunnerMinutes
   FirstPartyMedianReduction = $reduction
