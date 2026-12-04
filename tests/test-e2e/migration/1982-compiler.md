@@ -147,7 +147,7 @@ The Windows observer originally started with empty module and object caches and 
 
 The isolated Windows claim case passed with `GOPROXY=off`. Three original native handles were enrolled and retired. The successor produced both expected results and released the remaining claim.
 
-`compiler.scripted-transport` runs `test_e2e_compiler_stub` with the original launcher requests and six actual provenance rows. They cover preserved JSX, response-file argv, ambiguous and missing sources, an unsupported shown value and MTS output. The three `test_external_emit_provenance` units require the portable admission, attribution and unobservable-writer decisions. The original 41 scripted rows remain in rehearsal.
+`compiler.scripted-transport` runs the original launcher requests and six native process rows. They cover preserved JSX, response-file argv, ambiguous and missing sources, an unsupported shown value and MTS output. The provenance unit runs all 41 authored rows from the same table through the production adapter with supplied probes and a fixture writer. The two adjacent units call that adapter for settings changes and unreported writes. The legacy runner still executes the full recorder during rehearsal.
 
 The older assertions above remain in rehearsal until these candidate receipts pass. Other compiler layouts, standalone process owners and native provenance controls still require their own recorded disposition.
 

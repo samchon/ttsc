@@ -20,7 +20,7 @@ import { test_compiler_consumer_local_native_compiler_receives_the_launcher_cont
  * 3. Restore the authored provenance config and run the requested rows.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual launchers retain noEmit, emit, tsx and version arguments, output and permissions. The built adapter preserves status, stderr, association and refusal for every selected row.
- * @evidence contracts/testing.md#independent-expectations Original single-pass/consumer-local-tsgo/NONEXEC literals and unchanged profiles.json row names establish distinct expected behavior; the source-should-not-run control remains.
+ * @evidence contracts/testing.md#independent-expectations Original single-pass/consumer-local-tsgo/NONEXEC literals and shared provenance rows establish distinct expected behavior; the source-should-not-run control remains.
  * @evidence contracts/testing.md#distinguishing-cases Original noEmit versus emit, runtime execution versus source, POSIX mode repair and all admission/refusal/source suffix variants remain real requests against one immutable dispatcher.
  * @evidence contracts/testing.md#execution-ownership The fallback runs all 41 profiles. The candidate invokes the same fixture and launcher contract with exact process-profile IDs. Both await their actual writer checks before reporting.
  * @evidence contracts/e2e.md#necessary-boundary Launcher and adapter readonly probes must reach the actual selected executable and actual output writer; synthetic returned compiler results or extracted functions do not replace that connection.

@@ -64,7 +64,7 @@ import { PassthroughFlags } from "./PassthroughFlags";
  *
  * @evidence contracts/common.md#principled-implementation Actual TSFILE writes are matched against the supported upstream per-source extension and explicit-root layout over the sources the same run listed, with physical identities and response/executable content observations. Parsed settings exclude rediscovered showConfig.files. A reporting producer proves its emitting selection in its own run; an observed host with changed roots rechecks source selection and includes additional candidates only to reject conflicting physical owners of previously predicted writes. No emitted filename alone establishes ownership; observation gaps remain documented.
  * @evidence contracts/common.md#clear-and-simple-design One adapter owns read-only compiler probes, the single delegated emission and admission; private helpers isolate option parsing, physical observation and path prediction.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The selected executable and original arguments remain authoritative. Unknown layouts are reported unknown instead of switching compilers, guessing same-stem ownership or consulting source maps.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The selected executable and original arguments remain authoritative for the read-only probes and the emitting command. Unknown layouts are reported unknown instead of switching compilers, guessing same-stem ownership or consulting source maps.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain producer preservation, unknown states and the non-atomic observation limitation; the investigation record documents the supported upstream naming subset.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path and filesystem realpath/stat separate writer spelling from physical source identity. Executables receive separate argv entries through spawnNative, without a shell or OS-based case folding.
  * @evidence contracts/performance.md#efficient-algorithms A reporting producer costs one showConfig query and the emitting run; its sources are resolved only when they own a written output, with one native resolution and one listing per directory and one lstat per owning file. Source and output indexes avoid cross-product matching; changed observed roots add one native source probe and a deduplicated union of the two populations. Response inspection uses an iterative frame stack and active physical-path set. Response/executable observations read and hash complete files; showConfig text, source/output lists, signature JSON, candidate path components and byte buffers are processed at their actual sizes. No native duration or report-size ceiling follows from using one index.
@@ -89,6 +89,14 @@ export function runExternalEmitProvenance(options: {
 
   /** Capture the read-only probes through pipes; see `spawnNative`. */
   pipe?: boolean;
+
+  /** Execute a read-only configuration or source-list request. */
+  runProbe?: (
+    ...args: Parameters<typeof spawnNative>
+  ) => Pick<
+    ReturnType<typeof spawnNative>,
+    "error" | "status" | "signal" | "stdout" | "stderr"
+  >;
 
   /**
    * How the emitting command's writes are known. `reported` (the default) reads
@@ -434,7 +442,8 @@ function prepareProbe(
 function readSourceList(
   options: Parameters<typeof runExternalEmitProvenance>[0],
 ): string[] {
-  const listed = spawnNative(
+  const runProbe = options.runProbe ?? spawnNative;
+  const listed = runProbe(
     options.binary,
     [...options.args, "--listFilesOnly", "true", "--listEmittedFiles", "false"],
     options,
@@ -496,7 +505,8 @@ function readConfig(options: Parameters<typeof runExternalEmitProvenance>[0]):
       signature: string;
     }
   | undefined {
-  const result = spawnNative(
+  const runProbe = options.runProbe ?? spawnNative;
+  const result = runProbe(
     options.binary,
     [...options.args, "--showConfig"],
     options,

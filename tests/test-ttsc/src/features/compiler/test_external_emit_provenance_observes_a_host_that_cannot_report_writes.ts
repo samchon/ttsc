@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "ts-legacy";
 
-import { CompilerArgumentsInspection } from "../../../../../packages/ttsc/src/compiler/internal/CompilerArgumentsInspection";
-import { CompilerDiagnostics } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerDiagnostics";
-import { PassthroughFlags } from "../../../../../packages/ttsc/src/compiler/internal/build/PassthroughFlags";
-import type { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
-import { readCompilerOptionOccurrence } from "../../../../../packages/ttsc/src/flags/readCompilerOptionOccurrence";
-import { resolveFlagSpec } from "../../../../../packages/ttsc/src/flags/resolveFlagSpec";
-import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
+import { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -31,34 +24,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Executes the exact authored provenance adapter and its private declarations with real source, config and output files; the supplied read-only probe responses stand in for tsgo while the fixture writer stands in for the foreign host.
  * @evidence contracts/testing.md#independent-expectations Literal rootDir/outDir layout predicts each output; which file the fixture writer touched sets the expected ownership, and status 7 and stderr are preserved independently.
  * @evidence contracts/testing.md#distinguishing-cases Observed and reported JavaScript and JSON project marker writes, an unrelated JSON asset, an untouched existing output and an unsupported outFile layout remain distinct.
- * @evidence contracts/testing.md#execution-ownership One source unit extracts the actual declarations with ts-legacy and binds real classification, path and filesystem owners plus supplied probe operations; no native compiler or plugin host runs.
+ * @evidence contracts/testing.md#execution-ownership The source unit calls the production adapter with supplied probe and writer operations. Real path identity and file observations drive ownership.
  */
 export function test_external_emit_provenance_observes_a_host_that_cannot_report_writes(): void {
-  const text = fs.readFileSync(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance.ts",
-    ),
-    "utf8",
-  );
-  const parsed = ts.createSourceFile(
-    "runExternalEmitProvenance.ts",
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const javascript = ts.transpileModule(
-    parsed.statements
-      .filter(ts.isFunctionDeclaration)
-      .map((node) => node.getText(parsed))
-      .join("\n"),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-      },
-    },
-  ).outputText;
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-provenance-observed-host-"),
   );
@@ -84,31 +52,14 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
   fs.writeFileSync(unmarked, '{"unmarked":true}');
   fs.writeFileSync(untouchedOutput, "// emitted by an earlier build\n");
 
-  const operation = (shown: object) =>
-    new Function(
-      "exports",
-      "fs",
-      "path",
-      "CompilerArgumentsInspection",
-      "readCompilerOptionOccurrence",
-      "resolveFlagSpec",
-      "ensureExecutable",
-      "spawnNative",
-      "CompilerDiagnostics",
-      "PassthroughFlags",
-      "systemTempOutsideProject",
-      javascript + "\nreturn runExternalEmitProvenance;",
-    )(
-      {},
-      fs,
-      path,
-      CompilerArgumentsInspection,
-      readCompilerOptionOccurrence,
-      resolveFlagSpec,
-      () => {
-        throw new Error("Unexpected native permission operation");
-      },
-      (_binary: string, probeArgs: readonly string[]) => ({
+  const observe = (
+    shown: object,
+    writes: "observed" | "reported" = "observed",
+  ) => {
+    const args = ["-p", config];
+    const runs: (readonly string[])[] = [];
+    const result = runExternalEmitProvenance({
+      runProbe: (_binary: string, probeArgs: readonly string[]) => ({
         status: 0,
         signal: null,
         stdout: probeArgs.includes("--showConfig")
@@ -116,17 +67,7 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
           : [written, untouched, marker, unmarked].join("\n") + "\n",
         stderr: "",
       }),
-      CompilerDiagnostics,
-      PassthroughFlags,
-      systemTempOutsideProject,
-    ) as typeof runExternalEmitProvenance;
-  const observe = (
-    shown: object,
-    writes: "observed" | "reported" = "observed",
-  ) => {
-    const args = ["-p", config];
-    const runs: (readonly string[])[] = [];
-    const result = operation(shown)({
+
       args,
       binary,
       cwd: root,

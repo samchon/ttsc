@@ -6,6 +6,7 @@ import path from "node:path";
 import type { runExternalEmitProvenance as Operation } from "../../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
 import type { spawnNative as Spawn } from "../../../../../../packages/ttsc/src/compiler/internal/spawnNative";
 import { TestProject } from "../../../../../utils/src/TestProject";
+import { externalEmitProvenanceProfiles } from "../../../../../utils/src/externalEmitProvenanceProfiles";
 
 /**
  * Runs selected provenance profiles through the built adapter and real
@@ -42,9 +43,7 @@ export function case_consumer_compiler_preserves_external_emit_provenance(
       "packages/ttsc/lib/compiler/internal/spawnNative.js",
     ),
   ).spawnNative as typeof Spawn;
-  const rows = JSON.parse(
-    fs.readFileSync(path.join(root, "profiles.json"), "utf8"),
-  ) as Profile[];
+  const rows = externalEmitProvenanceProfiles;
   assert.equal(rows.length, 41);
   const selected = rows.flatMap((item, index) =>
     profiles === undefined || profiles.has(item.name) ? [{ item, index }] : [],
@@ -168,16 +167,4 @@ export function case_consumer_compiler_preserves_external_emit_provenance(
       failures,
       "external JSX provenance admission and ownership",
     );
-}
-
-interface Profile {
-  name: string;
-  jsx?: unknown;
-  extension: string;
-  suffix: string;
-  admitted?: false;
-  flags?: string[];
-  response?: true;
-  ambiguous?: true;
-  missing?: true;
 }
