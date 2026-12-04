@@ -44,6 +44,7 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 
 | Legacy fallback | Surviving assertion owner |
 | --- | --- |
+| `test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists` | `TestLoadRuleConfigRejectsMissingDiscoveredConfig` requires the two config names and explicit `configFile` remedy. `TestLoadRuleConfigMissingConfigErrorNamesSearchOrigins` checks the wrapper and cwd origins. The fallback still requires the package-discovered CLI to return a numeric nonzero status with the diagnostic. |
 | `test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings` | `TestPreferConstPreservesMigratedLexicalFixture` runs both authored files and checks all four diagnostics and the unknown-rule warning. `utility/lint-transport` checks package discovery and native diagnostic delivery. |
 | `test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check` | `TestCommandFixAppliesNativeAutofixes` checks the exact original edits and the absent JS output. `utility/lint-write-commands` retains write transport and complete-file comparisons. |
 | `test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag` | The packed `utility/lint-transport` sets `strict: false`, forwards `--strict` and requires exactly one ordered TS18047. |

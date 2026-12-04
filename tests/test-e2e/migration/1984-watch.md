@@ -69,7 +69,13 @@ The candidate and fallback watch entries preserve the following observations. Th
 | [Emit selection](../src/features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes.ts) | Stable selection and fresh config |
 | [Selected Go source](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source.ts) and [external Go module](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package.ts) | Rebuilt output on owner edit |
 
-Duplicate entries, JSON and forwarded flag fallback have the shared candidate numbers above. Source `test_resident_check_planning_preserves_duplicate_entry_buffers`, `test_resident_check_watch_change_forwards_program_invalidation`, and watch topology membership units own their portable slices. The direct tests do not establish PID changes or actual native rebuilds.
+`watch-resident-inputs` also owns the real transitions from these fallback entries.
+
+- `test_plugin_corpus_check_watch_preserves_duplicate_resident_entries` requires two replies from one resident, one initial load and one later update for the changed source.
+- `test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident` requires loads on creation and removal, an update for the JSON edit and unchanged counters for Markdown, with the same PID throughout.
+- `test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags` supplies `--noImplicitAny` with a non-strict project and requires another TS7006 after killing the resident sidecar.
+
+Source `test_resident_check_planning_preserves_duplicate_entry_buffers`, `test_resident_check_watch_change_forwards_program_invalidation`, and watch topology membership units own their portable slices. Native PID and rebuild observations come from the boundary.
 
 `TestCheckServeUpdatesEachChangedSourceOnce` sends repeated path and file-URI notifications for two edited files. It also sends an alternate-case URI when the filesystem resolves it to the same file. The unit requires two updates, one initial load and zero additional updates on a subsequent empty request. `TestResidentCacheResolvesChangedSourceAliases` verifies that the editor keeps the warm Program for the same file and rebuilds for a missing path on a case-sensitive filesystem. `TestProjectIdentityMintsDistinctProgramLifecycles` and the project-rule state tests cover distinct lifecycle IDs and request-local failure and state in process.
 
