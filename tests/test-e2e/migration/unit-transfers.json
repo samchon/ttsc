@@ -12,6 +12,7 @@
       "TestGraphPreservesRejectedHeadingAnnotationCounts",
       "TestGraphRefreshesRenamedClaimTargets",
       "TestGraphResolvesMarkdownCitationsFromTheProjectRoot",
+      "TestGraphStagesPrismaModelsAndDTOColumnsIndependently",
       "TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes"
     ],
     "lint/linthost": [

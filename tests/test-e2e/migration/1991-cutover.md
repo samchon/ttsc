@@ -13,6 +13,8 @@ Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `R
 
 The TypeScript unit step has a 30-minute timeout. Following steps verify and upload the unit observations after a step failure, so a stalled unit leaves its last import or invocation in the partial trace. macOS job `144880284375` stopped emitting console results during `test:units`; the console alone does not identify the unfinished operation.
 
+Run `47325771645` completed all candidate jobs. The macOS TypeScript unit step took 424 seconds. Linux x64 passed the installed 7.1 Graph case. This run predates the grouped Evidence commands and the three added unit receipt requirements.
+
 Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify.
 
 ## Comparison
@@ -62,6 +64,8 @@ The following Windows controls ran against `e446b2be0`. Each unmodified owner pa
 | `test_runtime_executable_identity_preserves_cross_command_authority` | Read the executable on a matching digest-cache hit. | The returned hash came from the file instead of the recorded digest. |
 | `TestCheckServeUpdatesEachChangedSourceOnce` | Reject resolved changed inputs and reload the resident Program. | Diagnostics still cleared. Telemetry showed two Program loads and zero updates. |
 | `packaging.compiler-outputs` | Resolve the compiler from the installed SDK root for every project. | The nightly leaf selected the root's TypeScript 7.0.2 manifest instead of its 7.1 alias. |
+
+The staged Evidence unit rejected a local Go overlay that allowed a host to cite zero units. The migration gate rejected a copied Windows trace with the Graph decoder return event omitted and passed after the event was restored.
 
 ## Removal and backout
 

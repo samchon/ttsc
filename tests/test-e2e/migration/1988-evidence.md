@@ -24,6 +24,8 @@ The candidate runs the API and backend commands once each with claims disabled a
 
 `TestEvidenceSemanticStagedUnlockChainPreservesEveryIntermediateObligation` checks activation prefixes directly. It verifies exact claim identities and targets, including two package accessors and the same heading owed by separate claims. The generated consumer still checks delivered requirements, real Prisma and SDK generation, and installed accessor discovery.
 
+`TestGraphStagesPrismaModelsAndDTOColumnsIndependently` checks the schema, DTO and controller prefixes with prepared inputs. It requires the DTO property to owe the column only and separates the repeated model and heading obligations.
+
 ## Linked consumer transitions
 
 `scenarios_batch` calls `test_e2e_evidence`. Its four transition scenes share one linked consumer. The static `consumerCases` and watch populations below have independent preparation and verdicts in the legacy suite.
