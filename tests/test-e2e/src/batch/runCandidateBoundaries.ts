@@ -520,7 +520,7 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           await import("../boundaries/case_compiler_dead_claim");
         await case_compiler_dead_claim();
       });
-      await run("metro.worker-session", async () => {
+      await run("metro.worker-session-records", async () => {
         const test =
           await import("../boundaries/test_e2e_metro_worker_session");
         await test.test_e2e_metro_worker_session();

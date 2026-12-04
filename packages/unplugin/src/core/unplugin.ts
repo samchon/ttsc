@@ -136,7 +136,7 @@ const unpluginFactory: UnpluginFactory<
     openHostWatchBridge(
       hostRoot(),
       {},
-      buildHostDeclaresPolling(context),
+      buildHostDeclaresPolling(context, process.env, viteLifecycle.usePolling),
       farmRoot === undefined ? undefined : farmUpdates.request,
     );
   const closeBridge = async (): Promise<void> => {
@@ -271,7 +271,7 @@ const unpluginFactory: UnpluginFactory<
         // `server.watch` is an object unless explicitly `null`, while
         // `build.watch` is absent or `null` unless `--watch` supplies one.
         viteLifecycle.configure(config);
-        // A server told to poll has said native notifications do not work on
+        // A host told to poll has said native notifications do not work on
         // its filesystem, so no generation may take a watcher's silence as
         // proof there (samchon/ttsc#1395). Vite's chokidar reads the same
         // environment override `hostDeclaresPolling` does.

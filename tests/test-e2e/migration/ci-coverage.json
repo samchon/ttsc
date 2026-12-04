@@ -79,7 +79,7 @@
           "id": "compiler.native-claim-recovery"
         },
         {
-          "id": "metro.worker-session"
+          "id": "metro.worker-session-records"
         },
         {
           "id": "metro.compiler-project-roots"

@@ -88,6 +88,7 @@
     "tests/test-ttsc/src/features/watch/test_watch_topology_matches_remaining_tsgo_output_semantics.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_models_effective_adjacent_and_incremental_outputs.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_preserves_authoritative_inputs_and_json_outputs.ts",
+    "tests/test-unplugin/src/features/adapters/test_vite_build_preserves_declared_polling.ts",
     "tests/test-unplugin/src/features/adapters/test_vite_rollup_build_watches_project_records.ts",
     "tests/test-unplugin/src/features/adapters/test_watch_bridge_takes_every_record_at_its_first_pass.ts",
     "tests/test-unplugin/src/features/test_project_record_proofs_cover_offline_restart_edits.ts",

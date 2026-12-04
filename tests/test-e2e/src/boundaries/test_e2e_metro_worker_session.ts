@@ -31,16 +31,17 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * 1. Prepare one fixture, one count hook and a dependency outside its walk.
  * 2. Configure the built adapter and join two independent workers.
  * 3. Compact their records, edit the dependency and require new output.
- * 4. Join Metro and Turbopack through native success, type failure and repair.
+ * 4. Join Metro and Turbopack through declaration, root and config changes.
+ * 5. Require both residents to report a type failure and deliver the repair.
  *
  * @evidence contracts/testing.md#behavioral-verification A Node config uses the built CommonJS entry and forks actual Node workers that require its returned transformer. Output, exit and native count bytes come from the real producer and authored upstream callback.
  * @evidence contracts/testing.md#independent-expectations The fixture independently expects PLUGIN:FIRST, PLUGIN:SECOND and PLUGIN:RECOVERED. The Go producer witnesses the actual read of the dependency in its reference graph, then appends one byte per successful invocation. Missing dependency diagnostics must name the authored path.
- * @evidence contracts/testing.md#distinguishing-cases Metro workers share a generation, survive compaction, rekey after an edit, forward an excluded file, reject a missing dependency and deliver after restoration. The additional native pool distinguishes warm reuse and excluded-file writes from a declaration edit, requiring exact record bytes, independent input hashes and native counts before exercising type failure and repair in both residents.
+ * @evidence contracts/testing.md#distinguishing-cases Metro workers share a generation, survive compaction, rekey after an edit, forward an excluded file, reject a missing dependency and deliver after restoration. The native pool distinguishes warm and excluded-file reuse from isolated declaration, root-membership and configuration changes. Authored input hashes, native counts and output remain observable through type failure and repair.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner invokes this function and awaits the fixture driver. The source-unit runner owns prepared cache-key and snapshot policy tests.
  * @evidence contracts/e2e.md#necessary-boundary Public config resolution, inherited session state, native compilation and actual worker shutdown cross Node processes. Prepared snapshots cannot certify the connection.
  * @evidence contracts/e2e.md#shared-execution Two workers share Metro's first fixture. A third consumes its edited, failed and recovered states. One separate native configuration serves Metro and Turbopack residents through the same success, failure and repair sequence. Their shared ApplyProgram counter distinguishes independent compiles.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One owned project and session start cold. The count log sits outside the project walk. Children settle before mutation and cleanup, with unconfirmed ownership preserved on abnormal driver exit.
- * @evidence contracts/e2e.md#preserved-coverage Shared generation, authored coordinates, Turbopack callback dependencies, repeated notification after a declaration edit, silence after redelivery, genuine type failure and repaired native output have direct witnesses. Legacy native cwd/alias and broader membership/proof transitions retain their existing owners during rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Shared generation, authored coordinates, Turbopack dependencies, repeated declaration notification, a new root, a banner configuration edit, genuine type failure and repaired output have direct witnesses. Legacy native cwd, aliases and other native predicate transitions retain their existing owners during rehearsal.
  */
 export async function test_e2e_metro_worker_session(): Promise<void> {
   const workspace = MetroWorkspace.open();
@@ -189,7 +190,11 @@ async function runJointNativeSession(
   const declaration = path.join(root, "src/pool-routing/types.d.ts");
   const originalDeclaration = "export type Observed = string;\n";
   const updatedDeclaration = "export type Observed = number;\n";
+  const bannerFile = path.join(root, "banner.config.json");
   const bannerConfig = JSON.stringify({ text: banner });
+  const changedBanner = JSON.stringify({
+    text: "@preserve Edited Metro banner",
+  });
   TestProject.writeFiles(root, {
     "package.json": '{"private":true,"type":"commonjs"}\n',
     "banner.config.json": bannerConfig,
@@ -295,7 +300,11 @@ async function runJointNativeSession(
         first.value.adapterCalls[0].pid,
         second.value.adapterCalls[0].pid,
       );
-      const assertLoader = (value: typeof second.value, expected: string) => {
+      const assertLoader = (
+        value: typeof second.value,
+        expected: string,
+        config = bannerConfig,
+      ) => {
         assert.equal(value.completions, 1);
         assert.equal(value.value, expected);
         assert.deepEqual(value.errors, []);
@@ -310,11 +319,7 @@ async function runJointNativeSession(
         assert.ok(record, "the delivered record must decode");
         assert.equal(record.root, root);
         assert.equal(record.tsconfig, path.join(root, "tsconfig.json"));
-        assertFileProof(
-          record,
-          path.join(root, "banner.config.json"),
-          bannerConfig,
-        );
+        assertFileProof(record, bannerFile, config);
         const marker = JSON.stringify(expected);
         const generated = positionOf(value.content, marker);
         const location = originalPositionFor(
@@ -346,7 +351,6 @@ async function runJointNativeSession(
       const accepted = recordBytes();
       const beforeEdit = readProjectRecordFile(recordPath);
       assert.ok(beforeEdit, recordPath);
-      const previousProof = beforeEdit.inputs[declaration];
       assertFileProof(beforeEdit, declaration, originalDeclaration);
       const assertReused = async (phase: string) => {
         const [warmMetro, warmLoader] = await request(phase);
@@ -373,22 +377,34 @@ async function runJointNativeSession(
       );
       await assertReused("excluded-source-write");
 
-      fs.writeFileSync(declaration, updatedDeclaration);
-      let signal = beforeEdit.signal;
-      const waitForMove = () =>
-        waitFor(
+      const waitForMove = async (before: typeof beforeEdit, phase: string) => {
+        let moved: typeof beforeEdit | undefined;
+        await waitFor(
           () => {
             const record = readProjectRecordFile(recordPath);
-            if (record === undefined || record.signal === signal) return false;
-            assert.deepEqual(record.inputs[declaration], previousProof);
-            signal = record.signal;
+            if (record === undefined || record.signal === before.signal)
+              return false;
+            moved = record;
             return true;
           },
-          "the Turbopack record did not signal the declaration change",
+          `the Turbopack record did not signal ${phase}`,
           { signal: AbortSignal.timeout(20_000) },
         );
-      await waitForMove();
-      await waitForMove();
+        assert.ok(moved, phase);
+        return moved;
+      };
+
+      fs.writeFileSync(declaration, updatedDeclaration);
+      const firstSignal = await waitForMove(beforeEdit, "the declaration edit");
+      const retrySignal = await waitForMove(
+        firstSignal,
+        "the declaration retry",
+      );
+      for (const record of [firstSignal, retrySignal])
+        assert.deepEqual(
+          record.inputs[declaration],
+          beforeEdit.inputs[declaration],
+        );
       const [redeliveredMetro, redeliveredLoader] = await request(
         "declaration-redelivery",
       );
@@ -405,6 +421,64 @@ async function runJointNativeSession(
       assertFileProof(afterEdit, declaration, updatedDeclaration);
       await delay(5_000);
       assert.equal(recordBytes(), redelivered, "redelivery settles the signal");
+
+      const added = path.join(root, "src/pool-routing/added/index.ts");
+      const addedSource = 'export const addedRoot = "selected";\n';
+      assert.ok(
+        afterEdit.membership,
+        "the accepted record carries root membership",
+      );
+      assert.equal(Object.hasOwn(afterEdit.inputs, added), false);
+      fs.mkdirSync(path.dirname(added));
+      fs.writeFileSync(added, addedSource);
+      const rootSignal = await waitForMove(afterEdit, "the new project root");
+      assert.deepEqual(rootSignal.membership, afterEdit.membership);
+      const [addedMetro, addedLoader] = await request("added-project-root");
+      assert.equal(addedMetro.error, undefined);
+      assert.equal(addedLoader.error, undefined);
+      assert.equal(
+        addedMetro.value.ast.source,
+        redeliveredMetro.value.ast.source,
+      );
+      assert.equal(addedLoader.value.content, redeliveredLoader.value.content);
+      assertLoader(addedLoader.value, "authored-marker");
+      assert.deepEqual(addedLoader.value.dependencies, [recordPath]);
+      const afterRoot = readProjectRecordFile(recordPath);
+      assert.ok(
+        afterRoot?.membership,
+        "the next record carries root membership",
+      );
+      assert.notEqual(afterRoot.membership.digest, afterEdit.membership.digest);
+      assert.ok(afterRoot.membership.directories.includes(path.dirname(added)));
+      assertFileProof(afterRoot, added, addedSource);
+      assert.equal(programRuns(runLog), 3, "one Program admits the new root");
+
+      fs.writeFileSync(bannerFile, changedBanner);
+      const configSignal = await waitForMove(
+        afterRoot,
+        "the banner configuration edit",
+      );
+      assertFileProof(configSignal, bannerFile, bannerConfig);
+      const [editedMetro, editedLoader] = await request("edited-banner-config");
+      assert.equal(editedMetro.error, undefined);
+      assert.equal(editedLoader.error, undefined);
+      for (const emitted of [
+        editedMetro.value.ast.source,
+        editedLoader.value.content,
+      ]) {
+        assert.match(emitted, /Edited Metro banner/);
+        assert.doesNotMatch(emitted, /Metro authored locations/);
+      }
+      assertLoader(editedLoader.value, "authored-marker", changedBanner);
+      assert.deepEqual(editedLoader.value.dependencies, [recordPath]);
+      const afterConfig = readProjectRecordFile(recordPath);
+      assert.ok(afterConfig, recordPath);
+      assert.deepEqual(afterConfig.membership, afterRoot.membership);
+      assert.equal(
+        programRuns(runLog),
+        4,
+        "one Program admits the changed banner",
+      );
 
       fs.writeFileSync(
         source,
@@ -428,7 +502,7 @@ async function runJointNativeSession(
       assert.equal(repairedMetro.error, undefined);
       assert.equal(repairedLoader.error, undefined);
       assert.match(repairedMetro.value.ast.source, /A:PLUGIN:z/);
-      assertLoader(repairedLoader.value, "authored-repair");
+      assertLoader(repairedLoader.value, "authored-repair", changedBanner);
       assert.equal(programRuns(runLog), beforeRepair + 1);
     },
     [

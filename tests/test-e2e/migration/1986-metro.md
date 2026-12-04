@@ -26,7 +26,7 @@ Lines 3716–4313 invoke `mappedResolutionWitnessCorpus`, resolve actual install
 
 Lines 4314–4499 capture selected bytes and root comparison policy before mutation. The two residents share the fixture, native sources and explicit session location while retaining distinct request modes. `observeGraphProof` preserves the actual outside-walk proof refusal, two ApplyProgram observations and served output under [#1987](https://github.com/samchon/ttsc/issues/1987). `observePluginLockGraph` preserves the real acquire/inspect/reclaim/release operations under [#1983](https://github.com/samchon/ttsc/issues/1983). `observeDescriptors` retains the complete failure and typed/JS/JSON selection table, negative ambient-state control, and physical and absent runtime inputs. The lint portions belong to [#1989](https://github.com/samchon/ttsc/issues/1989).
 
-Lines 4500–4939 establish the joint Metro/Turbopack boundary. Exactly one additional ApplyProgram admits the shared first generation after earlier preparations. Metro uses the returned CJS transformer, retaining filename, options, plugins, actual banner and transformed value, original location and unchanged excluded source. Turbopack's development callback retains one completion, no errors, actual output, source coordinates, dependencies and no added registrations. The canonical record binds physical root, case policy, completeness, present and absent candidates and exact dependency hashes. `metro.worker-session` preserves Metro CJS wiring, separate workers, shared compile, literal native output and excluded source. Joint native adapter admission and source-map/control receipts remain distinct under [#1985](https://github.com/samchon/ttsc/issues/1985).
+Lines 4500–4939 establish the joint Metro/Turbopack boundary. Exactly one additional ApplyProgram admits the shared first generation after earlier preparations. Metro uses the returned CJS transformer, retaining filename, options, plugins, actual banner and transformed value, original location and unchanged excluded source. Turbopack's development callback retains one completion, no errors, actual output, source coordinates, dependencies and no added registrations. The canonical record binds physical root, case policy, completeness, present and absent candidates and exact dependency hashes. `metro.worker-session-records` preserves Metro CJS wiring, separate workers, shared compile, literal native output and excluded source. Joint native adapter admission and source-map/control receipts remain distinct under [#1985](https://github.com/samchon/ttsc/issues/1985).
 
 Lines 4940–5582 retain the joint workers through relevant declaration, candidate, config, source and membership changes. They assert work-free reuse, changed generation identity, actual independent dependency records, exact failure delivery and recovery, disk source superseding stale caller bytes, and three excluded output changes keeping the same admitted record. Captured, rejected and reused generations carry different warning ownership. The candidate's external edit and repair exercise Metro's real delivery. They do not establish the adapter record populations, worker envelope/map or real thrown TypeScript diagnostics in these epochs. Keep these controls in the active joint owner.
 
@@ -38,11 +38,11 @@ Lines 6369–6674 run two sequential worker lifetimes against one sibling projec
 
 ## Scene dispositions
 
-Every `case_metro_*` name below denotes a file in [the dormant scene directory](../src/features/metro/scenes). Direct test names resolve under [`test-metro/src/features`](../../test-metro/src/features). `metro.worker-session` resolves to [`test_e2e_metro_worker_session`](../src/boundaries/test_e2e_metro_worker_session.ts).
+Every `case_metro_*` name below denotes a file in [the dormant scene directory](../src/features/metro/scenes). Direct test names resolve under [`test-metro/src/features`](../../test-metro/src/features). `metro.worker-session-records` resolves to [`test_e2e_metro_worker_session`](../src/boundaries/test_e2e_metro_worker_session.ts).
 
 ### `case_metro_cache_key_changes_when_a_recorded_external_input_changes`
 
-Separate external bytes must yield FIRST then SECOND, and unchanged bytes must retain a reusable key. `metro.worker-session` covers real output, external record handoff and compaction. `test_cache_key_tracks_compacted_worker_inputs` checks the exact union and suppresses statically proved source entries. The dormant fixture also expected exact package/config fallback names and tree kind. `test_recorder_guards_implicit_dependency_transitions` owns discovery predicates and `test_snapshot_compacts_plugin_trees_and_linked_inputs` owns the tree codec. An exact producer-to-recorder population remains an active joint adapter claim.
+Separate external bytes must yield FIRST then SECOND, and unchanged bytes must retain a reusable key. `metro.worker-session-records` covers real output, external record handoff and compaction. `test_cache_key_tracks_compacted_worker_inputs` checks the exact union and suppresses statically proved source entries. The dormant fixture also expected exact package/config fallback names and tree kind. `test_recorder_guards_implicit_dependency_transitions` owns discovery predicates and `test_snapshot_compacts_plugin_trees_and_linked_inputs` owns the tree codec. An exact producer-to-recorder population remains an active joint adapter claim.
 
 ### `case_metro_cache_key_changes_when_a_recorded_plugin_source_changes`
 
@@ -58,7 +58,7 @@ The selected config and target participate in the static project key. ES2022 and
 
 ### `case_metro_cache_key_rekeys_a_dependent_transform_when_its_input_file_changes`
 
-An unchanged epoch reuses a stable key. An edit changes both the key and delivery from FIRST to SECOND. The direct project-source edit remains in `test_cache_key_changes_when_a_project_source_file_changes`. `metro.worker-session` supplies the actual upstream delivery and rekey using a recorded sibling dependency.
+An unchanged epoch reuses a stable key. An edit changes both the key and delivery from FIRST to SECOND. The direct project-source edit remains in `test_cache_key_changes_when_a_project_source_file_changes`. `metro.worker-session-records` supplies the actual upstream delivery and rekey using a recorded sibling dependency.
 
 ### `case_metro_prepare_snapshot_compacts_worker_files_into_the_main_snapshot`
 
@@ -70,11 +70,11 @@ Trusted reads retain all completed inputs across a real concurrent compactor. Th
 
 ### `case_metro_transformer_passes_files_outside_the_project_through`
 
-Upstream receives unchanged source, and the selected outside config and missing nearer config taint the old key. Inclusion edits rekey under unchanged source bytes. `metro.worker-session` proves a genuine upstream handoff and exact unchanged bytes for an explicitly excluded file. `test_recorder_guards_implicit_dependency_transitions` and `test_metro_asks_the_adapters_policy` exercise outside config and candidate retention. The active final Metro phases retain actual implicit project and cwd distinctions.
+Upstream receives unchanged source, and the selected outside config and missing nearer config taint the old key. Inclusion edits rekey under unchanged source bytes. `metro.worker-session-records` proves a genuine upstream handoff and exact unchanged bytes for an explicitly excluded file. `test_recorder_guards_implicit_dependency_transitions` and `test_metro_asks_the_adapters_policy` exercise outside config and candidate retention. The active final Metro phases retain actual implicit project and cwd distinctions.
 
 ### `case_metro_transformer_propagates_genuine_compile_errors`
 
-The dormant generic producer's invalid stimulus must surface its `goUpper` failure. `metro.worker-session` uses a real missing native helper failure and repair. The final active Metro worker additionally asserts genuine TypeScript diagnostic identity and remains a required real boundary.
+The dormant generic producer's invalid stimulus must surface its `goUpper` failure. `metro.worker-session-records` uses a real missing native helper failure and repair. The final active Metro worker additionally asserts genuine TypeScript diagnostic identity and remains a required real boundary.
 
 ### `case_metro_transformer_records_implicit_dependency_guards_in_the_worker_snapshot`
 
@@ -90,7 +90,7 @@ Volatile declarations persist in the worker and prohibit cross-run key reuse. `t
 
 ### `case_metro_transformer_workers_share_one_compile_per_session`
 
-Two separate Node workers receive a shared config/session, each gets the native transform, and the native counter advances once. `metro.worker-session` owns this actual connection. It also exercises a new relevant state through one further worker with failure and recovery. The joint Metro/Turbopack carrier in the active legacy batch uses different adapter modes and remains independent.
+Two separate Node workers receive a shared config/session, each gets the native transform, and the native counter advances once. `metro.worker-session-records` owns this actual connection. It also exercises a new relevant state through one further worker with failure and recovery. The joint Metro/Turbopack carrier in the active legacy batch uses different adapter modes and remains independent.
 
 ## Rehearsal measurements
 
@@ -98,8 +98,8 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 
 ## Assertions still executed by the legacy Metro workers
 
-- Native record digests, completeness and larger dependency populations.
-- Declaration/config/candidate/membership changes and excluded-write reuse.
+- Native completeness, candidate and alias proof populations.
+- Combined candidate, descriptor and broader root membership transitions.
 - Native rejected-publication ownership and warning counts across replay.
 - Reporter order and native alias learning during implicit solution selection.
 - External directory listing changes and immutable old-run baselines.
@@ -108,8 +108,12 @@ The candidate keeps the original Metro worker sharing and repair. Two additional
 
 The same pair catches a declaration edit after the Turbopack loader returns and before redelivery. Two complete signal records carry the previous proof, then redelivery through both workers publishes a fresh proof with one additional native compilation. The delivered source stays byte-for-byte identical and the acknowledged record stays quiet for five seconds. The complete focused Metro and Turbopack boundary passed on Windows. An expanded hosted receipt is pending.
 
-Unchanged delivery and a write to the excluded TypeScript file must keep the original record bytes and the first native compile count. The persisted declaration and banner input proofs must match hashes of the authored bytes. Broader membership and producer predicate transitions still need their own equivalent candidate assertions.
+Unchanged delivery and a write to the excluded TypeScript file must keep the original record and native count. The persisted declaration and banner proofs must match hashes of the authored bytes.
+
+After declaration redelivery, a new project directory changes the membership digest and adds its file proof. Both adapters must preserve their output while sharing one new Program. A separate banner configuration edit changes both outputs and the config proof. The current membership must survive that second change, which also admits exactly one Program.
 
 One focused Windows run passed both Metro phases. Its local cold wall time was 350,629 ms. The original three-worker phase took 94,738 ms and recorded three successful producer invocations. This run supplies no matched CI timing.
+
+The expanded Windows case passed both phases in 375,146 ms. The added directory and edited banner each admitted one Program across both residents.
 
 The first Windows worker probe observed three producer runs for two cold deliveries. A bare reported path outside the project lacks the evidence to publish after a first read. The candidate now asks the native fixture to report the content and physical path with its dependency edge. The assertion still requires one successful generation and forbids a second cold compile.
