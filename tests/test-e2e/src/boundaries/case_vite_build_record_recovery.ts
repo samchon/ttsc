@@ -32,7 +32,7 @@ import { programRuns } from "../internal/unplugin/internal/real-native-envelope/
  * 4. Close each build result and the watcher, then observe the worker's exit.
  *
  * @evidence contracts/testing.md#behavioral-verification One public Vite watch build receives real host-file and record invalidations. Rollup exposes the invalidation of the exact path before the accepted build starts, along with the build's watch files and cached transform dependencies.
- * @evidence contracts/testing.md#independent-expectations Authored interface fields determine output markers. The native fixture appends one byte per Program. Equal output and the same count prove the host-only edit reused the generation.
+ * @evidence contracts/testing.md#independent-expectations Authored interface fields determine output markers. The scripted native fixture appends one byte per transform. Equal output and the same count prove the host-only edit reused the generation.
  * @evidence contracts/testing.md#distinguishing-cases Primary notification, warm reuse, refused primary, a fallback-only notification and restored primary each finish through an actual host build. Direct declaration registration would defeat the notification check.
  * @evidence contracts/testing.md#execution-ownership The registry joins the contained child. Direct units own persistence, work-free generation reuse and bridge scheduling. The watcher observes its completed builds and original close hook inside the child.
  * @evidence contracts/e2e.md#necessary-boundary The native declaration observation must cross the record into the real Vite/Rollup watcher and invalidate the cached delivery.
@@ -238,12 +238,12 @@ export namespace case_vite_build_record_recovery {
         name,
       );
       assert.equal(watchFiles.includes(declaration), false, name);
-      assert.equal(observed, runs, `${name} native Program count`);
+      assert.equal(observed, runs, `${name} fixture transform count`);
       assert.equal(fs.statSync(record).isFile(), true, name);
       const proof = readProjectRecordFile(record);
       assert.ok(proof?.inputs[declaration], name);
       assert.equal(proof.privateStorage === true, record === fallback, name);
-      console.log(`Vite watch ${name}: ${runs} native Program runs`);
+      console.log(`Vite watch ${name}: ${runs} fixture transforms`);
       return fs.readFileSync(record);
     };
 

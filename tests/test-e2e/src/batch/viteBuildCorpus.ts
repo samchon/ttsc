@@ -14,6 +14,7 @@ import { projectRecordFile } from "../../../../packages/unplugin/lib/core/bridge
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { TestLifetime } from "../../../utils/src/TestLifetime";
 import { waitFor } from "../../../utils/src/internal/waitFor";
+import { assertViteProgramPaths } from "../internal/unplugin/internal/assertViteProgramPaths";
 import { originalPositionFor } from "../internal/unplugin/internal/source-map/originalPositionFor";
 import { positionOf } from "../internal/unplugin/internal/source-map/positionOf";
 import { BatchWorkspace } from "./BatchWorkspace";
@@ -512,30 +513,7 @@ export async function viteBuildCorpus(
       "one shared native Program observes the entire alias population",
     );
     assert.equal(nativePaths[0]!.name, "shared-real-program-probe");
-    const slash = (value: string) => value.replace(/\\/g, "/");
-    assert.deepEqual(nativePaths[0]!.paths?.["@data"], [
-      slash(path.join(workspace.root, "src/data.json")),
-    ]);
-    assert.deepEqual(nativePaths[0]!.paths?.["@typed"], [
-      slash(path.join(workspace.root, "src/type-population")),
-      slash(path.resolve("/src/type-population")),
-    ]);
-    assert.deepEqual(nativePaths[0]!.paths?.["@typed/*"], [
-      slash(path.join(workspace.root, "src/type-population/*")),
-      slash(path.resolve("/src/type-population/*")),
-    ]);
-    assert.deepEqual(nativePaths[0]!.paths?.["@trail//*"], [
-      slash(path.join(workspace.root, "src/type-population/*")),
-    ]);
-    for (const unsupportedKey of ["@trail", "@trail/", "@trail/*"])
-      assert.equal(
-        Object.prototype.hasOwnProperty.call(
-          nativePaths[0]!.paths ?? {},
-          unsupportedKey,
-        ),
-        false,
-        "find-only trailing slash retains its independently specified grammar",
-      );
+    assertViteProgramPaths(workspace.root, nativePaths[0]!.paths);
     assert.ok(chunks[0]!.map, "the actual host must return a source map");
     assert.equal(
       initial.watchFiles.filter(

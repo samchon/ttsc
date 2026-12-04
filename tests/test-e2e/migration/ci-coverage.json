@@ -441,6 +441,9 @@
           "id": "unplugin.vite-watch-record-recovery"
         },
         {
+          "id": "unplugin.vite-native-paths"
+        },
+        {
           "id": "unplugin.vite-serve"
         },
         {

@@ -90,7 +90,7 @@ The native-envelope receipt borrows the installed TypeScript 7.1 leaf. Its joine
 
 | Baseline owner | Assertions and prerequisites | Candidate owner or retention |
 | --- | --- | --- |
-| [Vite build actor](../src/features/test_e2e_vite_batch.ts) and [build corpus](../src/batch/viteBuildCorpus.ts) | One retained real Rollup watcher delivers 661 original UTF-16 source values and literal numeric, JSON, retained-effect and map controls. Incompatible alias keys, ordered targets and configured native receipt order are distinct. An unwriteable primary is followed by fallback delivery and restored publication through alias and declaration/source changes. Original process retirement gives restoration authority. | `unplugin.vite-watch-record-recovery` covers the live publication and notification chain through original watcher close on an owned fixture. Direct alias mapping, source-map admission and record state units own their decisions. The full runtime value graph, native option receipts, composed map and restoration of borrowed inputs remain with the original actor. |
+| [Vite build actor](../src/features/test_e2e_vite_batch.ts) and [build corpus](../src/batch/viteBuildCorpus.ts) | One retained real Rollup watcher delivers 661 original UTF-16 source values and literal numeric, JSON, retained-effect and map controls. Incompatible alias keys, ordered targets and configured native receipt order are distinct. An unwriteable primary is followed by fallback delivery and restored publication through alias and declaration/source changes. Original process retirement gives restoration authority. | `unplugin.vite-watch-record-recovery` covers live publications, notifications and retirement. `unplugin.vite-native-paths` covers the native alias table. The full runtime value graph, ordered plugin configuration, composed map and restoration of borrowed inputs remain with the original actor. |
 | [Vite serve corpus](../src/batch/viteServeCorpus.ts) | Client/SSR import exclusion, dependency changes, repair, restart, authored error coordinates and startup snapshot. | `unplugin.vite-serve` executes the same watching and watcherless owners on an isolated copy of the original island. `unplugin.vite-wrappers` keeps raw text and emitted URL assets distinct from ordinary transformed modules. |
 | [Vite optimizer](../src/features/test_e2e_vite_batch.ts) | Both Vite 7/esbuild and Vite 8/Rolldown run distinct automatic and noDiscovery servers and compare cold optimizer publication. | `unplugin.vite-optimizer` and `unplugin.vite8-optimizer`. Native broker and input topology belong to #1984. |
 | [esbuild batch](../src/features/test_e2e_esbuild_batch.ts) | One-shot native bundle, source coordinates and source bytes, disposal and full graph values. | `unplugin.source-maps` requires two real generated files, original positions and bytes, and one-shot disposal. `unplugin.esbuild-context` retains rebuild, failure and repair. Keep the full graph population pending transfer. |
@@ -104,7 +104,7 @@ The native-envelope receipt borrows the installed TypeScript 7.1 leaf. Its joine
 ## Assertions still executed by the legacy entries
 
 - Full typed bundler value graph and native alias/config receipt histories.
-- Vite's full alias and native configuration receipts on the shared graph.
+- Vite's ordered native configuration receipts on the shared graph.
 - Bun mapper permissions, full graph option receipts and preload ordering.
 - The standalone Turbopack dependency notification case remains in rehearsal until the shared worker's expanded hosted receipt completes.
 - Native generation races, fallback publication and watcher-scope proof.
@@ -112,7 +112,9 @@ The native-envelope receipt borrows the installed TypeScript 7.1 leaf. Its joine
 
 The file and batch rows above retain the exact asserted outcomes and callers. These verdicts still require an executable owner before legacy removal.
 
-`unplugin.vite-watch-record-recovery` checks primary, fallback and restored publication through one Vite watcher. A host-only change must reuse the initial Program. Declaration-only edits must reach the watcher through the primary record before and after the fallback. The child closes all observed results and its watcher before the native owner joins its process tree.
+`unplugin.vite-watch-record-recovery` checks primary, fallback and restored publication with one Rollup watcher and a scripted native producer. Declaration-only edits must reach the primary record before and after the fallback. A host-only change reuses the previous transform. The child closes its results and watcher before the native owner joins its process tree.
+
+`unplugin.vite-native-paths` checks the original native alias paths in order and actual emitted output from one Program. The case uses the installed 7.1 compiler with its explicit external-code option.
 
 Vite's built-in `node_modules` exclusion also ignored explicitly registered project records. `test_vite_rollup_build_watches_project_records` checks the scoped exemption and filter precedence. `test_vite_build_preserves_declared_polling` checks the active build watch declaration that the record observer receives. `test_project_record_recovers_an_accepted_missing_path` owns portable fallback repair and return to the primary.
 

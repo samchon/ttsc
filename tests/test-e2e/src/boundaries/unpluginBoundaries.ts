@@ -33,6 +33,7 @@ import { programRuns } from "../internal/unplugin/internal/real-native-envelope/
 import { originalPositionFor } from "../internal/unplugin/internal/source-map/originalPositionFor";
 import { positionOf } from "../internal/unplugin/internal/source-map/positionOf";
 import { case_vite_build_record_recovery } from "./case_vite_build_record_recovery";
+import { case_vite_native_paths } from "./case_vite_native_paths";
 
 interface IInstalledTarget {
   project: string;
@@ -60,8 +61,14 @@ export async function unpluginBoundaries(
   run: (id: string, operation: () => Promise<void>) => Promise<void>,
   target: IInstalledTarget,
 ): Promise<void> {
+  let compiler: ReturnType<typeof resolveInstalledUnpluginCompiler> | undefined;
+  const installed = () =>
+    (compiler ??= resolveInstalledUnpluginCompiler(target));
   const cases = [
-    ["unplugin.native-envelope", () => assertInstalledNativeEnvelope(target)],
+    [
+      "unplugin.native-envelope",
+      () => assertInstalledNativeEnvelope(target, installed()),
+    ],
     ["unplugin.esbuild-context", assertEsbuildContext],
     ["unplugin.webpack-rspack", assertWebpackFamily],
     ["unplugin.source-maps", assertHostSourceMaps],
@@ -76,6 +83,14 @@ export async function unpluginBoundaries(
     ],
     ["unplugin.vite-serve", () => viteServeCorpus()],
     ["unplugin.vite-watch-record-recovery", case_vite_build_record_recovery],
+    [
+      "unplugin.vite-native-paths",
+      () =>
+        case_vite_native_paths({
+          ...installed(),
+          retain: target.retain,
+        }),
+    ],
     [
       "unplugin.vite-wrappers",
       () => test_vite_build_serves_wrapper_queries_from_the_host(),
@@ -112,9 +127,7 @@ export async function unpluginBoundaries(
   failures.throwIfFailed("unplugin host boundaries failed");
 }
 
-async function assertInstalledNativeEnvelope(
-  target: IInstalledTarget,
-): Promise<void> {
+function resolveInstalledUnpluginCompiler(target: IInstalledTarget) {
   const requireFromProject = createRequire(
     path.join(target.project, "package.json"),
   );
@@ -142,6 +155,13 @@ async function assertInstalledNativeEnvelope(
   ) as typeof import("ttsc/binary");
   const launcher = resolveBinary({ env: {} });
   assert.ok(launcher, "the installed SDK must select its native launcher");
+  return { launcher, binary };
+}
+
+async function assertInstalledNativeEnvelope(
+  target: IInstalledTarget,
+  { launcher, binary }: ReturnType<typeof resolveInstalledUnpluginCompiler>,
+): Promise<void> {
   TestUnpluginProject.ensureSharedCacheDir();
   const result = await OwnedE2eEntry.run({
     cwd: TestProject.WORKSPACE_ROOT,
