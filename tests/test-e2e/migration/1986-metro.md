@@ -34,7 +34,7 @@ Lines 5583–5788 join both residents, compare joined stderr, restore authored b
 
 Lines 5790–6368 start the final real Metro worker with an implicit solution and distinct native compiler cwd. Five configured reporters and the automatic marker preserve ordering, absolute and relative spellings, duplicates and aliases. The worker must emit the offline future marker, retain excluded-source pass-through and reject a genuine type error. One accepted generation publishes after at most the allowed missing-alias retry. The actual lint dependency outside the walk reaches persisted directory evidence. Independent raw directory bytes track membership changes, and an old run cannot replace its immutable baseline. Direct owners include `test_project_view_follows_solution_references`, `test_native_predicates_survive_snapshot_compaction` and `test_cache_key_tracks_compacted_worker_inputs`. The actual compiler-cwd, native producer predicate and installed reporter handoff still run in this legacy phase.
 
-Lines 6369–6674 run two sequential worker lifetimes against one sibling project. `metro.compiler-project-roots` preserves the default backend cwd and absolute source/map key, and the explicit ancestor cwd and relative source/map key. Both isolated workers deliver the native sentinel twice and join before fixture cleanup. Their publication identities differ. The focused Windows boundary passed in 167 seconds; hosted timing and receipts are pending.
+Lines 6369–6674 run two sequential worker lifetimes against one sibling project. `metro.compiler-project-roots` preserves the default backend cwd and absolute source/map key, and the explicit ancestor cwd and relative source/map key. A third worker discovers the source's referenced project after an offline edit, using a separate compiler cwd. The workers publish distinct identities and join before fixture cleanup. The focused Windows boundary passed in 175 seconds; hosted timing and receipts are pending.
 
 ## Scene dispositions
 
@@ -101,10 +101,10 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 - Native record digests, completeness and larger dependency populations.
 - Declaration/config/candidate/membership changes and excluded-write reuse.
 - Native rejected-publication ownership and warning counts across replay.
-- Implicit solution and separate compiler cwd, reporter order and native alias.
+- Reporter order and native alias learning during implicit solution selection.
 - External directory listing changes and immutable old-run baselines.
 
-The candidate keeps the original Metro worker sharing and repair. Two additional resident Node processes reuse the original loader-pool transport and one small TypeScript project. They verify the shared native generation, independent Metro AST and Turbopack map coordinates, one record dependency, repeated type failure and repaired delivery. The legacy rows above retain larger native input populations and the implicit solution and alias history.
+The candidate keeps the original Metro worker sharing and repair. Two additional resident Node processes reuse the original loader-pool transport and one small TypeScript project. They verify the shared native generation, independent Metro AST and Turbopack map coordinates, one record dependency, repeated type failure and repaired delivery. The legacy rows above retain larger native input populations and the native-only predicate and alias histories.
 
 One focused Windows run passed both Metro phases. Its local cold wall time was 350,629 ms. The original three-worker phase took 94,738 ms and recorded three successful producer invocations. This run supplies no matched CI timing.
 

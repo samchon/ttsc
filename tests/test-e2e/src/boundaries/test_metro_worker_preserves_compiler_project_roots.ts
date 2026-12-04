@@ -20,16 +20,19 @@ import { TestMetroRuntime } from "../internal/metro/internal/metro-runtime";
  * 1. Stage a project with its backend tsconfig and sibling source.
  * 2. Transform the source twice in each worker, first with the default root and
  *    then with an explicit ancestor root.
- * 3. Verify native cwd, transformed bytes and matching source-map keys.
+ * 3. Restart after an offline edit and discover the referenced backend from the
+ *    source's nearest solution config with a third compiler root.
+ * 4. Verify native cwd, transformed bytes, coupled source and map keys and
+ *    rejection of a type error in the referenced source.
  *
  * @evidence contracts/testing.md#behavioral-verification Real Metro workers invoke the built adapter. A native plugin records its received cwd, and the test reads the successful session publications produced by those calls.
  * @evidence contracts/testing.md#independent-expectations The authored directories establish the default backend cwd and explicit ancestor cwd. Only the latter can name the sibling source by its relative key. Both publications must carry the literal native transform and a matching map entry.
- * @evidence contracts/testing.md#distinguishing-cases Two requests per worker repeat the same delivery. Different root selections own disjoint publication identities even though both transform the same physical source.
+ * @evidence contracts/testing.md#distinguishing-cases Explicit selection distinguishes default backend cwd and explicit ancestor cwd. Implicit selection follows the authored reference through a different compiler cwd, delivers the offline edit and rejects a type error. Each root owns disjoint publication identities for the same physical source.
  * @evidence contracts/testing.md#execution-ownership The Windows candidate cell awaits this boundary callback and records its verdict separately from the Metro worker sharing and repair case.
  * @evidence contracts/e2e.md#necessary-boundary Supplying prepared output cannot certify how Metro resolves the native cwd or how a real compiler emits and publishes output keys and maps.
- * @evidence contracts/e2e.md#shared-execution Two sequential workers share one authored project, native plugin build cache and compile session. Each repeats the same request without reinstalling packages.
+ * @evidence contracts/e2e.md#shared-execution Three sequential workers share one authored project, native plugin build cache and compile session. Repeated delivery and a later failure run within their original workers.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The workspace owns session publications and native receipts. Each worker joins before the next begins. An unconfirmed close preserves the workspace and shared cache.
- * @evidence contracts/e2e.md#preserved-coverage Retains the legacy sibling fixture, initial and repeated delivery, Metro host and project options, native cwd, distinct publication identities, coupled source and map keys, and joined diagnostics.
+ * @evidence contracts/e2e.md#preserved-coverage Retains the sibling fixture and referenced-project restart's offline edit and type error, Metro host and project options, native cwd, distinct publication identities, coupled source and map keys, and joined diagnostics.
  */
 export async function test_metro_worker_preserves_compiler_project_roots(): Promise<void> {
   const workspace = MetroWorkspace.open();
@@ -90,16 +93,36 @@ export async function test_metro_worker_preserves_compiler_project_roots(): Prom
       ];
       fs.writeFileSync(project, JSON.stringify(config));
 
+      const compilerRoot = path.join(root, "compiler");
       const identities = new Set<string>();
-      for (const requestedRoot of [
-        undefined,
-        path.relative(root, projectRoot),
+      for (const view of [
+        { project, cwd: path.dirname(project) },
+        {
+          project,
+          cwd: projectRoot,
+          requestedRoot: path.relative(root, projectRoot),
+          relativeKey: "src/main.ts",
+        },
+        { project: undefined, cwd: compilerRoot, requestedRoot: compilerRoot },
       ]) {
+        const implicit = view.project === undefined;
+        if (implicit) {
+          fs.mkdirSync(compilerRoot);
+          fs.writeFileSync(
+            path.join(projectRoot, "src/tsconfig.json"),
+            JSON.stringify({
+              files: [],
+              references: [{ path: "../backend/tsconfig.json" }],
+            }),
+          );
+          fs.appendFileSync(
+            source,
+            '\nexport const epoch = "offline-restart-marker";\n',
+          );
+        }
         const existing = new Set(fs.readdirSync(session));
         const previousReceipts = readNativeCwds(receipt).length;
-        const cwd = fs.realpathSync.native(
-          requestedRoot === undefined ? path.dirname(project) : projectRoot,
-        );
+        const cwd = fs.realpathSync.native(view.cwd);
         const worker = createLoaderPoolWorker({
           mode: "metro",
           root,
@@ -112,10 +135,10 @@ export async function test_metro_worker_preserves_compiler_project_roots(): Prom
           turbopack: TestUnpluginRuntime.libUrl("turbopack"),
           metroProjectView: {
             hostRoot,
-            implicitProject: false,
-            project,
+            implicitProject: implicit,
+            project: view.project,
             resourceFile: source,
-            projectRoot: requestedRoot,
+            projectRoot: view.requestedRoot,
           },
         });
         joined = false;
@@ -135,15 +158,17 @@ export async function test_metro_worker_preserves_compiler_project_roots(): Prom
                 reply.value.ast.source,
                 /__TTSC_NATIVE_PIPELINE__/,
               );
+              if (implicit)
+                assert.match(reply.value.ast.source, /offline-restart-marker/);
               assert.equal(
                 reply.value.ast.filename,
                 path.relative(hostRoot, source).split(path.sep).join("/"),
               );
               assert.equal(reply.value.metroConfiguration.hostRoot, hostRoot);
-              assert.equal(reply.value.requestedOptions.project, project);
+              assert.equal(reply.value.requestedOptions.project, view.project);
               assert.equal(
                 reply.value.requestedOptions.projectRoot,
-                requestedRoot,
+                view.requestedRoot,
               );
             }
 
@@ -165,9 +190,9 @@ export async function test_metro_worker_preserves_compiler_project_roots(): Prom
                   fs.realpathSync.native(selected) !== source
                 )
                   continue;
-                if (requestedRoot === undefined)
+                if (view.relativeKey === undefined)
                   assert.ok(path.isAbsolute(key));
-                else assert.equal(key, "src/main.ts");
+                else assert.equal(key, view.relativeKey);
                 assert.match(text, /["']A:PLUGIN:z["']/);
                 assert.ok(Object.hasOwn(result.sourceMaps ?? {}, key));
                 const identity = file.slice(0, file.indexOf("-"));
@@ -184,6 +209,20 @@ export async function test_metro_worker_preserves_compiler_project_roots(): Prom
               `No coupled source and map publication for ${source} from ${cwd}`,
             );
             for (const identity of observed) identities.add(identity);
+            if (implicit) {
+              fs.appendFileSync(
+                source,
+                '\nconst badType: number = "not-a-number";\n',
+              );
+              const rejected = await worker.request(
+                "",
+                undefined,
+                undefined,
+                undefined,
+                "referenced-project-type-error",
+              );
+              assert.match(rejected.error ?? "", /TS2322|not assignable/);
+            }
           },
           [
             async () => {
