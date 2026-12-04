@@ -17,6 +17,9 @@
           "id": "runtime.installed"
         },
         {
+          "id": "runtime.project-ownership"
+        },
+        {
           "id": "watch-compiler-incremental-state"
         },
         {
@@ -73,6 +76,9 @@
           "id": "metro.worker-session"
         },
         {
+          "id": "metro.compiler-project-roots"
+        },
+        {
           "id": "graph.transport"
         },
         {
@@ -118,6 +124,9 @@
         },
         {
           "id": "runtime.installed"
+        },
+        {
+          "id": "runtime.project-ownership"
         },
         {
           "id": "watch-compiler-incremental-state"
@@ -240,6 +249,9 @@
           "id": "runtime.installed"
         },
         {
+          "id": "runtime.project-ownership"
+        },
+        {
           "id": "watch-compiler-incremental-state"
         },
         {
@@ -299,6 +311,9 @@
         },
         {
           "id": "runtime.installed"
+        },
+        {
+          "id": "runtime.project-ownership"
         },
         {
           "id": "packaging.typescript-targets"

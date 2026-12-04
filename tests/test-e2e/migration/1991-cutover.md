@@ -47,6 +47,16 @@ The report checks the packed SDK's compiler version and compares the selected 7.
 
 Use the Windows durations from baseline run `47176785190` to rank migration work. Exclude that run from the paired comparison because it lacks fallback receipts.
 
+## Regression controls
+
+The following Windows controls ran against `e446b2be0`. Each unmodified owner passed. The changes were confined to a Go build overlay or a Node module load in a local test process.
+
+| Control | Isolated change | Observed failure |
+| --- | --- | --- |
+| `test_runtime_executable_identity_preserves_cross_command_authority` | Read the executable on a matching digest-cache hit. | The returned hash came from the file instead of the recorded digest. |
+| `TestCheckServeUpdatesEachChangedSourceOnce` | Reject resolved changed inputs and reload the resident Program. | Diagnostics still cleared. Telemetry showed two Program loads and zero updates. |
+| `packaging.compiler-outputs` | Resolve the compiler from the installed SDK root for every project. | The nightly leaf selected the root's TypeScript 7.0.2 manifest instead of its 7.1 alias. |
+
 ## Removal and backout
 
 - Verify all assertion owners and permitted skips against the migration inventory.

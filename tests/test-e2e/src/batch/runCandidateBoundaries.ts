@@ -262,6 +262,15 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             retain,
           });
         });
+        await run("runtime.project-ownership", async () => {
+          const { case_installed_runtime_project_ownership } =
+            await import("../boundaries/case_installed_runtime_project_ownership");
+          await case_installed_runtime_project_ownership({
+            project,
+            launcher: sdk.installedTtsx,
+            retain,
+          });
+        });
         const runtime = {
           "win32-x64": { id: "runtime.cache-retarget", contract: "retarget" },
           "linux-x64-typescript-7.1": {
@@ -483,6 +492,11 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         const test =
           await import("../boundaries/test_e2e_metro_worker_session");
         await test.test_e2e_metro_worker_session();
+      });
+      await run("metro.compiler-project-roots", async () => {
+        const { test_metro_worker_preserves_compiler_project_roots } =
+          await import("../boundaries/test_metro_worker_preserves_compiler_project_roots");
+        await test_metro_worker_preserves_compiler_project_roots();
       });
       const sdk = installed;
       if (sdk)
