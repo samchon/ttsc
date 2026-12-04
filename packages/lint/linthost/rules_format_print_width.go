@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "sort"
   "strings"
   "unicode/utf8"
 
@@ -198,6 +199,13 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // charges the `= value` suffix. Any binary ancestor above that assignment
   // remains uncontrolled.
   if hasUncontrolledBinaryExpressionAncestor(node) {
+    return
+  }
+
+  // Reflowing an initializer can move a neighboring declaration and reverse
+  // its width decision on the next pass. A line break between the declarations
+  // makes their widths independent because it lies outside both edit ranges.
+  if hasSharedVariableDeclarationLine(node, src) {
     return
   }
 
@@ -555,6 +563,37 @@ func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
       }
     }
     child = parent
+  }
+  return false
+}
+
+// hasSharedVariableDeclarationLine reports whether a declaration containing
+// node shares its opening or closing line with a sibling. A braced body owns
+// the layout of its statements independently of an enclosing declaration.
+//
+// Compiler declaration order lets the check find adjacent gaps without
+// scanning the list. Delimiters and trivia in the gaps survive both edits.
+func hasSharedVariableDeclarationLine(node *shimast.Node, src string) bool {
+  for child, parent := node, node.Parent; parent != nil; child, parent = parent, parent.Parent {
+    switch parent.Kind {
+    case shimast.KindBlock:
+      return false
+    case shimast.KindVariableDeclarationList:
+      list := parent.AsVariableDeclarationList().Declarations
+      if list == nil || len(list.Nodes) < 2 {
+        continue
+      }
+      declarations := list.Nodes
+      index := sort.Search(len(declarations), func(i int) bool {
+        return declarations[i].Pos() >= child.Pos()
+      })
+      if index > 0 && !sliceContainsNewline(src, declarations[index-1].End(), shimscanner.SkipTrivia(src, child.Pos())) {
+        return true
+      }
+      if index+1 < len(declarations) && !sliceContainsNewline(src, child.End(), shimscanner.SkipTrivia(src, declarations[index+1].Pos())) {
+        return true
+      }
+    }
   }
   return false
 }
