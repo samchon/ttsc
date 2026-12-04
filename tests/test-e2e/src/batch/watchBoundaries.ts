@@ -16,11 +16,8 @@ import { test_directory_observer_watches_only_admitted_directories } from "../fe
 import { test_linux_trackers_watch_no_package_tree } from "../features/unplugin/native-plugins/transform/test_linux_trackers_watch_no_package_tree";
 import { test_linux_watch_helper_keeps_every_watch_honest } from "../features/unplugin/native-plugins/transform/test_linux_watch_helper_keeps_every_watch_honest";
 import { test_watch_broker_hears_what_follows_ready } from "../features/unplugin/transform/test_watch_broker_hears_what_follows_ready";
-import { TestUtilityPlugins } from "../internal/ttsc/internal/TestUtilityPlugins";
 import { nativeWatchCorpus } from "./nativeWatchCorpus";
 import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
-import { residentConfigCorpus } from "./residentConfigCorpus";
-import type { scriptConfigGraphResident } from "./scriptConfigGraphCorpus";
 
 /**
  * Verifies the host connections retained after watch policy moves to units.
@@ -102,43 +99,6 @@ export async function watchBoundaries(
       recoverGoEnvironment: true,
     }),
   );
-}
-
-export namespace watchBoundaries {
-  /**
-   * Verifies ordered ScriptGraph failures and recovery in the installed raw
-   * host.
-   *
-   * 1. Link the fixture to the utility SDK's existing lint producer.
-   * 2. Borrow the completed loader graph for real resident config requests.
-   *
-   * @evidence contracts/testing.md#behavioral-verification The resident corpus sends real project-inputs frames through the installed compiler's lint driver. It observes failure and recovered dependency provenance in the same normal process.
-   * @evidence contracts/testing.md#independent-expectations The utility fixture's authored resolver graph and real/link file transitions supply the earlier and later literal expected paths and statuses.
-   * @evidence contracts/testing.md#distinguishing-cases A failing and repaired graph contrast with unchanged, edited real and edited linked config modules and with startup cache opt-out.
-   * @evidence contracts/testing.md#execution-ownership The installed utility receipt calls this after the matching CLI epochs. The raw resident helper owns both processes and their completion.
-   * @evidence contracts/e2e.md#necessary-boundary The real executable evaluator and native stdin reply must agree about current configuration bytes and dependency publication.
-   * @evidence contracts/e2e.md#shared-execution The utility producer, cache and loader graph survive into both resident lifetimes. The failed and recovered graph requests share the normal resident.
-   * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Only the utility's tracked root and cache namespace hold mutable inputs. An unresolved resident retains them through the caller's ownership callback.
-   * @evidence contracts/e2e.md#preserved-coverage Keeps the original late ScriptGraph requests and their same-process restoration through the installed 7.1 route. The 7.0 watcher retains its own raw config controls.
-   */
-  export async function scriptConfigGraph(
-    workspace: Parameters<typeof scriptConfigGraphResident>[0],
-    target: Omit<
-      NonNullable<Parameters<typeof residentConfigCorpus>[1]>,
-      "scriptGraph"
-    >,
-  ): Promise<void> {
-    const { root, cache, retain } = workspace;
-    if (retain === undefined)
-      throw new Error("The ScriptGraph project requires a retention owner");
-    TestUtilityPlugins.seedPackages(path.join(root, "tools/native-watch"), [
-      "lint",
-    ]);
-    await residentConfigCorpus(
-      { allocatedRoot: root, root, cache, retain },
-      { ...target, scriptGraph: workspace },
-    );
-  }
 }
 
 function watchResidentInputs(): Promise<void> {

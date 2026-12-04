@@ -12,6 +12,10 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 - `test_lint_descriptor_observes_config_discovery_candidates` checks resolved config inputs and negative candidates without a native plugin build.
 - `TestResolveConfigFilePathUsesTsconfigDirectory` checks the explicit configuration anchor. `TestLoadRuleConfigResolvesLinearExtendsChain` checks Go's rule-loading inheritance.
 - `TestFormatFixtureCorpus` checks the maintained input and expected bytes. `TestFormatPrettierConformance` supplies the separate Prettier comparison. `TestFormatBlockPropagatesPrettierOptionsToRule` checks format normalization.
+- `TestCommandFormatConvergesOnCommaSeparatedDeclarations` requires two clean runs with the same bytes for #1993. Separate declaration lines still reflow.
+- `TestCommandFormatSkipsUnusedProjectChecks` requires zero project-rule callbacks and a stable settled mtime. `TestCommandFormatRechecksProjectStateForCustomRules` requires one callback for a rejected string import, three for two valid rewrites and convergence, and one once settled.
+- The wrapper discovery units verify cwd fallback and wrapper precedence in Go. `test_lint_descriptor_tracks_wrapper_config_appearance_and_recovery` checks the TypeScript descriptor's negative inputs before creation, rejection of a competing wrapper config, and both recoveries under one context.
+- `TestConfigCachePortableDependencyPolicies` checks evaluator counts for an unchanged disk hit, imported content changes and a bounded unstable input. `TestConfigCacheDoesNotMemoizeFailedEvaluation` checks error propagation and reuse after repair.
 - `test_wasm_release_build_arguments_match_metadata` checks each linker input against the package manifest and Git before compilation.
 
 ## Candidate boundaries

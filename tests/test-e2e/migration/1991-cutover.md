@@ -50,6 +50,8 @@ Use the Windows durations from baseline run `47176785190` to rank migration work
 ## Removal and backout
 
 - Verify all assertion owners and permitted skips against the migration inventory.
+- Give each portable assertion an executed unit owner in its package's runner.
+- Require operation counts and failure/recovery controls for the cache, format, compiler and watch contracts where identical output can hide repeated work.
 - Prove that cache, watch and installed-target regressions fail the candidate.
 - Require five matched successful normal pairs and one separate cold pair.
 - Require at least a 50% reduction in median first-party PR elapsed time.
