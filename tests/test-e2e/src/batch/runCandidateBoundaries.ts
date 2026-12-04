@@ -442,6 +442,20 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           await import("../boundaries/case_compiler_resident_service");
         await case_compiler_resident_service();
       });
+      await run("compiler.scripted-transport", async () => {
+        const { test_e2e_compiler_stub } =
+          await import("../features/test_e2e_compiler_stub");
+        test_e2e_compiler_stub(
+          new Set([
+            "preserve.tsx",
+            "response-frame",
+            "ambiguous",
+            "missing",
+            "unsupported-shown-1",
+            "react-native-nonjsx-.mts",
+          ]),
+        );
+      });
     }
     if (selected === "darwin-arm64")
       await run("unplugin.high-descriptors", async () => {

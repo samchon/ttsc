@@ -8,18 +8,18 @@ import type { spawnNative as Spawn } from "../../../../../../packages/ttsc/src/c
 import { TestProject } from "../../../../../utils/src/TestProject";
 
 /**
- * Runs the preserved 41 profiles through the built, actually imported adapter.
- * The caller installs recorder.cjs once and copies the authored fixture tree
- * into its existing consumer. This case does not create another installation.
- * It is not activated until the instrumented legacy baseline has been
- * measured.
+ * Runs selected provenance profiles through the built adapter and real
+ * recorder. The caller installs recorder.cjs once and copies the authored
+ * fixture tree into its existing consumer. The legacy caller runs all 41
+ * profiles. The candidate names the profiles that need to cross a process
+ * boundary.
  *
  * @evidence contracts/testing.md#behavioral-verification Imports the actual built CJS adapter and spawn owner; readonly probes and the one emitting callback execute the same immutable recorder. Each row checks actual emit-log count, original argv/prefix/list admission (a missing source is requested and refused by the emitting run's own listing), status7, literal stderr, physical singleton-or-empty ownership and refusal presence.
  * @evidence contracts/testing.md#independent-expectations Authored profiles preserve canonical JSX suffixes, unsupported structures, missing/ambiguous contributors and exact original item names. Native realpath supplies physical identity; fixture status and diagnostic are literal independent inputs.
  * @evidence contracts/testing.md#distinguishing-cases All41 original profiles remain separate, including response-frame argv, last overrides, both JSX source types and six non-JSX extensions. A nonzero normal exit cannot masquerade as build success.
- * @evidence contracts/testing.md#execution-ownership This exported case owns the adapter and actual process callback. Its caller owns prepared root/recorder and activation; a body alone is not discovery or executed coverage. Per-row failures retain item.name and are aggregated after all rows.
+ * @evidence contracts/testing.md#execution-ownership This exported case owns the adapter and actual process callback. The legacy batch runs all rows. The candidate requests an exact subset and the unit runner checks the portable verdicts. Per-row failures retain item.name and aggregate after all selected rows.
  * @evidence contracts/e2e.md#necessary-boundary Private readonly spawnNative probes must reach the actual selected recorder; supplied closures or AST extraction do not exercise their process transport and selected executable observations.
- * @evidence contracts/e2e.md#shared-execution One existing consumer and one installed recorder serve all41 profiles. Each native probe and emission remains an actual separately observed process, never an assumed reduction from sharing installation.
+ * @evidence contracts/e2e.md#shared-execution One existing consumer and one recorder serve the selected profiles. Each still observes its own native probe and emit. Portable variants run without subprocesses in the unit population.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Synchronous native calls join before profile/log/output reset. Selected binary/source/config/response bytes remain unchanged within each invocation. Original profile/log bytes are restored in finally; caller owns root disposal and descendants remain outside synchronous direct-child proof.
  * @evidence contracts/e2e.md#preserved-coverage Preserves the original41 admission/attribution rows and writer1/argv/status7/stderr/physical ownership/refusal assertions. Donor remains until actual survivor selection and execution are proved; arbitrary compiler semantics are not certified by the recorder.
  */
@@ -27,6 +27,7 @@ export function case_consumer_compiler_preserves_external_emit_provenance(
   root: string,
   binary: string,
   env: NodeJS.ProcessEnv,
+  profiles?: ReadonlySet<string>,
 ): void {
   const require = createRequire(import.meta.url);
   const operation = require(
@@ -45,6 +46,13 @@ export function case_consumer_compiler_preserves_external_emit_provenance(
     fs.readFileSync(path.join(root, "profiles.json"), "utf8"),
   ) as Profile[];
   assert.equal(rows.length, 41);
+  const selected = rows.flatMap((item, index) =>
+    profiles === undefined || profiles.has(item.name) ? [{ item, index }] : [],
+  );
+  const names = new Set(selected.map(({ item }) => item.name));
+  assert.ok(names.size, "No selected provenance profiles");
+  assert.equal(names.size, selected.length, "Duplicate provenance profiles");
+  if (profiles) assert.deepEqual(names, profiles);
   const profileFile = path.join(root, "provenance-profile.json");
   const logFile = path.join(root, "provenance-invocations.jsonl");
   const previous = [profileFile, logFile].map((file) =>
@@ -53,7 +61,7 @@ export function case_consumer_compiler_preserves_external_emit_provenance(
   const failures: Error[] = [];
   let safeForNext = true;
   try {
-    for (const [index, item] of rows.entries()) {
+    for (const { index, item } of selected) {
       if (!safeForNext) {
         failures.push(
           new Error(item.name + ": BLOCKED by unresolved previous request"),

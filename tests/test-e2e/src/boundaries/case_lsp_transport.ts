@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { SidecarEnvironment } from "../../../../packages/ttsc/lib/compiler/internal/sharedHost/SidecarEnvironment.js";
+import { test_ttscserver_exits_on_exit_while_stdin_stays_open } from "../features/ttsc/ttscserver/test_ttscserver_exits_on_exit_while_stdin_stays_open";
+import { test_ttscserver_exits_on_stdin_close } from "../features/ttsc/ttscserver/test_ttscserver_exits_on_stdin_close";
 import {
   TtscserverClient,
   runTtscserverSession,
@@ -18,15 +20,16 @@ import {
  * 2. Open the source and check its diagnostic and upstream language queries.
  * 3. Repair the assignment in the editor and require no findings.
  * 4. Join shutdown and require a pending notification wait to reject.
+ * 5. Require independent exits with open stdin and with EOF before initialize.
  *
  * @evidence contracts/testing.md#behavioral-verification Framed stdio carries initialize, file watching registration, didOpen, pull diagnostics and four language requests to the native upstream. A rejected unknown method and a ranged edit exercise refusal and new-buffer state. Closing the same process rejects an unmatched notification wait.
  * @evidence contracts/testing.md#independent-expectations Assigning a string to a number requires TS2322 at the authored binding. Declared names, a declaration and its use prescribe the query results. Assigning 1 withdraws the finding. The pinned TypeScript-Go servers report InvalidRequest for unknown methods. Clean shutdown exits zero.
- * @evidence contracts/testing.md#distinguishing-cases Initial diagnostic, forwarded requests, rejected method, repaired buffer and close rejection establish separate outcomes. Capability presence is checked before the requests. The edited source must stay unchanged on disk.
+ * @evidence contracts/testing.md#distinguishing-cases Initial diagnostic, forwarded requests, rejected method, repaired buffer and close rejection establish separate outcomes. The edited source must stay unchanged on disk. Separate processes distinguish protocol exit with an open pipe from starting with immediate EOF and no handshake.
  * @evidence contracts/testing.md#execution-ownership The installed compatibility runner supplies a prepared consumer and exact candidate launcher. This scenario owns the private project and the launched editor connection, not candidate installation.
  * @evidence contracts/e2e.md#necessary-boundary Direct proxy and compiler units cannot prove the installed launcher selected a runnable native server, forwarded stdio and delivered a diagnostic from the real upstream process after a live edit.
- * @evidence contracts/e2e.md#shared-execution Both buffers and the unknown-method control use a single server session over the shared installed leaf. The candidate resolves its own compiler and optional platform package.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each call owns a unique child directory beneath that candidate. The scenario leaves disk source unchanged and releases the project only after startup fails before acquiring a child or the launched child exits with a numeric status. Unresolved close carries the owning directory and original failure to the caller.
- * @evidence contracts/e2e.md#preserved-coverage The session retains upstream registration, hover, symbol, reference, completion, diagnostics, edit and close observations. Legacy editor and terminal corpora retain sidecar actions, native mutation and distinct process exit lifetimes.
+ * @evidence contracts/e2e.md#shared-execution Both buffers and the unknown-method control use a single server session. The two pipe lifetimes each destroy their connection and require new processes. All three use the same installed leaf, launcher and compiler resolution.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each call owns a unique child directory beneath that candidate. Each process joins before the next starts or the project is released. On failure the current process is checked separately for direct closure. Unresolved close carries the owning directory and original failure to the caller.
+ * @evidence contracts/e2e.md#preserved-coverage The installed launcher retains registration, hover, symbol, reference, completion, diagnostics, edit and close observations. It also runs the original open-pipe exit and immediate-EOF assertions with their original deadlines. The legacy editor and terminal corpora retain sidecar actions, native mutation and abrupt termination.
  */
 export async function case_lsp_transport(options: {
   launcher: string;
@@ -39,7 +42,7 @@ export async function case_lsp_transport(options: {
   const uri = pathToFileURL(source).href;
   const invalid =
     "// \u03c0\nexport const value: number = 'wrong';\nexport const copy = value;\n";
-  let client: TtscserverClient | undefined;
+  const active: { client?: TtscserverClient } = {};
   try {
     fs.writeFileSync(source, invalid);
     fs.writeFileSync(
@@ -59,13 +62,17 @@ export async function case_lsp_transport(options: {
       "TTSC_LSP_PLUGINS_JSON",
     ])
       SidecarEnvironment.write(env, key, undefined);
-    client = TtscserverClient.startInstalledLauncher(
-      options.launcher,
-      root,
-      env,
-    );
+    const start = () => {
+      const client = TtscserverClient.startInstalledLauncher(
+        options.launcher,
+        root,
+        env,
+      );
+      active.client = client;
+      return client;
+    };
     const { closedWaiter } = await runTtscserverSession(
-      client,
+      start(),
       async (session) => {
         const initialized = await session.request<{
           capabilities?: {
@@ -181,7 +188,10 @@ export async function case_lsp_transport(options: {
       String(await closedWaiter),
       /ttscserver exited before response \(code=0, signal=null,/,
     );
+    await test_ttscserver_exits_on_exit_while_stdin_stays_open(start);
+    await test_ttscserver_exits_on_stdin_close(start);
   } catch (failure) {
+    const { client } = active;
     if (client !== undefined) {
       try {
         const code = await waitForTtscserverOutcome(

@@ -27,8 +27,10 @@ import {
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One server lifetime uses shared os.tmpdir cwd, not an owned mutable root. Immediate editor EOF precedes actual direct close; a thirty-second close deadline fails rather than certifying exit. On failure termination is attempted and direct close is independently awaited for ten seconds, preserving original plus cleanup failures and clearing timers. An unresolved child or arbitrary descendants are not claimed released.
  * @evidence contracts/e2e.md#preserved-coverage A real ttscserver exits zero after immediate stdin EOF without initialize or shutdown messages. Existing inputs and assertions remain in this named entry; no meaningful distinction is removed or transferred by these acknowledgments.
  */
-export const test_ttscserver_exits_on_stdin_close = async () => {
-  const client = TtscserverClient.start(os.tmpdir());
+export const test_ttscserver_exits_on_stdin_close = async (
+  start: () => TtscserverClient = () => TtscserverClient.start(os.tmpdir()),
+) => {
+  const client = start();
   let timer: NodeJS.Timeout | undefined;
   try {
     client.forceClose();

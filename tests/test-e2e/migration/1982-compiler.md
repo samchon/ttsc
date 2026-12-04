@@ -107,7 +107,7 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 | Add/remove configured plugin, auto dependency, Go source, descriptor | `lspSelectionCorpus` keeps five actual terminal lifetime controls |
 | Configured publication and edited source literal diagnostics before exit | Retain both positive plugin observations before validated close |
 | Empty project and no default env override | `case_lsp_transport` covers installed default; retain empty-root neighbor |
-| Direct native initialized exit, pre-init EOF, exit while stdin open | Retain distinct `ttscserver` scenario lifetimes |
+| Direct native initialized exit, pre-init EOF, exit while stdin open | `case_lsp_transport` runs the original open-pipe and immediate-EOF assertions in two more processes from the installed launcher. The Linux arm64 protocol registry retains direct native lifetimes. |
 | Original work failure precedes later shutdown failure | Keep actual abrupt termination and ordered aggregate |
 | Editor install default VSIX path and versioned payload | Keep `test_vscode_install_script_installs_default_bundled_vsix` |
 | Windows editor launcher/install shim exact argv and negative twin | #1990 retains both `os-boundaries/ttscserver` cases |
@@ -126,9 +126,13 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 
 `compiler.lsp.contributors` runs the original editor and terminal assertions on Linux arm64. It stages the editor's referenced inputs and selection islands without preparing bundlers, Metro or an installed consumer. The separate packed transport still owns actual installed compiler selection.
 
+The packed launcher passed the normal editor session, exit with the input pipe open and immediate EOF on Windows with TypeScript 7.0.2 and the pinned 7.1 nightly. The original direct native open-pipe and EOF cases also passed. Hosted receipts for the expanded packed transport are pending.
+
 `compiler.resident-service` uses the original public one-shot and resident body with only the service project, outside inputs and banner producer. It retains missing and linked input, stale update refusal, actual child close and post-close rejection. The same files and Go cache serve both public entry points.
 
 The Linux arm64 protocol registry requires separately recorded snapshot forwarding, resident process lifecycle and request bounds, spawn broker behavior, editor EOF, exit while stdin is open, session error ordering and default VSIX installation callbacks. The VSIX callback runs on a POSIX host.
+
+`compiler.scripted-transport` runs `test_e2e_compiler_stub` with the original launcher requests and six actual provenance rows. They cover preserved JSX, response-file argv, ambiguous and missing sources, an unsupported shown value and MTS output. The three `test_external_emit_provenance` units require the portable admission, attribution and unobservable-writer decisions. The original 41 scripted rows remain in rehearsal.
 
 The older assertions above remain in rehearsal until these candidate receipts pass. Other compiler layouts, standalone process owners and native provenance controls still require their own recorded disposition.
 

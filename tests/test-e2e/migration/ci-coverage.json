@@ -202,6 +202,9 @@
           "id": "compiler.resident-service"
         },
         {
+          "id": "compiler.scripted-transport"
+        },
+        {
           "id": "watch-resident-check-and-transform"
         },
         {
