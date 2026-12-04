@@ -103,6 +103,7 @@ jobs:
           "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
       - name: Run pnpm run test:units
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        timeout-minutes: 30
         env:
           TTSC_TEST_REQUIRE_GO_DELEGATION: "1"
           TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces

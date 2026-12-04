@@ -11,6 +11,8 @@ The `test` workflow runs the replacement while the `e2e` workflow preserves the 
 
 Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. Download `unit-observations-*` to inspect the exact owner records.
 
+The TypeScript unit step has a 30-minute timeout. Following steps verify and upload the unit observations after a step failure, so a stalled unit leaves its last import or invocation in the partial trace. macOS job `144880284375` stopped emitting console results during `test:units`; the console alone does not identify the unfinished operation.
+
 Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify.
 
 ## Comparison
