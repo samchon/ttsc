@@ -187,6 +187,9 @@
           "id": "watch-resident-inputs"
         },
         {
+          "id": "watch-declared-documents"
+        },
+        {
           "id": "packaging.unplugin-declarations"
         },
         {

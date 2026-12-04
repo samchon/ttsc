@@ -55,16 +55,16 @@ Esbuild's [nativeWatchCorpus](../src/batch/nativeWatchCorpus.ts) runs one public
 
 [Resident config corpus](../src/batch/residentConfigCorpus.ts) preserves helper-only and link-only changed cache inputs, unchanged controls, old/new file sets, counter totals, opt-out and real EOF/exit. The selected legacy esbuild batch also runs two `scriptConfigGraphResident` replies requiring its earlier CLI epochs. This ordered foreign-fixture pair remains in legacy CI until the utility/compiler transfer preserves both requests. The focused watch preparation does not supply those epochs.
 
-Fallback watch rows kept outside the initial focused candidate include the following owners. Their distinct real claims remain required before retiring that runner.
+The candidate and fallback watch entries preserve the following observations. The old entries continue to run during rehearsal.
 
-| Legacy owner | Remaining real observation |
+| Legacy owner | Executable owner or remaining observation |
 | --- | --- |
-| [Resident Program](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reuses_resident_program.ts) | TS root add/drop, compiler parity |
+| [Resident Program](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reuses_resident_program.ts) | `watch-resident-inputs` requires TS root add/drop, diagnostic withdrawal and two distinct Program reloads in the same resident. The legacy one-shot command retains the clean-source verdict. |
 | [Check and transform](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin.ts) | Stable dual PIDs, pass/fail, no-plugin |
-| [Removed binary](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed.ts) | Rebuild after binary removal |
-| [Binary use](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_records_use_of_its_plugin_binary.ts) | Same PID, refreshed last use |
+| [Removed binary](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed.ts) | `watch-resident-inputs` moves the running binary out of its Linux private cache, then requires a restored executable path and the edited source diagnostic from the replacement. |
+| [Binary use](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_records_use_of_its_plugin_binary.ts) | The same candidate watcher requires the original PID and a refreshed `.last-used` after an edited source is checked. |
 | [Changed contributors](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors.ts) | Alpha/beta and retired PID |
-| [Markdown/Swagger](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs.ts) | JSX/product and retired-source controls |
+| [Markdown/Swagger](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs.ts) | `watch-declared-documents` retains exact diagnostics, quiet unrelated input, and the retired Go source in one watcher. Direct snapshot validation owns relative and Windows extended paths. Direct topology tests own React Native and preserve output classification. The legacy entry still owns real positional output and path protocol cases. |
 | [Project rule lifecycle](../src/features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch.ts) | Distinct blocked lifecycle IDs |
 | [Emit selection](../src/features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes.ts) | Stable selection and fresh config |
 | [Selected Go source](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source.ts) and [external Go module](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package.ts) | Rebuilt output on owner edit |
@@ -103,6 +103,6 @@ The Linux arm64 `watch-resident-inputs` actor now adds TypeScript root insertion
 
 The installed utility fixture passes the same ScriptGraph state from its actual CLI epochs to the normal raw host. The 7.1 driver retains its failed reply and repaired dependency result. Its project borrows the existing utility lint source and Go object cache.
 
-Candidate receipts for these additions remain pending. Markdown/Swagger watch profiles, lifecycle cases and platform-specific positive capability evidence still require reconciliation before cutover.
+Linux arm64 job `144880284359` returned `watch-resident-inputs` and the check/transform, contributor replacement, emit selection and Go producer cases. The compact Markdown/Swagger watcher, all original phases of that callback and the three registered path/output units passed on Windows. The compact watcher still needs a hosted receipt. Real positional JSX outputs, project lifecycle cases and platform-specific positive capability evidence remain subject to the original cases.
 
 A local Windows run passed topology, plugin source, directory alias, incremental state and broker in about 295, 8, 1, 16 and 17 seconds. Trace was disabled, so the native compiler, filesystem and shutdown contributions to those times are unknown. The topology actor runs two response emits and the compiler listings required by its profiles. Its native quiet checks still observe actual OS delivery. The topology idle barrier joins decisions only after a callback reaches JavaScript. Compare baseline and candidate launches, listings and rebuild cycles in same-revision CI before retiring the legacy receipts above.

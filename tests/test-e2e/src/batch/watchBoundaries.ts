@@ -6,6 +6,7 @@ import { test_watch_native_compiler_topology } from "../boundaries/test_watch_na
 import { test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package } from "../features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package";
 import { test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin";
 import { test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors";
+import { test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs";
 import { test_ttsc_watch_plugin_free_check_keeps_private_incremental_state } from "../features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state";
 import { test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes";
 import { case_watch_topology_worker_owns_responsive_ordered_lifetimes } from "../features/ttsc/scenes/case_watch_topology_worker_owns_responsive_ordered_lifetimes";
@@ -82,6 +83,11 @@ export async function watchBoundaries(
     test_directory_observer_watches_only_admitted_directories,
   );
   await run("watch-resident-inputs", watchResidentInputs);
+  await run("watch-declared-documents", () =>
+    test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs(
+      "documents",
+    ),
+  );
   await run(
     "watch-resident-check-and-transform",
     test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin,
