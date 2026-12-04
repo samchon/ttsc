@@ -25,6 +25,8 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
   - An imported marker change refreshes the YYY finding during the fix.
   - A settled format keeps file bytes and mtime and reuses the config cache.
   - An imported semicolon option edit refreshes the config and written output.
+  - The changed options retain the plugin binary when `--emit --outDir custom` overrides `noEmit`.
+  - A clean check starts no standalone checker. After a broken config it starts one and reports the unbuilt reference.
 - `utility/lint-config-transport` runs the original raw payload and scope checks.
   - Typed and CJS outcomes retain their exact exit status and diagnostics.
   - Dependency capture retains native names and cache refusal after A-B-A.
@@ -45,6 +47,9 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 | `test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings` | `TestPreferConstPreservesMigratedLexicalFixture` runs both authored files and checks all four diagnostics and the unknown-rule warning. `utility/lint-transport` checks package discovery and native diagnostic delivery. |
 | `test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check` | `TestCommandFixAppliesNativeAutofixes` checks the exact original edits and the absent JS output. `utility/lint-write-commands` retains write transport and complete-file comparisons. |
 | `test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag` | The packed `utility/lint-transport` sets `strict: false`, forwards `--strict` and requires exactly one ordered TS18047. |
+| `test_plugin_corpus_ttsc_lint_no_emit_skips_redundant_tsgo_check` | The clean packed check requires zero standalone `tsc --noEmit` attempts. The broken-config control requires one attempt. |
+| `test_plugin_corpus_ttsc_lint_failure_does_not_duplicate_typescript_diagnostics` | The packed strict cases require one TS18047 and no standalone check. The broken config requires TS6305 from the unbuilt reference. The legacy mixed TS2322 and no-var case retains its exact combined population. |
+| `test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache` | The packed case observes the cold build, changes imported options, and checks `custom/index.js`, absent `dist/index.js` and zero build attempts, starts and compile admissions. The legacy snapshot still owns its one-entry cache directory assertion. |
 | `test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source` | `TestFormatFixtureCorpus` checks quote and semicolon normalization. `test_native_check_arguments_gate_threading_without_name_shortcuts` owns the argument. `utility/lint-write-commands` checks actual publication. The exact two-file launcher case remains during rehearsal. |
 | `test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project` | Direct linked-source lint tests cover individual ownership decisions. The fallback still joins injected and linked workspace packages, separate configs, an excluded declaration package, repaired checks and emitted JS. |
 
@@ -61,4 +66,6 @@ The standalone banner and WASM files were unregistered on the baseline. Their ca
 
 The local Windows packed consumer passed lint transport and linked emit. Its banner probe rejected a changed `ttsc/shim/checker/go.mod` witness while another pnpm installation used the shared store. The single-install banner verdict belongs to the Linux x64 TypeScript 7.1 cell.
 
-A separate Windows run passed the six lint, fix and format requests from one SDK installed by pnpm 10.6.4. The cold request recorded a plugin build. The unchanged check and settled format recorded native disk hits with zero evaluator or build attempts and starts. Both imported option edits refreshed the output. The setup took 66.2 seconds and the commands, including the cold build, took 202.8 seconds. Linux x64 TypeScript 7.1 still needs a hosted receipt for these assertions.
+A separate Windows run passed the original six lint, fix and format requests from one SDK installed by pnpm 10.6.4. The cold request recorded a plugin build. The unchanged check and settled format recorded native disk hits with zero evaluator or build attempts and starts. Both imported option edits refreshed the output. The setup took 66.2 seconds and the commands, including the cold build, took 202.8 seconds. Linux x64 TypeScript 7.1 job `144880284318` also returned `utility.lint-transport`, `utility.lint-config-transport` and `utility.lint-write-commands`.
+
+A focused Windows installation of the pinned 7.1 compiler passed all nine requests. The clean and fallback checks retained their exact process counts, the fallback reported TS6305, and emit published to the requested directory without a plugin rebuild. Hosted receipts for these additions are pending.

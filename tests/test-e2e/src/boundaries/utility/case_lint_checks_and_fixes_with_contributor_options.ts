@@ -14,17 +14,19 @@ import { TestUtilityPlugins } from "../../internal/ttsc/internal/TestUtilityPlug
  * 1. Configure the demo's marker rule next to a builtin fixable error.
  * 2. Repeat the strict check and require the same diagnostics with no config
  *    evaluation.
- * 3. Change the marker option and require a warm fix with exact rewritten bytes.
- * 4. Format, repeat without a write, and edit the imported format option.
+ * 3. Change the marker option, check exact fixed bytes and publish through an
+ *    explicit output override without a new plugin build.
+ * 4. Format, repeat without a write, and edit the imported format option. Then
+ *    compare a clean native check with recovery after a broken configuration.
  *
- * @evidence contracts/testing.md#behavioral-verification The packed CLI reports ordered strict diagnostics on cold and unchanged checks. Launcher and native trace records distinguish the evaluator work and binary build from reuse. Changing the marker updates the fix diagnostic. A settled format preserves bytes and mtime, while changing just the imported option forces evaluation and a new format.
+ * @evidence contracts/testing.md#behavioral-verification The packed CLI reports ordered strict diagnostics on cold and unchanged checks. Launcher and native traces distinguish evaluation, build, and standalone checker attempts. The clean native check omits the standalone compiler. A broken lint config triggers it and the unbuilt reference supplies its recovery diagnostic. Changing the marker updates the fix diagnostic. A settled format preserves bytes and mtime, while changing the imported option forces evaluation and a new format.
  * @evidence contracts/testing.md#independent-expectations Literal fixture lines prescribe the XXX warning, no-var error and TS18047 in source order. Literal complete output covers the authorized fix and both semicolon styles. The settled file receives an authored old mtime so a rewrite can be distinguished on a coarse filesystem. An actual config disk-hit is required separately from the absence of process attempts and starts.
- * @evidence contracts/testing.md#distinguishing-cases Cold and unchanged strict checks distinguish correct cache reuse from an unchanged diagnostic produced by repeated evaluation. YYY and the semicolon option change distinguish stale config from correct binary reuse. Fix and format retain distinct write policies, including no write for already formatted input.
+ * @evidence contracts/testing.md#distinguishing-cases Cold and unchanged strict checks expose repeated evaluation. YYY and the semicolon edit distinguish stale config from valid binary reuse. A settled format performs no write. The unbuilt project reference distinguishes a complete native report from recovery through the standalone checker.
  * @evidence contracts/testing.md#execution-ownership The utility boundary registers this scenario over an installed launcher. It runs the actual three CLI entry points and their native diagnostic and write results.
  * @evidence contracts/e2e.md#necessary-boundary Direct rules cannot verify the packed launcher's descriptor extraction, sidecar disk cache or actual native contributor and write boundaries.
  * @evidence contracts/e2e.md#shared-execution All requests share one installed consumer and the same plugin build inputs. Unchanged requests measure reuse across fresh command processes. Config edits vary only the inputs needed to exercise invalidation and write behavior.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The boundary owns a child consumer and observations below the CI sink or its fixture. Trace sequences separate the actual commands. The boundary performs synchronous launches and retains the child root on unresolved direct launcher failure. The toolchain cache belongs to the installed consumer.
- * @evidence contracts/e2e.md#preserved-coverage Custom and default marker controls, strict forwarding, typed input changes and published fix and format bytes remain covered. Separate legacy rows retain broader loader transport and specialized formatting through rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Custom marker controls, strict forwarding, typed input changes, explicit output placement and the fix and format bytes remain covered. The original cold and warm binary build contrast uses actual process attempts.
  */
 export function case_lint_checks_and_fixes_with_contributor_options(
   root: string,
@@ -103,9 +105,19 @@ export default {
     cursor = traces.lastWriterSequences;
     const attempts: string[] = [];
     const starts: string[] = [];
+    const standaloneChecks: string[][] = [];
     for (const { observation } of traces.processObservations) {
       const owner = observation.data?.owner;
       const argv = "argv" in observation ? observation.argv : undefined;
+      if (
+        observation.event === "process-attempt" &&
+        observation.writerPid === result.pid &&
+        Array.isArray(argv) &&
+        typeof argv[0] === "string" &&
+        /^tsc(?:\.exe)?$/.test(path.basename(argv[0])) &&
+        argv.includes("--noEmit")
+      )
+        standaloneChecks.push(argv);
       const isGoBuild =
         Array.isArray(argv) &&
         typeof argv[0] === "string" &&
@@ -139,7 +151,14 @@ export default {
         data.pluginName === "@ttsc/lint" &&
         data.outcome === "compile-owned",
     ).length;
-    return { ...result, attempts, starts, configOutcomes, pluginCompiles };
+    return {
+      ...result,
+      attempts,
+      starts,
+      configOutcomes,
+      pluginCompiles,
+      standaloneChecks,
+    };
   };
   const assertEvaluated = (result: ReturnType<typeof observed>) => {
     for (const owner of evaluators) {
@@ -168,7 +187,7 @@ export default {
     "warn",
   ];
   const build = /building source plugin "@ttsc\/lint"/g;
-  const assertStrictDiagnostics = (result: SpawnSyncReturns<string>) => {
+  const assertStrictDiagnostics = (result: ReturnType<typeof observed>) => {
     assert.equal(result.status, 2, result.stderr);
     assert.deepEqual(
       rows(result.stderr),
@@ -181,6 +200,7 @@ export default {
       result.stderr,
     );
     assert.equal(fs.readFileSync(source, "utf8"), input);
+    assert.deepEqual(result.standaloneChecks, []);
   };
   const strictArgs = ["--cwd", root, "--noEmit", "--strict"];
   const check = observed(strictArgs);
@@ -260,4 +280,46 @@ export default { plugins: { demo }, ...options };
   const reformatted = observed(formatArgs);
   assertFormatted(reformatted, withSemicolons);
   assertEvaluated(reformatted);
+
+  const emitted = observed(["--cwd", root, "--emit", "--outDir", "custom"]);
+  assert.equal(emitted.status, 0, emitted.stderr);
+  assert.doesNotMatch(emitted.stderr, build);
+  assert.ok(!emitted.attempts.includes("go build"));
+  assert.ok(!emitted.starts.includes("go build"));
+  assert.equal(emitted.pluginCompiles, 0);
+  assert.match(
+    fs.readFileSync(path.join(root, "custom", "index.js"), "utf8"),
+    /let counter = 1/,
+  );
+  assert.equal(fs.existsSync(path.join(root, "dist", "index.js")), false);
+
+  const tsconfig = path.join(root, "tsconfig.json");
+  const project = JSON.parse(fs.readFileSync(tsconfig, "utf8"));
+  project.references = [{ path: "./reference" }];
+  fs.writeFileSync(tsconfig, JSON.stringify(project));
+  TestProject.writeFiles(root, {
+    "reference/tsconfig.json":
+      '{"compilerOptions":{"composite":true,"outDir":"dist"},"files":["value.ts"]}\n',
+    "reference/value.ts": 'export const value = "reference-value";\n',
+  });
+  fs.appendFileSync(
+    source,
+    '\nimport { value } from "./reference/value.js";\nexport { value };\n',
+  );
+  const checkArgs = ["--cwd", root, "--noEmit"];
+  const clean = observed(checkArgs);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.deepEqual(clean.standaloneChecks, []);
+  assert.doesNotMatch(clean.stderr, /TS6305/);
+  fs.renameSync(config, path.join(root, "previous-lint-config.ts"));
+  fs.writeFileSync(path.join(root, "lint.config.json"), "{");
+  const recovered = observed(checkArgs);
+  assert.equal(recovered.status, 2, recovered.stderr);
+  assert.match(recovered.stderr, /lint\.config\.json/);
+  assert.match(recovered.stderr, /TS6305/);
+  assert.equal(
+    recovered.standaloneChecks.length,
+    1,
+    JSON.stringify(recovered.standaloneChecks),
+  );
 }
