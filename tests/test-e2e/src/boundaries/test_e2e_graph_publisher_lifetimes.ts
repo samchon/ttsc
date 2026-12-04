@@ -1,8 +1,8 @@
 import { TestProject } from "@ttsc/testing";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 
+import { prepareEvidenceDependencies } from "../../../utils/src/evidence/prepareEvidenceDependencies";
 import {
   observeColdMcpEof,
   observeColdPublicSessionCancellation,
@@ -22,7 +22,7 @@ import { Scenarios } from "../internal/Scenarios";
  * @evidence contracts/testing.md#distinguishing-cases Transport EOF closes the MCP actor without publishing. Explicit AbortSignal retires a public Session generation and permits a queued recovery before terminal close.
  * @evidence contracts/testing.md#execution-ownership The candidate awaits both actors against the verified 7.0 SDK. This case selects the configured real publisher and requires both receipts.
  * @evidence contracts/e2e.md#necessary-boundary Actual stdio, child closure, abort and Go source preparation cannot be recovered from scripted discovery order.
- * @evidence contracts/e2e.md#shared-execution Both lifetimes borrow the same immutable project and linked lint/Evidence dependencies as well as the ordinary Go object cache. Each needs an empty source cache and a distinct terminal actor.
+ * @evidence contracts/e2e.md#shared-execution Both lifetimes share one immutable project, the workspace lint producer, the built Evidence package at its published entry point and the ordinary Go object cache. The project inherits ttsc and TypeScript from the installed SDK. Each actor needs an empty source cache and a distinct terminal lifetime.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A failed join retains the actor allocation, project and enclosing installed SDK. The next actor requires input authority. Successful rows do not mutate their shared fixture.
  * @evidence contracts/e2e.md#preserved-coverage Both legacy actor implementations retain the original readiness, no-late-work and recovery assertions. The compact fixture supplies the same claim address and configured publisher without unrelated batch plugins.
  */
@@ -62,15 +62,11 @@ export async function test_e2e_graph_publisher_lifetimes(options: {
     "docs/contract.md": fixture("docs/contract.md"),
     "lint.config.cjs": fixture("lint.config.cjs"),
   });
-  const require = createRequire(import.meta.url);
-  const scope = path.join(graphRoot, "node_modules", "@ttsc");
-  fs.mkdirSync(scope, { recursive: true });
-  for (const packageName of ["lint", "evidence"])
-    fs.symlinkSync(
-      path.dirname(require.resolve(`@ttsc/${packageName}/package.json`)),
-      path.join(scope, packageName),
-      "junction",
-    );
+  prepareEvidenceDependencies(
+    path.join(graphRoot, "node_modules"),
+    "workspace",
+    "installed",
+  );
 
   let unavailable: string | undefined;
   const workspace = {
