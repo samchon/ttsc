@@ -748,6 +748,53 @@
         "cells": ["win32-x64", "linux-arm64", "darwin-arm64"],
         "required": true
       },
+      "test_directory_observer_watches_only_admitted_directories": {
+        "cells": ["win32-x64", "darwin-arm64"],
+        "required": true
+      },
+      "test_linux_trackers_watch_no_package_tree": {
+        "cells": ["win32-x64", "darwin-arm64"],
+        "required": true
+      },
+      "test_linux_watch_helper_keeps_every_watch_honest": {
+        "cells": ["win32-x64", "darwin-arm64"],
+        "required": true
+      },
+      "test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation": {
+        "cells": ["linux-arm64"]
+      },
+      "test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation": {
+        "cells": ["linux-arm64"]
+      },
+      "test_transformttsc_survives_high_darwin_descriptors": {
+        "cells": [
+          "win32-x64",
+          "linux-arm64",
+          "darwin-arm64",
+          "linux-x64-typescript-7.1"
+        ],
+        "requiredCells": [
+          "win32-x64",
+          "linux-arm64",
+          "linux-x64-typescript-7.1"
+        ]
+      },
+      "test_transformttsc_typed_native_configs_keep_project_root_stable": {
+        "cells": [
+          "win32-x64",
+          "linux-arm64",
+          "darwin-arm64",
+          "linux-x64-typescript-7.1"
+        ],
+        "requiredCells": [
+          "linux-arm64",
+          "darwin-arm64",
+          "linux-x64-typescript-7.1"
+        ]
+      },
+      "test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation": {
+        "cells": ["linux-arm64"]
+      },
       "test_vscode_install_script_installs_default_bundled_vsix": {
         "cells": ["win32-x64"],
         "required": true

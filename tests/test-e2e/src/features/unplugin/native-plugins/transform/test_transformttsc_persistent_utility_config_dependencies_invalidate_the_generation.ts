@@ -36,14 +36,16 @@ import { utilityConfigResolutionsObservable } from "../../../../internal/unplugi
  * @evidence contracts/testing.md#behavioral-verification Banner/strip CJS/TS native configs record external evaluated modules/manifests/candidates, reload helper edits, and follow dotted/package-main/nearer-package/NODE_PATH supersession.
  * @evidence contracts/testing.md#independent-expectations Authored OLD/NEW texts and opposite strip selections establish output independently; literal resolution topology fixes each expected input path.
  * @evidence contracts/testing.md#distinguishing-cases Four plugin-format combinations plus extensionless, explicit-JS, directory-shaped manifest, dotted name, package main, nearer package and NODE_PATH paths retain their individual effects.
- * @evidence contracts/testing.md#execution-ownership The ordinary tests/test-e2e/src/index.ts run selects nine batch entries whose import graph excludes this retained module, so that suite does not execute this declaration. If explicitly invoked, test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation owns four native utility plugin/format variants plus dotted, package-main, nearer-package and NODE_PATH scenarios. Evidence selection does not establish runtime coverage.
+ * @evidence contracts/testing.md#execution-ownership The legacy scenarios batch calls this export. The supported loader runs four native plugin and format variants plus dotted, package-main, nearer-package and NODE_PATH scenarios. When resolutions cannot be observed, the alternate refusal and withdrawn output are checked before this coverage is skipped.
  * @evidence contracts/e2e.md#necessary-boundary The real linked utility plugin reads consumer configuration and produces code, completeness, graph or source-map fields consumed by the built adapter. The asserted selection/output/registration cannot be established by an in-memory config or dependency-list unit alone.
  * @evidence contracts/e2e.md#shared-execution The utility fixture seeds the workspace plugin package and shares the native Go build cache; each distinct plugin/contributor set retains its own content-keyed host artifact. This case reuses its consumer and cache across configuration/content transitions where supplied; changed config options are inputs, not repeated package installations.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Consumer, source edits, hook counters and transform cache belong to this case; shared producer inputs remain equivalent or their changed content selects a new build key. TestProject owns its managed temporary roots through runner cleanup. This case does not explicitly reset every retained transform cache; generation disposal and runner termination bound native observer lifetime, rather than a claimed per-case cleanup. Ambient environment changes are restored by the existing finally block.
  * @evidence contracts/e2e.md#preserved-coverage Banner/strip CJS/TS native configs record external evaluated modules/manifests/candidates, reload helper edits, and follow dotted/package-main/nearer-package/NODE_PATH supersession. These assertions remain in test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation, with their stated fixture/oracle limits; portable decisions are not claimed covered by an unnamed unit or by a synthetic envelope alone.
  */
-export async function test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation(): Promise<void> {
-  if (!(await utilityConfigResolutionsObservable())) return;
+export async function test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation(): Promise<
+  void | false
+> {
+  if (!(await utilityConfigResolutionsObservable())) return false;
   const { createTtscTransformCache, resolveOptions, transformTtsc } =
     await TestUnpluginRuntime.loadUnpluginApi();
 

@@ -51,6 +51,8 @@ Use the Windows durations from baseline run `47176785190` to rank migration work
 
 The four legacy artifacts from run `47197195260` pass the comparison's input reader. Each carries ten batch outcomes and 225 fallback receipts with the planned skips. The same head's build and candidate failed, so the report excludes it from timing.
 
+Run `47285259147` recorded ten batch outcomes and 225 fallback receipts on every cell. It exposed a missing legacy disposition for the high-descriptor test. The ledger requires the non-Darwin skip and permits the Darwin skip only through the existing kernel-cap observation. Linux-only watcher callbacks and the Windows cross-volume callback now emit their platform skips. Case-sensitivity setup and unavailable Node loader observation also report their existing capability limits. Earlier receipts that reported an unsupported host as a return fail the updated ledger.
+
 ## Regression controls
 
 The following Windows controls ran against `e446b2be0`. Each unmodified owner passed. The changes were confined to a Go build overlay or a Node module load in a local test process.

@@ -150,7 +150,7 @@ function Read-LegacyBatches($Run, [string]$Cell) {
   $expected = foreach ($id in $coverage.legacy.fallback) {
     $skip = $coverage.legacy.skips.$id
     if ($Cell -cin $skip.cells) {
-      @{ id = $id; skipReason = 'Legacy callback returned false'; skipRequired = $skip.required }
+      @{ id = $id; skipReason = 'Legacy callback returned false'; skipRequired = ($skip.required -or $Cell -cin $skip.requiredCells) }
     } else {
       @{ id = $id }
     }
