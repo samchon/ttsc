@@ -64,7 +64,8 @@ func (s *residentCheckState) close() {
 
 // apply translates a compatible filesystem transition into incremental Program
 // updates. An unknown non-external path changes the selected compiler topology
-// and therefore drops the Program; a declared data input never does.
+// and therefore drops the Program; a declared data input never does. Repeated
+// notifications for one normalized path share the first update in the request.
 func (s *residentCheckState) apply(req serveCheckRequest) bool {
   if req.Invalidate {
     s.close()
@@ -83,12 +84,18 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
     }
   }
   changed := make([]string, 0, len(req.Changed))
+  seen := make(map[string]struct{}, len(req.Changed))
   for _, location := range req.Changed {
     resolved, ok := residentCheckPath(location)
     if !ok {
       s.close()
       return false
     }
+    path := filepath.ToSlash(resolved)
+    if _, repeated := seen[path]; repeated {
+      continue
+    }
+    seen[path] = struct{}{}
     if s.program.sourceFileByPath(resolved) == nil {
       key := canonicalProjectPath("", realProjectPath(resolved))
       if _, ok := external[key]; ok {
@@ -139,7 +146,7 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source.
 // @evidence contracts/common.md#meaningful-documentation Native prose states serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes declared external/changed paths. Source membership scans n Program files for each of c changed paths and again during applyChange, with path comparison/physical-identity work; supported compiler updates and dependency-validated config loads add their own input-dependent work. Diagnostics still traverse selected sources/rules and format/encode findings. Temporary request/response space grows with path lists, line bytes and diagnostic bytes; no globally linear transition or unmeasured speedup is claimed.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths. It checks source membership and applies compiler updates once per distinct changed path, preserving the first occurrence order. Each lookup scans Program files. Diagnostics still traverse selected sources and rules. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading revalidates recorded executable dependencies under its cache premises. New engines and cleared project-cycle memos avoid replaying prior request results; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close its standalone checker and drop that reference; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
