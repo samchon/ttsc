@@ -1,10 +1,11 @@
 import { TestProject } from "@ttsc/testing";
+import os from "node:os";
 
 import { test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e } from "../features/ttsc/native-plugins/source-plugin/test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e";
+import { ProjectFixtures } from "../internal/ttsc/internal/ProjectFixtures";
 import { SHARED_GO_BUILD_CACHE_DIR } from "../internal/ttsc/internal/plugin-cache";
 import {
   assert,
-  copyProject,
   fs,
   path,
   pluginCacheEntryDirs,
@@ -21,16 +22,22 @@ import {
  *
  * @evidence contracts/testing.md#behavioral-verification Two real launcher processes emit independently and publish one executable. An unchanged input reuses it, different Go outputs publish different executables, prepare produces no dist directory, syntax errors preserve both diagnostics and a real exited lock owner is reclaimed.
  * @evidence contracts/testing.md#independent-expectations The authored uppercase transform defines PLUGIN, [PLUGIN] and (PLUGIN). The empty installation chooses the workspace cache. An invalid Go declaration and string-to-number assignment independently require a build failure and TS2322.
- * @evidence contracts/testing.md#distinguishing-cases Default cache placement, explicit shared admission, unchanged launch, changed-source emit, cold prepare, warm emit, failed publication and stale lock each have a different authored input or expected effect.
+ * @evidence contracts/testing.md#distinguishing-cases Two default launchers share the empty installation. Unchanged launch, changed-source emit, cold prepare, warm emit, failed publication with an explicit cache and stale lock each have a different authored input or expected effect.
  * @evidence contracts/testing.md#execution-ownership The native compatibility runner awaits both direct cold emitters before the dependent cache epochs. The lock donor owns the actual dead PID, binary republication and release checks.
  * @evidence contracts/e2e.md#necessary-boundary Separate Node launchers must agree on a real Go executable and compiler output across publication, reuse and refusal. Key and transaction policy units do not observe those connections.
  * @evidence contracts/e2e.md#shared-execution Two copies share one cold cache and Go object storage. Later work changes only a productive Go branch, a failing source or a lock owner within the established fixture.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity TestProject owns both copies. The successful launches join before their emitted files or source are changed. Intentional failures assert normal exit and preserve previous publications. The caller tracks the default cache with its owning copy.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity TestProject tracks the outer copy and its nested consumer in the inherited system temporary directory. Both resolve the same initially empty installation. The successful launches join before their emitted files or source are changed. Intentional failures assert normal exit and preserve previous publications.
  * @evidence contracts/e2e.md#preserved-coverage Preserves cold and warm default cache placement, concurrent successful outputs, edited output, prepare without emit, numeric dual-diagnostic failure and actual public abandoned-owner recovery. The holder and waiter scenarios separately observe admission under a live owner.
  */
 export async function test_native_plugin_default_cache_transitions(): Promise<void> {
-  const root = copyProject("go-source-plugin");
-  const sibling = copyProject("go-source-plugin");
+  // The checkout's workspace marker outranks an empty installation, so put
+  // both projects outside the checkout. The nested project shares the default
+  // installation without an explicit writer racing the installation marker.
+  const root = ProjectFixtures.copy(
+    "go-source-plugin",
+    process.env.E2E_INHERITED_TMPDIR ?? os.tmpdir(),
+  );
+  const sibling = ProjectFixtures.copy("go-source-plugin", root);
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(modules);
   assert.deepEqual(fs.readdirSync(modules), []);
@@ -79,7 +86,7 @@ export async function test_native_plugin_default_cache_transitions(): Promise<vo
     [root, sibling].map((cwd) =>
       TestProject.spawnAsync(ttscBin, ["--cwd", cwd, "--emit"], {
         cwd,
-        env: cwd === root ? env : { ...env, TTSC_CACHE_DIR: cache },
+        env,
       }),
     ),
   );

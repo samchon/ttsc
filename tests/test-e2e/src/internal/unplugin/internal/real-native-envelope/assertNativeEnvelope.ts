@@ -43,10 +43,17 @@ export async function assertNativeEnvelope(
     for (const delivery of original)
       if (delivery.status === "rejected") failures.add(delivery.reason);
     failures.throwIfFailed("native unplugin sibling deliveries failed");
-    for (const [index, delivery] of original.entries()) {
+    const authoredLabels = [
+      /label: \[linked, "0", esm, relative\]\.join\(":"\)/,
+      /label: \[linked, "1"\]\.join\(":"\)/,
+    ];
+    const originalCodes = original.map((delivery, index) => {
       assert.equal(delivery.status, "fulfilled");
-      assert.match(delivery.value?.code ?? "", new RegExp(`label: "${index}"`));
-    }
+      assert.ok(delivery.value);
+      assert.match(delivery.value.code, authoredLabels[index]!);
+      assert.match(delivery.value.code, /Shared native envelope host/);
+      return delivery.value.code;
+    });
     assert.equal(programRuns(fixture.runLog), 1);
     await assertProductionEnvelope(cache, fixture);
 
@@ -54,8 +61,11 @@ export async function assertNativeEnvelope(
       sibling,
       'import type { Shared } from "typed-dep";\nexport const value1: Shared = { label: "edited" };\n',
     );
-    assert.match((await deliver(sibling))?.code ?? "", /label: "edited"/);
-    assert.match((await deliver(first))?.code ?? "", /label: "0"/);
+    const edited = await deliver(sibling);
+    assert.ok(edited);
+    assert.match(edited.code, /label: "edited"/);
+    assert.match(edited.code, /Shared native envelope host/);
+    assert.equal((await deliver(first))?.code, originalCodes[0]);
     assert.equal(programRuns(fixture.runLog), 2);
   } finally {
     api.resetTtscTransformCache(cache);

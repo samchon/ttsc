@@ -52,7 +52,7 @@ interface IInstalledTarget {
  * @evidence contracts/testing.md#execution-ownership The candidate test runner supplies an awaited receipt callback for each named operation. Each call owns an actual host lifetime or session; independent operations continue when another fails.
  * @evidence contracts/e2e.md#necessary-boundary Compiled adapter exports, host rebuild and dispose callbacks, actual bundle evaluation, and native envelope and process receipts observe connections that direct policy tests omit.
  * @evidence contracts/e2e.md#shared-execution Webpack and Rspack keep one compatible generation per type input state. Three map consumers share one native fixture and its compiler artifacts. Vite watches and restarts before its distinct watcherless startup. Webpack disk cache contrasts require reopened hosts with independent graph settings.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each host family owns its fixture and mutable input. Esbuild and both webpack-family owners attempt actual close after success or failure. The installed envelope borrows one leaf and the shared plugin cache until its native process owner proves retirement or explicitly retains both roots.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each host family owns its fixture and mutable input. Esbuild and both webpack-family owners attempt actual close after success or failure. The envelope child reads authored fixtures from the checkout and allocates the test project under the installed compiler leaf. It retains the installation and shared plugin cache if retirement is unknown.
  * @evidence contracts/e2e.md#preserved-coverage These named witnesses cover each listed host connection during rehearsal. The migration record names portable owners and legacy cases still awaiting an equivalent candidate assertion.
  */
 export async function unpluginBoundaries(
@@ -142,7 +142,7 @@ async function assertInstalledNativeEnvelope(
   assert.ok(launcher, "the installed SDK must select its native launcher");
   TestUnpluginProject.ensureSharedCacheDir();
   const result = await OwnedE2eEntry.run({
-    cwd: target.project,
+    cwd: TestProject.WORKSPACE_ROOT,
     entry: path.join(
       import.meta.dirname,
       "../../fixtures/unplugin/installed-envelope.mts",

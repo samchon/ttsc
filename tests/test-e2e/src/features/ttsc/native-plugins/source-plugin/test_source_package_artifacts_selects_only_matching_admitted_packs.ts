@@ -25,7 +25,7 @@ import { SourcePackageArtifacts } from "../../../../../../../packages/ttsc/src/p
  * @evidence contracts/testing.md#behavioral-verification The production selector probes a shipped native helper and stock Go package graph, prepares one already admitted body, and passes its actual GOCACHEPROG to a successful Go build.
  * @evidence contracts/testing.md#independent-expectations The authored module import path selects the shared candidate, while an unrelated package path must remain absent; an externally computed SHA-256 authenticates the manifest, and explicit caller controls prescribe fallback.
  * @evidence contracts/testing.md#distinguishing-cases Matching, unrelated and same-path/different-module-role packs distinguish graph selection; disabled backend, caller program precedence, digest mismatch and CGO=1 preserve separate decisions without network access. A main package below an empty `.git` directory fails Go's VCS query unless the graph query skips it.
- * @evidence contracts/testing.md#execution-ownership This E2E entry owns a private module/cache/manifest tree and uses prebuilt host-platform Go and helper executables. Synchronous children settle before the owned tree is deleted.
+ * @evidence contracts/testing.md#execution-ownership This E2E entry owns a private standalone module/cache/manifest tree and uses prebuilt host-platform Go and helper executables. It disables ancestor Go workspaces for those modules. Synchronous children settle before the owned tree is deleted.
  * @evidence contracts/e2e.md#necessary-boundary A direct unit call cannot establish that the prebuilt helper, Go tuple query, package graph, preparation mode and stock Go client agree across process boundaries.
  * @evidence contracts/e2e.md#shared-execution One prebuilt helper and tiny module serve all choices; no duplicate product host or per-case native build is started.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The temporary module and artifact root are owned by this entry, the inherited environment is copied for each decision, and all child processes join before recursive cleanup.
@@ -85,6 +85,7 @@ export function test_source_package_artifacts_selects_only_matching_admitted_pac
       TTSC_PACKAGE_ARTIFACT_HELPER: helper,
       TTSC_PACKAGE_ARTIFACT_MANIFEST: manifestPath,
     });
+    env.GOWORK = "off";
     const tuple = JSON.parse(
       cp.execFileSync(helper, ["-tuple", "-go", goBinary], {
         env,

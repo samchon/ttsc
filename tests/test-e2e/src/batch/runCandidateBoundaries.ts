@@ -32,7 +32,7 @@ const EVIDENCE_SKIP =
  * @evidence contracts/testing.md#behavioral-verification The candidate entry checks exact Node, OS and architecture. It invokes the actual default SDK locators and package/CLI/host checks; each awaited return, failure or supported skip receives its own verdict.
  * @evidence contracts/testing.md#independent-expectations Cell requirements are listed independently of callback calls. The SDK compares installed files to the authored direct tarball edges and to native build output. The wrong native executable and missing required package controls use real files and Node resolution.
  * @evidence contracts/testing.md#distinguishing-cases The Node floor, stable release and Node 24 hosts have distinct entries. Windows includes junctions and command wrappers. The Linux x64 target owns the independent project-local TypeScript leaves and explicitly records the unsupported backend activation.
- * @evidence contracts/testing.md#execution-ownership The --boundary-cell selector of the ordinary test-e2e entry calls this function. The individual operations own their product executions. The receipt verifier owns the completed-cell marker.
+ * @evidence contracts/testing.md#execution-ownership The --boundary-cell selector of the ordinary test-e2e entry calls this function. The individual operations own their product executions. The runner writes cell receipts below the writer directory so product trace readers see only writer records at its top level. CI verifies the completed-cell marker.
  * @evidence contracts/e2e.md#necessary-boundary The packed package must resolve native optional dependencies and start the actual platform binaries and Node hosts. Source units cannot establish the selected tarball bytes, process dispatch or native loader behavior.
  * @evidence contracts/e2e.md#shared-execution Four tarballs and one root install prepare SDK inputs for the selected domain operations. The dual-target lane installs one separate TypeScript alias leaf to exercise project-local selection. The domain owners prepare distinct artifacts when their dependency graph differs.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Paths resolve inside a fresh owned consumer. Each callback owns its mutable fixture and child lifetimes. Cleanup failures are preserved with case failures. A callback may retain a root with unknown process retirement and fail the verdict.
@@ -92,10 +92,14 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
     );
   }
   const traceRoot = process.env.TTSC_E2E_TRACE;
+  const receiptFile = traceRoot
+    ? path.join(traceRoot, "receipts", "candidate-boundaries.jsonl")
+    : undefined;
+  if (receiptFile) fs.mkdirSync(path.dirname(receiptFile), { recursive: true });
   const emit = (record: object): void => {
-    if (traceRoot)
+    if (receiptFile)
       fs.appendFileSync(
-        path.join(traceRoot, "candidate-boundaries.jsonl"),
+        receiptFile,
         JSON.stringify({ cell, ...record }) + "\n",
       );
   };

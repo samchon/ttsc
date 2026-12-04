@@ -234,7 +234,11 @@ export function launch(
     ],
     {
       cwd: options.cwd,
-      env: { TTSC_GRAPH_BINARY: options.graphBinary },
+      // The graph project selects its compiler line through package resolution.
+      env: {
+        TTSC_GRAPH_BINARY: options.graphBinary,
+        TTSC_TSGO_BINARY: "",
+      },
     },
   );
   if (result.error || result.signal !== null || result.status === null) {

@@ -40,7 +40,7 @@ runs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         pnpm --filter @ttsc/test-e2e start "--boundary-cell=$env:TTSC_CI_CELL"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $receipts = Join-Path $env:TTSC_E2E_TRACE 'candidate-boundaries.jsonl'
+        $receipts = Join-Path $env:TTSC_E2E_TRACE 'receipts/candidate-boundaries.jsonl'
         $first = Get-Content -LiteralPath $receipts -TotalCount 1 -ErrorAction Stop | ConvertFrom-Json
         $last = Get-Content -LiteralPath $receipts -Tail 1 -ErrorAction Stop | ConvertFrom-Json
         if ($first.type -ne 'cell' -or $first.cell -ne $env:TTSC_CI_CELL -or $first.commit -ne $env:GITHUB_SHA) {

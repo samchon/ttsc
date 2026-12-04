@@ -13,10 +13,10 @@ export namespace ProjectFixtures {
   const PACKAGE_OWNED = new Set(["go-source-plugin"]);
 
   /**
-   * Copy the named project to a tracked temporary directory and return it.
+   * Copy the named project to a tracked temporary directory under `parent`.
    *
    * @evidence contracts/common.md#principled-implementation The copy is the checked-in project byte for byte through the existing directory copier, so scenarios start from authored inputs and only add their own links and edits.
-   * @evidence contracts/common.md#clear-and-simple-design One lookup rule selects between the two owners of authored projects; callers pass only a name.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup rule selects between the two owners of authored projects. The optional parent controls the copied project's ancestor layout.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No expected output is stored with a project and no name is special-cased beyond the explicit package-owned list.
    * @evidence contracts/common.md#meaningful-documentation Explains the two fixture owners and the explicit list.
    * @evidence contracts/portability.md#os-neutral-implementation Node path joins and the shared copier produce native paths; symbolic links are not part of these projects and scenarios create their own.
@@ -24,7 +24,7 @@ export namespace ProjectFixtures {
    * @evidence contracts/performance.md#reuse-equivalent-work Copying is required because each scenario mutates or builds inside its own copy; expensive native builds come from the content-keyed shared cache, not from here.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The destination is a tracked temporary directory removed at process exit unless a scenario retains it for a live process through TestProject.
    */
-  export function copy(name: string): string {
+  export function copy(name: string, parent?: string): string {
     const source = PACKAGE_OWNED.has(name)
       ? path.join(TestProject.WORKSPACE_ROOT, "packages", "ttsc", "test", name)
       : path.resolve(
@@ -32,7 +32,7 @@ export namespace ProjectFixtures {
           "../../../../fixtures/ttsc/projects",
           name,
         );
-    const root = TestProject.tmpdir(`ttsc-${name}-`);
+    const root = TestProject.tmpdir(`ttsc-${name}-`, parent);
     TestProject.copyDirectory(source, root);
     return root;
   }
