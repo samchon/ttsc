@@ -497,23 +497,40 @@ func (p *program) close() {
   p.hosts = nil
 }
 
-// sourceFileByPath returns the resident Program's source file whose name matches
-// absPath (slash-normalized), or nil when the Program has no such file. Mirrors
-// how driver.Program.SourceFile resolves a path over SourceFiles().
+// sourceFileByPath looks up an absolute path in the Program's source index.
+// The compiler owns separator normalization and the filesystem case policy.
 func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
   if p == nil || p.tsProgram == nil {
     return nil
   }
-  normalized := filepath.ToSlash(absPath)
-  for _, file := range p.tsProgram.SourceFiles() {
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(absPath)
+  if !ok {
+    return nil
+  }
+  return p.tsProgram.GetSourceFileByPath(shimcompiler.ProgramPathKey(p.tsProgram, name))
+}
+
+// changedSourcePaths resolves and deduplicates source notifications before any
+// update changes the Program. Unknown paths require a reload unless the caller
+// identified them as external rule inputs.
+func (p *program) changedSourcePaths(paths []string, external map[string]struct{}) ([]string, bool) {
+  changed := make([]string, 0, len(paths))
+  seen := make(map[string]struct{}, len(paths))
+  for _, path := range paths {
+    file := p.sourceFileByPath(path)
     if file == nil {
-      continue
+      if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; declared {
+        continue
+      }
+      return nil, false
     }
-    if filepath.ToSlash(string(file.FileName())) == normalized {
-      return file
+    name := string(file.FileName())
+    if _, repeated := seen[name]; !repeated {
+      seen[name] = struct{}{}
+      changed = append(changed, name)
     }
   }
-  return nil
+  return changed, true
 }
 
 // applyChange incrementally updates the resident Program for one changed file:

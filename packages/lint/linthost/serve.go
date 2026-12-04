@@ -157,22 +157,14 @@ func (c *residentProgramCache) applyChanges(
   c.mu.Lock()
   defer c.mu.Unlock()
   for key, prog := range c.entries {
-    fullReload := false
-    for _, path := range paths {
-      if prog.sourceFileByPath(path) == nil {
-        if _, ok := external[canonicalProjectPath("", realProjectPath(path))]; ok {
-          continue
-        }
-        fullReload = true
-        break
-      }
-    }
-    if fullReload {
+    changed, ok := prog.changedSourcePaths(paths, external)
+    if !ok {
       prog.close()
       delete(c.entries, key)
       continue
     }
-    for _, path := range paths {
+    for _, path := range changed {
+      // An earlier edit may have changed the import graph and dropped this file.
       if prog.sourceFileByPath(path) != nil {
         prog.applyChange(path)
       }
@@ -265,7 +257,7 @@ type serveLSPResponse struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler incremental updates and explicit reloads handle supported source transitions; a checker-bearing Program legitimately serves checker-free requests without disguising missing checker capability.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes resident read verbs, one-shot writes, streams, resource release and failure channels; paragraphs and tags follow documentation guidance.
 // @evidence contracts/portability.md#os-neutral-implementation Changed file URIs pass through native URI conversion and physical project identity helpers, so source matching uses compiler paths instead of assumed drive spelling or case folding.
-// @evidence contracts/performance.md#efficient-algorithms Each line is read/parsed and changed/external URI bytes are normalized before the chosen verb. For each retained Program, changed-source membership scans its source-file list, repeats during application and adds physical-name/path work; compiler updates and the chosen acquisition/rule/projection/diagnostic workload remain input-dependent. Result marshaling and response encoding add payload bytes and buffers. No globally linear transition or fixed complete-session cost is claimed.
+// @evidence contracts/performance.md#efficient-algorithms Each line is read and parsed, and changed/external URI bytes are normalized before the chosen verb. For each retained Program, the compiler's path index resolves changed sources. Each distinct source is considered for an update once and checked in the current Program after preceding updates. Unknown paths may need a physical path lookup. Compiler and verb workloads remain input-dependent, and marshaling and encoding add payload bytes and buffers.
 // @evidence contracts/performance.md#reuse-equivalent-work Fixed session options define Program keys, and caller-reported compatible changed sources use compiler updates; unknown non-external topology changes drop entries and checker-bearing entries satisfy checker-free requests. Acquisition clears the previous project-cycle memo before each reused evaluation. Rule-config memo reuse separately validates recorded dependency fingerprints. Omitted changes or incorrect external classifications are not independently discovered by this protocol, and effectful verb results have no address-only cache.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; upgrades/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
 func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
