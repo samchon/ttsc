@@ -116,7 +116,6 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 
 - The compiler corpus retains terminal help, init, listing and exact stderr. These observations need the actual native CLI with each selected flag set.
 - Source-artifact and consumer-compiler cases retain native response-file forwarding, JSX execution and inactive or foreign executable controls. They select different actual compilers and emitted layouts.
-- Resident API and broker cases retain queued cancellation, subprocess recovery and temporary-root retention with unknown descendants. These need controlled child lifetimes beyond the installed resident check.
 - The editor corpus retains sidecar edits, contributor config and Evidence reload, plugin completion and runtime formatting effects. These need a native contributor and its configuration, absent from the ordinary session.
 - Terminal selection retains the five plugin-selection transitions and native flag authority. Each changes which host or descriptor starts.
 
@@ -139,6 +138,14 @@ The packed launcher passed the normal editor session, exit with the input pipe o
 - `test_ttscservice_rejects_when_the_project_does_not_compile` retains failure at the first request to an invalid project. The candidate rejects an invalid update to an existing process.
 
 The Linux arm64 protocol registry requires separately recorded snapshot forwarding, resident process lifecycle and request bounds, spawn broker behavior, editor EOF, exit while stdin is open, session error ordering and default VSIX installation callbacks. The VSIX callback runs on a POSIX host.
+
+`compiler.loader-command-lifetimes` runs the original builtin Node peer and native containment controls on Linux arm64. `compiler.native-claim-recovery` uses the original holder and successor corpus on Windows. It stages only the native claim fixture and its producer. Both require candidate receipts.
+
+The Linux arm64 protocol registry also runs the two original `test_testproject_exit_*` entry points. Each needs its own receipt for actual process-exit cleanup or the retention of unresolved inputs.
+
+The Windows observer originally started with empty module and object caches and tried downloading `golang.org/x/sys` despite a verified copy in the run's Go cache. The observer now shares those Go caches and builds its own source snapshot and executable.
+
+The isolated Windows claim case passed with `GOPROXY=off`. Three original native handles were enrolled and retired. The successor produced both expected results and released the remaining claim.
 
 `compiler.scripted-transport` runs `test_e2e_compiler_stub` with the original launcher requests and six actual provenance rows. They cover preserved JSX, response-file argv, ambiguous and missing sources, an unsupported shown value and MTS output. The three `test_external_emit_provenance` units require the portable admission, attribution and unobservable-writer decisions. The original 41 scripted rows remain in rehearsal.
 

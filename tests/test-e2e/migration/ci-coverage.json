@@ -76,6 +76,9 @@
           "id": "packaging.windows-editor-server-shim"
         },
         {
+          "id": "compiler.native-claim-recovery"
+        },
+        {
           "id": "metro.worker-session"
         },
         {
@@ -203,6 +206,15 @@
         },
         {
           "id": "compiler.resident-service"
+        },
+        {
+          "id": "compiler.loader-command-lifetimes"
+        },
+        {
+          "id": "test_testproject_exit_removes_joined_temporary_roots"
+        },
+        {
+          "id": "test_testproject_exit_retains_owned_roots_with_unknown_descendants"
         },
         {
           "id": "compiler.scripted-transport"
@@ -424,6 +436,9 @@
         },
         {
           "id": "unplugin.turbopack-worker"
+        },
+        {
+          "id": "unplugin.vite-watch-record-recovery"
         },
         {
           "id": "unplugin.vite-serve"

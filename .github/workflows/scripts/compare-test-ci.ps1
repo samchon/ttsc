@@ -9,6 +9,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test-ci-observations.ps1')
 $coverage = Get-TestCiCoverage
+$unitLedger = Join-Path $PSScriptRoot '../../../tests/test-e2e/migration/unit-transfers.json'
+$unitLedgerDigest = (Get-FileHash -LiteralPath $unitLedger -Algorithm SHA256).Hash.ToLowerInvariant()
 
 function Get-ActionsJson([string]$Endpoint) {
   $result = gh api "repos/$Repository/actions/$Endpoint"
@@ -253,6 +255,15 @@ function Compare-Run($Build, $Legacy, $Test) {
   $cacheModes = @($cellResults.Profile | Select-Object -Unique)
   $checkouts = @($cellResults.Checkout | Select-Object -Unique)
   if ($cacheModes.Count -ne 1 -or $checkouts.Count -ne 1) { throw 'Mixed cell profiles in one cohort' }
+  foreach ($platform in @('win32-x64', 'linux-x64', 'darwin-arm64')) {
+    Assert-TestCiUnitTransfers (Get-ObservationFolder $Test 'unit' $platform) @{
+      checkout = $checkouts[0]
+      run = $Test.id
+      attempt = '1'
+      host = $platform
+      ledger = $unitLedgerDigest
+    }
+  }
 
   $unitFloor = Get-LastCompletion ($unitJobs[0].steps | Where-Object {
     $_.conclusion -eq 'success' -and $_.name -in @('Run pnpm run test:go', 'Run pnpm run test:go:7.1', 'Run pnpm run test:units', 'Save Completed Native Go Caches')

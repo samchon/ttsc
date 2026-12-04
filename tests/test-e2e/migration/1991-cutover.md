@@ -11,6 +11,8 @@ The `test` workflow runs the replacement while the `e2e` workflow preserves the 
 
 Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. Download `unit-observations-*` to inspect the exact owner records.
 
+Each selected TypeScript module must export a callable named after its file. A malformed module fails its run independently of healthy neighbors. Transfer receipts require start followed by success. TypeScript pairs must agree on writer and invocation identity and advance the writer sequence.
+
 The TypeScript unit step has a 30-minute timeout. Following steps verify and upload the unit observations after a step failure, so a stalled unit leaves its last import or invocation in the partial trace. macOS job `144880284375` stopped emitting console results during `test:units`; the console alone does not identify the unfinished operation.
 
 Run `47325771645` completed all candidate jobs. The macOS TypeScript unit step took 424 seconds. Linux x64 passed the installed 7.1 Graph case. This run predates the three added unit receipt requirements.
@@ -30,6 +32,7 @@ Download each run's artifacts into the directory named by its run ID. Preserve t
 
 ```powershell
 gh run download $testRunId --pattern 'boundary-observations-*-1' --dir (Join-Path $observationRoot $testRunId)
+gh run download $testRunId --pattern 'unit-observations-*-1' --dir (Join-Path $observationRoot $testRunId)
 gh run download $e2eRunId --pattern 'e2e-observations-*-1' --dir (Join-Path $observationRoot $e2eRunId)
 ```
 
@@ -48,6 +51,8 @@ The report records cell setup, test and runner durations. The whole-PR summary r
 The baseline Windows unit job spent 6 minutes 19 seconds compressing a Go cache before another job won the reservation. Unit jobs now publish the first-party Windows x64, Darwin arm64 and Linux x64 caches. The Linux arm64 boundary publishes its cache. Legacy E2E jobs only restore. The first-party keys can fall back to the shared build snapshots. Use the reported Go cache-save durations to attribute setup time. Record any remaining cache contention with each pair.
 
 The report checks the packed SDK's compiler version and compares the selected 7.1 leaf's version and gitHead with the legacy nightly. It checks the second Go SDK for the Windows and 7.1 delegation lanes. It requires the recorded IDs for every legacy batch and fallback callback. Review batch and nested fallback durations separately. The process summary reads nested traces, counts one observed start per writer and invocation, and lists incomplete writers. Attribute native phases using domain ownership counters and report unobserved work as unknown.
+
+Each timing pair also requires successful unit reports for all three unit hosts. Their checkout, Actions run and attempt must match the boundary receipts. The reports must cite the current unit ledger's digest.
 
 Use the Windows durations from baseline run `47176785190` to rank migration work. Exclude that run from the paired comparison because it lacks fallback receipts.
 
@@ -68,6 +73,8 @@ The following Windows controls ran against `e446b2be0`. Each unmodified owner pa
 | `packaging.compiler-outputs` | Resolve the compiler from the installed SDK root for every project. | The nightly leaf selected the root's TypeScript 7.0.2 manifest instead of its 7.1 alias. |
 
 The staged Evidence unit rejected a local Go overlay that allowed a host to cite zero units. The migration gate rejected a copied Windows trace with the Graph decoder return event omitted and passed after the event was restored.
+
+Two local runner controls exposed existing false verdicts. A selected empty or noncallable module produced no registration error, and the misnamed module ran its unrelated callback. The transfer gate accepted reversed Go and TypeScript event sequences while still rejecting a detached result.
 
 ## Removal and backout
 

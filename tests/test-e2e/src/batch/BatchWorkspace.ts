@@ -13,10 +13,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
-import factory, { TsPrinter } from "../../../../packages/factory/src/index";
 import { CompilerArchives } from "../../../utils/src/CompilerArchives";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { prepareEvidenceDependencies } from "../../../utils/src/evidence/prepareEvidenceDependencies";
+import { factoryStringCorpus } from "../../../utils/src/factoryStringCorpus";
 import { pnpmInvocation } from "../internal/pnpmInvocation";
 import { SourcePublication } from "../internal/ttsc/SourcePublication";
 import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
@@ -1157,7 +1157,7 @@ export namespace BatchWorkspace {
           ),
         ),
       });
-    const { source, expected } = printedValues();
+    const { source, expected } = factoryStringCorpus();
     await FileSystemIterator.write(root, { "src/factory-values.tsx": source });
     const bunEntry = fs.readFileSync(path.join(root, "bun-entry.mjs"), "utf8");
     fs.writeFileSync(
@@ -1325,90 +1325,6 @@ export namespace BatchWorkspace {
       projectAlias,
       cache,
       runtimeCliCache,
-    };
-  }
-
-  /** The original factory matrix supplies inputs before any printer runs. */
-  function printedValues(): {
-    source: string;
-    expected: Workspace["expected"];
-  } {
-    const cases: [string, string][] = [
-      ["empty", ""],
-      ["plain", "plain text"],
-      ["double quote", 'say "hello"'],
-      ["single quote", "it's text"],
-      ["both quotes", `"'`],
-      ["ampersand", "a&b"],
-      ["named entity text", "&quot;&amp;&apos;"],
-      ["numeric entity text", "&#13;&#x2028;"],
-      ["unknown entity text", "&unknown;"],
-      ["backslash", 'a\\b\\n\\"'],
-      ["markup", "<tag>{text}>"],
-      ["CRLF", "a\r\nb"],
-      ["CR", "a\rb"],
-      ["LF", "a\nb"],
-      ["LS", "a\u2028b"],
-      ["PS", "a\u2029b"],
-      ["DEL", "a\x7fb"],
-      ["high surrogate start", "a\ud800b"],
-      ["high surrogate end", "a\udbffb"],
-      ["low surrogate start", "a\udc00b"],
-      ["low surrogate end", "a\udfffb"],
-      ["astral pair", "a\u{1f600}b"],
-      ...Array.from({ length: 32 }, (_, code): [string, string] => [
-        `C0 ${code}`,
-        `a${String.fromCharCode(code)}b`,
-      ]),
-      ["combined payload", '\0\r\n\u2028\ud800\udfff&quot;\\n"'],
-    ];
-    const expected: { title: string; units: number[] }[] = [];
-    const printed: string[] = [];
-    for (const [name, value] of cases)
-      for (const singleQuote of [false, true])
-        for (const printWidth of [1, 200]) {
-          const printer = new TsPrinter({ printWidth });
-          const literal = factory.createStringLiteral(value, singleQuote);
-          for (const kind of ["attribute", "expression", "ordinary"]) {
-            const title = `${name}, singleQuote=${singleQuote}, width=${printWidth}, context=${kind}`;
-            expected.push({
-              title,
-              units: value.split("").map((unit) => unit.charCodeAt(0)),
-            });
-            const node =
-              kind === "ordinary"
-                ? literal
-                : factory.createJsxSelfClosingElement(
-                    factory.createIdentifier("div"),
-                    undefined,
-                    factory.createJsxAttributes([
-                      factory.createJsxAttribute(
-                        factory.createIdentifier("value"),
-                        kind === "expression"
-                          ? factory.createJsxExpression(undefined, literal)
-                          : literal,
-                      ),
-                    ]),
-                  );
-            printed.push(printer.print(node));
-          }
-        }
-    expected.push({
-      title: "independent numeric-entity specimen",
-      units: [
-        0, 13, 10, 8232, 55296, 57343, 38, 113, 117, 111, 116, 59, 92, 110, 34,
-      ],
-    });
-    printed.push(
-      '<div value="&#0;&#13;&#10;&#8232;&#55296;&#57343;&amp;quot;\\n&quot;" />',
-    );
-    return {
-      expected,
-      source: [
-        "declare global { namespace JSX { interface IntrinsicElements { div: { value: string } } } }",
-        "function jsx(_tag: string, props: { value: string }): string { return props.value; }",
-        `export const values = [${printed.join(",\n")}];`,
-      ].join("\n"),
     };
   }
 }

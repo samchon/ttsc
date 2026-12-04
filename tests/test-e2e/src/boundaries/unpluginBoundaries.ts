@@ -32,6 +32,7 @@ import { createTypeEdgeProject } from "../internal/unplugin/internal/adapter-web
 import { programRuns } from "../internal/unplugin/internal/real-native-envelope/programRuns";
 import { originalPositionFor } from "../internal/unplugin/internal/source-map/originalPositionFor";
 import { positionOf } from "../internal/unplugin/internal/source-map/positionOf";
+import { case_vite_build_record_recovery } from "./case_vite_build_record_recovery";
 
 interface IInstalledTarget {
   project: string;
@@ -74,6 +75,7 @@ export async function unpluginBoundaries(
       () => test_rollup_disposes_at_the_right_boundary(),
     ],
     ["unplugin.vite-serve", () => viteServeCorpus()],
+    ["unplugin.vite-watch-record-recovery", case_vite_build_record_recovery],
     [
       "unplugin.vite-wrappers",
       () => test_vite_build_serves_wrapper_queries_from_the_host(),

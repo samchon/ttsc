@@ -7,14 +7,26 @@ function Get-TestCiCoverage {
   return $coverage
 }
 
-function Read-TestCiProfile([string]$Folder, [hashtable]$Identity) {
-  $profile = Get-Content -LiteralPath (Join-Path $Folder 'ci-profile.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+function Read-TestCiJson([string]$File, [hashtable]$Identity) {
+  $observation = Get-Content -LiteralPath $File -Raw -ErrorAction Stop | ConvertFrom-Json
   foreach ($key in $Identity.Keys) {
-    if ($null -eq $profile.$key -or [string]$profile.$key -cne [string]$Identity[$key]) {
-      throw "Mismatched execution profile field $key in $Folder"
+    if ($null -eq $observation.$key -or [string]$observation.$key -cne [string]$Identity[$key]) {
+      throw "Mismatched observation field $key in $File"
     }
   }
-  return $profile
+  return $observation
+}
+
+function Read-TestCiProfile([string]$Folder, [hashtable]$Identity) {
+  return Read-TestCiJson (Join-Path $Folder 'ci-profile.json') $Identity
+}
+
+function Assert-TestCiUnitTransfers([string]$Folder, [hashtable]$Identity) {
+  $file = Join-Path $Folder 'test-unit-transfers.json'
+  $report = Read-TestCiJson $file $Identity
+  if ($report.failures -isnot [array] -or $report.failures.Count -ne 0) {
+    throw "Missing or unsuccessful unit verdict in $file"
+  }
 }
 
 function Assert-TestCiCaseOutcomes($Expected, $Observed) {

@@ -5,6 +5,7 @@ import {
   TestUnpluginRuntime,
 } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -34,7 +35,7 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  *
  * @evidence contracts/testing.md#behavioral-verification A Node config uses the built CommonJS entry and forks actual Node workers that require its returned transformer. Output, exit and native count bytes come from the real producer and authored upstream callback.
  * @evidence contracts/testing.md#independent-expectations The fixture independently expects PLUGIN:FIRST, PLUGIN:SECOND and PLUGIN:RECOVERED. The Go producer witnesses the actual read of the dependency in its reference graph, then appends one byte per successful invocation. Missing dependency diagnostics must name the authored path.
- * @evidence contracts/testing.md#distinguishing-cases Metro workers share a generation, survive compaction, rekey after an edit, forward an excluded file, reject a missing dependency and deliver after restoration. The additional native pool distinguishes Metro location remapping from Turbopack loader maps and callback records, then observes genuine type failure and repair in both residents.
+ * @evidence contracts/testing.md#distinguishing-cases Metro workers share a generation, survive compaction, rekey after an edit, forward an excluded file, reject a missing dependency and deliver after restoration. The additional native pool distinguishes warm reuse and excluded-file writes from a declaration edit, requiring exact record bytes, independent input hashes and native counts before exercising type failure and repair in both residents.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner invokes this function and awaits the fixture driver. The source-unit runner owns prepared cache-key and snapshot policy tests.
  * @evidence contracts/e2e.md#necessary-boundary Public config resolution, inherited session state, native compilation and actual worker shutdown cross Node processes. Prepared snapshots cannot certify the connection.
  * @evidence contracts/e2e.md#shared-execution Two workers share Metro's first fixture. A third consumes its edited, failed and recovered states. One separate native configuration serves Metro and Turbopack residents through the same success, failure and repair sequence. Their shared ApplyProgram counter distinguishes independent compiles.
@@ -186,9 +187,12 @@ async function runJointNativeSession(
   const initial = 'export const value = "authored-marker";\n';
   const source = path.join(root, "src/pool-routing/map.ts");
   const declaration = path.join(root, "src/pool-routing/types.d.ts");
+  const originalDeclaration = "export type Observed = string;\n";
+  const updatedDeclaration = "export type Observed = number;\n";
+  const bannerConfig = JSON.stringify({ text: banner });
   TestProject.writeFiles(root, {
     "package.json": '{"private":true,"type":"commonjs"}\n',
-    "banner.config.json": JSON.stringify({ text: banner }),
+    "banner.config.json": bannerConfig,
     "tsconfig.json": JSON.stringify({
       compilerOptions: {
         target: "ES2022",
@@ -218,7 +222,7 @@ async function runJointNativeSession(
     "src/bundle.ts":
       'export const authoredMarker = "__TTSC_NATIVE_PIPELINE__";\n',
     "src/pool-routing/map.ts": initial,
-    "src/pool-routing/types.d.ts": "export type Observed = string;\n",
+    "src/pool-routing/types.d.ts": originalDeclaration,
   });
   const modules = path.join(root, "node_modules/@ttsc");
   fs.mkdirSync(modules, { recursive: true });
@@ -302,13 +306,14 @@ async function runJointNativeSession(
           path.dirname(value.dependencies[0]),
           path.join(root, "node_modules/.cache/ttsc/unplugin/records"),
         );
-        const record = JSON.parse(
-          fs.readFileSync(value.dependencies[0], "utf8"),
-        );
+        const record = readProjectRecordFile(value.dependencies[0]);
+        assert.ok(record, "the delivered record must decode");
         assert.equal(record.root, root);
         assert.equal(record.tsconfig, path.join(root, "tsconfig.json"));
-        assert.ok(
-          Object.hasOwn(record.inputs, path.join(root, "banner.config.json")),
+        assertFileProof(
+          record,
+          path.join(root, "banner.config.json"),
+          bannerConfig,
         );
         const marker = JSON.stringify(expected);
         const generated = positionOf(value.content, marker);
@@ -338,11 +343,37 @@ async function runJointNativeSession(
 
       const recordPath: string = second.value.dependencies[0];
       const recordBytes = () => fs.readFileSync(recordPath, "utf8");
+      const accepted = recordBytes();
       const beforeEdit = readProjectRecordFile(recordPath);
       assert.ok(beforeEdit, recordPath);
       const previousProof = beforeEdit.inputs[declaration];
-      assert.ok(previousProof, "the native record must name the declaration");
-      fs.writeFileSync(declaration, "export type Observed = number;\n");
+      assertFileProof(beforeEdit, declaration, originalDeclaration);
+      const assertReused = async (phase: string) => {
+        const [warmMetro, warmLoader] = await request(phase);
+        assert.equal(warmMetro.error, undefined);
+        assert.equal(warmLoader.error, undefined);
+        assert.equal(warmMetro.value.ast.source, ast.source);
+        assertLoader(warmLoader.value, "authored-marker");
+        assert.deepEqual(warmLoader.value.dependencies, [recordPath]);
+        assert.equal(
+          recordBytes(),
+          accepted,
+          `${phase} should keep the record`,
+        );
+        assert.equal(
+          programRuns(runLog),
+          1,
+          `${phase} should reuse the Program`,
+        );
+      };
+      await assertReused("unchanged");
+      fs.writeFileSync(
+        path.join(root, "passthrough/tool.ts"),
+        "export const outsideProgram = 2;\n",
+      );
+      await assertReused("excluded-source-write");
+
+      fs.writeFileSync(declaration, updatedDeclaration);
       let signal = beforeEdit.signal;
       const waitForMove = () =>
         waitFor(
@@ -369,10 +400,9 @@ async function runJointNativeSession(
       assert.equal(fs.readFileSync(source, "utf8"), initial);
       assert.equal(programRuns(runLog), 2);
       const redelivered = recordBytes();
-      const updatedProof =
-        readProjectRecordFile(recordPath)?.inputs[declaration];
-      assert.ok(updatedProof, "redelivery must retain the declaration");
-      assert.notDeepEqual(updatedProof, previousProof);
+      const afterEdit = readProjectRecordFile(recordPath);
+      assert.ok(afterEdit, recordPath);
+      assertFileProof(afterEdit, declaration, updatedDeclaration);
       await delay(5_000);
       assert.equal(recordBytes(), redelivered, "redelivery settles the signal");
 
@@ -413,4 +443,28 @@ async function runJointNativeSession(
     ],
     "Metro and Turbopack native session failed",
   );
+}
+
+/** Compare the record's observed bytes with independently authored bytes. */
+function assertFileProof(
+  record: NonNullable<ReturnType<typeof readProjectRecordFile>>,
+  file: string,
+  contents: string,
+): void {
+  const evidence = record.inputs[file];
+  assert.ok(evidence, `Missing proof for ${file}`);
+  assert.equal(evidence.missing, false, file);
+  const expected = createHash("sha256").update(contents).digest("hex");
+  const state = evidence.state;
+  assert.ok(state, `Missing byte state for ${file}`);
+  if (state.codec === "predicates") {
+    assert.deepEqual(
+      state.observation.readFile,
+      { ok: true, hash: expected },
+      file,
+    );
+  } else {
+    assert.ok(state.codec === "host" || state.codec === "graph", file);
+    assert.equal(state.hash, expected, file);
+  }
 }

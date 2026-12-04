@@ -47,6 +47,7 @@ import type { TtscProjectRegistration } from "./transform/watch/TtscProjectRegis
 import { createViteBuildLifecycle } from "./vite/createViteBuildLifecycle";
 import { createViteServeInputWatch } from "./vite/createViteServeInputWatch";
 import { createViteServeWatchHooks } from "./vite/createViteServeWatchHooks";
+import { includeViteRollupProjectRecords } from "./vite/includeViteRollupProjectRecords";
 import { installViteDependencyScanPlugins } from "./vite/installViteDependencyScanPlugins";
 import { TTSC_SOURCE_MAP_STASH } from "./webpack/TTSC_SOURCE_MAP_STASH";
 import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoader";
@@ -278,6 +279,10 @@ const unpluginFactory: UnpluginFactory<
           transformCache,
           hostDeclaresPolling(process.env, viteLifecycle.usePolling),
         );
+        const usesRolldown =
+          (this?.meta as { rolldownVersion?: string } | undefined)
+            ?.rolldownVersion !== undefined;
+        if (!usesRolldown) includeViteRollupProjectRecords(config);
         installViteDependencyScanPlugins(
           config,
           isTransformTarget,
@@ -304,10 +309,7 @@ const unpluginFactory: UnpluginFactory<
               },
             );
           },
-          (this?.meta as { rolldownVersion?: string } | undefined)
-            ?.rolldownVersion === undefined
-            ? "esbuild"
-            : "rolldown",
+          usesRolldown ? "rolldown" : "esbuild",
         );
       },
       // Compiler dependencies belong to the filesystem watch graph. Vite's

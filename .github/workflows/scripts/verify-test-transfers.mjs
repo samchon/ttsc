@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,15 +8,10 @@ import { fileURLToPath } from "node:url";
 // The ordinary runners produce these records on actual entry and settlement.
 // The migration ledger supplies only the identities that must appear.
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
-const expected = JSON.parse(
-  fs.readFileSync(
-    new URL(
-      "tests/test-e2e/migration/unit-transfers.json",
-      new URL("../../../", import.meta.url),
-    ),
-    "utf8",
-  ),
+const ledger = fs.readFileSync(
+  path.join(repository, "tests/test-e2e/migration/unit-transfers.json"),
 );
+const expected = JSON.parse(ledger.toString("utf8"));
 const root = process.env.RUNNER_TEMP;
 assert(path.isAbsolute(root ?? ""), "RUNNER_TEMP must be absolute");
 const failures = [];
@@ -28,6 +24,7 @@ const report = {
   attempt: process.env.GITHUB_RUN_ATTEMPT,
   host: `${process.platform}-${process.arch}`,
   node: process.versions.node,
+  ledger: createHash("sha256").update(ledger).digest("hex"),
   go: {},
   typescript: {},
   failures,
@@ -53,18 +50,17 @@ function readRows(file) {
     });
 }
 
-function verify(label, rows, start, pass, action) {
-  const entered = rows.filter((row) => action(row) === start);
-  const outcomes = rows.filter((row) => action(row) !== start);
-  if (
-    entered.length !== 1 ||
-    outcomes.length !== 1 ||
-    action(outcomes[0]) !== pass
-  )
-    failures.push(
-      `${label}: expected one ${start} and one ${pass}, observed ${rows.map(action).join(", ") || "no records"}`,
-    );
-  return { entered, outcomes };
+function verify(label, rows, start, pass, action, identify) {
+  const actions = rows.map(action);
+  const failure =
+    actions.length !== 2 || actions[0] !== start || actions[1] !== pass
+      ? `expected ${start} followed by ${pass}, observed ${actions.join(", ") || "no records"}`
+      : identify?.(rows[0], rows[1]);
+  if (failure !== undefined) failures.push(`${label}: ${failure}`);
+  return {
+    entered: rows.filter((_, index) => actions[index] === start),
+    outcomes: rows.filter((_, index) => actions[index] !== start),
+  };
 }
 
 for (const target of ["7.0", "7.1"]) {
@@ -99,6 +95,22 @@ for (const file of fs.readdirSync(traceRoot, { throwIfNoEntry: false }) ?? []) {
   if (!file.endsWith(".jsonl")) continue;
   for (const row of readRows(path.join(traceRoot, file))) {
     if (!["test-invocation", "test-result"].includes(row.event)) continue;
+    if (
+      row.schema !== 1 ||
+      typeof row.instance !== "string" ||
+      !Number.isSafeInteger(row.writerPid) ||
+      row.writerPid < 1 ||
+      file !== `${row.writerPid}-${row.instance}.jsonl` ||
+      !Number.isSafeInteger(row.sequence) ||
+      row.sequence < 1 ||
+      typeof row.invocation !== "string" ||
+      !row.invocation.startsWith(`${row.instance}:`) ||
+      typeof row.data?.file !== "string" ||
+      !path.isAbsolute(row.data.file)
+    ) {
+      failures.push(`Invalid test event identity in ${file}`);
+      continue;
+    }
     const relative = path
       .relative(repository, row.data.file)
       .split(path.sep)
@@ -109,16 +121,26 @@ for (const file of fs.readdirSync(traceRoot, { throwIfNoEntry: false }) ?? []) {
   }
 }
 for (const file of expected.typescript) {
-  const result = verify(
+  report.typescript[file] = verify(
     file,
     typescript.get(file) ?? [],
     "test-invocation",
-    "returned",
-    (row) => (row.event === "test-invocation" ? row.event : row.data.outcome),
+    "test-result:returned",
+    (row) =>
+      row.event === "test-invocation"
+        ? row.event
+        : `${row.event}:${row.data.outcome}`,
+    (invocation, outcome) => {
+      if (
+        invocation.instance !== outcome.instance ||
+        invocation.writerPid !== outcome.writerPid ||
+        invocation.invocation !== outcome.invocation
+      )
+        return "invocation and result are from different calls";
+      if (invocation.sequence >= outcome.sequence)
+        return "result sequence does not follow its invocation";
+    },
   );
-  if (result.entered[0]?.invocation !== result.outcomes[0]?.invocation)
-    failures.push(`${file}: invocation and result are from different calls`);
-  report.typescript[file] = result;
 }
 
 fs.writeFileSync(

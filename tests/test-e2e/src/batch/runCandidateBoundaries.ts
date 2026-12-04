@@ -515,6 +515,11 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       });
     }
     if (selected === "win32-x64") {
+      await run("compiler.native-claim-recovery", async () => {
+        const { case_compiler_dead_claim } =
+          await import("../boundaries/case_compiler_dead_claim");
+        await case_compiler_dead_claim();
+      });
       await run("metro.worker-session", async () => {
         const test =
           await import("../boundaries/test_e2e_metro_worker_session");

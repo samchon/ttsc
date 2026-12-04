@@ -59,6 +59,7 @@
   },
   "typescript": [
     "tests/test-evidence/src/features/test_evidence_config_preserves_public_rule_types.ts",
+    "tests/test-factory/src/features/expressions/test_string_corpus_preserves_utf16_values.ts",
     "tests/test-graph/src/features/test_ttscgraph_citations_preserve_carrier_coverage.ts",
     "tests/test-graph/src/features/test_ttscgraph_details_preserve_identity_and_cap_fanout.ts",
     "tests/test-graph/src/features/test_ttscgraph_document_links_obey_focus_and_result_schema.ts",
@@ -79,16 +80,20 @@
     "tests/test-ttsc/src/features/ttsx-runtime/test_runtimebuildcache_replays_only_changed_source_bytes.ts",
     "tests/test-ttsc/src/features/utility/test_case_receipts_require_observed_outcomes.ts",
     "tests/test-ttsc/src/features/utility/test_scenario_ownership_follows_selected_callback_registrations.ts",
+    "tests/test-ttsc/src/features/utility/test_test_executor_requires_each_named_case.ts",
+    "tests/test-ttsc/src/features/utility/test_unit_transfer_gate_requires_ordered_receipts.ts",
     "tests/test-ttsc/src/features/watch/test_project_input_compiler_output_overlap_is_reused.ts",
     "tests/test-ttsc/src/features/watch/test_project_input_snapshots_reject_non_local_paths_and_mismatched_roots.ts",
     "tests/test-ttsc/src/features/watch/test_resident_check_watch_change_forwards_program_invalidation.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_matches_remaining_tsgo_output_semantics.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_models_effective_adjacent_and_incremental_outputs.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_preserves_authoritative_inputs_and_json_outputs.ts",
+    "tests/test-unplugin/src/features/adapters/test_vite_rollup_build_watches_project_records.ts",
     "tests/test-unplugin/src/features/adapters/test_watch_bridge_takes_every_record_at_its_first_pass.ts",
     "tests/test-unplugin/src/features/test_project_record_proofs_cover_offline_restart_edits.ts",
     "tests/test-unplugin/src/features/transform/test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_layout.ts",
     "tests/test-unplugin/src/features/transform/test_cached_delivery_shares_one_owner_and_repeats_watch_handoffs.ts",
+    "tests/test-unplugin/src/features/transform/test_project_record_recovers_an_accepted_missing_path.ts",
     "tests/test-wasm/src/features/build/test_wasm_release_build_arguments_match_metadata.ts"
   ]
 }

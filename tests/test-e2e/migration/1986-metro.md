@@ -8,7 +8,7 @@ Line numbers refer to the baseline [`test_e2e_metro_batch.ts`](../src/features/t
 
 ### Entry, preparation and native plugin lifecycle
 
-Lines 181–204 collect three verdicts after each settles. `loaderCommandLifetimeCorpus` observes real line-frame startup, cancellation, retained diagnostic bytes, process closure, and failure outcomes. `deadCompilerClaimCorpus` observes the actual held compiler claim, the waiting interval, owner exit and recovery. These stay with the compiler/watch lifecycle boundary. The main pool costs exclude those verdicts only when its own diagnostic interval begins after they join.
+The legacy entry collects three verdicts after each settles. The transport and claim callbacks also run under `compiler.loader-command-lifetimes` and `compiler.native-claim-recovery`. Keep their timings separate from the main pool.
 
 Lines 206–836 start one tracked observation and session workspace. They preserve identical source and cache selection for equivalent inputs, separate caches and binaries for changed inputs, descriptor/cache identity and refusal, pruned input controls, actual built transforms and managed cleanup. The native owner is [#1983](https://github.com/samchon/ttsc/issues/1983). The compile log is read before the first transform and is an independent Program counter. Opaque setup and unused cache directories cannot substitute for the actual native result.
 
@@ -107,6 +107,8 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 The candidate keeps the original Metro worker sharing and repair. Two additional resident Node processes reuse the original loader-pool transport and one small TypeScript project. They verify the shared native generation, independent Metro AST and Turbopack map coordinates, one record dependency, repeated type failure and repaired delivery. The legacy rows above retain larger native input populations and the native-only predicate and alias histories.
 
 The same pair catches a declaration edit after the Turbopack loader returns and before redelivery. Two complete signal records carry the previous proof, then redelivery through both workers publishes a fresh proof with one additional native compilation. The delivered source stays byte-for-byte identical and the acknowledged record stays quiet for five seconds. The complete focused Metro and Turbopack boundary passed on Windows. An expanded hosted receipt is pending.
+
+Unchanged delivery and a write to the excluded TypeScript file must keep the original record bytes and the first native compile count. The persisted declaration and banner input proofs must match hashes of the authored bytes. Broader membership and producer predicate transitions still need their own equivalent candidate assertions.
 
 One focused Windows run passed both Metro phases. Its local cold wall time was 350,629 ms. The original three-worker phase took 94,738 ms and recorded three successful producer invocations. This run supplies no matched CI timing.
 

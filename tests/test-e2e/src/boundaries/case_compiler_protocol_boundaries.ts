@@ -1,5 +1,8 @@
+import { loaderCommandLifetimeCorpus } from "../batch/loaderCommandLifetimeCorpus";
 import { test_residenttransformprocess_lifecycle } from "../features/ttsc/api/test_residenttransformprocess_lifecycle";
 import { test_residenttransformprocess_request_bounds } from "../features/ttsc/api/test_residenttransformprocess_request_bounds";
+import { test_testproject_exit_removes_joined_temporary_roots } from "../features/ttsc/api/test_testproject_exit_removes_joined_temporary_roots";
+import { test_testproject_exit_retains_owned_roots_with_unknown_descendants } from "../features/ttsc/api/test_testproject_exit_retains_owned_roots_with_unknown_descendants";
 import { test_spawn_sync_resilient_broker_preserves_process_contract } from "../features/ttsc/project/test_spawn_sync_resilient_broker_preserves_process_contract";
 import { case_snapshot_compiler_preserves_forwarded_arguments } from "../features/ttsc/scenes/case_snapshot_compiler_preserves_forwarded_arguments";
 import { test_ttscserver_exits_on_exit_while_stdin_stays_open } from "../features/ttsc/ttscserver/test_ttscserver_exits_on_exit_while_stdin_stays_open";
@@ -15,8 +18,8 @@ import { test_vscode_install_script_installs_default_bundled_vsix } from "../fea
  *
  * @evidence contracts/testing.md#behavioral-verification Each listed invocation calls its original real process or native compiler path, settles child outcomes and retains its independent verdict.
  * @evidence contracts/testing.md#independent-expectations Authored output and argv, literal closure statuses, requested cancellation and original error objects remain the oracles of the invoked owners.
- * @evidence contracts/testing.md#distinguishing-cases Snapshot options, resident rejection and shutdown, broker process behavior, server EOF, live-input exit, primary error ordering and default VSIX selection each have a separate receipt.
- * @evidence contracts/testing.md#execution-ownership The Linux arm64 compatibility entry supplies the receipt recorder. All eight callbacks are required on that cell, including the POSIX VSIX command which is unavailable on Windows.
+ * @evidence contracts/testing.md#distinguishing-cases Snapshot options, resident rejection and shutdown, broker process behavior, loader framing and contained cancellation, temporary-root cleanup and retention, server EOF, live-input exit, primary error ordering and default VSIX selection each have a separate receipt.
+ * @evidence contracts/testing.md#execution-ownership The Linux arm64 compatibility entry supplies the receipt recorder. All eleven callbacks are required on that cell, including the POSIX VSIX command which is unavailable on Windows.
  * @evidence contracts/e2e.md#necessary-boundary Direct units can observe policy but cannot prove a real process receives an argv, terminates over a pipe or forwards the installed extension path.
  * @evidence contracts/e2e.md#shared-execution Each callback borrows built workspace artifacts and owns only the actual process lifetimes needed for its distinct terminal cases. No shared consumer preparation or package build is invoked.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Process cases use independent fixtures or ephemeral peers. The invoked owners retain uncertain inputs and settle before the next receipt.
@@ -28,6 +31,15 @@ export async function case_compiler_protocol_boundaries(
     action: () => void | false | Promise<void | false>,
   ) => Promise<void>,
 ): Promise<void> {
+  await run("compiler.loader-command-lifetimes", loaderCommandLifetimeCorpus);
+  await run(
+    "test_testproject_exit_removes_joined_temporary_roots",
+    test_testproject_exit_removes_joined_temporary_roots,
+  );
+  await run(
+    "test_testproject_exit_retains_owned_roots_with_unknown_descendants",
+    test_testproject_exit_retains_owned_roots_with_unknown_descendants,
+  );
   await run(
     "case_snapshot_compiler_preserves_forwarded_arguments",
     case_snapshot_compiler_preserves_forwarded_arguments,

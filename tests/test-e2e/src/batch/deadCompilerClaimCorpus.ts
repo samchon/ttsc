@@ -7,7 +7,6 @@ import path from "node:path";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { NativeProcessObserver } from "../../../utils/src/NativeProcessObserver";
 import { waitFor } from "../../../utils/src/internal/waitFor";
-import { BatchWorkspace } from "./BatchWorkspace";
 
 /**
  * Verifies an interrupted real holder cannot strand a shared native claim.
@@ -33,16 +32,18 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Only owned Node children receive kill requests. Native retirement uses acquired originals; enrollment qualifies its still-live original Node holder, and pending observation ends on the actual owner error/close rather than clock age. Gates live outside the selected source graph. Failed release avoids a circular wait, independently closes known Node/observer owners and retains inputs so the ordinary outer group/job can retire remaining descendants. Observer close is not target retirement, and unknown closure forbids source restoration or shared reuse.
  * @evidence contracts/e2e.md#preserved-coverage Retains the holder lock/token, actual interruption, residual claim, survivor PROBED, three receipts and empty final lock. Both completed holds retain source mutation, unchanged TEMP/TMP/TMPDIR, the deliberate elapsed-at-least-five-second workload and separately reported initial/intertick/terminal gap measurements. Source restoration, gate cleanup and every independent failure retain their own outcomes; raw Linux native state before this correction remains unproved.
  */
-export async function deadCompilerClaimCorpus(
-  workspace: BatchWorkspace.Workspace,
-): Promise<void> {
-  const root = path.join(workspace.root, "tools/native-dead-claim");
+export async function deadCompilerClaimCorpus(props: {
+  root: string;
+  cache: string;
+  retain(reason: string): void;
+}): Promise<void> {
+  const { root, cache, retain } = props;
   const session = path.join(root, "claim-store");
   const log = path.join(root, "native-runs.log");
   const source = path.join(root, "src/mod.ts");
   const original = fs.readFileSync(source);
   const nonce = crypto.randomUUID();
-  const gates = path.join(workspace.cache, "dead-claim-lifetimes-" + nonce);
+  const gates = path.join(cache, "dead-claim-lifetimes-" + nonce);
   assert.equal(fs.existsSync(session), false);
   assert.equal(fs.existsSync(log), false);
   fs.mkdirSync(session);
@@ -118,7 +119,7 @@ export async function deadCompilerClaimCorpus(
         cwd: root,
         env: {
           ...process.env,
-          TTSC_CACHE_DIR: workspace.cache,
+          TTSC_CACHE_DIR: cache,
           TTSC_UNPLUGIN_TRANSFORM_SESSION: session,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -420,7 +421,7 @@ export async function deadCompilerClaimCorpus(
     }
     if (!workersJoined || !nativesJoined || !observerJoined) {
       try {
-        BatchWorkspace.retain(
+        retain(
           "dead-claim original lifetime remained unresolved; retained gate directory: " +
             gates,
         );
@@ -434,7 +435,7 @@ export async function deadCompilerClaimCorpus(
       } catch (error) {
         failures.push(error);
         try {
-          BatchWorkspace.retain("dead-claim source restoration failed");
+          retain("dead-claim source restoration failed");
         } catch (retentionError) {
           failures.push(retentionError);
         }
@@ -449,7 +450,7 @@ export async function deadCompilerClaimCorpus(
       } catch (error) {
         failures.push(error);
         try {
-          BatchWorkspace.retain("dead-claim rendezvous cleanup failed");
+          retain("dead-claim rendezvous cleanup failed");
         } catch (retentionError) {
           failures.push(retentionError);
         }
