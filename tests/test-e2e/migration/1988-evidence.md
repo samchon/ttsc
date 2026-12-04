@@ -4,7 +4,7 @@ Source baseline `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. Native owners below 
 
 ## Generated consumer
 
-`test_e2e_evidence_batch` invokes `case_evidence_backend_claims_activate_after_generation` on TypeScript 7.0. TypeScript 7.1 explicitly skips this case because typia's native transform requires 7.0. The candidate `evidence.backend` keeps that skip and the complete generated-consumer walk.
+`test_e2e_evidence_batch` invokes the generated consumer on TypeScript 7.0. Both runners record a skip on 7.1 because typia's native transform requires 7.0.
 
 | Baseline phase | Independent assertion and surviving owner |
 | --- | --- |
@@ -19,6 +19,10 @@ Source baseline `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. Native owners below 
 | Cleanup | Unknown readers retain borrowed archive and workspace inputs. Successful closure releases the verified physical workspace. Kept in `evidence.backend`. |
 
 The five legacy activation phases invoke `build:prisma` after each change, in addition to the initial generation. The candidate calls it only after the initial preparation and the changed schema. The DTO, controller and test phases change Evidence configuration or TypeScript inputs, which neither Prisma generator reads. Compiler arguments and activation diagnostics stay in the real generated workspace.
+
+The candidate runs the API and backend commands once each with claims disabled and once each after their final unlock. It checks every claim's diagnostic identity in the corresponding output. The legacy runner still checks every intermediate state through its package command.
+
+`TestEvidenceSemanticStagedUnlockChainPreservesEveryIntermediateObligation` checks activation prefixes directly. It verifies exact claim identities and targets, including two package accessors and the same heading owed by separate claims. The generated consumer still checks delivered requirements, real Prisma and SDK generation, and installed accessor discovery.
 
 ## Linked consumer transitions
 

@@ -54,7 +54,7 @@ These files have no caller in the baseline runner. Their assertions require an e
 | `case_ttscgraph_dump_resolves_pnpm_workspace_edges` | `graphIdentityCorpus` retains actual links and matching call/type/heritage facts; it does not assert pnpm install behavior. |
 | `case_ttscgraph_dump_resolves_tsconfig_path_aliases` | Native alias call/type witnesses retained in `graphIdentityCorpus`. |
 | `case_ttscgraph_dump_survives_unresolved_workspace_import` | Unresolved shared import outcomes and alias absence remain in `graphIdentityCorpus` through link removal. |
-| `case_ttscgraph_installed_decoders_validate_wire_shapes` | `test_ttscgraph_wire_decoders_reject_malformed_contracts` and projection validation units provide direct semantics. Equivalence of every dormant built view/native decoder negative is unverified. |
+| `case_ttscgraph_installed_decoders_validate_wire_shapes` | `test_ttscgraph_wire_decoders_reject_malformed_contracts` runs all eleven original negatives through the built decoders in process. It also tests missing versions, an unknown mode and a malformed carried dump. `graph.transport` and `graph.native-lifetimes` supply native producer coverage. |
 | `case_ttscgraph_installed_launcher_preserves_argument_boundary` | `graph.native-lifetimes` invokes the real installed-copy argv controls. |
 | `case_ttscgraph_mcp_client_joins_actual_transport_lifetimes` | The active line-peer boundary owns actual child and pipe settlement. The dormant test-client-specific negative matrix still needs a disposition. |
 | `case_ttscgraph_member_relations_follow_checker_dispatch` | `TestMemberRelationEdgesPreserveCheckerBoundaries` and `TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations` cover native facts; the dormant exact MCP combination is unverified. |
