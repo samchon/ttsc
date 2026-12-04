@@ -8,7 +8,11 @@ const inspect = api("inspectDependencyBuildLock");
 const reclaim = api("reclaimDependencyBuildLock");
 const release = api("releaseDependencyBuildLock");
 const lock = path.join(root, "entry.lock");
-const write = (name, value) => fs.writeFileSync(path.join(root, name), JSON.stringify(value));
+const write = (name, value) => {
+  const file = path.join(root, name);
+  fs.writeFileSync(file + ".pending", JSON.stringify(value));
+  fs.renameSync(file + ".pending", file);
+};
 const wait = (name) => {
   const deadline = Date.now() + 120000;
   while (!fs.existsSync(path.join(root, name))) {
