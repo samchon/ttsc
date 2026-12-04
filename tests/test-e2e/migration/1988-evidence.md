@@ -20,7 +20,7 @@ Source baseline `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. Native owners below 
 
 The five legacy activation phases invoke `build:prisma` after each change, in addition to the initial generation. The candidate calls it only after the initial preparation and the changed schema. The DTO, controller and test phases change Evidence configuration or TypeScript inputs, which neither Prisma generator reads. Compiler arguments and activation diagnostics stay in the real generated workspace.
 
-Both runners check each unlock through its package command. A local grouped run reported an empty installed SDK reference for `backend-tests`. The installed package resolution still needs a focused reproduction before combining these commands.
+Both runners check each unlock through its package command. The local Windows `backend-tests` failure came from a pnpm junction whose target ended in a separator. `TestGraphPackageGlobsFollowALinkedInstall/ancestor_install_with_trailing_separator` reproduces the empty SDK population with the actual filesystem and requires the expected exported obligation after the fix.
 
 `TestEvidenceSemanticStagedUnlockChainPreservesEveryIntermediateObligation` checks activation prefixes directly. It verifies exact claim identities and targets, including two package accessors and the same heading owed by separate claims. The generated consumer still checks delivered requirements, real Prisma and SDK generation, and installed accessor discovery.
 
@@ -124,5 +124,7 @@ The scene exports `case_evidence_bridge_preserves_observed_json_transport`, `cas
 The Dec 3 Windows baseline recorded 312,647 ms for the backend batch and 336,357 ms for the Evidence fallback callback. The candidate shares exact compiler archives with the installed suite. Source ownership alone cannot establish candidate duration, pack/cache counts or native Program totals. Read the paired CI phase and process receipts before retiring any legacy registration.
 
 Read `evidence.backend` as generated workspace preparation and activation. The linked compiler manifest and setup duration appear in `TTSC_EVIDENCE_LINKED_COMPILER`. The Linux nightly cell also runs `evidence.consumer` through its linked workspace compiler. An actual installed 7.1 consumer needs a separate target witness. The watch prints mutation durations, including each phase's input restoration. A local Windows watch probe still invoked `fsutil.exe` more than six minutes after watch startup. That observation establishes repeated case-policy work, but neither its total count nor the paired CI duration.
+
+Candidate run `47399998383` spent 477.8 seconds in the Windows backend. Its SDK script took 291.3 seconds, including Go builds of 109.3 and 100.3 seconds. The backend now uses the run's validated Go object cache. Its workspace, generated client, plugin cache and native scratch keep their original owners.
 
 The earlier compact Windows consumer passed in 340,849 ms after the shared launcher build settled. The run covered both ancestor edits, the exact Swagger HTTP query, resident document publication and cleanup. An earlier watch run failed before issuing an HTTP request. Its nested compiler diagnostic was unavailable. A separate one-shot check passed with the same authored fixtures. These local results do not provide a paired CI timing.

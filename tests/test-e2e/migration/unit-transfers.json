@@ -9,6 +9,8 @@
       "TestGraphDistinguishesEqualLeafPackageAccessors",
       "TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets",
       "TestGraphNamesTheRootedPrismaExclusionCarrier",
+      "TestGraphPackageGlobsFollowALinkedInstall/ancestor_install_with_trailing_separator",
+      "TestGraphPackageGlobsFollowALinkedInstall/ordinary",
       "TestGraphPreservesRejectedHeadingAnnotationCounts",
       "TestGraphRefreshesRenamedClaimTargets",
       "TestGraphResolvesMarkdownCitationsFromTheProjectRoot",
