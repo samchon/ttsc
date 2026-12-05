@@ -3,9 +3,9 @@ package linthost
 import (
   "crypto/sha256"
   "encoding/hex"
+  "maps"
   "os"
   "path/filepath"
-  "sort"
   "strings"
 )
 
@@ -89,16 +89,7 @@ func (c *consultedWorkspaceInputs) snapshot() map[string]string {
   if c == nil || len(c.observed) == 0 {
     return nil
   }
-  keys := make([]string, 0, len(c.observed))
-  for key := range c.observed {
-    keys = append(keys, key)
-  }
-  sort.Strings(keys)
-  out := make(map[string]string, len(keys))
-  for _, key := range keys {
-    out[key] = c.observed[key]
-  }
-  return out
+  return maps.Clone(c.observed)
 }
 
 func workspaceInputFailure(err error) string {

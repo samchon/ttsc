@@ -693,8 +693,8 @@ function runWatch(
   let completedBuilds = 0;
   const resident =
     invocation.files.length === 0 ? new ResidentCheckWatchSession() : undefined;
-  // Delegated workspace projects are checked each cycle as a one-shot check
-  // checks them, and each is watched so its own edits start a cycle (#1994).
+  // Each cycle checks the delegated workspace projects a one-shot check would,
+  // and watches each one so its own edits start a cycle (#1994).
   const workspace =
     invocation.files.length === 0
       ? new WorkspaceProjectWatch(invocation, {
@@ -814,7 +814,7 @@ function runWatch(
       }
       // Delegated projects register, publish and verify before the cycle ends,
       // so a change they report afterwards requests the next one.
-      if (!closed) await workspace?.settle();
+      if (!closed) await workspace?.settle(completed);
       running = false;
     }
     if (rerun) {
