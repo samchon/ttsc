@@ -1,0 +1,68 @@
+package main
+
+import (
+  "context"
+  "errors"
+  "os"
+  "path/filepath"
+  "testing"
+  "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
+  "golang.org/x/sys/windows"
+)
+
+// TestPrepareSelectedPackReportsDeniedLockCreation verifies that a staging
+// directory refusing new files fails preparation at once instead of waiting
+// for a lock that can never settle.
+//
+// Windows reports both a denied create and a create over a delete-pending name
+// as access denied. Only the pending deletion clears by itself.
+//
+//  1. Deny file creation in the store's staging directory.
+//  2. Prepare one pack under a context that outlives a few retries only.
+//  3. Require the access-denied error rather than the context deadline.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls production pack preparation against a real store whose staging directory carries a deny-create access rule. Asserts the returned error class and the elapsed time.
+// @evidence contracts/testing.md#independent-expectations The authored access rule denies adding a file, so the lock name never exists and no deletion is pending. The preparation must therefore end with the operating system's permission error.
+// @evidence contracts/testing.md#distinguishing-cases A denied create with no lock name present contrasts with TestAccountArtifactStoreDeletePending, where access denial comes from a pending deletion that clears by itself.
+// @evidence contracts/testing.md#execution-ownership This Windows Go test owns a temporary store, restores the directory's access rule before cleanup and starts no child or transfer.
+func TestPrepareSelectedPackReportsDeniedLockCreation(t *testing.T) {
+  store, err := openArtifactStore(t.TempDir(), nil)
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer store.close()
+  staging := filepath.Join(store.path, "base", "staging")
+  if err := os.MkdirAll(staging, 0700); err != nil {
+    t.Fatal(err)
+  }
+  setDirectoryACL(t, staging, "D:P(D;;0x2;;;WD)(A;OICI;FA;;;WD)")
+  t.Cleanup(func() { setDirectoryACL(t, staging, "D:P(A;OICI;FA;;;WD)") })
+
+  ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+  defer cancel()
+  pack := packageartifacts.Pack{Name: "denied", SHA256: "0000000000000000000000000000000000000000000000000000000000000000"}
+  started := time.Now()
+  _, err = prepareSelectedPack(ctx, store, pack, nil, &preparationReceipt{})
+  if !errors.Is(err, os.ErrPermission) || errors.Is(err, context.DeadlineExceeded) {
+    t.Fatalf("denied lock creation returned %v after %s", err, time.Since(started))
+  }
+}
+
+func setDirectoryACL(t *testing.T, directory, sddl string) {
+  t.Helper()
+  descriptor, err := windows.SecurityDescriptorFromString(sddl)
+  if err != nil {
+    t.Fatal(err)
+  }
+  acl, _, err := descriptor.DACL()
+  if err != nil {
+    t.Fatal(err)
+  }
+  if err := windows.SetNamedSecurityInfo(directory, windows.SE_FILE_OBJECT,
+    windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+    nil, nil, acl, nil); err != nil {
+    t.Fatal(err)
+  }
+}

@@ -122,7 +122,9 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
       if err == nil && !info.Mode().IsRegular() {
         return false, errors.New("artifact preparation lock is not an ordinary file")
       }
-    } else if !errors.Is(err, os.ErrPermission) || !artifactEntryRemoved(store.root, nil, lock, err) {
+    } else if !artifactEntryDeletePending(store.root, lock, err) {
+      // Waiting clears only a former lock's pending deletion; a directory
+      // that refuses the create keeps refusing it.
       return false, err
     }
     if admittedPack(store, pack, actions) {

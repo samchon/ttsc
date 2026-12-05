@@ -22,19 +22,41 @@ func artifactEntryRemoved(root *os.Root, parent *os.File, name string, err error
   if errors.Is(err, fs.ErrNotExist) {
     return true
   }
-  if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+  status, probed := probeDeniedArtifactEntry(root, parent, name, err)
+  if !probed {
     return false
+  }
+  return status == windows.STATUS_DELETE_PENDING || status == windows.STATUS_OBJECT_NAME_NOT_FOUND || status == windows.STATUS_NO_SUCH_FILE
+}
+
+// artifactEntryDeletePending recognizes a create refused only because a former
+// entry of that name is still being deleted. An absent name means the denial
+// belongs to the directory itself and will not clear by waiting.
+func artifactEntryDeletePending(root *os.Root, name string, err error) bool {
+  status, probed := probeDeniedArtifactEntry(root, nil, name, err)
+  return probed && status == windows.STATUS_DELETE_PENDING
+}
+
+// probeDeniedArtifactEntry opens an access-denied entry natively and returns
+// the open's status. It reports false when err is not ERROR_ACCESS_DENIED or
+// the probe could not run; a missing parent reports the not-found status.
+func probeDeniedArtifactEntry(root *os.Root, parent *os.File, name string, err error) (error, bool) {
+  if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+    return nil, false
   }
   if parent == nil {
     parent, err = root.Open(filepath.ToSlash(filepath.Dir(name)))
     if err != nil {
-      return errors.Is(err, fs.ErrNotExist)
+      if errors.Is(err, fs.ErrNotExist) {
+        return windows.STATUS_OBJECT_NAME_NOT_FOUND, true
+      }
+      return nil, false
     }
     defer parent.Close()
   }
   child, err := windows.NewNTUnicodeString(filepath.Base(name))
   if err != nil {
-    return false
+    return nil, false
   }
   attributes := windows.OBJECT_ATTRIBUTES{
     RootDirectory: windows.Handle(parent.Fd()),
@@ -51,5 +73,5 @@ func artifactEntryRemoved(root *os.Root, parent *os.File, name string, err error
   if err == nil {
     windows.CloseHandle(handle)
   }
-  return err == windows.STATUS_DELETE_PENDING || err == windows.STATUS_OBJECT_NAME_NOT_FOUND || err == windows.STATUS_NO_SUCH_FILE
+  return err, true
 }
