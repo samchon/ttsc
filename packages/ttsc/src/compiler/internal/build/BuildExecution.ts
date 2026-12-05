@@ -1493,6 +1493,7 @@ export namespace BuildExecution {
   ): TtscBuildResult {
     let workspaceConfigs: Set<string> | undefined;
     let workspaceOwner: string | undefined;
+    let workspaceInputs: Record<string, string> | undefined;
     let out: TtscBuildResult = {
       diagnostics: [],
       status: 0,
@@ -1537,9 +1538,13 @@ export namespace BuildExecution {
         for (const config of result.workspaceConfigs)
           workspaceConfigs.add(config);
       }
+      if (result.workspaceInputs !== undefined)
+        workspaceInputs = { ...workspaceInputs, ...result.workspaceInputs };
       out = appendBuildOutput(out, result);
       if (out.status !== 0) break;
     }
+    if (workspaceInputs !== undefined)
+      options.onWorkspaceInputs?.(workspaceInputs);
     return workspaceConfigs === undefined
       ? out
       : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
@@ -1548,8 +1553,22 @@ export namespace BuildExecution {
   /**
    * Add delegated diagnostics without making a sibling own the consumer's
    * result metadata.
+   *
+   * The consumer's check stages report the workspace projects they delegated;
+   * the hook checks them and its output follows the consumer's, whether or not
+   * the consumer failed. One-shot builds and the resident watch both finish a
+   * check through this step.
+   *
+   * @evidence contracts/common.md#principled-implementation Delegation comes from the consumer's own check report, and the delegated status gates the build as the consumer's does.
+   * @evidence contracts/common.md#clear-and-simple-design One completion step serves the one-shot pipeline and the resident watch, so both lanes append delegated output identically.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Delegated checks run after a consumer failure instead of being skipped, and keep the consumer's result metadata.
+   * @evidence contracts/common.md#meaningful-documentation The paragraphs state where delegation comes from, the ordering of output and the shared lanes.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Configs pass through as the check reported them; the hook owns path handling.
+   * @evidence contracts/performance.md#efficient-algorithms Appending copies the two outputs once; the hook's checks are its own cost.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reuse of delegated results belongs to the supplied hook.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The step returns a new result and retains nothing.
    */
-  function completeWorkspaceChecks(
+  export function completeWorkspaceChecks(
     result: TtscBuildResult,
     consumer: TtscBuildResult,
     options: RunBuildOptions,

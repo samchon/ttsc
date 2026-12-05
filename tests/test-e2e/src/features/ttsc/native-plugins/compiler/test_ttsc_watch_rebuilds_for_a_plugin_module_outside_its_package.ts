@@ -28,17 +28,17 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  * 3. Edit the module's `go.mod`, and require another rebuild.
  * 4. Write below the module's `node_modules`, and require no rebuild.
  *
- * @evidence contracts/testing.md#behavioral-verification Runs relocated cmd/plugin importing internal/mark; asserts PLUGIN initially and PLUGIN-SIBLING after sibling edit, waits for a third build marker after go.mod edit and observes quiet after node_modules change. That third marker alone also permits a failed build, so it is not successful binary semantics proof.
+ * @evidence contracts/testing.md#behavioral-verification Runs relocated cmd/plugin importing internal/mark. A sibling edit changes PLUGIN to PLUGIN-SIBLING. The candidate additionally requires external GOENV option and linker failures, repair, and lowercase output from a selected Go source edit. A go.mod build marker and node_modules quiet interval retain separate subscription observations.
  * @evidence contracts/testing.md#independent-expectations The Go module files copied into a native plugin determine its identity while skipped dependency trees do not. Authored suffix literals independently expose which rebuilt transform binary executes.
  * @evidence contracts/testing.md#distinguishing-cases Owns package-below-module, sibling Go code, go.mod and ignored node_modules. patch assertions establish deliberate fixture inputs before the real transformed-output assertions.
- * @evidence contracts/testing.md#execution-ownership E2E export test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package is discovered under src/features/native-plugins/compiler by TestExecutor; it owns its local child/WatchSession/helper assertions and uses the built launcher with suite-selected real native binaries.
+ * @evidence contracts/testing.md#execution-ownership The scenarios batch runs the native module transition. The Linux arm64 watch-native-go-inputs receipt also enables the selected-source and external Go option recovery transitions.
  * @evidence contracts/e2e.md#necessary-boundary The module-root watch must invalidate/build/select a real Go plugin and deliver changed output, which source-hash or watch-classifier units cannot establish.
  * @evidence contracts/e2e.md#shared-execution One watch session/private artifact cache batches initial and changed binaries plus an ignored edit. Changed module bytes require a different keyed state; output suffixes observe selected behavior, not independently loaded image or exact build/process/Program totals. Suite Go objects and selected built host are reusable preparations, not asserted cache hits.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Owned root/cache and child-only PATH/TTSC_CACHE_DIR isolate artifacts. Finally retains body and shutdown causes separately; the session names its separate cache in ownedInputRoots so unresolved close retains both tracked inputs. Normal cleanup is not arbitrary descendant retirement or forced-interruption proof. Ignored edit observes only a 3000ms quiet interval.
- * @evidence contracts/e2e.md#preserved-coverage Both literal outputs, go.mod rebuild and ignored-directory quiet remain unchanged at src/features/native-plugins/compiler. patch/writeMark remain owned by the named entry and CI must include the native compiler lane.
+ * @evidence contracts/e2e.md#preserved-coverage Both original module outputs, go.mod rebuild and ignored-directory quiet remain. The candidate also retains the selected-source donor's option/linker failure and repair oracles, with the sibling suffix also present on its lowercase output.
  */
 export const test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package =
-  async (): Promise<void> => {
+  async (options: { recoverGoEnvironment?: boolean } = {}): Promise<void> => {
     // Normal cleanup owns these allocations; failed shutdown retains both
     // source inputs and the separately tracked artifact cache.
     const root = TestProject.tmpdir("ttsc-watch-module-");
@@ -75,27 +75,67 @@ export const test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package =
       "utf8",
     );
     const localGo = goPath();
+    const goInputs = options.recoverGoEnvironment
+      ? TestProject.tmpdir("ttsc-watch-goenv-")
+      : undefined;
+    const goenv =
+      goInputs === undefined ? undefined : path.join(goInputs, "env");
+    if (goenv !== undefined)
+      fs.writeFileSync(goenv, "GOFLAGS=-ttsc-invalid-go-option\n");
     const session = new WatchSession(root, {
-      ownedInputRoots: [cache],
+      ownedInputRoots: goInputs === undefined ? [cache] : [cache, goInputs],
       env: {
         ...(localGo === undefined ? {} : { PATH: localGo }),
+        ...(goenv === undefined
+          ? {}
+          : { GOENV: goenv, GOFLAGS: undefined, GOTOOLCHAIN: "local" }),
         TTSC_CACHE_DIR: cache,
       },
     });
     const failures: unknown[] = [];
+    let count = 0;
+    let offset = 0;
+    const observe = async () => {
+      await session.waitForBuilds(++count);
+      await session.waitForIdle();
+      const transcript = session.transcript();
+      const cycle = transcript.slice(offset);
+      offset = transcript.length;
+      return cycle;
+    };
     try {
+      if (goenv !== undefined) {
+        const metadata = await observe();
+        assert.match(
+          metadata,
+          /reading go\.mod for plugin "go-source-plugin" failed/,
+        );
+        assert.match(metadata, /ttsc-invalid-go-option/);
+        assert.match(metadata, /\[ttsc\] watch build failed/);
+        await session.waitForQuiet();
+        fs.writeFileSync(
+          goenv,
+          "GOFLAGS=-ldflags=-ttsc-invalid-linker-option\n",
+        );
+        const linker = await observe();
+        assert.match(linker, /via "go build" failed/);
+        assert.match(linker, /ttsc-invalid-linker-option/);
+        assert.match(linker, /\[ttsc\] watch build failed/);
+        await session.waitForQuiet();
+        fs.writeFileSync(goenv, "");
+      }
       // 1. The first build, through the moved package.
-      await session.waitForBuilds(1);
+      assert.match(await observe(), /\[ttsc\] watch build complete/);
       assert.match(fs.readFileSync(output, "utf8"), /"PLUGIN"/);
 
       // 2. A sibling package of the module.
       writeMark(mark, "-SIBLING");
-      await session.waitForBuilds(2);
+      await observe();
       assert.match(fs.readFileSync(output, "utf8"), /"PLUGIN-SIBLING"/);
 
       // 3. The module's own go.mod.
       fs.appendFileSync(path.join(module, "go.mod"), "\n// watched\n", "utf8");
-      await session.waitForBuilds(3);
+      await observe();
 
       // 4. A directory the build passes over.
       fs.writeFileSync(
@@ -104,6 +144,19 @@ export const test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package =
         "utf8",
       );
       await session.waitForQuiet(3_000);
+      if (goenv !== undefined) {
+        const original = fs.readFileSync(main, "utf8");
+        const lower = original.replace(
+          "strings.ToUpper(value)",
+          "strings.ToLower(value)",
+        );
+        assert.notEqual(lower, original);
+        fs.writeFileSync(main, lower);
+        assert.match(await observe(), /\[ttsc\] watch build complete/);
+        const lowered = fs.readFileSync(output, "utf8");
+        assert.match(lowered, /"plugin-SIBLING"/);
+        assert.doesNotMatch(lowered, /"PLUGIN-SIBLING"|goUpper\(/);
+      }
     } catch (error) {
       failures.push(error);
     } finally {

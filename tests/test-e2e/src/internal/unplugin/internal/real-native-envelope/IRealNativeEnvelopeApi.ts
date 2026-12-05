@@ -17,6 +17,7 @@ export interface IRealNativeEnvelopeApi {
   resolveOptions(options: {
     compilerOptions?: Record<string, unknown>;
     project: string;
+    runExternalCode?: boolean;
   }): unknown;
   /** Declare the cache's compiles shared through the pooled host session. */
   shareTtscTransformCache(

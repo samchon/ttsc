@@ -3,6 +3,7 @@ package linthost
 import (
   "path/filepath"
   "strings"
+  "sync/atomic"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -11,19 +12,23 @@ import (
 )
 
 const dirtyBufferFormatContributorName = "test/dirty-buffer-format"
+const dirtyBufferFormatProjectName = "test/dirty-buffer-format-project"
+
+var dirtyBufferFormatProjectCalls atomic.Uint64
 
 // Register through the public contributor surface before TestMain performs the
 // package's one-time bootstrap. This mirrors a real blank-imported contributor
 // and avoids any test-only mutation of the internal rule registry.
 func init() {
   publicrule.Register(dirtyBufferFormatContributor{})
+  publicrule.RegisterProject(dirtyBufferFormatProject{})
 }
 
 // TestLSPFormatBufferTypeAwareContributorUsesDirtyContent guards the public
 // contributor path that requires a real Program and Checker.
 //
-// The synthetic FormatRule consults an imported value's inferred type before
-// applying two cascading edits. Disk and editor contents deliberately differ,
+// The FormatRule consults a project result and an imported value's inferred
+// type before applying two cascading edits. Disk and editor contents differ,
 // so returning a disk-derived edit would either overwrite `bufferOnly` or use
 // a range measured against the wrong document. A syntactically invalid dirty
 // buffer must also fail closed instead of formatting the valid disk twin.
@@ -33,8 +38,8 @@ func init() {
 //  2. Format a syntactically invalid dirty buffer and require no changes, with
 //     the valid disk twin untouched in both cases.
 //
-// @evidence contracts/testing.md#behavioral-verification The registered checker-backed contributor advances dirty-buffer FIRST to FINAL through the fixture's two staged rewrites while preserving bufferOnly and disk bytes; malformed dirty syntax produces no changes.
-// @evidence contracts/testing.md#independent-expectations The authored FINAL text, original diskOnly source and empty error edit establish independent answers. The fixture contributor independently requires the imported value to infer number before reporting either edit.
+// @evidence contracts/testing.md#behavioral-verification The registered checker-backed contributor advances dirty-buffer FIRST to FINAL through the fixture's two staged rewrites while preserving bufferOnly and disk bytes. Both edits require the configured project rule's result from a Program containing the dirty document. Malformed dirty syntax produces no changes.
+// @evidence contracts/testing.md#independent-expectations The authored FINAL text, original diskOnly source and empty error edit establish independent answers. The fixture contributor independently requires the imported value to infer number and a named project marker before reporting either edit.
 // @evidence contracts/testing.md#distinguishing-cases Named subcases retain these distinct inputs and failure identities: checker-backed multi-pass edits use the buffer, syntax errors do not fall back to disk. Each keeps its own assertions under this one discoverable entry.
 // @evidence contracts/testing.md#execution-ownership Registers a checker-backed format contributor through the public rule package at init time and calls run lsp-execute-command with --content-stdin in process through the buffer helpers, so the Program and checker are built in process; no external host or formatter is started.
 func TestLSPFormatBufferTypeAwareContributorUsesDirtyContent(t *testing.T) {
@@ -88,6 +93,7 @@ func seedDirtyBufferFormatProject(t *testing.T, disk string) string {
     "format": map[string]any{},
     "rules": map[string]any{
       dirtyBufferFormatContributorName: "error",
+      dirtyBufferFormatProjectName:     "error",
     },
   })
   return root
@@ -121,6 +127,10 @@ func (dirtyBufferFormatContributor) Check(ctx *publicrule.Context, node *shimast
   if valueType == nil || ctx.Checker.TypeToString(valueType) != "number" {
     return
   }
+  project := ctx.ProjectResult(dirtyBufferFormatProjectName)
+  if project.Status != publicrule.ProjectRulePassed || project.State != "has-dirty-buffer" {
+    return
+  }
 
   source := ctx.File.Text()
   from, to := "", ""
@@ -139,4 +149,18 @@ func (dirtyBufferFormatContributor) Check(ctx *publicrule.Context, node *shimast
     "advance dirty-buffer format cascade",
     publicrule.TextEdit{Pos: pos, End: pos + len(from), Text: to},
   )
+}
+
+type dirtyBufferFormatProject struct{}
+
+func (dirtyBufferFormatProject) Name() string { return dirtyBufferFormatProjectName }
+
+func (dirtyBufferFormatProject) Check(ctx *publicrule.ProjectContext) {
+  dirtyBufferFormatProjectCalls.Add(1)
+  for _, source := range ctx.Sources {
+    if filepath.Base(string(source.FileName())) == "main.ts" && strings.Contains(source.Text(), "bufferOnly") {
+      ctx.SetState("has-dirty-buffer")
+      break
+    }
+  }
 }

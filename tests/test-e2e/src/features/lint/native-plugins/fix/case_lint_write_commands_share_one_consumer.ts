@@ -1,5 +1,6 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +56,7 @@ export async function test_lint_write_commands_share_one_consumer(prepared?: {
   root: string;
   cache: string;
   retain(reason: string): void;
+  run?: (args: string[], env: NodeJS.ProcessEnv) => SpawnSyncReturns<string>;
 }): Promise<void> {
   const fixture = path.join(
     process.cwd(),
@@ -125,13 +127,17 @@ export async function test_lint_write_commands_share_one_consumer(prepared?: {
         : process.env.PATH,
       TTSC_CACHE_DIR: prepared?.cache ?? SHARED_PLUGIN_CACHE_DIR,
       TTSC_E2E_TRACE: traceRoot,
-      TTSC_GO_BINARY: fs.existsSync(localGo) ? path.join(localGo, "go") : "go",
+      ...(!prepared?.run && {
+        TTSC_GO_BINARY: fs.existsSync(localGo)
+          ? path.join(localGo, "go")
+          : "go",
+      }),
     };
-    const fix = TestProject.spawn(
-      TestProject.TTSC_BIN,
-      ["fix", "--cwd", root],
-      { cwd: root, env },
-    );
+    const run = (args: string[]) =>
+      prepared?.run
+        ? prepared.run(args, env)
+        : TestProject.spawn(TestProject.TTSC_BIN, args, { cwd: root, env });
+    const fix = run(["fix", "--cwd", root]);
     if (fix.error || fix.signal !== null || fix.status === null) {
       returned = false;
       retain("public lint fix has no actual process closure acknowledgement");
@@ -157,11 +163,7 @@ export async function test_lint_write_commands_share_one_consumer(prepared?: {
       traceRoot,
       [],
     ).lastWriterSequences;
-    const format = TestProject.spawn(
-      TestProject.TTSC_BIN,
-      ["format", "--cwd", root],
-      { cwd: root, env },
-    );
+    const format = run(["format", "--cwd", root]);
     if (format.error || format.signal !== null || format.status === null) {
       returned = false;
       retain(

@@ -15,7 +15,31 @@ process.stdin.once("end", () => { stopping = true; fs.writeFileSync(stopFile, "s
 // owns all pathname observations, including Windows paths beyond MAX_PATH.
 let windows;
 if (process.platform === "win32") {
-  const command = "$ErrorActionPreference='Stop'; while ($null -ne [Console]::ReadLine()) { $rows=@(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{pid=[int]$_.ProcessId;parent=[int]$_.ParentProcessId;identity=$_.CreationDate.ToUniversalTime().ToString('o');command=$_.CommandLine;name=$_.Name} }); [Console]::WriteLine((ConvertTo-Json -InputObject $rows -Depth 4 -Compress)) }";
+  const command = `
+    $ErrorActionPreference = 'Stop'
+    while ($null -ne [Console]::ReadLine()) {
+      # A cancelled WMI enumeration supplies no snapshot. Discard any partial
+      # rows and repeat just the query for this scan.
+      for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+          $processes = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine,Name)
+          break
+        } catch {
+          if ($attempt -eq 3 -or $_.FullyQualifiedErrorId -notlike 'HRESULT 0x80041032,*') { throw }
+        }
+      }
+      $rows = @($processes | ForEach-Object {
+        [pscustomobject]@{
+          pid = [int]$_.ProcessId
+          parent = [int]$_.ParentProcessId
+          identity = $_.CreationDate.ToUniversalTime().ToString('o')
+          command = $_.CommandLine
+          name = $_.Name
+        }
+      })
+      [Console]::WriteLine((ConvertTo-Json -InputObject $rows -Depth 4 -Compress))
+    }
+  `;
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += chunk; });

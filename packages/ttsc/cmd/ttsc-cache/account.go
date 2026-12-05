@@ -4,7 +4,6 @@ import (
   "errors"
   "fmt"
   "io"
-  "io/fs"
   "os"
   "path/filepath"
 )
@@ -23,21 +22,19 @@ type artifactAccounting struct {
 // population. The byte totals are logical file lengths, not free-space or
 // physical allocated-byte claims; concurrent writers can change them later.
 //
-// A concurrent preparation of the same store removes its staging lock, and
-// cleanup removes staged files, while this walks. An entry or directory that
-// no longer exists when it is reached is therefore skipped as absent rather
-// than failing the accounting; the depth, count, size and alias policies
-// still apply to everything that does exist.
+// A concurrent preparation can remove its lock or staged files during the
+// walk. Ignore entries that have disappeared or are pending deletion on
+// Windows. Enforce the depth, count, size and alias policies on retained work.
 func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
   var result artifactAccounting
   var entries int
-  var walk func(string, int, *int64, *int64) error
-  walk = func(directory string, depth int, bytes, files *int64) error {
+  var walk func(string, *os.File, int, *int64, *int64) error
+  walk = func(directory string, parent *os.File, depth int, bytes, files *int64) error {
     if depth > 4 {
       return errors.New("artifact storage exceeds directory depth policy")
     }
     opened, err := store.root.Open(directory)
-    if errors.Is(err, fs.ErrNotExist) {
+    if artifactEntryRemoved(store.root, parent, directory, err) {
       return nil
     }
     if err != nil {
@@ -56,14 +53,14 @@ func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
         }
         child := filepath.ToSlash(filepath.Join(directory, entry.Name()))
         info, err := store.root.Lstat(child)
-        if errors.Is(err, fs.ErrNotExist) {
+        if artifactEntryRemoved(store.root, opened, child, err) {
           continue
         }
         if err != nil {
           return err
         }
         if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-          if err := walk(child, depth+1, bytes, files); err != nil {
+          if err := walk(child, opened, depth+1, bytes, files); err != nil {
             return err
           }
         } else if info.Mode().IsRegular() {
@@ -95,7 +92,7 @@ func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
     {"overlay/actions", &result.OverlayBytes, &result.OverlayFiles},
     {"overlay/staging", &result.StagingBytes, &result.StagingFiles},
   } {
-    if err := walk(part.path, 0, part.bytes, part.files); err != nil {
+    if err := walk(part.path, nil, 0, part.bytes, part.files); err != nil {
       return artifactAccounting{}, err
     }
   }

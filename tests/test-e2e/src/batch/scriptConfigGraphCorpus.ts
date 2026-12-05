@@ -23,7 +23,10 @@ type Dependency = {
   digest: string;
 };
 type State = ReturnType<typeof createState>;
-const states = new WeakMap<BatchWorkspace.Workspace, State>();
+type Workspace = Pick<BatchWorkspace.Workspace, "root" | "cache"> & {
+  retain?: (reason: string) => void;
+};
+const states = new WeakMap<Workspace, State>();
 
 /**
  * Connects one shared resolver graph to the existing typed and warning CLIs.
@@ -38,7 +41,7 @@ const states = new WeakMap<BatchWorkspace.Workspace, State>();
  * @evidence contracts/e2e.md#preserved-coverage Transfers TestScriptConfigLoaderTracksLocalDependencyGraph's shared setup, actual module values and exact dependency oracles. The actual TS carrier owns these runtime transitions; ordinary Go units retain internal cache and generated module/compiler-anchor policy without substituting for Node/ttsx evaluation.
  */
 export function scriptConfigGraphCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Workspace,
   traceRoot: string,
   observe: Observe,
 ): State {
@@ -49,7 +52,7 @@ export function scriptConfigGraphCorpus(
 }
 
 function createState(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Workspace,
   traceRoot: string,
   observe: Observe,
 ) {
@@ -643,7 +646,7 @@ function changed(state: State, traces: TraceMeasurements): void {
  * @evidence contracts/e2e.md#preserved-coverage Preserves original three-stage CJS/package candidate transitions, fail/repair freshness, typed conditional exports and final nested resolver publication. The original Go donor remains until actual acceptance.
  */
 export async function scriptConfigGraphResident(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Workspace,
   lintConfig: string,
   ask: (expectedCode?: number) => Promise<unknown>,
 ): Promise<void> {
@@ -828,7 +831,7 @@ export async function scriptConfigGraphResident(
   } finally {
     if (settled) fs.writeFileSync(lintConfig, original);
     else
-      BatchWorkspace.retain(
+      (workspace.retain ?? BatchWorkspace.retain)(
         "script config resident reply ownership unresolved",
       );
   }
@@ -861,7 +864,7 @@ export async function scriptConfigGraphResident(
  * @evidence contracts/e2e.md#preserved-coverage Retains the donor module values and raw dependency distinctions before the resident completes remaining transitions.
  */
 export function observeScriptConfigGraph(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Workspace,
   traces: TraceMeasurements,
   phase: "first" | "second",
 ): void {
@@ -888,9 +891,7 @@ export function observeScriptConfigGraph(
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The phase is recorded only after its actual CLI completes; later mutations remain ordered.
  * @evidence contracts/e2e.md#preserved-coverage Retains the donor module values and raw dependency distinctions before the resident completes remaining transitions.
  */
-export function advanceScriptConfigGraph(
-  workspace: BatchWorkspace.Workspace,
-): void {
+export function advanceScriptConfigGraph(workspace: Workspace): void {
   const state = states.get(workspace);
   assert.ok(state !== undefined);
   mutate(state);
@@ -908,9 +909,7 @@ export function advanceScriptConfigGraph(
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The phase is recorded only after its actual CLI completes; later mutations remain ordered.
  * @evidence contracts/e2e.md#preserved-coverage Retains the donor module values and raw dependency distinctions before the resident completes remaining transitions.
  */
-export function scriptConfigGraphTraceRoot(
-  workspace: BatchWorkspace.Workspace,
-): string {
+export function scriptConfigGraphTraceRoot(workspace: Workspace): string {
   const state = states.get(workspace);
   assert.ok(state !== undefined);
   return state.traceRoot;

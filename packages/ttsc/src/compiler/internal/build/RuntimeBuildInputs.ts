@@ -276,6 +276,12 @@ export namespace RuntimeBuildInputs {
       arg === emitDir || arg.startsWith(emitDir + path.sep)
         ? "<private-output>" + arg.slice(emitDir.length)
         : arg;
+    const identifyProducer = (binary: string, node: string | undefined) =>
+      runtimeExecutableIdentity(
+        binary,
+        identities,
+        binary === execution.tsgo.binary || binary === node,
+      );
     // A stored result is proven by replaying the filesystem questions its
     // compiler asked, so finding and proving it runs no compiler and reads no
     // unchanged file, with plugins or without (samchon/ttsc#1852). With native
@@ -377,22 +383,15 @@ export namespace RuntimeBuildInputs {
                     : resolveNodeBinary(env, execution.projectRoot, identities);
                 if (execution.nativePlugins.length !== 0 && node === undefined)
                   return refuse("node-executable-proof-unavailable");
-                // Plugin bytes are deterministic inputs of the pipeline, so a
-                // harmless stamp or link change keeps their identity; compiler
-                // and Node authority keep the strict physical identity.
+                // Plugins are keyed by bytes and modes; the compiler and
+                // Node also retain their physical object identities.
                 const compiler = [
                   ...new Set([
                     execution.tsgo.binary,
                     ...execution.nativePlugins.map((plugin) => plugin.binary),
                     ...(node === undefined ? [] : [node]),
                   ]),
-                ].map((binary) =>
-                  runtimeExecutableIdentity(
-                    binary,
-                    identities,
-                    binary === execution.tsgo.binary || binary === node,
-                  ),
-                );
+                ].map((binary) => identifyProducer(binary, node));
                 if (compiler.some((identity) => identity === undefined))
                   return refuse(
                     "compiler-or-plugin-executable-proof-unavailable",
@@ -695,15 +694,7 @@ export namespace RuntimeBuildInputs {
             ]),
           ];
           const compilerIdentities = binaries.map((binary) =>
-            // Native plugin bytes are deterministic inputs of the completed
-            // pipeline; harmless timestamp/link changes can force a new hash
-            // without changing that execution. Compiler/Node authority retains
-            // its existing strict physical/metadata identity.
-            runtimeExecutableIdentity(
-              binary,
-              identities,
-              binary === execution.tsgo.binary || binary === node,
-            ),
+            identifyProducer(binary, node),
           );
           if (compilerIdentities.some((identity) => identity === undefined))
             return refuse("compiler-or-plugin-executable-proof-unavailable");

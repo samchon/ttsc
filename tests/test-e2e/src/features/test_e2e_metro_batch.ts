@@ -186,7 +186,14 @@ export async function test_e2e_metro_batch(): Promise<void> {
   // Collect both owners, but join the timed owner before starting that work.
   for (const operation of [
     loaderCommandLifetimeCorpus,
-    async () => deadCompilerClaimCorpus(await BatchWorkspace.open()),
+    async () => {
+      const { root, cache } = await BatchWorkspace.open();
+      await deadCompilerClaimCorpus({
+        root: path.join(root, "tools/native-dead-claim"),
+        cache,
+        retain: BatchWorkspace.retain,
+      });
+    },
     runResidentLoaderPool,
   ]) {
     try {

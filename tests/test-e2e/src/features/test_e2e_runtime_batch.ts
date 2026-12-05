@@ -1791,7 +1791,9 @@ export async function test_e2e_runtime_batch(): Promise<void> {
           warm: "lowered",
           warmMarker: true,
           rewritten: "lowered",
-          rewrittenMarker: false,
+          rewrittenMarker: true,
+          retimed: "lowered",
+          retimedMarker: false,
         },
       );
       assertRuntimeNodeCorpus(

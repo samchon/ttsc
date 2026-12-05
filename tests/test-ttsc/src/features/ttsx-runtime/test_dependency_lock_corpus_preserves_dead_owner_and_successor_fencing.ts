@@ -11,16 +11,22 @@ import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/lau
 import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 
 /**
- * Preserves dead-owner recovery and successor fencing at actual source owners.
+ * Verifies dead-owner recovery and successor fencing at the lock owners.
  *
  * One seed exits holding its generation. Two contenders observe that same
  * abandoned fence; gates admit A first, then B only after A retirement. A's
  * delayed finalizer must leave live B untouched before B releases normally.
  *
+ * 1. Let a seed worker exit while it holds a lock generation.
+ * 2. Admit contender A over the abandoned fence, then contender B only after
+ *    A retires.
+ * 3. Require A's delayed finalizer to leave B's live lease intact and B to
+ *    release normally.
+ *
  * @evidence contracts/testing.md#behavioral-verification Actual acquire/inspect/reclaim/releaseDependencyBuildLock operations run in the exited seed, live A/B workers and parent. Retains exact seed/ready/active/successor fences, A true/true versus B false/false and absent B lease, parent A reclaim true, delayed A release false, normal B release true/released state, stale seed reclaim and A release false, and seed/A/B retired tombstones.
  * @evidence contracts/testing.md#independent-expectations Native seed status0/signalnull/positivePID/ESRCH-only observation establishes absence separately from inspection. Authored gates preserve the original interleaving; real acquired leases and literal boolean/record/tombstone expectations establish fence authority without a copied implementation. PID reuse can fail preparation and is not process-incarnation proof.
  * @evidence contracts/testing.md#distinguishing-cases Both ready records must equal the dead seed before mutation; A wins while stale B cannot reclaim/acquire, parent retires A, B acquires a successor, live A's finalizer fails and B's finalizer succeeds. Finally opens all five original gates and settles both acquired contenders even after failure. These are three worker roles, not compiler or installed-host connections.
- * @evidence contracts/testing.md#execution-ownership Existing unit-loader synchronous source hooks load actual production TypeScript in three native Node workers. Owned seed/contender/package fixtures preserve original LF scripts except source-bound require extensions, with no fake library, product API, synthetic PID, foreign replacement, install or native compiler. Error/unknown child completion retains the private root; otherwise cleanup failure is aggregated. Timeouts request termination without certifying descendant cleanup or bounding native IO, and stdout/stderr captures have no explicit byte quota. Authored body is separate from actual selection/runtime/survival execution.
+ * @evidence contracts/testing.md#execution-ownership The unit loader loads production TypeScript in the seed and two contender workers. The parent reads the seed after exit and the contenders publish complete records by renaming private files before the parent sees their names. Unknown child completion retains the private root. Known completion permits cleanup and any cleanup failure is aggregated.
  */
 export async function test_dependency_lock_corpus_preserves_dead_owner_and_successor_fencing(): Promise<void> {
   const root = fs.mkdtempSync(

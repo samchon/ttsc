@@ -39,6 +39,9 @@ export async function initializeTestEnvironment() {
   process.env.E2E_INHERITED_TMPDIR ??= os.tmpdir();
   const { TestProject } = await import("../tests/utils/src/TestProject.ts");
   TestProject.configureTemporaryEnvironment();
+  // One root per run under that parent, swept once its owner is gone.
+  const { TestRunRoot } = await import("../tests/utils/src/TestRunRoot.ts");
+  TestRunRoot.bind();
 }
 
 /**

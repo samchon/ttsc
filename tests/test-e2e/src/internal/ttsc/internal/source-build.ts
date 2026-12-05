@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { PluginBuildLockProtocol } from "../../../../../../packages/ttsc/lib/plugin/internal/source/PluginBuildLockProtocol.js";
 import { SourceBuildCacheLayout } from "../../../../../../packages/ttsc/lib/plugin/internal/source/SourceBuildCacheLayout.js";
 import { acquirePluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/acquirePluginBuildLock.js";
 import { autoQuoteGoModToken } from "../../../../../../packages/ttsc/lib/plugin/internal/source/autoQuoteGoModToken.js";
@@ -313,6 +314,7 @@ interface ISourcePluginWorkerResult {
  */
 function spawnNodeWorker(opts: {
   env?: Record<string, string>;
+  observePid?: (pid: number) => void;
   script: string;
   timeoutMs?: number;
 }): Promise<ISourcePluginWorkerResult> {
@@ -323,6 +325,7 @@ function spawnNodeWorker(opts: {
       timeout: opts.timeoutMs ?? 120_000,
       windowsHide: true,
     });
+    if (child.pid !== undefined) opts.observePid?.(child.pid);
     let stdout = "";
     let stderr = "";
     let workerError: unknown;
@@ -425,6 +428,7 @@ function createSourcePluginWorkerScript(opts: {
 function spawnSourcePluginWorker(opts: {
   env?: Record<string, string>;
   goBinary: string;
+  observePid?: (pid: number) => void;
   script: string;
 }): Promise<ISourcePluginWorkerResult> {
   return spawnNodeWorker({
@@ -432,8 +436,58 @@ function spawnSourcePluginWorker(opts: {
       TTSC_GO_BINARY: opts.goBinary,
       ...opts.env,
     },
+    observePid: opts.observePid,
     script: opts.script,
   });
+}
+
+/** Wait for the second process to publish a fence for the held generation. */
+async function waitForSourcePluginWaiter(opts: {
+  project: string;
+  cache: string;
+  holderPid: number | undefined;
+  waiterPid: number | undefined;
+}): Promise<void> {
+  assert.ok(opts.holderPid && opts.waiterPid);
+  assert.notEqual(opts.holderPid, opts.waiterPid);
+  const { pluginRoot } = resolveSourceBuildCachePaths(opts.project, opts.cache);
+  const {
+    PLUGIN_BUILD_LOCK_CURRENT_DIR: currentName,
+    PLUGIN_BUILD_LOCK_GENERATION_FILE: generationName,
+    PLUGIN_BUILD_LOCK_OBSERVERS_DIR: observersName,
+    PLUGIN_BUILD_LOCK_OWNER_FILE: ownerName,
+  } = PluginBuildLockProtocol;
+  const currentGenerations = fs
+    .readdirSync(pluginRoot)
+    .map((entry) => path.join(pluginRoot, entry, currentName))
+    .filter(fs.existsSync);
+  assert.equal(
+    currentGenerations.length,
+    1,
+    "expected one held plugin generation",
+  );
+  const current = currentGenerations[0]!;
+  const generationFile = path.join(current, generationName);
+  const generation = fs.readFileSync(generationFile, "utf8").trim();
+  assert.match(generation, /^[0-9a-f]{32}$/);
+  const owner = JSON.parse(
+    fs.readFileSync(path.join(current, ownerName), "utf8"),
+  );
+  assert.equal(owner.pid, opts.holderPid);
+  assert.equal(owner.generation, generation);
+  const observers = path.join(current, observersName);
+  await waitForCondition(
+    () =>
+      fs.existsSync(observers) &&
+      fs.readdirSync(observers).some((entry) => {
+        const receipt = JSON.parse(
+          fs.readFileSync(path.join(observers, entry, ownerName), "utf8"),
+        );
+        return receipt.pid === opts.waiterPid;
+      }),
+    `waiter ${opts.waiterPid} to observe held generation ${generation}`,
+  );
+  assert.equal(fs.readFileSync(generationFile, "utf8").trim(), generation);
 }
 
 /**
@@ -487,6 +541,7 @@ export {
   spawnNodeWorker,
   sourceBuildLibraryPath,
   spawnSourcePluginWorker,
+  waitForSourcePluginWaiter,
   SourceBuildCacheLayout,
   waitForCondition,
   waitForPluginBinary,

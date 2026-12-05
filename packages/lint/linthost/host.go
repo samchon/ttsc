@@ -51,6 +51,9 @@ type program struct {
   configInputs     []configDependencyFingerprint
   workspaceConfigs []string
   workspaceOwner   string
+  // workspaceInputs maps each path workspace ownership consulted to its
+  // observation; see consultedWorkspaceInputs.
+  workspaceInputs map[string]string
   tsProgram        *shimcompiler.Program
   parsed           *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
@@ -497,23 +500,64 @@ func (p *program) close() {
   p.hosts = nil
 }
 
-// sourceFileByPath returns the resident Program's source file whose name matches
-// absPath (slash-normalized), or nil when the Program has no such file. Mirrors
-// how driver.Program.SourceFile resolves a path over SourceFiles().
+// sourceFileByPath looks up an absolute path in the Program's source index.
+// The compiler owns separator normalization and the filesystem case policy.
 func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
   if p == nil || p.tsProgram == nil {
     return nil
   }
-  normalized := filepath.ToSlash(absPath)
-  for _, file := range p.tsProgram.SourceFiles() {
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(absPath)
+  if !ok {
+    return nil
+  }
+  return p.tsProgram.GetSourceFileByPath(shimcompiler.ProgramPathKey(p.tsProgram, name))
+}
+
+// changedSourcePaths resolves and deduplicates source notifications before any
+// update changes the Program. Unknown paths require a reload unless the caller
+// identified them as external rule inputs.
+func (p *program) changedSourcePaths(paths []string, external map[string]struct{}) ([]string, bool) {
+  changed := make([]string, 0, len(paths))
+  seen := make(map[string]struct{}, len(paths))
+  for _, path := range paths {
+    file := p.sourceFileByPath(path)
     if file == nil {
-      continue
+      if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; declared {
+        continue
+      }
+      return nil, false
     }
-    if filepath.ToSlash(string(file.FileName())) == normalized {
-      return file
+    name := string(file.FileName())
+    if _, repeated := seen[name]; !repeated {
+      seen[name] = struct{}{}
+      changed = append(changed, name)
     }
   }
-  return nil
+  return changed, true
+}
+
+// applyChangedSources moves the resident Program to the current contents of
+// the changed sources, one update per distinct source. It reports false, having
+// changed nothing, when a path is neither a source nor a declared external
+// input, which requires a reload. A source dropped by an earlier update in the
+// same call is no longer selected and is skipped. The counts separate in-place
+// updates from full reconstructions that tsgo chose.
+func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
+  changed, ok := p.changedSourcePaths(paths, external)
+  if !ok {
+    return 0, 0, false
+  }
+  for _, path := range changed {
+    if p.sourceFileByPath(path) == nil {
+      continue
+    }
+    if p.applyChange(path) {
+      updates++
+    } else {
+      loads++
+    }
+  }
+  return updates, loads, true
 }
 
 // applyChange incrementally updates the resident Program for one changed file:

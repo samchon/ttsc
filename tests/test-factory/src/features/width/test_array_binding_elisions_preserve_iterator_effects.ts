@@ -26,7 +26,7 @@ import { parseClean } from "../../internal/oracle";
  * 4. Check the for-in binding's complete parsed shape without modifying intrinsic
  *    iterators.
  *
- * @evidence contracts/testing.md#behavioral-verification Runs actual TsPrinter output in V8 through declarations, parameters, nested bindings, classic-for initialization, for-of, catch and assignment control. Exact next/return traces and thrown-error identity distinguish deleted holes, extra advances and incorrect iterator closing; for-in compares its complete binding-element shape.
+ * @evidence contracts/testing.md#behavioral-verification Runs actual TsPrinter output in V8 through declarations, nested bindings, classic-for initialization, for-of, catch and assignment control. An authored function parameter wraps the printed pattern. Exact next/return traces and thrown-error identity distinguish deleted holes, extra advances and incorrect iterator closing; for-in compares its complete binding-element shape.
  * @evidence contracts/testing.md#independent-expectations ECMAScript destructuring elision performs IteratorStep even without assigning a name and closes an unfinished iterator after successful binding. A next call that throws propagates without return. Authored traces encode those rules independently of factory output; the separate legacy parser compares authored for-in kind names and holes.
  * @evidence contracts/testing.md#distinguishing-cases Width200/width1, lone/two/named/nested holes, six binding consumers, an assignment-target control and a no-hole control distinguish preservation from blanket comma insertion. Throwing at the second step makes loss of a trailing hole observable as a missed failure; returning done there requires no iterator return, with fresh state per row.
  * @evidence contracts/testing.md#execution-ownership The matching TestExecutor feature runs owning source factory/printer APIs and V8 evaluation in one Node process. Each labeled row executes even when another fails and aggregate errors retain its identity; no consumer installation, native build or product process executes.
@@ -56,6 +56,7 @@ export const test_array_binding_elisions_preserve_iterator_effects =
       node: Node;
       steps: number;
       nested?: boolean;
+      wrap?: (printed: string) => string;
     }[] = [
       {
         name: "lone hole",
@@ -86,30 +87,9 @@ export const test_array_binding_elisions_preserve_iterator_effects =
       },
       {
         name: "function parameter",
-        node: factory.createExpressionStatement(
-          factory.createCallExpression(
-            factory.createParenthesizedExpression(
-              factory.createFunctionExpression(
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                [
-                  factory.createParameterDeclaration(
-                    undefined,
-                    undefined,
-                    pattern(),
-                  ),
-                ],
-                undefined,
-                factory.createBlock([]),
-              ),
-            ),
-            undefined,
-            [id("values")],
-          ),
-        ),
+        node: pattern(),
         steps: 2,
+        wrap: (printed) => `(function (${printed}) {})(values);`,
       },
       {
         name: "classic for",
@@ -155,6 +135,7 @@ export const test_array_binding_elisions_preserve_iterator_effects =
           ),
         ),
         steps: 2,
+        wrap: (printed) => `let first;\n${printed}`,
       },
     ];
     const failures: Error[] = [];
@@ -190,7 +171,8 @@ export const test_array_binding_elisions_preserve_iterator_effects =
               "outer",
               row.nested ? iterable("inner", 10) : 10,
             );
-            const source = `${row.name === "assignment control" ? "let first;\n" : ""}${printer.print(row.node)}`;
+            const printed = printer.print(row.node);
+            const source = row.wrap?.(printed) ?? printed;
             if (abrupt && row.steps === 2)
               assert.throws(
                 () => new Function("values", source)(values),

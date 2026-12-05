@@ -2,6 +2,13 @@ name: e2e
 
 on: pull_request
 
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  TTSC_REHEARSAL_CACHE: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- ttsc-cold-rehearsal -->') && 'cold' || 'normal' }}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -26,127 +33,52 @@ jobs:
         with:
           version: 10.6.4
       - uses: actions/setup-node@v7
+        id: node
         with:
           node-version: 24.x
-          cache: pnpm
+          cache: ${{ env.TTSC_REHEARSAL_CACHE == 'normal' && 'pnpm' || '' }}
+          package-manager-cache: ${{ env.TTSC_REHEARSAL_CACHE == 'normal' }}
       - uses: actions/setup-go@v7
         id: go
         with:
           go-version-file: packages/ttsc/go.mod
           cache: false
-      - name: Locate Go caches
-        id: go-cache
-        shell: bash
-        run: |
-          printf 'modules=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'objects=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'GOCACHE=%s\nTTSC_GO_CACHE_DIR=%s\n' "$(go env GOCACHE)" "$(go env GOCACHE)" >> "$GITHUB_ENV"
-          printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
-          printf 'node-arch=%s\n' "$(node -p process.arch)" >> "$GITHUB_OUTPUT"
-          printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
       - name: Restore Go modules and objects
         id: go-objects
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/prepare-test-caches
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          # Go validates each object's source, compiler and flags; share only object/module caches.
-          # A weekly snapshot admits new objects without creating a copy for every source edit/workflow.
-          key: ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.go-cache.outputs.epoch }}
-          restore-keys: |
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
+          cold: ${{ env.TTSC_REHEARSAL_CACHE == 'cold' }}
+          go-version: ${{ steps.go.outputs.go-version }}
+      - name: Share Go objects with E2E consumers
+        shell: pwsh
+        env:
+          TTSC_CI_GO_OBJECTS: ${{ steps.go-objects.outputs.objects }}
+        run: |
+          "TTSC_GO_CACHE_DIR=$env:TTSC_CI_GO_OBJECTS" >> $env:GITHUB_ENV
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@v2
       - run: npm install --global yarn
       - run: pnpm run build --host-graph
-        id: build
-      - name: Save Built Go Modules and Objects
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          key: ${{ steps.go-objects.outputs.cache-primary-key }}
       # The repository itself builds on its own 7.0 toolchain: its packages use
       # typia's transform, whose native code compiles on 7.0 only. Only the E2E
       # consumers then switch to the 7.1 nightly.
       - name: Select the TypeScript 7.1 nightly
         if: ${{ matrix.typescript == '7.1' }}
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          // The nightly whose gitHead is the 7.1 target's pin, shared with the
-          // installation E2E's compiler-target case.
-          const { version } = JSON.parse(
-            fs.readFileSync("tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json", "utf8"),
-          );
-          const file = "pnpm-workspace.yaml";
-          const before = fs.readFileSync(file, "utf8");
-          const after = before.replace(/^(catalogs:\s+typescript:\s+typescript: ).*$/m, `$1${version}`);
-          if (after === before) throw new Error("pnpm-workspace.yaml has no typescript catalog entry to replace");
-          fs.writeFileSync(file, after);
-          console.info("TypeScript catalog: " + version);
-          NODE
+        run: node .github/workflows/scripts/test-ci-environment.mjs legacy-typescript
       - name: Install the TypeScript 7.1 nightly
         if: ${{ matrix.typescript == '7.1' }}
         run: pnpm install --no-frozen-lockfile
       - name: Select the supported runtime Node release
         id: runtime-node
-        shell: bash
+        if: ${{ matrix.node != '24.x' }}
         env:
-          RUNTIME_NODE: ${{ matrix.node }}
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from "node:fs";
-          let version = process.env.RUNTIME_NODE;
-          if (version === "floor") {
-            const manifest = JSON.parse(fs.readFileSync("packages/ttsc/package.json", "utf8"));
-            const range = manifest.engines?.node;
-            const match = typeof range === "string" ? /^>=\s*(\d+\.\d+\.\d+)$/.exec(range.trim()) : null;
-            if (match === null) throw new Error("engines.node must declare an exact >=major.minor.patch floor");
-            version = match[1];
-          } else if (version === "current") {
-            // setup-node's current alias can select prereleases from dist.
-            // This lane exercises the newest stable runtime, not Node alphas.
-            const response = await fetch("https://nodejs.org/dist/index.json");
-            if (!response.ok) throw new Error("Cannot read Node release index: " + response.status);
-            const releases = await response.json();
-            const stable = releases
-              .map(release => release.version)
-              .filter(version => /^v\d+\.\d+\.\d+$/.test(version))
-              .sort((left, right) => {
-                const a = left.slice(1).split(".").map(Number);
-                const b = right.slice(1).split(".").map(Number);
-                return b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
-              });
-            if (!stable.length) throw new Error("Node release index has no stable version");
-            version = stable[0].slice(1);
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, "version=" + version + "\n");
-          console.info("E2E runtime Node request: " + version);
-          NODE
+          TTSC_CI_NODE_REQUEST: ${{ matrix.node }}
+        run: node .github/workflows/scripts/test-ci-environment.mjs node
       - uses: actions/setup-node@v7
+        if: ${{ matrix.node != '24.x' }}
         with:
           node-version: ${{ steps.runtime-node.outputs.version }}
           package-manager-cache: false
-      - name: Prepare E2E diagnostic observations
-        id: e2e-trace
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          const path = require("node:path");
-          const root = path.join(process.env.RUNNER_TEMP, "e2e-runner-traces");
-          if (!path.isAbsolute(root)) throw new Error("E2E trace root must be absolute");
-          fs.mkdirSync(root, { recursive: true });
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, "root=" + root + "\n");
-          NODE
       - name: Prepare a second Go SDK for workspace cache regression
         shell: pwsh
         run: |
@@ -154,23 +86,42 @@ jobs:
           $installed = go env GOVERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
-          go version
+          $second = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
+          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
+      - name: Record the legacy test environment
+        id: e2e-profile
+        shell: pwsh
+        env:
+          TTSC_E2E_TRACE: ${{ runner.temp }}/e2e-runner-traces
+          TTSC_CI_SUITE: e2e
+          TTSC_CI_CELL: ${{ matrix.name }}
+          TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          TTSC_CI_NODE_REQUEST: ${{ matrix.node }}
+          TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
+          TTSC_CI_GO_CACHE_MATCH: ${{ steps.go-objects.outputs.matched-key }}
+          TTSC_CI_PNPM_CACHE_HIT: ${{ steps.node.outputs.cache-hit }}
+          TTSC_CI_CACHE_MODE: ${{ env.TTSC_REHEARSAL_CACHE }}
+        run: node .github/workflows/scripts/test-ci-environment.mjs profile
       - run: pnpm test:e2e
         env:
-          TTSC_E2E_TRACE: ${{ steps.e2e-trace.outputs.root }}
+          TTSC_E2E_TRACE: ${{ runner.temp }}/e2e-runner-traces
           TTSC_TEST_REQUIRE_GO_DELEGATION: "1"
       - name: Preserve E2E diagnostic observations
-        if: ${{ always() && steps.e2e-trace.outcome == 'success' }}
+        if: ${{ always() && steps.e2e-profile.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: e2e-observations-${{ matrix.name }}-${{ github.run_attempt }}
           path: |
-            ${{ steps.e2e-trace.outputs.root }}/**/*.jsonl
-            ${{ steps.e2e-trace.outputs.root }}/**/*.jsonl.integrity
-            ${{ steps.e2e-trace.outputs.root }}/**/*-stdout.bin
-            ${{ steps.e2e-trace.outputs.root }}/**/*-stderr.bin
-            ${{ steps.e2e-trace.outputs.root }}/**/preparation-environment.json
-            ${{ steps.e2e-trace.outputs.root }}/lsp-format-observations-*/*-stdout.bin
-            ${{ steps.e2e-trace.outputs.root }}/lsp-format-observations-*/*-stderr.bin
+            ${{ runner.temp }}/e2e-runner-traces/**/ci-profile.json
+            ${{ runner.temp }}/e2e-runner-traces/**/legacy-scenario-inventory.json
+            ${{ runner.temp }}/e2e-runner-traces/**/*.jsonl
+            ${{ runner.temp }}/e2e-runner-traces/**/*.jsonl.integrity
+            ${{ runner.temp }}/e2e-runner-traces/**/*-stdout.bin
+            ${{ runner.temp }}/e2e-runner-traces/**/*-stderr.bin
+            ${{ runner.temp }}/e2e-runner-traces/**/preparation-environment.json
+            ${{ runner.temp }}/e2e-runner-traces/lsp-format-observations-*/*-stdout.bin
+            ${{ runner.temp }}/e2e-runner-traces/lsp-format-observations-*/*-stderr.bin
           if-no-files-found: error
           retention-days: 7

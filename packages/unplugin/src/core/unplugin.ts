@@ -47,6 +47,7 @@ import type { TtscProjectRegistration } from "./transform/watch/TtscProjectRegis
 import { createViteBuildLifecycle } from "./vite/createViteBuildLifecycle";
 import { createViteServeInputWatch } from "./vite/createViteServeInputWatch";
 import { createViteServeWatchHooks } from "./vite/createViteServeWatchHooks";
+import { includeViteRollupProjectRecords } from "./vite/includeViteRollupProjectRecords";
 import { installViteDependencyScanPlugins } from "./vite/installViteDependencyScanPlugins";
 import { TTSC_SOURCE_MAP_STASH } from "./webpack/TTSC_SOURCE_MAP_STASH";
 import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoader";
@@ -135,7 +136,7 @@ const unpluginFactory: UnpluginFactory<
     openHostWatchBridge(
       hostRoot(),
       {},
-      buildHostDeclaresPolling(context),
+      buildHostDeclaresPolling(context, process.env, viteLifecycle.usePolling),
       farmRoot === undefined ? undefined : farmUpdates.request,
     );
   const closeBridge = async (): Promise<void> => {
@@ -270,7 +271,7 @@ const unpluginFactory: UnpluginFactory<
         // `server.watch` is an object unless explicitly `null`, while
         // `build.watch` is absent or `null` unless `--watch` supplies one.
         viteLifecycle.configure(config);
-        // A server told to poll has said native notifications do not work on
+        // A host told to poll has said native notifications do not work on
         // its filesystem, so no generation may take a watcher's silence as
         // proof there (samchon/ttsc#1395). Vite's chokidar reads the same
         // environment override `hostDeclaresPolling` does.
@@ -278,6 +279,10 @@ const unpluginFactory: UnpluginFactory<
           transformCache,
           hostDeclaresPolling(process.env, viteLifecycle.usePolling),
         );
+        const usesRolldown =
+          (this?.meta as { rolldownVersion?: string } | undefined)
+            ?.rolldownVersion !== undefined;
+        if (!usesRolldown) includeViteRollupProjectRecords(config);
         installViteDependencyScanPlugins(
           config,
           isTransformTarget,
@@ -304,10 +309,7 @@ const unpluginFactory: UnpluginFactory<
               },
             );
           },
-          (this?.meta as { rolldownVersion?: string } | undefined)
-            ?.rolldownVersion === undefined
-            ? "esbuild"
-            : "rolldown",
+          usesRolldown ? "rolldown" : "esbuild",
         );
       },
       // Compiler dependencies belong to the filesystem watch graph. Vite's

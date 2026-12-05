@@ -28,6 +28,17 @@ export type RunBuildOptions = TtscBuildOptions & {
     configs: readonly string[],
     ownerConfig?: string,
   ) => TtscBuildResult;
+  /**
+   * Receives what workspace ownership consulted in this build's checks, keyed
+   * by absolute path; see TtscBuildResult.workspaceInputs. A watch observes
+   * these paths, since their changes can move a delegation.
+   */
+  onWorkspaceInputs?: (inputs: Readonly<Record<string, string>>) => void;
+  /**
+   * Requests another watch cycle because inputs this cycle published to the
+   * watcher had already changed from what the cycle read.
+   */
+  onStaleWatchInputs?: () => void;
   /** Persistent private-runtime emit documents; absence keeps ordinary builds. */
   runtimeCacheDir?: string;
   /** Current ownership of a system runtime build's run and store paths. */

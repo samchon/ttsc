@@ -12,7 +12,7 @@ import {
 /**
  * Verifies one project read evaluates completed diamond ancestors once.
  *
- * Native V8 call counts observe the actual JSONC reader and extends resolver
+ * V8 function call counts observe the actual JSONC reader and extends resolver
  * without replacing filesystem methods or changing production resolution. The
  * topology has two configs per layer but exponentially many paths.
  *
@@ -45,7 +45,7 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
     await session.post("Profiler.enable");
     await session.post("Profiler.startPreciseCoverage", {
       callCount: true,
-      detailed: true,
+      detailed: false,
     });
     for (const depth of [-1, 0, 1, 6]) {
       write("base.json", {

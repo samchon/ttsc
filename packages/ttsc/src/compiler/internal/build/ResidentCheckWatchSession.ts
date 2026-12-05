@@ -9,6 +9,7 @@ import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITt
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
+import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
 import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
 import { BuildExecution } from "./BuildExecution";
@@ -22,8 +23,10 @@ import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
+import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
 import { residentCheckRequest } from "./residentCheckRequest";
 import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
+import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
 
 /**
  * Watch coordinator for retained project selection and analysis-only Programs.
@@ -64,6 +67,9 @@ export class ResidentCheckWatchSession {
   /** Latest normalized dependency population, plus declared watch aliases. */
   private projectInputs: ITtscProjectInputSnapshot | undefined;
 
+  /** Sorted paths workspace ownership consulted, watched beside the rules'. */
+  private workspaceInputFiles: readonly string[] = [];
+
   /** Sidecars acquired for the stable invocation; reset releases every key. */
   private readonly processes = new Map<string, ResidentCheckProcess>();
   private readonly retiringProcesses = new Set<ResidentCheckProcess>();
@@ -100,6 +106,24 @@ export class ResidentCheckWatchSession {
   public async run(
     options: RunBuildOptions,
     change: ResidentCheckWatchChange = {},
+  ): Promise<TtscBuildResult> {
+    let consulted: Readonly<Record<string, string>> | undefined;
+    const reported = options.onWorkspaceInputs;
+    options = {
+      ...options,
+      onWorkspaceInputs: (inputs) => {
+        consulted = inputs;
+        reported?.(inputs);
+      },
+    };
+    const result = await this.runCycle(options, change);
+    await this.publishWorkspaceInputs(options, consulted);
+    return result;
+  }
+
+  private async runCycle(
+    options: RunBuildOptions,
+    change: ResidentCheckWatchChange,
   ): Promise<TtscBuildResult> {
     let generation = this.generation;
     await this.retirement;
@@ -145,7 +169,7 @@ export class ResidentCheckWatchSession {
         execution.nativePlugins.some((plugin) => !fs.existsSync(plugin.binary))
       ) {
         await this.resetForRun("missing-plugin-binary");
-        return this.run(options);
+        return this.runCycle(options, {});
       }
       for (const plugin of execution.nativePlugins)
         touchPluginCacheEntryInUse(plugin.binary);
@@ -159,7 +183,7 @@ export class ResidentCheckWatchSession {
       this.assertOpen(generation);
       if (topologyChanged) {
         await this.resetForRun("project-input-topology");
-        return this.run(options);
+        return this.runCycle(options, {});
       }
     }
 
@@ -239,6 +263,14 @@ export class ResidentCheckWatchSession {
         ),
       );
     }
+    // Delegated workspace projects follow the consumer's report, as in a
+    // one-shot check, including after a consumer failure.
+    result = BuildExecution.completeWorkspaceChecks(
+      result,
+      checked,
+      buildOptions,
+      execution.tsconfig,
+    );
     return BuildTiming.appendTimingOutput(result, timing);
   }
 
@@ -390,6 +422,7 @@ export class ResidentCheckWatchSession {
     this.pendingChanges.clear();
     this.execution = undefined;
     this.projectInputs = undefined;
+    this.workspaceInputFiles = [];
     return this.retirement;
   }
 
@@ -439,10 +472,36 @@ export class ResidentCheckWatchSession {
       !projectInputSnapshotsEqual(this.projectInputs, next);
     // Replaying an unchanged population still crosses the worker's publication
     // barrier. Starting checks first would accept edits before registration.
-    await options.onProjectInputs(next);
+    // The last workspace ownership inputs stay watched across the replay.
+    await options.onProjectInputs(
+      withWorkspaceInputFiles(next, this.workspaceInputFiles),
+    );
     this.assertOpen(generation);
     this.projectInputs = next;
     return changed;
+  }
+
+  /** Watch what workspace ownership consulted this cycle beside the rules'. */
+  private async publishWorkspaceInputs(
+    options: RunBuildOptions,
+    consulted: Readonly<Record<string, string>> | undefined,
+  ): Promise<void> {
+    const publishProjectInputs = options.onProjectInputs;
+    const projectInputs = this.projectInputs;
+    if (publishProjectInputs === undefined || projectInputs === undefined)
+      return;
+    const generation = this.generation;
+    this.workspaceInputFiles = await publishConsultedWorkspaceInputs(
+      this.workspaceInputFiles,
+      consulted,
+      async (files) => {
+        await publishProjectInputs(
+          withWorkspaceInputFiles(projectInputs, files),
+        );
+        this.assertOpen(generation);
+      },
+      options.onStaleWatchInputs,
+    );
   }
 
   /**
@@ -491,20 +550,55 @@ export class ResidentCheckWatchSession {
         request,
       );
 
+    let workspaceConfigs: Set<string> | undefined;
+    let workspaceOwner: string | undefined;
+    let workspaceInputs: Record<string, string> | undefined;
+    const finish = (): TtscBuildResult => {
+      if (workspaceInputs !== undefined)
+        options.onWorkspaceInputs?.(workspaceInputs);
+      return workspaceConfigs === undefined
+        ? out
+        : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
+    };
     for (const { args, entryIndex, key, plugin } of checks) {
       this.assertOpen(generation);
+      // A one-shot entry reports delegated workspace projects only through the
+      // observation channel a one-shot build negotiates.
+      const oneShot = (
+        entryTiming: BuildTiming.BuildTiming,
+        label: string,
+      ): TtscBuildResult => {
+        const run = (extraArgs: readonly string[]) =>
+          BuildExecution.runNativePluginCommand(
+            plugin,
+            [...args, ...extraArgs],
+            options,
+            execution,
+            "ttsc.check",
+            entryTiming,
+            label,
+            tsgoArgs,
+          );
+        return options.checkWorkspaceProjects !== undefined &&
+          args.includes("--workspace-projects")
+          ? runNativeCheckWithObservations(
+              plugin,
+              run,
+              args[0],
+              execution.projectRoot,
+              [
+                path.dirname(execution.tsconfig),
+                ...systemTempOutsideProject.invocationRoot(
+                  options.cwd ?? process.cwd(),
+                ),
+              ],
+              true,
+            )
+          : run([]);
+      };
       let result: TtscBuildResult;
       if (key === undefined) {
-        result = BuildExecution.runNativePluginCommand(
-          plugin,
-          args,
-          options,
-          execution,
-          "ttsc.check",
-          timing,
-          `ttsc check plugin ${plugin.name} time`,
-          tsgoArgs,
-        );
+        result = oneShot(timing, `ttsc check plugin ${plugin.name} time`);
       } else {
         result = await this.requestResident({
           args,
@@ -524,23 +618,21 @@ export class ResidentCheckWatchSession {
           timingLabel: `ttsc check plugin ${plugin.name} time`,
           // A failed transport is not a request to drop the forwarded
           // compiler flags the resident host was started with.
-          fallback: () =>
-            BuildExecution.runNativePluginCommand(
-              plugin,
-              args,
-              options,
-              execution,
-              "ttsc.check",
-              { ...timing, enabled: false },
-              "",
-              tsgoArgs,
-            ),
+          fallback: () => oneShot({ ...timing, enabled: false }, ""),
         });
       }
+      if (result.workspaceConfigs?.length) {
+        workspaceConfigs ??= new Set();
+        workspaceOwner ??= result.workspaceOwner;
+        for (const config of result.workspaceConfigs)
+          workspaceConfigs.add(config);
+      }
+      if (result.workspaceInputs !== undefined)
+        workspaceInputs = { ...workspaceInputs, ...result.workspaceInputs };
       out = appendBuildOutput(out, result);
-      if (result.status !== 0) return out;
+      if (result.status !== 0) return finish();
     }
-    return out;
+    return finish();
   }
 
   /**
@@ -656,6 +748,15 @@ export class ResidentCheckWatchSession {
           ...(reply.typeScriptDiagnosticsReported === true
             ? { typeScriptDiagnosticsReported: true as const }
             : {}),
+          ...(reply.workspaceConfigs === undefined
+            ? {}
+            : {
+                workspaceConfigs: reply.workspaceConfigs,
+                workspaceOwner: reply.workspaceOwner,
+              }),
+          ...(reply.workspaceInputs === undefined
+            ? {}
+            : { workspaceInputs: reply.workspaceInputs }),
           status: reply.status,
           stderr: reply.stderr,
           stdout: reply.stdout,

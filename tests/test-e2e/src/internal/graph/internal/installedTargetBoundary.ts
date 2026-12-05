@@ -1,4 +1,5 @@
 import { TestProject } from "@ttsc/testing";
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,28 +13,42 @@ const require_ = createRequire(import.meta.url);
 let prepared: ReturnType<typeof prepare> | undefined;
 let unavailable: Error | undefined;
 
-/** Share the real installed binary's cold first dump and permission receipt. */
-export function installedTargetBoundary(coordinates?: {
+type TargetCoordinates = {
   root: string;
   empty: string;
   elsewhere: string;
   retain(reason: string): void;
-}): ReturnType<typeof prepare> {
+};
+
+type PackedCoordinates = {
+  project: string;
+  binary: string;
+  retain(reason: string): void;
+};
+
+/** Share the real installed binary's cold first dump and permission receipt. */
+export function installedTargetBoundary(
+  coordinates?: TargetCoordinates | PackedCoordinates,
+): ReturnType<typeof prepare> {
   if (unavailable !== undefined) throw unavailable;
+  if (coordinates && "project" in coordinates && prepared)
+    throw new Error(
+      "The shared graph target was prepared before packed selection",
+    );
   return (prepared ??= prepare(coordinates));
 }
 
-function prepare(coordinates?: {
-  root: string;
-  empty: string;
-  elsewhere: string;
-  retain(reason: string): void;
-}) {
+function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
+  const packed =
+    coordinates && "project" in coordinates ? coordinates : undefined;
+  const layout = coordinates && "root" in coordinates ? coordinates : undefined;
+  const allocate = (fixture: string) => {
+    const directory = TestProject.tmpdir("ttscgraph-target-", packed?.project);
+    TestProject.writeFiles(directory, FixtureFiles.read(fixture));
+    return directory;
+  };
   const root =
-    coordinates?.root ??
-    TestProject.createProject(
-      FixtureFiles.read("graph/installedTargetBoundary/inputs-1"),
-    );
+    layout?.root ?? allocate("graph/installedTargetBoundary/inputs-1");
   // Keep the resident lifetime's original authored declaration in this same
   // project; it does not conflict with the installation-resolution witness.
   fs.writeFileSync(
@@ -43,13 +58,9 @@ function prepare(coordinates?: {
     )["src/app.ts"]!,
   );
   const empty =
-    coordinates?.empty ??
-    TestProject.createProject(
-      FixtureFiles.read("graph/installedTargetBoundary/inputs-2"),
-    );
+    layout?.empty ?? allocate("graph/installedTargetBoundary/inputs-2");
   const elsewhere =
-    coordinates?.elsewhere ??
-    TestProject.tmpdir("ttscgraph-uninstalled-launcher-");
+    layout?.elsewhere ?? TestProject.tmpdir("ttscgraph-uninstalled-launcher-");
   // Two installations of the built @ttsc/graph: one beside its platform
   // package holding a real native copy, one without that package. Neither the
   // target projects nor the launcher's working directory hold a producer, so
@@ -67,34 +78,34 @@ function prepare(coordinates?: {
     "@ttsc",
     `graph-${platform}`,
   );
-  // The installed client runs the producer of the target project's TypeScript
-  // line, which is the workspace's own: ttscgraph for 7.0, ttscgraph-7.1 for
-  // 7.1. The installation carries that producer, so the dump and permission
-  // receipt below observe the binary the client actually launches.
-  const producer =
-    CompilerTarget.lineOf(
-      (
-        require_(
-          path.join(
-            TestProject.WORKSPACE_ROOT,
-            "node_modules",
-            "typescript",
-            "package.json",
-          ),
-        ) as { version: string }
-      ).version,
-    ).line === "7.0"
-      ? "ttscgraph"
-      : "ttscgraph-7.1";
+  // The target project selects the line and its Graph installation supplies
+  // the executable. The legacy runner uses the workspace compiler catalog.
+  const line = packed
+    ? CompilerTarget.resolve(root, {})
+    : CompilerTarget.lineOf(
+        (
+          require_(
+            path.join(
+              TestProject.WORKSPACE_ROOT,
+              "node_modules",
+              "typescript",
+              "package.json",
+            ),
+          ) as { version: string }
+        ).version,
+      ).line;
+  const producer = line === "7.0" ? "ttscgraph" : "ttscgraph-7.1";
   const executable =
     process.platform === "win32" ? `${producer}.exe` : producer;
+  if (packed) assert.equal(path.basename(packed.binary), executable);
   const binary = path.join(platformDir, "bin", executable);
   fs.mkdirSync(path.dirname(binary), { recursive: true });
   const override = process.env.TTSC_GRAPH_BINARY;
   fs.copyFileSync(
-    override && path.isAbsolute(override)
-      ? override
-      : path.join(path.dirname(resolveTtscgraphBinary()), executable),
+    packed?.binary ??
+      (override && path.isAbsolute(override)
+        ? override
+        : path.join(path.dirname(resolveTtscgraphBinary()), executable)),
     binary,
   );
   fs.writeFileSync(
@@ -104,9 +115,9 @@ function prepare(coordinates?: {
   if (process.platform !== "win32") fs.chmodSync(binary, 0o644);
   const beforeMode = fs.statSync(binary).mode;
   const retainAll = (reason: string): void => {
-    if (coordinates === undefined)
+    if (layout === undefined)
       TestProject.retainTemporaryDirectory(root, reason);
-    else coordinates.retain(reason);
+    coordinates?.retain(reason);
     TestProject.retainTemporaryDirectory(empty, reason);
     TestProject.retainTemporaryDirectory(installation, reason);
     TestProject.retainTemporaryDirectory(missingInstallation, reason);
@@ -118,6 +129,16 @@ function prepare(coordinates?: {
     retainUnjoined: retainAll,
   });
   const afterMode = fs.statSync(binary).mode;
+  if (packed) {
+    assert.equal(dump.status, 0, dump.stderr);
+    const output = JSON.parse(dump.stdout) as {
+      provenance: { producer: { typescript: string } };
+    };
+    assert.ok(
+      output.provenance.producer.typescript.startsWith(`${line}.`),
+      `Expected the ${line} producer, got ${output.provenance.producer.typescript}`,
+    );
+  }
   // A failed process join withdraws reuse and exit-cleanup authority. Later
   // consumers must not mutate inputs an unresolved owned process may still read.
   const preventReuse = (reason: string): void => {
@@ -150,10 +171,7 @@ function prepare(coordinates?: {
  * so Node module resolution for its platform package starts from the
  * installation rather than from the checkout.
  */
-function installGraph(directory: string): {
-  launcher: string;
-  loadGraph(options: { cwd: string; tsconfig: string }): unknown;
-} {
+function installGraph(directory: string) {
   const source = path.dirname(require_.resolve("@ttsc/graph/package.json"));
   const target = path.join(directory, "node_modules", "@ttsc", "graph");
   fs.mkdirSync(target, { recursive: true });
@@ -183,12 +201,18 @@ function installGraph(directory: string): {
   const entry = path.join(target, "lib", "index.js");
   return {
     launcher: path.join(target, "lib", "bin.js"),
-    loadGraph: (options) =>
-      (
-        require_(entry) as {
-          loadGraph(options: { cwd: string; tsconfig: string }): unknown;
-        }
-      ).loadGraph(options),
+    loadGraph: (options: { project: string; tsconfig: string; cwd: string }) =>
+      runGraphCommand(
+        [
+          "--eval",
+          "require(process.argv[1]).loadGraph({ cwd: process.argv[2], tsconfig: process.argv[3] });",
+          "--",
+          entry,
+          options.project,
+          options.tsconfig,
+        ],
+        { cwd: options.cwd, graphBinary: "" },
+      ),
   };
 }
 
@@ -201,21 +225,35 @@ export function launch(
     launcher?: string;
     retainUnjoined?(reason: string): void;
   },
-) {
-  if (unavailable !== undefined) throw unavailable;
-  const result = TestProject.spawn(
-    process.execPath,
+): ReturnType<typeof TestProject.spawn> {
+  return runGraphCommand(
     [
       options.launcher ??
         prepared?.installed.launcher ??
         resolveGraphLauncher(),
       ...args,
     ],
-    {
-      cwd: options.cwd,
-      env: { TTSC_GRAPH_BINARY: options.graphBinary },
-    },
+    options,
   );
+}
+
+function runGraphCommand(
+  args: string[],
+  options: {
+    cwd: string;
+    graphBinary: string;
+    retainUnjoined?(reason: string): void;
+  },
+) {
+  if (unavailable !== undefined) throw unavailable;
+  const result = TestProject.spawn(process.execPath, args, {
+    cwd: options.cwd,
+    // Both facades select the compiler line from the consumer project.
+    env: {
+      TTSC_GRAPH_BINARY: options.graphBinary,
+      TTSC_TSGO_BINARY: "",
+    },
+  });
   if (result.error || result.signal !== null || result.status === null) {
     (options.retainUnjoined ?? prepared?.retainUnjoined)?.(
       "target graph facade closure remained unresolved",

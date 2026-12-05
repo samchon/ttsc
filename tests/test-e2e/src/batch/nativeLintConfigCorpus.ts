@@ -19,6 +19,13 @@ import {
   scriptConfigGraphCorpus,
 } from "./scriptConfigGraphCorpus";
 
+type Workspace = Pick<
+  BatchWorkspace.Workspace,
+  "root" | "cache" | "lintWrapperRoot"
+> & {
+  retain?: (reason: string) => void;
+};
+
 /**
  * Verifies typed contributor/config discovery and native CLI diagnostic
  * transport.
@@ -61,12 +68,23 @@ import {
  * @evidence contracts/e2e.md#preserved-coverage Connects original three typed demo consumers, mixed rendered/parsed stream ordering, warning-only CJS severity/zero exit, config-less external-wrapper ignores and configured-wrapper precedence. TestCommandCheckLoadsNoRestrictedTypesOptionsFromTypeScriptConfig's actual typed evaluation, structured options, exact rule/custom message, empty stdout and status2 now execute on this existing typed-error result. The former basic CJS/TS loader donors now consume these same two real CLI/evaluator results; the untagged JSON normalization unit additionally owns no-console Warn/no-debugger Error vocabulary independently of module evaluation. Direct owning Go units retain pure severity/ignore/option normalization; no fixWith/suggest edit assertion or new CLI flag behavior is inferred. TestLoadRuleConfigTypeScriptConfigMergesSpreadDefaultWrapper now uses this same typed evaluator and Program; exact main debugger diagnostics and functional-path absence accompany raw inherited rule/local-ignore assertions. The owning ConfigStore unit preserves error/off resolution. TestLoadRuleConfigJavaScriptConfigFileRoundTripsFormatBlock now verifies its pure CJS export on the first typed evaluator that consumes the shared extends input, while TestFormatBlockPropagatesPrettierOptionsToRule retains the independently decoded width120 option. TestConfigDependencyGraphNeverPublishesTheFilesystemRoot now shares this warning evaluator: literal error/warning/warning module results and exact missing entry/watch versus owned directory/watch are checked on the same completed loader result, with no filesystem-root dependency and all watch directories physically within this config root. Authored transfer acceptance remains subject to execution. The async returned-default factory donor's real transport now accompanies these same two CLIs: logging dynamic import returns the namespace-spread helper with local ignores, then only that helper's debugger severity changes before the warning CLI evaluates the unchanged typed entry again. Both raw values retain semi:false and exact file/watch provenance. TestConfigStoreResolvesOptionsWithEntryScope and TestFormatBlockPropagatesPrettierOptionsToRule own pure error/off resolution and prefer-never decoding; the accepted loader provenance feeds appendConfigPaths, without certifying a public project-inputs reply. The tagged donor remains selected until this authored carrier receives actual validation. TestConfigCachePortableDependencyPolicies owns native memo/digest/normalization policies. The remaining tagged ConfigCache real transport now uses the unchanged pure-format output of the first typed loader and the warning command's same-key disk-hit with native counter1 and descriptor evaluations separately paired to their actual close receipts, exact raw/native directory digest equality and native filename witnesses. Its A-B-A hook executes only in the existing warning extends graph; all three mandatory cache attempts must return transient off while the restored dependency has unstable empty-digest proof and the cache refuses publication. The original direct A-B-A evaluation1 becomes actual native cached attempts3 plus separately owned descriptor root and typed-base evaluations; CLI2, shared preparation and selected entries remain unchanged. No donor is removed by authoring this carrier.
  */
 export function nativeLintConfigCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Workspace,
+  installed?: {
+    ttsc: string;
+    ttsx: string;
+    nativeCompiler: string;
+    compiler: typeof TtscCompiler;
+  },
 ): void {
   const root = path.join(workspace.root, "tools/native-lint-config");
+  const retain = workspace.retain ?? BatchWorkspace.retain;
+  const traceDirectory = process.env.TTSC_E2E_TRACE;
   const traceRoot =
-    process.env.TTSC_E2E_TRACE ??
-    TestProject.tmpdir("ttsc-lint-loader-observations-");
+    traceDirectory === undefined
+      ? TestProject.tmpdir("ttsc-lint-loader-observations-")
+      : installed
+        ? path.join(traceDirectory, "utility-config-observations")
+        : traceDirectory;
   assert.ok(path.isAbsolute(traceRoot));
   fs.mkdirSync(traceRoot, { recursive: true });
   scriptConfigGraphCorpus(
@@ -176,13 +194,20 @@ export function nativeLintConfigCorpus(
   };
   const run = () => {
     const cursor = readE2eTraceMeasurements(traceRoot, []).lastWriterSequences;
+    const args = ["--cwd", root, "--noEmit"];
     const result = TestProject.spawn(
-      TestProject.TTSC_BIN,
-      ["--cwd", root, "--noEmit"],
+      installed ? process.execPath : TestProject.TTSC_BIN,
+      installed ? [installed.ttsc, ...args] : args,
       {
         cwd: root,
         env: {
           TTSC_CACHE_DIR: workspace.cache,
+          ...(installed && {
+            TTSC_BINARY: undefined,
+            TTSC_TSGO_BINARY: installed.nativeCompiler,
+            TTSC_TTSX_BINARY: installed.ttsx,
+            TTSC_GO_CACHE_DIR: TestProject.sharedGoBuildCache(),
+          }),
           PATH: lintGoPath(),
           TTSC_E2E_TRACE: traceRoot,
           TTSC_LINT_TEST_CACHE_COUNTER: counter,
@@ -191,7 +216,7 @@ export function nativeLintConfigCorpus(
     );
     if (!isOrdinarilyClosedReadonlyLauncher(result)) {
       unresolved = true;
-      BatchWorkspace.retain("lint config launcher closure remained unresolved");
+      retain("lint config launcher closure remained unresolved");
       throw new Error("lint config launcher closure remained unresolved", {
         cause: result.error,
       });
@@ -203,9 +228,7 @@ export function nativeLintConfigCorpus(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
         unresolved = true;
-        BatchWorkspace.retain(
-          "lint config launcher PID departure remained unresolved",
-        );
+        retain("lint config launcher PID departure remained unresolved");
         throw error;
       }
     }
@@ -596,6 +619,7 @@ export function nativeLintConfigCorpus(
     const lintDescriptor = createRequire(
       path.join(root, "package.json"),
     ).resolve("@ttsc/lint");
+    const Compiler = installed?.compiler ?? TtscCompiler;
     for (const mode of ["fallback", "selected"])
       capture("external wrapper " + mode, () => {
         const wrapper = path.join(workspace.lintWrapperRoot, mode);
@@ -604,7 +628,7 @@ export function nativeLintConfigCorpus(
           true,
           wrapper,
         );
-        const compiler = new TtscCompiler({
+        const compiler = new Compiler({
           cwd: root,
           projectRoot: root,
           plugins: [{ transform: lintDescriptor }],
@@ -612,17 +636,17 @@ export function nativeLintConfigCorpus(
           cacheDir: workspace.cache,
           env: {
             PATH: lintGoPath(),
-            TTSC_TSGO_BINARY: TestProject.TSGO_BINARY,
-            TTSC_TTSX_BINARY: TestProject.TTSX_BIN,
+            ...(installed && { TTSC_BINARY: undefined }),
+            TTSC_TSGO_BINARY:
+              installed?.nativeCompiler ?? TestProject.TSGO_BINARY,
+            TTSC_TTSX_BINARY: installed?.ttsx ?? TestProject.TTSX_BIN,
             TTSC_GO_CACHE_DIR: TestProject.sharedGoBuildCache(),
           },
         });
         const result = compiler.compile();
         if (result.type === "exception") {
           unresolved = true;
-          BatchWorkspace.retain(
-            "lint wrapper native pipeline reported an exception",
-          );
+          retain("lint wrapper native pipeline reported an exception");
           throw new Error("lint wrapper native pipeline exception", {
             cause: result,
           });
@@ -671,7 +695,7 @@ export function nativeLintConfigCorpus(
           restore();
         } catch (error) {
           failures.push(error);
-          BatchWorkspace.retain("lint config input restoration failed");
+          retain("lint config input restoration failed");
         }
       }
       for (const [file, bytes] of immutableInputs)
@@ -679,7 +703,7 @@ export function nativeLintConfigCorpus(
           assert.deepEqual(fs.readFileSync(file), bytes, file);
         } catch (error) {
           failures.push(error);
-          BatchWorkspace.retain("lint config immutable input changed");
+          retain("lint config immutable input changed");
         }
       for (const [file, bytes] of [
         [config, originalConfig],
@@ -689,9 +713,7 @@ export function nativeLintConfigCorpus(
           assert.deepEqual(fs.readFileSync(file), bytes, file);
         } catch (error) {
           failures.push(error);
-          BatchWorkspace.retain(
-            "lint config input restoration remained unverified",
-          );
+          retain("lint config input restoration remained unverified");
         }
     }
   }

@@ -330,13 +330,15 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
   checkObservationsJSON := ""
   workspaceProjects := false
   known := LintFlagAllowList
-  if name == "check" {
+  if name == "check" || name == "check-serve" {
     known = make(map[string]bool, len(LintFlagAllowList)+2)
     for key, value := range LintFlagAllowList {
       known[key] = value
     }
     fs.BoolVar(&workspaceProjects, "workspace-projects", false, "return sibling workspace projects for separate checks")
     known["workspace-projects"] = false
+  }
+  if name == "check" {
     fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
     known["check-observations-json"] = true
   }
@@ -378,7 +380,9 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
     tsgoArgsCwd:           decodeTsgoArgsCwd(*tsgoArgsRaw, tsgoArgs),
     projectIdentity:       projectIdentity,
     checkObservationsJSON: checkObservationsJSON,
-    workspaceProjects:     workspaceProjects && checkObservationsJSON != "",
+    // A one-shot check reports delegated projects in its observation file; a
+    // resident check-serve reports them in each response.
+    workspaceProjects:     workspaceProjects && (checkObservationsJSON != "" || name == "check-serve"),
     stdout:                stdout,
     stderr:                stderr,
   }, nil
@@ -512,10 +516,14 @@ func runProject(opts *subcommandOpts) (code int) {
   }
 
   var workspace *workspaceProjects
+  var consulted *consultedWorkspaceInputs
   if opts.workspaceProjects {
-    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, prog.inputReader)
+    consulted = newConsultedWorkspaceInputs(prog.inputReader)
+    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
   }
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, workspace)
+  // Ownership consults files lazily while the cycle selects sources.
+  prog.workspaceInputs = consulted.snapshot()
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2

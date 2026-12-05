@@ -37,6 +37,7 @@ import { literalGlobRoot } from "./literalGlobRoot";
 import { planCompilerDirectoryWatchEvent } from "./planCompilerDirectoryWatchEvent";
 import { projectInputActiveWatchDirectories } from "./projectInputActiveWatchDirectories";
 import { projectInputAvailableWatchDirectory } from "./projectInputAvailableWatchDirectory";
+import { projectInputCompilerOutputContains } from "./projectInputCompilerOutputContains";
 import { projectInputEventShouldNotify } from "./projectInputEventShouldNotify";
 import { projectInputMembershipInvalidatesProgram } from "./projectInputMembershipInvalidatesProgram";
 import { projectInputReloadEventShouldNotify } from "./projectInputReloadEventShouldNotify";
@@ -2355,31 +2356,13 @@ export class WatchTopology {
     location: string,
     identities: ProjectInputPathIdentityContext,
   ): boolean {
-    const root = this.projectInputs.root;
-    let overlaps = this.projectInputCompilerOutputOverlaps.get(identities);
-    if (overlaps === undefined) {
-      overlaps = new Map();
-      this.projectInputCompilerOutputOverlaps.set(identities, overlaps);
-    }
-    return [...this.outputs.values()].some((output) => {
-      if (!identities.isWithin(output, location)) return false;
-      // An output directory that is the project itself, or holds it, is not a
-      // place where only build products live -- the sources are there too. A
-      // project emitting in place declares exactly that, and honouring it
-      // literally would classify every declared input as a product and leave
-      // the whole lane unwatched without anything failing to say so. Watching
-      // is the safe side here: a product that gets watched costs an extra
-      // rebuild, while an input that does not is never seen again.
-      if (root !== "" && identities.isWithin(output, root)) return false;
-      let overlapsCompilerInput = overlaps.get(output);
-      if (overlapsCompilerInput === undefined) {
-        overlapsCompilerInput = [...this.files.values()].some((input) =>
-          identities.isWithin(output, input),
-        );
-        overlaps.set(output, overlapsCompilerInput);
-      }
-      if (overlapsCompilerInput) return false;
-      return true;
+    return projectInputCompilerOutputContains({
+      compilerInputs: this.files,
+      directoryOverlaps: this.projectInputCompilerOutputOverlaps,
+      identities,
+      location,
+      outputs: this.outputs,
+      projectRoot: this.projectInputs.root,
     });
   }
 

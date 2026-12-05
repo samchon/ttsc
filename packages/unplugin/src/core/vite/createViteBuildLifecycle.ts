@@ -2,6 +2,13 @@ import type { TtscTransformCache } from "../transform/cache/TtscTransformCache";
 import { createTransformCacheLease } from "../transform/cache/createTransformCacheLease";
 import { resetTtscTransformCache } from "../transform/cache/resetTtscTransformCache";
 
+interface ViteBuildWatchConfiguration {
+  watch?: unknown;
+  rollupOptions?: {
+    watch?: false | { chokidar?: { usePolling?: boolean } };
+  };
+}
+
 /**
  * Own Vite container identities and the build cache's session boundary.
  *
@@ -15,13 +22,15 @@ import { resetTtscTransformCache } from "../transform/cache/resetTtscTransformCa
  * Server watching is disabled only by null; build watching requires a non-null
  * value. Configuration retains the resolved object and reads its settled modes
  * again at each start, after later configResolved hooks may have mutated it.
- * This does not reset existing ownership. Poller disposal and delivery remain
+ * Build environments share generation state. If any active build watcher polls,
+ * the shared state requires polling too. Poller disposal and delivery remain
  * caller-owned.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Stable container identity prevents an old end from releasing a replacement.
  *   Start refreshes modes from the retained resolution after host hooks settle;
  *   watch registration, delivery admission and polling consume those same modes.
+ *   Build Chokidar options take precedence over Rollup's for each environment.
  *   The first ordinary build acquires one lease and its final end releases it;
  *   serve and watching-build resets retain their distinct actual boundaries.
  * @evidence contracts/common.md#clear-and-simple-design
@@ -73,7 +82,7 @@ export function createViteBuildLifecycle(cache: TtscTransformCache) {
     get buildWatching(): boolean {
       return buildWatching;
     },
-    /** Explicit polling declared by the latest resolved server watch options. */
+    /** Explicit polling declared by the watchers for the resolved command. */
     get usePolling(): boolean {
       return usePolling;
     },
@@ -81,18 +90,43 @@ export function createViteBuildLifecycle(cache: TtscTransformCache) {
     configure(config: {
       command: string;
       server?: { watch?: unknown };
-      build?: { watch?: unknown };
+      build?: ViteBuildWatchConfiguration;
+      environments?: Readonly<
+        Record<string, { build: ViteBuildWatchConfiguration }>
+      >;
     }): void {
       refreshModes = () => {
         command = config.command;
         const watch = config.server?.watch;
         watching = watch !== null;
-        buildWatching = config.build?.watch != null;
-        usePolling =
-          typeof watch === "object" &&
-          watch !== null &&
-          "usePolling" in watch &&
-          watch.usePolling === true;
+        if (command === "build") {
+          const builds = [
+            config.build,
+            ...Object.values(config.environments ?? {}).map(
+              ({ build }) => build,
+            ),
+          ];
+          buildWatching = builds.some((build) => build?.watch != null);
+          usePolling = builds.some((build) => {
+            if (typeof build?.watch !== "object" || build.watch === null)
+              return false;
+            const rollup = build.rollupOptions?.watch;
+            const configured =
+              "chokidar" in build.watch && build.watch.chokidar;
+            const chokidar = {
+              ...(rollup && rollup.chokidar),
+              ...(typeof configured === "object" && configured),
+            };
+            return chokidar.usePolling === true;
+          });
+        } else {
+          buildWatching = false;
+          usePolling =
+            typeof watch === "object" &&
+            watch !== null &&
+            "usePolling" in watch &&
+            watch.usePolling === true;
+        }
       };
       refreshModes();
     },

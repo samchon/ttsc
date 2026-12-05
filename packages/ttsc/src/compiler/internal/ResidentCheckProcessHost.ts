@@ -7,6 +7,7 @@ import { E2ETrace } from "../../internal/E2ETrace";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { ResidentCheckResult } from "./ResidentCheckResult";
+import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
  * Worker-owned FIFO JSON-line transport for a `check-serve` sidecar.
@@ -435,6 +436,18 @@ function parseResidentCheckResult(
           file.startsWith(BUNDLED_LIBRARY_PREFIX) ? file : path.resolve(file),
         )
       : undefined;
+  // Workspace ownership a --workspace-projects host decided for this request.
+  // A malformed report is a protocol failure, like a malformed status.
+  let workspace: ReturnType<typeof parseWorkspaceCheckConfigs>;
+  try {
+    workspace = parseWorkspaceCheckConfigs(
+      value.workspaceConfigs,
+      value.workspaceOwner,
+      value.workspaceInputs,
+    );
+  } catch {
+    return undefined;
+  }
   // A complete Program report needs no independent recovery check (#1869).
   const reported =
     value.typeScriptDiagnosticsReported === true
@@ -443,6 +456,7 @@ function parseResidentCheckResult(
   return {
     diagnostics: [],
     ...(programFiles === undefined ? {} : { programFiles }),
+    ...workspace,
     ...reported,
     status: value.status,
     stderr: value.stderr,

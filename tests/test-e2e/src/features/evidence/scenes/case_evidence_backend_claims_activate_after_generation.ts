@@ -31,8 +31,8 @@ import { pnpmInvocation } from "../../../internal/pnpmInvocation";
  * @evidence contracts/testing.md#distinguishing-cases Disabled positive controls separate broken generation from activation; every enabled claim must owe something, and installed-package claims must owe SDK accessors even when their Markdown reference already reports obligations.
  * @evidence contracts/testing.md#execution-ownership test_e2e_evidence_batch invokes this selected case; an explicit native build applies the benchmark's typia transform, then ordinary Node calls the actual emitted workspace API. This case judges each owning package script without launching a benchmark campaign.
  * @evidence contracts/e2e.md#necessary-boundary The pnpm workspace links, real Prisma/SDK generation and compiler-owned claim populations are the connection previously exercised by test_benchmark_evidence_backend_gates_activate_each_claim; in-process decoded-config tests cannot establish these installed populations.
- * @evidence contracts/e2e.md#shared-execution One native preparation build, generated workspace, installation and plugin cache serve both positive owners and all five staged transitions. The preparation build is necessary because typia's executable host supports explicit builds but not ttsx's required emit-provenance protocol. Its emitted modules link the benchmark's existing dependencies; no dependency install is added for preparation. Optional caller-owned archives avoid repacking when a frozen common set exists.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Generated preparation modules, logs, workspace and native scratch/cache roots belong to one short repository allocation. Its dependency directory link targets the benchmark's existing installation without writing there; recursive cleanup removes the link rather than its target. A caller-owned pnpm virtual store overrides inherited case variants and the materializer's Windows default through its supported environment boundary. Installed compiler/native package realpaths must belong to that store. The run-owned immutable compiler archive generation is physically/content-qualified before preparation and rechecked after its actual child returns; that borrower ends before generation uses the independently installed packages. Unknown closure while borrowing retains both owners. Earlier workspace layers remain intentionally enabled according to the instruction DAG. A null status, signal or spawn error retains inputs and blocks subsequent writes; normal returned results establish only direct command completion. Validated exact-root cleanup reclaims the nested store only after ownership permits it.
+ * @evidence contracts/e2e.md#shared-execution One native preparation build, generated workspace, installation and plugin cache serve both positive owners and all five staged transitions. Go validates and reuses objects in the run's cache. The emitted preparation modules link the benchmark's dependencies. Caller-owned archives avoid repacking an existing frozen toolchain.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Generated preparation modules, logs, workspace, plugin cache and native scratch belong to one short repository allocation. Its dependency directory link targets the benchmark's existing installation without writing there; recursive cleanup removes the link rather than its target. A caller-owned pnpm virtual store overrides inherited case variants and the materializer's Windows default through its supported environment boundary. Installed compiler/native package realpaths must belong to that store. The run-owned immutable compiler archive generation is physically/content-qualified before preparation and rechecked after its actual child returns; that borrower ends before generation uses the independently installed packages. Unknown closure retains borrowed archives, the temporary root and any internally owned shared Go cache. Earlier workspace layers remain intentionally enabled according to the instruction DAG. A null status, signal or spawn error retains inputs and blocks subsequent writes; normal returned results establish only direct command completion. Validated exact-root cleanup reclaims the nested store only after ownership permits it.
  * @evidence contracts/e2e.md#preserved-coverage Restores the deleted ordinary backend walk's per-claim activation, nonempty-reference, delivered-document and all-published-accessor assertions; adds disabled success controls and per-row failure collection. Other deleted benchmark feature cases and measured campaigns are outside this scenario.
  */
 export async function case_evidence_backend_claims_activate_after_generation(
@@ -41,6 +41,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
     artifact: { name: string; archive: string };
   },
   compilerArchives?: CompilerArchives.Owner,
+  options: { reuseGeneratedClient?: boolean } = {},
 ): Promise<{ observations: unknown[]; passedClaims: string[] }> {
   const repository = TestProject.WORKSPACE_ROOT;
   const root = TestProject.tmpdir("eb-", path.join(repository, ".work"));
@@ -59,7 +60,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
   const environment: NodeJS.ProcessEnv = {
     ...sanitizeBenchmarkEnvironment(process.env),
     TTSC_CACHE_DIR: cache,
-    GOCACHE: path.join(root, "go-cache"),
+    GOCACHE: TestProject.sharedGoBuildCache(),
     GOTMPDIR: path.join(root, "go-tmp"),
     TMP: temporary,
     TEMP: temporary,
@@ -79,6 +80,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
   let borrowed: CompilerArchives.Borrow | undefined;
   const ownership = EvidenceProcessOwnership.create((reason) => {
     TestProject.retainTemporaryDirectory(root, reason);
+    TestProject.retainSharedPluginCache(reason);
     borrowed?.retain(reason);
   });
   ownership.registerCache(root, cache);
@@ -351,8 +353,16 @@ export async function case_evidence_backend_claims_activate_after_generation(
           hostSource: fs.readFileSync(hostLayer, "utf8"),
           expectedPublishedAccessors: claim.throughPackage ? published : [],
         });
-        const prisma = script(backend, "build:prisma", claim.name + "-prisma");
-        assert.equal(prisma.status, 0, prisma.output);
+        // Only the schema-models phase changes a generator input. Activating
+        // other claims edits lint config or TypeScript outside the schema.
+        if (claim.name === "schema-models" || !options.reuseGeneratedClient) {
+          const prisma = script(
+            backend,
+            "build:prisma",
+            claim.name + "-prisma",
+          );
+          assert.equal(prisma.status, 0, prisma.output);
+        }
         const activated = script(claim.directory, claim.script, claim.name);
         assert.notEqual(activated.status, 0, activated.output);
         const obligations = BackendActivation.obligations(

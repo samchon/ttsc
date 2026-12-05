@@ -20,7 +20,8 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/e2e.md#preserved-coverage Adds the actual native argument-authority assembly without removing any of the five original terminal config/dependency/source/descriptor cases, intervening positive lint publication or real recompiled edited-rule message. Native preparation and descendant totals are unmeasured; source edits change only the owning package copy and restore after close.
  */
 export async function lspSelectionCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: Pick<BatchWorkspace.Workspace, "root" | "cache">,
+  retain: (reason: string) => void = BatchWorkspace.retain,
 ): Promise<void> {
   const root = path.join(workspace.root, "tools/lsp-selection");
   const copy = path.join(workspace.root, "tools/mutable-lint-producer");
@@ -37,7 +38,7 @@ export async function lspSelectionCorpus(
     await test_ttscserver_launcher_uses_native_flag_authority({
       root: path.join(workspace.root, "tools/lsp-launch-authority"),
       cache: workspace.cache,
-      retain: BatchWorkspace.retain,
+      retain,
     });
   } catch (error) {
     failures.push(error);
@@ -52,7 +53,7 @@ export async function lspSelectionCorpus(
         root,
         copy,
         cache: workspace.cache,
-        retain: BatchWorkspace.retain,
+        retain,
         closed: () => {
           closed = true;
         },
@@ -68,13 +69,11 @@ export async function lspSelectionCorpus(
         } catch (error) {
           failures.push(error);
           restorationFailed = true;
-          BatchWorkspace.retain("LSP selector restoration failed after close");
+          retain("LSP selector restoration failed after close");
         }
       if (restorationFailed) break;
     } else {
-      BatchWorkspace.retain(
-        "LSP selector native close unresolved; inputs retained",
-      );
+      retain("LSP selector native close unresolved; inputs retained");
       failures.push(new Error("LSP selection close remained unresolved"));
       break;
     }

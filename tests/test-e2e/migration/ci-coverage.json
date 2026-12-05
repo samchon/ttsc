@@ -1,0 +1,857 @@
+{
+  "version": 1,
+  "boundary": {
+    "win32-x64": {
+      "node": "24.x",
+      "cases": [
+        {
+          "id": "packaging.install"
+        },
+        {
+          "id": "packaging.native-identity"
+        },
+        {
+          "id": "packaging.reject-candidate"
+        },
+        {
+          "id": "runtime.installed"
+        },
+        {
+          "id": "runtime.project-ownership"
+        },
+        {
+          "id": "runtime.workspace-type-gate"
+        },
+        {
+          "id": "watch-compiler-incremental-state"
+        },
+        {
+          "id": "watch-broker"
+        },
+        {
+          "id": "watch-compiler-topology"
+        },
+        {
+          "id": "watch-plugin-source"
+        },
+        {
+          "id": "watch-directory-alias"
+        },
+        {
+          "id": "packaging.compiler-volume-case"
+        },
+        {
+          "id": "packaging.snapshot-merge"
+        },
+        {
+          "id": "packaging.path-identity"
+        },
+        {
+          "id": "packaging.directory-case"
+        },
+        {
+          "id": "packaging.lock-retirement"
+        },
+        {
+          "id": "packaging.resident-lifetime"
+        },
+        {
+          "id": "compiler.lsp.transport"
+        },
+        {
+          "id": "packaging.windows-junction-go"
+        },
+        {
+          "id": "packaging.windows-runtime-junction"
+        },
+        {
+          "id": "packaging.windows-short-cwd",
+          "skipReason": "8.3 alias unavailable on the consumer volume"
+        },
+        {
+          "id": "packaging.windows-editor-install-shim"
+        },
+        {
+          "id": "packaging.windows-editor-server-shim"
+        },
+        {
+          "id": "compiler.native-claim-recovery"
+        },
+        {
+          "id": "metro.worker-session-records"
+        },
+        {
+          "id": "metro.compiler-project-roots"
+        },
+        {
+          "id": "graph.transport"
+        },
+        {
+          "id": "graph.native-lifetimes"
+        },
+        {
+          "id": "evidence.consumer"
+        },
+        {
+          "id": "evidence.backend"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "source.publication"
+        },
+        {
+          "id": "runtime.cache-retarget"
+        },
+        {
+          "id": "graph.capability-worker"
+        },
+        {
+          "id": "graph.cold-publisher-lifetimes"
+        },
+        {
+          "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
+        }
+      ]
+    },
+    "linux-arm64": {
+      "node": "floor",
+      "cases": [
+        {
+          "id": "packaging.install"
+        },
+        {
+          "id": "packaging.native-identity"
+        },
+        {
+          "id": "packaging.reject-candidate"
+        },
+        {
+          "id": "runtime.installed"
+        },
+        {
+          "id": "runtime.project-ownership"
+        },
+        {
+          "id": "runtime.workspace-type-gate"
+        },
+        {
+          "id": "watch-compiler-incremental-state"
+        },
+        {
+          "id": "watch-broker"
+        },
+        {
+          "id": "watch-compiler-topology"
+        },
+        {
+          "id": "watch-plugin-source"
+        },
+        {
+          "id": "watch-directory-alias"
+        },
+        {
+          "id": "packaging.compiler-volume-case"
+        },
+        {
+          "id": "packaging.snapshot-merge"
+        },
+        {
+          "id": "packaging.path-identity"
+        },
+        {
+          "id": "packaging.directory-case"
+        },
+        {
+          "id": "packaging.lock-retirement"
+        },
+        {
+          "id": "packaging.resident-lifetime"
+        },
+        {
+          "id": "watch-linux-helper"
+        },
+        {
+          "id": "watch-linux-tracker-roots"
+        },
+        {
+          "id": "watch-linux-shared-directories"
+        },
+        {
+          "id": "watch-startup-coalescing"
+        },
+        {
+          "id": "watch-worker-transport"
+        },
+        {
+          "id": "watch-resident-inputs"
+        },
+        {
+          "id": "watch-declared-documents"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "runtime.frontdoors"
+        },
+        {
+          "id": "source.publication"
+        },
+        {
+          "id": "compiler.lsp.contributors"
+        },
+        {
+          "id": "compiler.resident-service"
+        },
+        {
+          "id": "compiler.loader-command-lifetimes"
+        },
+        {
+          "id": "test_testproject_exit_removes_joined_temporary_roots"
+        },
+        {
+          "id": "test_testproject_exit_retains_owned_roots_with_unknown_descendants"
+        },
+        {
+          "id": "compiler.scripted-transport"
+        },
+        {
+          "id": "watch-resident-check-and-transform"
+        },
+        {
+          "id": "watch-replace-contributor"
+        },
+        {
+          "id": "watch-workspace-projects"
+        },
+        {
+          "id": "watch-emit-selection"
+        },
+        {
+          "id": "watch-native-go-inputs"
+        },
+        {
+          "id": "case_snapshot_compiler_preserves_forwarded_arguments"
+        },
+        {
+          "id": "test_residenttransformprocess_lifecycle"
+        },
+        {
+          "id": "test_residenttransformprocess_request_bounds"
+        },
+        {
+          "id": "test_ttscserver_exits_on_stdin_close"
+        },
+        {
+          "id": "test_ttscserver_exits_on_exit_while_stdin_stays_open"
+        },
+        {
+          "id": "test_ttscserver_session_reports_its_own_failure_before_its_shutdowns"
+        },
+        {
+          "id": "test_vscode_install_script_installs_default_bundled_vsix"
+        },
+        {
+          "id": "test_spawn_sync_resilient_broker_preserves_process_contract"
+        }
+      ]
+    },
+    "darwin-arm64": {
+      "node": "current",
+      "cases": [
+        {
+          "id": "packaging.install"
+        },
+        {
+          "id": "packaging.native-identity"
+        },
+        {
+          "id": "packaging.reject-candidate"
+        },
+        {
+          "id": "runtime.installed"
+        },
+        {
+          "id": "runtime.project-ownership"
+        },
+        {
+          "id": "runtime.workspace-type-gate"
+        },
+        {
+          "id": "watch-compiler-incremental-state"
+        },
+        {
+          "id": "watch-broker"
+        },
+        {
+          "id": "watch-compiler-topology"
+        },
+        {
+          "id": "watch-plugin-source"
+        },
+        {
+          "id": "watch-directory-alias"
+        },
+        {
+          "id": "packaging.compiler-volume-case"
+        },
+        {
+          "id": "packaging.snapshot-merge"
+        },
+        {
+          "id": "packaging.path-identity"
+        },
+        {
+          "id": "packaging.directory-case"
+        },
+        {
+          "id": "packaging.lock-retirement"
+        },
+        {
+          "id": "packaging.resident-lifetime"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "runtime.maps"
+        },
+        {
+          "id": "unplugin.high-descriptors",
+          "skipReason": "Darwin per-process descriptor cap below libuv threshold"
+        }
+      ]
+    },
+    "linux-x64-typescript-7.1": {
+      "node": "24.x",
+      "cases": [
+        {
+          "id": "packaging.install"
+        },
+        {
+          "id": "packaging.native-identity"
+        },
+        {
+          "id": "packaging.reject-candidate"
+        },
+        {
+          "id": "runtime.installed"
+        },
+        {
+          "id": "runtime.project-ownership"
+        },
+        {
+          "id": "runtime.workspace-type-gate"
+        },
+        {
+          "id": "packaging.typescript-targets"
+        },
+        {
+          "id": "packaging.compiler-outputs"
+        },
+        {
+          "id": "packaging.graph-producers"
+        },
+        {
+          "id": "packaging.publisher-refusal-7.1"
+        },
+        {
+          "id": "compiler.lsp.transport"
+        },
+        {
+          "id": "native_sdk_delegation"
+        },
+        {
+          "id": "test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules"
+        },
+        {
+          "id": "test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies"
+        },
+        {
+          "id": "test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp"
+        },
+        {
+          "id": "test_ttsc_descriptor_input_report_preserves_order_and_failure"
+        },
+        {
+          "id": "test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection"
+        },
+        {
+          "id": "test_buildsourceplugin_builds_against_the_compiler_source_a_project_declares"
+        },
+        {
+          "id": "test_source_package_artifact_publisher_seals_real_builder_actions"
+        },
+        {
+          "id": "test_gobuildcache_prunes_lru_objects_outside_active_build_leases"
+        },
+        {
+          "id": "test_buildsourceplugin_waiter_reuses_binary_published_during_release"
+        },
+        {
+          "id": "test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases"
+        },
+        {
+          "id": "graph.transport"
+        },
+        {
+          "id": "graph.mapper-permission"
+        },
+        {
+          "id": "graph.native-lifetimes"
+        },
+        {
+          "id": "evidence.consumer"
+        },
+        {
+          "id": "evidence.backend",
+          "skipReason": "typia backend activation requires the TypeScript 7.0 consumer",
+          "skipRequired": true
+        },
+        {
+          "id": "utility/lint-transport"
+        },
+        {
+          "id": "utility/linked-emit"
+        },
+        {
+          "id": "utility/banner-package"
+        },
+        {
+          "id": "utility/wasm-release"
+        },
+        {
+          "id": "unplugin.native-envelope"
+        },
+        {
+          "id": "unplugin.esbuild-context"
+        },
+        {
+          "id": "unplugin.webpack-rspack"
+        },
+        {
+          "id": "unplugin.webpack-rspack-config"
+        },
+        {
+          "id": "unplugin.rollup-cache"
+        },
+        {
+          "id": "unplugin.turbopack-worker"
+        },
+        {
+          "id": "unplugin.vite-watch-record-recovery"
+        },
+        {
+          "id": "unplugin.vite-native-paths"
+        },
+        {
+          "id": "unplugin.vite-serve"
+        },
+        {
+          "id": "unplugin.vite-optimizer"
+        },
+        {
+          "id": "unplugin.vite8-optimizer"
+        },
+        {
+          "id": "unplugin.bun-sessions"
+        },
+        {
+          "id": "unplugin.process-session"
+        },
+        {
+          "id": "packaging.unplugin-declarations"
+        },
+        {
+          "id": "runtime.source-cache"
+        },
+        {
+          "id": "watch-installed-7.1"
+        },
+        {
+          "id": "graph.capability-worker"
+        },
+        {
+          "id": "utility/lint-config-transport"
+        },
+        {
+          "id": "utility/lint-write-commands"
+        },
+        {
+          "id": "utility/paths-raw-host"
+        },
+        {
+          "id": "unplugin.source-maps"
+        },
+        {
+          "id": "unplugin.webpack-cache"
+        },
+        {
+          "id": "unplugin.rollup-lifecycle"
+        },
+        {
+          "id": "unplugin.vite-wrappers"
+        },
+        {
+          "id": "unplugin.bun-filter"
+        },
+        {
+          "id": "test_native_plugin_default_cache_transitions"
+        },
+        {
+          "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
+        },
+        {
+          "id": "test_plugin_missing_ttsc_export_condition_falls_back_to_default_entry"
+        },
+        {
+          "id": "test_buildsourceplugin_ignores_the_repository_around_its_scratch"
+        },
+        {
+          "id": "test_source_package_artifacts_selects_only_matching_admitted_packs"
+        },
+        {
+          "id": "test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on"
+        },
+        {
+          "id": "test_loadprojectplugins_selected_record_root_contains_parent_descriptor_scratch"
+        },
+        {
+          "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project"
+        }
+      ]
+    }
+  },
+  "legacy": {
+    "batches": [
+      "runtime",
+      "vite",
+      "esbuild",
+      "webpack",
+      "bun",
+      "metro",
+      "evidence",
+      "graph",
+      "lsp",
+      "scenarios"
+    ],
+    "fallback": [
+      "case_snapshot_compiler_preserves_forwarded_arguments",
+      "test_bun_content_mapper_permissions_and_dependencies",
+      "case_watch_topology_worker_owns_responsive_ordered_lifetimes",
+      "case_explicit_precompilation_overlaps_project_gates",
+      "case_unproven_plugin_source_is_rejected_after_native_preparation",
+      "test_e2e_compiler_stub",
+      "test_e2e_evidence",
+      "test_e2e_installation",
+      "test_residenttransformprocess_lifecycle",
+      "test_residenttransformprocess_request_bounds",
+      "test_testproject_exit_removes_joined_temporary_roots",
+      "test_testproject_exit_retains_owned_roots_with_unknown_descendants",
+      "test_ttsccompiler_source_plugin_discovery_shares_one_project",
+      "test_compiler_consumer_local_native_compiler_receives_the_launcher_contract",
+      "test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries",
+      "test_consumer_compiler_preserves_external_emit_provenance_process_control",
+      "test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package",
+      "test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source",
+      "test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings",
+      "test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists",
+      "test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags",
+      "test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident",
+      "test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin",
+      "test_plugin_corpus_check_watch_preserves_duplicate_resident_entries",
+      "test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed",
+      "test_plugin_corpus_check_watch_records_use_of_its_plugin_binary",
+      "test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors",
+      "test_plugin_corpus_check_watch_checks_the_owning_workspace_projects",
+      "test_plugin_corpus_check_watch_reuses_resident_program",
+      "test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed",
+      "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint",
+      "test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform",
+      "test_plugin_corpus_package_ttsc_plugin_auto_discovers_ttsc_lint_config_files",
+      "test_plugin_corpus_prepare_builds_source_plugins_without_emitting_project_output",
+      "test_plugin_corpus_prepare_loads_typescript_lint_config_without_path_ttsx",
+      "test_plugin_corpus_relative_cache_dir_resolves_from_cwd_option",
+      "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
+      "test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache",
+      "test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end",
+      "test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance",
+      "test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs",
+      "test_plugin_missing_ttsc_export_condition_falls_back_to_default_entry",
+      "test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch",
+      "test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stderr",
+      "test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache",
+      "test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag",
+      "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project",
+      "test_plugin_corpus_ttsc_lint_failure_does_not_duplicate_typescript_diagnostics",
+      "test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check",
+      "test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source",
+      "test_plugin_corpus_ttsc_lint_no_emit_skips_redundant_tsgo_check",
+      "test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes",
+      "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir",
+      "test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache",
+      "test_plugin_corpus_ttsc_lint_surfaces_rule_violations_through_the_normal_failure_path",
+      "test_native_transformer_project_go_sidecar_handles_project_build",
+      "test_transform_apis_resolve_relative_node_binary_from_project_root",
+      "test_ttscservice_rejects_when_the_project_does_not_compile",
+      "test_ttscservice_transforms_a_file_through_the_resident_host",
+      "test_ttscservice_answers_a_file_named_through_a_linked_project_root",
+      "test_buildsourceplugin_builds_against_the_compiler_source_a_project_declares",
+      "test_buildsourceplugin_ignores_the_repository_around_its_scratch",
+      "test_buildsourceplugin_reclaims_dead_legacy_plugin_lock",
+      "test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases",
+      "test_buildsourceplugin_waiter_reuses_binary_published_during_release",
+      "test_gobuildcache_prunes_lru_objects_outside_active_build_leases",
+      "test_package_artifact_gc_preserves_active_native_builds",
+      "test_source_package_artifacts_selects_only_matching_admitted_packs",
+      "test_source_package_artifact_publisher_seals_real_builder_actions",
+      "test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e",
+      "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel",
+      "test_ttsc_lint_descriptor_tracks_external_discovery_candidates",
+      "test_ttsc_descriptor_input_report_preserves_order_and_failure",
+      "test_ttsc_transform_host_failure_reports_its_own_program_once",
+      "test_ttsc_utility_plugins_lint_banner_paths_and_strip_run_together_in_ttsc_build",
+      "test_ttsc_utility_plugins_paths_side_loads_into_driver_host",
+      "test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules",
+      "test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on",
+      "test_loadprojectplugins_selected_record_root_contains_parent_descriptor_scratch",
+      "test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies",
+      "test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp",
+      "test_resolution_recorder_observes_require_resolve_through_the_supported_hooks",
+      "test_spawn_sync_resilient_broker_preserves_process_contract",
+      "test_ttscserver_exits_on_exit_while_stdin_stays_open",
+      "test_ttscserver_exits_on_stdin_close",
+      "test_ttscserver_initializes_and_shuts_down",
+      "test_ttscserver_launcher_resolves_platform_binary_without_env_override",
+      "test_ttscserver_session_reports_its_own_failure_before_its_shutdowns",
+      "test_vscode_install_script_installs_default_bundled_vsix",
+      "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts",
+      "test_ttsx_forks_a_child_whose_entry_path_is_javascript",
+      "test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require",
+      "test_ttsx_keeps_a_commonjs_entry_the_main_module_under_an_import_preload",
+      "test_ttsx_missing_import_branches_preserve_native_errors_in_one_host",
+      "test_ttsx_preloads_every_require_spelling_before_the_entry",
+      "test_ttsx_propagates_the_source_loader_to_a_child_process",
+      "test_ttsx_register_runs_checked_commonjs_and_esm_node_entries",
+      "test_ttsx_runs_a_javascript_entry_with_its_own_argv",
+      "test_ttsx_runs_the_entry_as_the_main_module",
+      "test_ttsx_stack_maps_preserve_entry_and_dependency_positions_in_shared_hosts",
+      "test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles",
+      "test_external_response_provenance_preserves_the_actual_producer",
+      "test_runner_corpus_invalid_tsconfig_prevents_entry_execution",
+      "test_runtime_owner_preload_claims_before_program_and_rejects_a_missing_run",
+      "test_ttsc_clean_removes_the_runtime_directories_no_run_owns",
+      "test_ttsx_and_register_remove_a_run_directory_whose_owners_are_gone",
+      "test_ttsx_builds_a_failing_project_once_for_every_file_it_owns",
+      "test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it",
+      "test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type",
+      "test_ttsx_classifies_the_entry_by_a_forwarded_module_flag",
+      "test_ttsx_compiles_and_checks_a_typescript_preload_outside_include",
+      "test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink",
+      "test_ttsx_decorator_orphan_reexports_honor_the_owning_project",
+      "test_ttsx_dependency_own_type_diagnostics_do_not_fail_the_run_while_inlining_its_map",
+      "test_ttsx_emits_an_installed_package_root_its_own_build_omits_without_a_type_gate",
+      "test_ttsx_emits_an_installed_package_root_whose_config_sets_no_emit_on_error",
+      "test_ttsx_executes_standard_decorators_in_source_dependencies",
+      "test_ttsx_fails_at_the_compile_gate_on_a_type_error_in_an_imported_workspace_package",
+      "test_ttsx_failure_cleanup_pins_a_linked_run_index",
+      "test_ttsx_failure_cleanup_retains_physical_cache_generation",
+      "test_ttsx_follows_directory_references_nested_solutions_and_cycles",
+      "test_ttsx_forwards_an_unknown_flag_to_tsgo",
+      "test_ttsx_keeps_a_run_directory_another_run_named_by_the_same_pid",
+      "test_ttsx_lets_a_javascript_entry_under_an_import_preload_require_typescript",
+      "test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next_run",
+      "test_ttsx_nested_tsconfig_keeps_the_existing_workspace_cache_root",
+      "test_ttsx_no_plugins_skips_plugin_loading",
+      "test_ttsx_preserves_an_empty_nested_node_modules_cache_boundary",
+      "test_ttsx_preserves_custom_node_builtin_remaps",
+      "test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink",
+      "test_ttsx_rebuilds_a_root_the_program_rewrites_between_child_processes",
+      "test_ttsx_reclaims_the_directory_of_a_force_terminated_run",
+      "test_ttsx_register_executes_excluded_standard_decorators",
+      "test_ttsx_register_runs_multiple_out_of_include_mocha_roots",
+      "test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes",
+      "test_ttsx_resolves_config_dir_paths_for_an_installed_package_root",
+      "test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it",
+      "test_ttsx_runs_a_source_file_the_entry_generates_at_runtime",
+      "test_ttsx_runs_an_entry_that_is_itself_a_symlink",
+      "test_ttsx_runs_an_entry_with_the_referenced_project_that_owns_it",
+      "test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options",
+      "test_ttsx_runs_through_a_linked_run_index",
+      "test_ttsx_serves_a_files_listed_source_outside_the_tsconfig_directory",
+      "test_ttsx_serves_a_source_whose_twin_has_another_typescript_extension",
+      "test_ttsx_shares_one_dependency_build_across_concurrent_processes",
+      "test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values",
+      "test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered",
+      "test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache",
+      "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry",
+      "case_watch_coalesces_changes_during_initial_refresh",
+      "test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs",
+      "test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project",
+      "test_watch_topology_preserves_authoritative_inputs_and_json_outputs",
+      "test_watch_topology_preserves_case_sensitive_project_inputs",
+      "test_watch_topology_registers_physical_watch_paths",
+      "test_watch_topology_reports_deleted_config_and_recreation",
+      "test_watch_topology_tracks_external_inputs_across_project_references",
+      "test_watch_topology_watches_reload_symlink_targets",
+      "test_bun_adapter_forwards_bundler_build_start",
+      "test_bun_filter_runs_under_real_bun",
+      "test_bun_native_host_owns_build_and_runtime_sessions",
+      "test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order",
+      "test_bun_register_preload_only_registers_a_single_default_plugin",
+      "test_bun_runtime_does_not_rehash_the_project_per_module",
+      "test_packaged_entrypoints_publish_module_faithful_declarations",
+      "test_rollup_build_given_a_cache_rebuilds_through_a_type_only_edge",
+      "test_rollup_disposes_at_the_right_boundary",
+      "test_turbopack_loader_keeps_its_worker_through_a_failed_compile",
+      "test_turbopack_loader_passes_through_an_out_of_program_module",
+      "test_turbopack_loader_proves_its_own_records_under_a_session",
+      "test_turbopack_loader_signals_a_change_before_turbopacks_baseline",
+      "test_vite_build_serves_wrapper_queries_from_the_host",
+      "test_vite_serve_first_request_survives_missing_resolution_candidates",
+      "test_vite_serve_ignores_an_unrelated_missing_file_creation",
+      "test_vite_serve_reports_errors_at_the_authored_line",
+      "test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears",
+      "test_vite_serve_survives_missing_candidates_after_a_server_restart",
+      "test_webpack_filesystem_cache_control_serves_stale_without_a_graph",
+      "test_webpack_filesystem_cache_rebuilds_through_a_type_only_edge",
+      "test_webpack_watch_rebuilds_through_a_type_only_edge",
+      "test_webpack_watch_reuses_the_generation_across_rebuilds",
+      "test_real_native_envelope_shared_corpus",
+      "test_directory_observer_watches_only_admitted_directories",
+      "test_host_input_tracker_real_backends_agree",
+      "test_linux_trackers_watch_no_package_tree",
+      "test_linux_watch_helper_keeps_every_watch_honest",
+      "test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again",
+      "test_transformttsc_a_linked_project_keeps_its_notification_coverage",
+      "test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names",
+      "test_transformttsc_a_plugin_writing_below_the_root_leaves_a_pooled_compile_settled",
+      "test_transformttsc_a_pooled_session_does_not_publish_a_compile_whose_graph_proof_failed",
+      "test_transformttsc_a_shared_session_serves_a_plugin_input_recreated_after_a_failed_compile",
+      "test_transformttsc_build_passes_retain_no_filesystem_watchers",
+      "test_transformttsc_caches_one_compile_with_unproven_resolution_candidates",
+      "test_transformttsc_certifies_no_dependency_state_first_seen_after_its_compile",
+      "test_transformttsc_compile_leaves_the_event_loop_and_environment_free",
+      "test_transformttsc_compile_snapshot_aba_race_cannot_authorize_stale_output",
+      "test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output",
+      "test_transformttsc_descriptor_input_race_cannot_authorize_stale_generation",
+      "test_transformttsc_events_after_the_compile_do_not_fail_capture",
+      "test_transformttsc_external_compile_snapshot_aba_race_cannot_authorize_stale_output",
+      "test_transformttsc_external_hardlink_write_invalidates_generation",
+      "test_transformttsc_failed_generation_recovery_batch",
+      "test_transformttsc_hands_a_fallback_record_or_refuses_a_watching_delivery",
+      "test_transformttsc_independent_graph_leaf_compile_snapshot_aba_race_cannot_authorize_stale_output",
+      "test_transformttsc_notified_absent_candidate_is_not_reprobed",
+      "test_transformttsc_persistent_project_watcher_cardinality_is_bounded",
+      "test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation",
+      "test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation",
+      "test_transformttsc_persistent_validation_proves_shared_inputs_once",
+      "test_transformttsc_persistent_validation_uses_per_file_inputs",
+      "test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart",
+      "test_transformttsc_pooled_workers_recover_from_a_dead_compiler",
+      "test_transformttsc_pooled_workers_refuse_a_publication_of_another_build_environment",
+      "test_transformttsc_pooled_workers_refuse_a_publication_of_another_plugin_source",
+      "test_transformttsc_recompiles_after_its_plugin_source_is_edited",
+      "test_transformttsc_separated_stamp_re_earns_its_signature",
+      "test_transformttsc_survives_high_darwin_descriptors",
+      "test_transformttsc_synchronous_membership_change_reaches_the_next_delivery",
+      "test_transformttsc_typed_native_configs_keep_project_root_stable",
+      "test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation",
+      "test_transformttsc_uses_filesystem_path_identity",
+      "test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that_came_and_went",
+      "test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir",
+      "test_ttsc_watch_plugin_free_check_keeps_private_incremental_state",
+      "test_transform_session_store_outlives_its_process"
+    ],
+    "skips": {
+      "test_bun_content_mapper_permissions_and_dependencies": {
+        "cells": ["win32-x64", "linux-arm64", "darwin-arm64"],
+        "required": true
+      },
+      "test_directory_observer_watches_only_admitted_directories": {
+        "cells": ["win32-x64", "darwin-arm64"],
+        "required": true
+      },
+      "test_linux_trackers_watch_no_package_tree": {
+        "cells": ["win32-x64", "darwin-arm64"],
+        "required": true
+      },
+      "test_linux_watch_helper_keeps_every_watch_honest": {
+        "cells": ["win32-x64", "darwin-arm64"],
+        "required": true
+      },
+      "test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation": {
+        "cells": ["linux-arm64"]
+      },
+      "test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation": {
+        "cells": ["linux-arm64"]
+      },
+      "test_transformttsc_survives_high_darwin_descriptors": {
+        "cells": [
+          "win32-x64",
+          "linux-arm64",
+          "darwin-arm64",
+          "linux-x64-typescript-7.1"
+        ],
+        "requiredCells": [
+          "win32-x64",
+          "linux-arm64",
+          "linux-x64-typescript-7.1"
+        ]
+      },
+      "test_transformttsc_typed_native_configs_keep_project_root_stable": {
+        "cells": [
+          "win32-x64",
+          "linux-arm64",
+          "darwin-arm64",
+          "linux-x64-typescript-7.1"
+        ],
+        "requiredCells": [
+          "linux-arm64",
+          "darwin-arm64",
+          "linux-x64-typescript-7.1"
+        ]
+      },
+      "test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation": {
+        "cells": ["linux-arm64"]
+      },
+      "test_vscode_install_script_installs_default_bundled_vsix": {
+        "cells": ["win32-x64"],
+        "required": true
+      },
+      "test_ttsx_builds_a_failing_project_once_for_every_file_it_owns": {
+        "cells": ["win32-x64"],
+        "required": true
+      },
+      "test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type": {
+        "cells": ["win32-x64"]
+      },
+      "test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink": {
+        "cells": ["win32-x64"]
+      },
+      "test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink": {
+        "cells": ["win32-x64"]
+      },
+      "test_ttsx_runs_an_entry_that_is_itself_a_symlink": {
+        "cells": ["win32-x64"]
+      },
+      "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry": {
+        "cells": ["win32-x64"]
+      },
+      "test_watch_topology_registers_physical_watch_paths": {
+        "cells": ["win32-x64"]
+      },
+      "test_watch_topology_watches_reload_symlink_targets": {
+        "cells": ["win32-x64"]
+      },
+      "test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs": {
+        "cells": ["win32-x64", "darwin-arm64"]
+      },
+      "test_watch_topology_preserves_case_sensitive_project_inputs": {
+        "cells": ["win32-x64", "darwin-arm64"]
+      }
+    }
+  }
+}

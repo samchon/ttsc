@@ -51,6 +51,10 @@ export namespace TestUnpluginProject {
 
   // transformTtsc() runs in-process, so seed the same tsgo override that the
   // spawn-based helpers pass explicitly through child-process environments.
+  // The seed pins the whole runner process, and every child that copies its
+  // environment, to the workspace compiler line. A case that owns another line,
+  // such as an installed TypeScript 7.1 project, must set or delete the
+  // variable in its child environment; an earlier override is kept.
   process.env.TTSC_TSGO_BINARY ??= resolveTsgoBinary();
   let sharedCacheDir: string | undefined;
 

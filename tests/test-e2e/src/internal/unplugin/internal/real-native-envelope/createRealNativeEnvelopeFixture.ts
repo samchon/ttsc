@@ -6,6 +6,8 @@ import type { IRealNativeEnvelopeFixture } from "./IRealNativeEnvelopeFixture";
 import { realNativeEnvelopeContributor } from "./realNativeEnvelopeContributor";
 
 interface IRealNativeEnvelopeFixtureOptions {
+  /** Keep the fixture under an already installed compiler consumer. */
+  temporaryParent?: string;
   /** Stage config and declaration races across consecutive compile attempts. */
   raceInputsAcrossAttempts?: boolean;
   /** Include the full resolver-owner and module-suffix probe corpus. */
@@ -27,7 +29,10 @@ export function createRealNativeEnvelopeFixture(
 ): IRealNativeEnvelopeFixture {
   TestUnpluginProject.ensureSharedCacheDir();
   const resolutionCorpus = options.resolutionCorpus === true;
-  const root = TestProject.tmpdir("ttsc-unplugin-RealEnvelope-");
+  const root = TestProject.tmpdir(
+    "ttsc-unplugin-RealEnvelope-",
+    options.temporaryParent,
+  );
   const runLog = path.join(
     TestProject.tmpdir("ttsc-unplugin-real-envelope-log-"),
     "program-runs.bin",

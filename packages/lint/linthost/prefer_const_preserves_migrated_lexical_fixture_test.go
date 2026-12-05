@@ -4,23 +4,22 @@ import (
   "path/filepath"
   "reflect"
   "regexp"
+  "sort"
   "strconv"
   "testing"
 )
 
-// TestPreferConstPreservesMigratedLexicalFixture retains the original lexical
-// consumer's four authored file contents at the direct Go check boundary.
+// TestPreferConstPreservesMigratedLexicalFixture verifies the authored lexical
+// and tagged-template sources through the Go check command.
 //
-//  1. Materialize the original case.ts, NodeNext configuration, package marker
-//     and scalar error rule setting without an installed consumer.
+//  1. Write both sources and configure the two rules and an unknown rule.
 //  2. Run check through the existing manifest and real Program/Checker.
-//  3. Require precisely the stable sibling, single later assignment and stable
-//     destructuring binding; the same-spelled reassigned sibling stays silent.
+//  3. Require exact source ranges, rule codes and the unknown-rule warning.
 //
-// @evidence contracts/testing.md#behavioral-verification The direct check must return 2 with empty stdout and exactly prefer-const errors at case.ts 3:7, 15:1 and 19:14. Same-spelled reassigned value and destructuring first receive no diagnostic.
-// @evidence contracts/testing.md#independent-expectations Four literal file contents preserve lint-prefer-const-lexical's source, NodeNext/noEmit/strict settings, package marker and scalar error configuration; the three line/column/rule/severity expectations are authored from its annotations rather than findings.
-// @evidence contracts/testing.md#distinguishing-cases Stable sibling value, assignedLater's single later assignment and stable second contrast with the identically named sibling value and destructured first that each receive an additional write. Exact ordered population rejects substituting a mutable binding at the same count.
-// @evidence contracts/testing.md#execution-ownership This untagged Go unit invokes the existing in-process check command with a real Program/Checker and temporary files. It does not build a native binary, install or auto-discover a consumer package, or authenticate native warning and TS diagnostic-code forwarding.
+// @evidence contracts/testing.md#behavioral-verification The direct check exits 2 with empty stdout, three exact prefer-const errors, a tagged-template no-unused-expressions error, their diagnostic codes and the made-up-rule warning.
+// @evidence contracts/testing.md#independent-expectations The original annotations specify file, rule, line and severity. Literal columns and the four original diagnostic codes complete the expected population.
+// @evidence contracts/testing.md#distinguishing-cases Stable bindings contrast with reassigned siblings. The second file selects a different rule and code. The unknown rule produces its warning and adds no finding.
+// @evidence contracts/testing.md#execution-ownership This untagged Go unit invokes the in-process check command with a real Program on authored files. The installed lint transport owns package discovery and launcher forwarding.
 func TestPreferConstPreservesMigratedLexicalFixture(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "src", "case.ts"), `function shouldReport(): number {
@@ -52,6 +51,7 @@ console.log(
   second,
 );
 `)
+  writeFile(t, filepath.Join(root, "src", "unused.ts"), "declare const tag: (strings: TemplateStringsArray) => string;\n// expect: no-unused-expressions error\ntag`value`;\n")
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
     "target": "ES2022",
@@ -61,7 +61,7 @@ console.log(
     "noEmit": true,
     "rootDir": "src"
   },
-  "files": ["src/case.ts"]
+  "files": ["src/case.ts", "src/unused.ts"]
 }
 `)
   writeFile(t, filepath.Join(root, "package.json"), `{
@@ -73,7 +73,9 @@ console.log(
 `)
   writeFile(t, filepath.Join(root, "lint.config.json"), `{
   "rules": {
-    "prefer-const": "error"
+    "prefer-const": "error",
+    "no-unused-expressions": "error",
+    "made-up-rule": "error"
   }
 }
 `)
@@ -81,32 +83,34 @@ console.log(
     return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   })
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr, "")
-  pattern := regexp.MustCompile(`(?m)case\.ts:(\d+):(\d+)\s+-\s+(error|warning)\s+TS\d+:\s*\[([@\w/-]+)\]`)
-  actual := []ruleExpectation{}
-  sites := [][2]int{}
+  pattern := regexp.MustCompile(`(?m)(case\.ts|unused\.ts):(\d+):(\d+)\s+-\s+error\s+(TS\d+):\s*\[([@\w/-]+)\]`)
+  type diagnostic struct {
+    file, code, rule string
+    line, column     int
+  }
+  actual := []diagnostic{}
   for _, match := range pattern.FindAllStringSubmatch(rendered, -1) {
-    line, err := strconv.Atoi(match[1])
+    line, err := strconv.Atoi(match[2])
     if err != nil {
       t.Fatal(err)
     }
-    column, err := strconv.Atoi(match[2])
+    column, err := strconv.Atoi(match[3])
     if err != nil {
       t.Fatal(err)
     }
-    sites = append(sites, [2]int{line, column})
-    severity := SeverityError
-    if match[3] == "warning" {
-      severity = SeverityWarn
-    }
-    actual = append(actual, ruleExpectation{Rule: match[4], Severity: severity, Line: line})
+    actual = append(actual, diagnostic{match[1], match[4], match[5], line, column})
   }
-  expected := []ruleExpectation{
-    {Rule: "prefer-const", Severity: SeverityError, Line: 3},
-    {Rule: "prefer-const", Severity: SeverityError, Line: 15},
-    {Rule: "prefer-const", Severity: SeverityError, Line: 19},
+  expected := []diagnostic{
+    {"case.ts", "TS17397", "prefer-const", 3, 7},
+    {"case.ts", "TS17397", "prefer-const", 15, 1},
+    {"case.ts", "TS17397", "prefer-const", 19, 14},
+    {"unused.ts", "TS17505", "no-unused-expressions", 3, 1},
   }
-  expectedSites := [][2]int{{3, 7}, {15, 1}, {19, 14}}
-  if code != 2 || stdout != "" || !reflect.DeepEqual(actual, expected) || !reflect.DeepEqual(sites, expectedSites) {
+  codes := regexp.MustCompile(`\bTS\d+:`).FindAllString(rendered, -1)
+  sort.Strings(codes)
+  wantCodes := []string{"TS17397:", "TS17397:", "TS17397:", "TS17505:"}
+  warning := regexp.MustCompile(`(?m)^@ttsc/lint: ignoring unknown rule "made-up-rule"$`).FindAllString(rendered, -1)
+  if code != 2 || stdout != "" || !reflect.DeepEqual(actual, expected) || !reflect.DeepEqual(codes, wantCodes) || len(warning) != 1 {
     t.Fatalf("prefer-const original lexical fixture: code=%d stdout=%q\nwant=%+v\ngot=%+v\nstderr=%s", code, stdout, expected, actual, stderr)
   }
 }

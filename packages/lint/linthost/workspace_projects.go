@@ -18,7 +18,7 @@ import (
 type workspaceProjects struct {
   root           string
   configDir      string
-  inputs         *projectInputReader
+  inputs         workspaceInputReader
   consumerConfig string
   enabled        []string
   excluded       []string
@@ -31,7 +31,7 @@ type workspaceProjects struct {
 // the selected config directory. An unreadable or malformed manifest leaves
 // the ordinary lint scope in effect. The selected config belongs to its own
 // package even when the invocation uses an alternate config file.
-func discoverWorkspaceProjects(config string, inputs *projectInputReader) *workspaceProjects {
+func discoverWorkspaceProjects(config string, inputs workspaceInputReader) *workspaceProjects {
   configDir := realProjectPath(filepath.Dir(config))
   for dir := configDir; ; dir = filepath.Dir(dir) {
     file := filepath.Join(dir, "pnpm-workspace.yaml")

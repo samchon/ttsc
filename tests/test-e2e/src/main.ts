@@ -1,7 +1,7 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { TestExecutor } from "../../utils/src/TestExecutor";
-import { BatchWorkspace } from "./batch/BatchWorkspace";
 import { assertScenarioOwnership } from "./batch/assertScenarioOwnership";
 
 // Immutable consumers finish before the editor changes source bytes. Each file
@@ -20,14 +20,39 @@ const batches = [
 ] as const;
 if (process.argv.some((argument) => argument.startsWith("--package=")))
   throw new Error("The shared DAG suite runs the shared boundary DAG together");
-// Every scenario file must be reachable from a batch before any batch runs.
-assertScenarioOwnership(import.meta.dirname);
-await TestExecutor.main({
-  location: (process.argv.includes("--installation")
-    ? (["runtime"] as const)
-    : batches
-  ).map((name) =>
+
+const boundaryOption = "--boundary-cell=";
+const boundary = process.argv.find((argument) =>
+  argument.startsWith(boundaryOption),
+);
+if (boundary !== undefined) {
+  const { runCandidateBoundaries } =
+    await import("./batch/runCandidateBoundaries");
+  await runCandidateBoundaries(boundary.slice(boundaryOption.length));
+} else {
+  const entries = batches.map((name) =>
     path.join(import.meta.dirname, "features", `test_e2e_${name}_batch.ts`),
-  ),
-});
-if (!process.exitCode) await BatchWorkspace.close();
+  );
+  const inventory = assertScenarioOwnership(import.meta.dirname, entries);
+  if (process.argv.includes("--ownership-inventory")) {
+    console.log(JSON.stringify(inventory, null, 2));
+  } else {
+    const trace = process.env.TTSC_E2E_TRACE;
+    if (
+      trace &&
+      path.isAbsolute(trace) &&
+      fs.statSync(trace, { throwIfNoEntry: false })?.isDirectory()
+    )
+      fs.writeFileSync(
+        path.join(trace, "legacy-scenario-inventory.json"),
+        JSON.stringify(inventory, null, 2) + "\n",
+      );
+    const { BatchWorkspace } = await import("./batch/BatchWorkspace");
+    await TestExecutor.main({
+      location: process.argv.includes("--installation")
+        ? [entries[0]!]
+        : entries,
+    });
+    if (!process.exitCode) await BatchWorkspace.close();
+  }
+}

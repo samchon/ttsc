@@ -5,14 +5,9 @@ import { pathToFileURL } from "node:url";
 
 import { E2eProcessTrace } from "./E2eProcessTrace";
 
-const trace = createRequire(import.meta.url)(E2eProcessTrace.runtimePath) as {
-  begin(): string | undefined;
-  record(
-    event: string,
-    invocation: string | undefined,
-    fields: Record<string, unknown>,
-  ): void;
-};
+const traceRuntime = createRequire(import.meta.url)(
+  E2eProcessTrace.runtimePath,
+);
 
 /**
  * Runs package-shaped suites and collects their ordered named operations.
@@ -144,14 +139,16 @@ export namespace TestExecutor {
   /**
    * Execute every selected test export, retaining each failure's identity.
    *
-   * Files are selected before import. An import failure blocks only that file;
-   * remaining files and locations still execute. Nested causes are printed as
-   * each result arrives, so later discovery failures cannot hide them. Existing
-   * opt-in tracing records real import start/return/throw separately from the
-   * subsequent test invocation, so an unfinished module evaluation is not
-   * mislabeled as an already entered test body.
+   * Files are selected before import. Each file must export a callable named
+   * after its basename. An import or registration failure blocks only that
+   * file; remaining files and locations still execute. Nested causes are
+   * printed as each result arrives, so later discovery failures cannot hide
+   * them. Existing opt-in tracing records real import start/return/throw
+   * separately from the subsequent test invocation, so an unfinished module
+   * evaluation is not mislabeled as an already entered test body. CI unit
+   * receipts use a separate writer from process and product observations.
    *
-   * @evidence contracts/common.md#principled-implementation A single walk selects the TypeScript file prefix and substring filters before the exported-function loop. Native ESM imports retain real file URL and module identity. Import and invocation failures remain errors while independent entries continue.
+   * @evidence contracts/common.md#principled-implementation A single walk selects the TypeScript file prefix and substring filters before the exported-function loop. Native ESM imports retain real file URL and module identity. A selected module without its basename callable fails even if another callable runs elsewhere. Import, registration and invocation failures remain errors while independent entries continue.
    * @evidence contracts/common.md#clear-and-simple-design One walk and two loops own discovery and execution without another runner or per-file directory rescans; existing package entries still provide locations and named exports.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. Returned false is reported as skipped without coverage; an empty selection or unfinished process is an error. Opt-in actual file/export invocation and outcome markers do not certify assertions or count native children.
    * @evidence contracts/common.md#meaningful-documentation Documents selection before import, the file-level failure boundary and immediate nested error output; callers supply feature locations.
@@ -161,6 +158,16 @@ export namespace TestExecutor {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Synchronous directory reads leave no handle open; enabled marker files append/close through the bounded private runtime. Test children belong to their case owners. Paths and errors last through this run and the exit guard is removed on normal completion; nested error output is not separately capped and markers do not prove descendant closure.
    */
   export const main = async (props: IProps): Promise<void> => {
+    const trace = (
+      process.env.TTSC_UNIT_TRACE ? traceRuntime.unitReceipts : traceRuntime
+    ) as {
+      begin(): string | undefined;
+      record(
+        event: string,
+        invocation: string | undefined,
+        fields: Record<string, unknown>,
+      ): void;
+    };
     const include = getArguments("include");
     const exclude = getArguments("exclude");
     const locations =
@@ -249,6 +256,11 @@ export namespace TestExecutor {
             },
           });
           fail(`Test import failed: ${file}`, error);
+          continue;
+        }
+        const expected = path.basename(file, ".ts");
+        if (typeof exports[expected] !== "function") {
+          fail(`Missing callable export ${expected} in ${file}`, undefined);
           continue;
         }
         for (const [name, run] of Object.entries(exports)) {

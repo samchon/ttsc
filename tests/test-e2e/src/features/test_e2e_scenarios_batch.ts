@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { CaseReceipts } from "../../../utils/src/CaseReceipts";
 import { TestProject } from "../../../utils/src/TestProject";
 import { test_e2e_compiler_stub } from "./test_e2e_compiler_stub";
 import { test_e2e_evidence } from "./test_e2e_evidence";
@@ -18,6 +19,7 @@ import { test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package } from
 import { test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source } from "./ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source";
 import { test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings";
 import { test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists";
+import { test_plugin_corpus_check_watch_checks_the_owning_workspace_projects } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_checks_the_owning_workspace_projects";
 import { test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags";
 import { test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident";
 import { test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin";
@@ -237,8 +239,8 @@ import { test_transform_session_store_outlives_its_process } from "./unplugin/tr
  * 2026-10-07 until this batch existed no CI job executed them (#1731). Each one
  * prepares its own project, so this batch runs them one after another and
  * reports every failure by name. The scenario ownership check
- * (`assertScenarioOwnership`) fails CI when a scenario file is owned by no
- * batch, so a new or moved scenario cannot silently stop running again.
+ * (`assertScenarioOwnership`) matches source registrations to the legacy
+ * entries. The receipts separately verify that each fallback callback settles.
  *
  * The scenarios were written for a standalone project in the system temporary
  * directory. The suite's own temporary parent lies inside the checkout, where
@@ -256,7 +258,7 @@ import { test_transform_session_store_outlives_its_process } from "./unplugin/tr
  * @evidence contracts/testing.md#behavioral-verification Each scenario keeps its own real launches and assertions; this batch only supplies execution.
  * @evidence contracts/testing.md#independent-expectations Expectations stay in the scenarios that own them.
  * @evidence contracts/testing.md#distinguishing-cases Every scenario runs and fails separately under its own name; one failure does not hide another.
- * @evidence contracts/testing.md#execution-ownership src/main.ts selects this batch, which owns exactly the listed scenarios; the ownership check proves no other scenario file is unowned.
+ * @evidence contracts/testing.md#execution-ownership src/main.ts selects the batch and checks source registrations. This batch awaits and records a distinct outcome for each listed callback, including a legacy false result without coverage.
  * @evidence contracts/e2e.md#necessary-boundary The scenarios were authored against real processes and installations; this entry adds no process of its own.
  * @evidence contracts/e2e.md#shared-execution The scenarios prepare private projects and share only the suite's Go object cache, as they did in their former package.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Scenarios run sequentially, so no two mutate shared state at once. Their temporary parent is the physical directory outside the checkout, as path.relative decides even across Windows volumes, so no fixture resolves the repository as its workspace or writes into the repository's own cache; the previous temporary variables are restored afterwards.
@@ -282,16 +284,24 @@ export async function test_e2e_scenarios_batch(): Promise<void> {
   const names = ["TEMP", "TMP", "TMPDIR"] as const;
   const previous = names.map((name) => process.env[name]);
   for (const name of names) process.env[name] = parent;
-  const failures: unknown[] = [];
+  const skip = "Legacy callback returned false";
+  const trace = CaseReceipts.trace("legacy:scenarios");
+  const receipts = new CaseReceipts({
+    expected: SCENARIOS.map(([id]) => ({ id, skipReason: skip })),
+    observe: (receipt) => {
+      trace(receipt);
+      const { id, elapsedMs, status } = receipt;
+      const label = status === "skipped" ? " (skipped)" : "";
+      process.stdout.write(
+        `scenario ${id}: ${Math.round(elapsedMs)} ms${label}\n`,
+      );
+    },
+  });
   try {
     for (const [name, run] of SCENARIOS) {
-      const started = Date.now();
-      try {
-        await run();
-      } catch (cause) {
-        failures.push(new Error(name, { cause }));
-      }
-      process.stdout.write(`scenario ${name}: ${Date.now() - started} ms\n`);
+      await receipts.run(name, async () =>
+        (await run()) === false ? { skip } : undefined,
+      );
     }
   } finally {
     names.forEach((name, index) => {
@@ -300,11 +310,7 @@ export async function test_e2e_scenarios_batch(): Promise<void> {
       else process.env[name] = value;
     });
   }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      `${failures.length} of ${SCENARIOS.length} scenarios failed`,
-    );
+  receipts.verify();
 }
 
 /** The scenarios this batch owns, by exported name. */
@@ -407,6 +413,10 @@ const SCENARIOS: readonly (readonly [string, () => unknown])[] = [
   [
     "test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors",
     test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors,
+  ],
+  [
+    "test_plugin_corpus_check_watch_checks_the_owning_workspace_projects",
+    test_plugin_corpus_check_watch_checks_the_owning_workspace_projects,
   ],
   [
     "test_plugin_corpus_check_watch_reuses_resident_program",

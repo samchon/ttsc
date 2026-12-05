@@ -24,7 +24,7 @@ import { TestProject } from "../../../../../utils/src/TestProject";
  * @evidence contracts/e2e.md#preserved-coverage Existing snapshot race scenarios remain unchanged; this adds their missing check-only dispatch branch.
  */
 export function case_snapshot_compiler_preserves_forwarded_arguments(): void {
-  const root = TestProject.createProject({
+  const allocated = TestProject.createProject({
     "package.json": '{"private":true,"type":"commonjs"}',
     "tsconfig.json": JSON.stringify({
       compilerOptions: { target: "es2020", module: "commonjs", types: [] },
@@ -34,6 +34,7 @@ export function case_snapshot_compiler_preserves_forwarded_arguments(): void {
     "check.cjs":
       "require('node:assert/strict').equal(process.argv[2], 'check'); require('node:fs').writeFileSync('checked', 'yes');\n",
   });
+  const root = TestProject.physicalPath(allocated);
   fs.symlinkSync(
     path.join(TestProject.WORKSPACE_ROOT, "tests", "test-e2e", "node_modules"),
     path.join(root, "node_modules"),

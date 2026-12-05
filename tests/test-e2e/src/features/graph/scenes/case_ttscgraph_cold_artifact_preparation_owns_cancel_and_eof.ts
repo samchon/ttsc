@@ -17,6 +17,13 @@ import {
   resolveTtscgraphBinary,
 } from "../../../internal/graph/internal/ttsgraph";
 
+type PublisherProject = Pick<BatchWorkspace.Workspace, "graphRoot"> & {
+  launcher?: string;
+  binary?: string;
+  retain?(reason: string): void;
+  assertAvailable?(): void;
+};
+
 /**
  * Connect actual cold publisher preparation to transport EOF and caller abort.
  *
@@ -61,7 +68,7 @@ export async function case_ttscgraph_cold_artifact_preparation_owns_cancel_and_e
     );
 }
 
-function allocation(name: string) {
+function allocation(name: string, workspace: PublisherProject) {
   const root = TestProject.tmpdir(name);
   const cache = path.join(root, "plugins");
   const trace = path.join(root, "trace");
@@ -82,7 +89,7 @@ function allocation(name: string) {
       TTSC_GO_CACHE_DIR: TestProject.sharedGoBuildCache(),
       TTSC_E2E_TRACE: trace,
       GOTMPDIR: goTmp,
-      TTSC_GRAPH_BINARY: resolveTtscgraphBinary(),
+      TTSC_GRAPH_BINARY: workspace.binary ?? resolveTtscgraphBinary(),
     },
   };
 }
@@ -119,9 +126,10 @@ function closeReceipt(
  * @evidence contracts/e2e.md#preserved-coverage This is the existing MCP EOF body without removed assertions; ordinary batch acquisition remains at the scene entry and narrow callers independently own prepared-input binding.
  */
 export async function observeColdMcpEof(
-  workspace: Pick<BatchWorkspace.Workspace, "graphRoot">,
+  workspace: PublisherProject,
 ): Promise<void> {
-  const row = allocation("graph-cold-eof-");
+  workspace.assertAvailable?.();
+  const row = allocation("graph-cold-eof-", workspace);
   const nativeReceipt = path.join(row.root, "native-starts.jsonl");
   fs.writeFileSync(nativeReceipt, "", { flag: "wx" });
   const child = spawn(
@@ -132,7 +140,7 @@ export async function observeColdMcpEof(
         "../../../internal/graph/internal/nativeSpawnObserver.mjs",
         import.meta.url,
       ).href,
-      resolveGraphLauncher(),
+      workspace.launcher ?? resolveGraphLauncher(),
       "--cwd",
       workspace.graphRoot,
     ],
@@ -296,6 +304,7 @@ export async function observeColdMcpEof(
     releaseConfirmed &&= !observed.hasIncompleteAdmission;
     if (!joined || !observerJoined || !releaseConfirmed)
       retain(
+        workspace,
         row.root,
         "Cold MCP reader join or original resource release was not confirmed",
       );
@@ -308,7 +317,11 @@ export async function observeColdMcpEof(
       );
     } catch (error) {
       failures.push(error);
-      retain(row.root, "Cold MCP diagnostics could not be preserved");
+      retain(
+        workspace,
+        row.root,
+        "Cold MCP diagnostics could not be preserved",
+      );
     }
   }
   if (failures.length)
@@ -335,9 +348,10 @@ export async function observeColdMcpEof(
  * @evidence contracts/e2e.md#preserved-coverage Public cancellation, actual source retirement, recovery artifact, warm identity, native admission and successful original close remain required. The shared helper's portable ordering/error matrix is owned by the direct graph unit; the unsupported elapsed progress/close oracle is removed. Ordinary batch acquisition and narrow input binding retain their owners.
  */
 export async function observeColdPublicSessionCancellation(
-  workspace: Pick<BatchWorkspace.Workspace, "graphRoot">,
+  workspace: PublisherProject,
 ): Promise<void> {
-  const row = allocation("graph-cold-cancel-");
+  workspace.assertAvailable?.();
+  const row = allocation("graph-cold-cancel-", workspace);
   const report = path.join(row.root, "actor.jsonl");
   const nativeReceipt = path.join(row.root, "native-starts.jsonl");
   fs.writeFileSync(nativeReceipt, "", { flag: "wx" });
@@ -358,9 +372,12 @@ export async function observeColdPublicSessionCancellation(
         import.meta.dirname,
         "../../../../fixtures/graph/cold-artifact-session-actor.cjs",
       ),
-      path.join(path.dirname(resolveGraphLauncher()), "index.js"),
+      path.join(
+        path.dirname(workspace.launcher ?? resolveGraphLauncher()),
+        "index.js",
+      ),
       workspace.graphRoot,
-      resolveTtscgraphBinary(),
+      row.env.TTSC_GRAPH_BINARY,
       report,
     ],
     {
@@ -515,6 +532,7 @@ export async function observeColdPublicSessionCancellation(
     releaseConfirmed &&= !observed.hasIncompleteAdmission;
     if (!joined || !observerJoined || !releaseConfirmed)
       retain(
+        workspace,
         row.root,
         "Cold public session reader join or original resource release was not confirmed",
       );
@@ -528,6 +546,7 @@ export async function observeColdPublicSessionCancellation(
     } catch (error) {
       failures.push(error);
       retain(
+        workspace,
         row.root,
         "Cold public session diagnostics could not be preserved",
       );
@@ -566,9 +585,13 @@ function workSnapshot(root: string): string[] {
   return result.sort();
 }
 
-function retain(root: string, reason: string): void {
+function retain(
+  workspace: PublisherProject,
+  root: string,
+  reason: string,
+): void {
   TestProject.retainTemporaryDirectory(root, reason);
-  BatchWorkspace.retain(reason);
+  (workspace.retain ?? BatchWorkspace.retain)(reason);
 }
 
 /** Keep raw terminal values in the row before any reclamation. */

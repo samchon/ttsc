@@ -32,8 +32,10 @@ import path from "node:path";
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Separate TestProject-owned project, cache, alias holder and temporary directories isolate all mutable inputs. The synchronous child ends before assertions; finally verifies and unlinks the junction before removing the four exact owned roots. TestProject also tracks them for process-exit cleanup after interruption.
  * @evidence contracts/e2e.md#preserved-coverage This case adds cross-volume typed lint, banner and strip assembly with root-stability assertions; existing portable allocator units and missing-candidate rejection cases retain their own assertions.
  */
-export function test_transformttsc_typed_native_configs_keep_project_root_stable(): void {
-  if (process.platform !== "win32") return;
+export function test_transformttsc_typed_native_configs_keep_project_root_stable():
+  | void
+  | false {
+  if (process.platform !== "win32") return false;
 
   const projectParent = fs.realpathSync.native(
     path.dirname(TestProject.WORKSPACE_ROOT),
@@ -65,7 +67,7 @@ export function test_transformttsc_typed_native_configs_keep_project_root_stable
     process.stdout.write(
       "cross-volume typed native configs scenario: no second writable volume\n",
     );
-    return;
+    return false;
   }
 
   const owned: Array<readonly [string, string]> = [];

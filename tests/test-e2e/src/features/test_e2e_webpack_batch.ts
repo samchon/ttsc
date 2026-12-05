@@ -191,26 +191,11 @@ export async function test_e2e_webpack_batch(): Promise<void> {
         BatchWorkspace.readContextReceipts(workspace).slice(receiptOffset),
         "c:",
       );
-      const configReceipts =
+      BatchWorkspace.assertConfigPathReceipt(
+        workspace.root,
         BatchWorkspace.readConfigPathReceipts(workspace).slice(
           configReceiptOffset,
-        );
-      assert.equal(
-        configReceipts.length,
-        1,
-        "both retained compiler owners must share the actual linked-project delivery",
-      );
-      const receipt = configReceipts[0]!;
-      const physicalConfig = fs.realpathSync.native(
-        path.join(workspace.root, "config/banner.config.json"),
-      );
-      assert.equal(receipt.name, "shared-real-program-probe");
-      assert.equal(receipt.config, physicalConfig);
-      assert.equal(receipt.configFile, physicalConfig);
-      assert.equal(path.isAbsolute(String(receipt.tsconfig)), true);
-      assert.equal(
-        fs.realpathSync.native(String(receipt.cwd)),
-        fs.realpathSync.native(workspace.root),
+        ),
       );
     } finally {
       try {

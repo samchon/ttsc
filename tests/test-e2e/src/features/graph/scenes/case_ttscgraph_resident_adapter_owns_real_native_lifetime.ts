@@ -5,7 +5,6 @@ import path from "node:path";
 
 import { FixtureFiles } from "../../../internal/FixtureFiles";
 import { installedTargetBoundary } from "../../../internal/graph/internal/installedTargetBoundary";
-import { resolveTtscgraphBinary } from "../../../internal/graph/internal/ttsgraph";
 
 interface Peer {
   alive(): boolean;
@@ -24,12 +23,13 @@ async function exited(peer: Peer): Promise<void> {
   }
 }
 
-/** Wait only queue microtasks, before Node can deliver a native response. */
+/** Wait for artifact checks to admit a pending native request. */
 async function active(owner: Internals): Promise<Peer> {
-  for (let turn = 0; turn < 20; turn++) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
     if (owner.state.pending.size === 1 && owner.state.child !== undefined)
       return owner.state.child;
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
   assert.fail("native request did not acquire pending ownership");
 }
@@ -51,21 +51,23 @@ async function active(owner: Internals): Promise<Peer> {
  * @evidence contracts/testing.md#behavioral-verification The workspace-built public session uses its default Node adapter and explicitly selected actual native binary; real nodes, unchanged identity, AbortError, replacement identity, exactly-once close settlements and actual process exit are checked.
  * @evidence contracts/testing.md#independent-expectations A literal exported function defines the expected compiler fact; read-only pending/child observations establish active ownership and actual exitCode/signal-based liveness, with literal terminal errors and settlement counters.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged reuse contrasts active abort and replacement, then terminal close contrasts retryable retirement; a resolved no-publisher artifact answer is checked separately from unavailable discovery.
- * @evidence contracts/testing.md#execution-ownership Called by test_e2e_graph, this exported scene imports the workspace package lib entry and exercises its default adapter, actual Node pipes and the selected real native producer. This is not a packed SDK installation or a proof of loaded executable image identity. Authored State units in tests/test-graph/src/features own scripted port policy separately and do not replace this actual connection.
+ * @evidence contracts/testing.md#execution-ownership The graph.native-lifetimes candidate invokes this scene. It exercises the workspace package's default adapter, Node pipes and real native producer. The Graph source units own scripted port policy. Packed executable identity belongs to the installation boundary.
  * @evidence contracts/e2e.md#necessary-boundary Only this real process boundary can connect state retirement to Node stream termination and kernel child exit while confirming producer frames pass the built runtime validator.
  * @evidence contracts/e2e.md#shared-execution The shared installed-consumer project also supplies this original resident declaration, empty-artifact discovery and HTTP viewer inputs. The facade here is workspace-built and the explicit native selection is independent of that installation's resolution profile. This public session shares initial/unchanged work; active abort requires one replacement, and both terminal requests share it. Sharing directories does not remove either required native lifetime; unchanged returned model identity is not compiler Program identity or construction-count evidence.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Original resident config temporarily applies while this distinct public session owns its cold generation. Discovery may already be warm, so cold capability discovery is not claimed. Finally awaits close and attempts every peer join before restoring config. Unconfirmed closure retains the project and blocks dependent reuse without changing inputs an unresolved process may read; restoration failure also blocks reuse.
  * @evidence contracts/e2e.md#preserved-coverage Direct policy owners include tests/test-graph/src/features/test_ttscgraph_native_request_abort_restarts_session.ts, test_ttscgraph_queued_native_request_can_abort_before_start.ts, test_ttscgraph_native_session_close_terminates_child_once.ts and test_ttscgraph_session_states_its_artifacts_on_every_request.ts, selected by the existing features runner/claim. Those authored port matrices are not actual process-survival evidence; real retirement, no-publisher discovery, stdio decoding and native recovery remain here rather than being asserted from recorded unit-port calls.
  */
-export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(): Promise<void> {
+export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
+  Session: typeof TtscGraphSession = TtscGraphSession,
+): Promise<void> {
   const target = installedTargetBoundary();
   const root = target.root;
   const configFile = path.join(root, "tsconfig.json");
   const original = fs.readFileSync(configFile);
-  const session = new TtscGraphSession({
+  const session = new Session({
     cwd: root,
     tsconfig: "tsconfig.json",
-    binary: resolveTtscgraphBinary(),
+    binary: target.binary,
   });
   const owner = session as unknown as Internals;
   const peers = new Set<Peer>();
@@ -91,6 +93,7 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
 
     const controller = new AbortController();
     const aborted = session.graph({ signal: controller.signal });
+    void aborted.catch(() => undefined);
     const old = await active(owner);
     peers.add(old);
     controller.abort({
@@ -112,10 +115,12 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
     const head = session.graph().finally(() => {
       activeSettlements++;
     });
+    void head.catch(() => undefined);
+    const current = await active(owner);
     const queued = session.graph().finally(() => {
       queuedSettlements++;
     });
-    const current = await active(owner);
+    void queued.catch(() => undefined);
     const closure = Promise.allSettled([session.close(), session.close()]);
     await assert.rejects(head, /native session closed/);
     await assert.rejects(queued, /native session is closed/);

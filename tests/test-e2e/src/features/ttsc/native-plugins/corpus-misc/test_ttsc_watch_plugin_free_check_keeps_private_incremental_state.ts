@@ -70,8 +70,14 @@ export async function test_ttsc_watch_plugin_free_check_keeps_private_incrementa
         fs.existsSync(path.join(directory, "check.tsbuildinfo")),
         session.transcript(),
       );
+      const relative = path.relative(
+        fs.realpathSync.native(root),
+        fs.realpathSync.native(directory),
+      );
       assert.ok(
-        path.relative(root, directory).startsWith(".."),
+        path.isAbsolute(relative) ||
+          relative === ".." ||
+          relative.startsWith(`..${path.sep}`),
         `${directory} lies inside the project`,
       );
     }

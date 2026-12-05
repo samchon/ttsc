@@ -221,11 +221,18 @@ func (w *diskWitness) retain(selected func(string) bool) {
 
 // diskAbsence answers whether a path is missing because one of its directories
 // is, asking each directory once. Most resolution candidates lie below
-// directories that do not exist.
+// directories that do not exist. Concurrent candidates below one directory
+// wait for its single answer instead of asking again.
 type diskAbsence struct {
   disk        *diskWitness
   mutex       sync.Mutex
-  directories map[string]bool
+  directories map[string]*directoryAbsence
+}
+
+// directoryAbsence is one directory's answer, computed once.
+type directoryAbsence struct {
+  once    sync.Once
+  missing bool
 }
 
 func (a *diskAbsence) below(path string) bool {
@@ -234,16 +241,16 @@ func (a *diskAbsence) below(path string) bool {
     return false
   }
   a.mutex.Lock()
-  missing, known := a.directories[directory]
-  a.mutex.Unlock()
-  if known {
-    return missing
+  entry := a.directories[directory]
+  if entry == nil {
+    entry = &directoryAbsence{}
+    a.directories[directory] = entry
   }
-  missing = a.below(directory) || a.disk.metadata(directory).status == diskMissing
-  a.mutex.Lock()
-  a.directories[directory] = missing
   a.mutex.Unlock()
-  return missing
+  entry.once.Do(func() {
+    entry.missing = a.below(directory) || a.disk.metadata(directory).status == diskMissing
+  })
+  return entry.missing
 }
 
 // forEachConcurrently calls visit for each index on a bounded set of workers.

@@ -26,16 +26,19 @@ export namespace NativeProcessObserver {
   /**
    * Prepare one isolated observer fixture, separately from product binaries. An
    * explicit binary is a prebuilt test observer, never the SDK helper. Its
-   * digest records bytes actually used; it alone does not prove provenance.
+   * digest records bytes actually used; it alone does not prove provenance. The
+   * standalone build shares Go's dependency and object caches with the test
+   * run. Its source snapshot, executable and temporary build files remain
+   * private to this preparation.
    *
    * @evidence contracts/common.md#principled-implementation Captures the standalone module before/copy/after, builds its copied inputs with readonly module selection and checks the executable digest before every session.
-   * @evidence contracts/common.md#clear-and-simple-design A single process-owned preparation serves all rows; explicit prebuilt selection and default isolated build share the same session protocol.
+   * @evidence contracts/common.md#clear-and-simple-design A single process-owned preparation serves all rows; explicit prebuilt selection and the standalone snapshot build share the same session protocol.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Builds only the authored test fixture, with no SDK source or binary mutation; prebuilt digest observations are not claimed as compilation provenance.
    * @evidence contracts/common.md#meaningful-documentation States the separate test-binary identity and distinguishes recorded bytes from provenance certification.
-   * @evidence contracts/portability.md#os-neutral-implementation Native paths and the host executable suffix select the observer; GOWORK off prevents importing the product workspace, and empty GOCACHEPROG prevents an inherited external cache program from bypassing the allocation's isolated object cache.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths and the host executable suffix select the observer. GOWORK off prevents importing the product workspace. Empty GOCACHEPROG keeps object-cache selection with the local Go toolchain.
    * @evidence contracts/performance.md#efficient-algorithms One source scan and snapshot build prepare the fixture; reuse rechecks source and binary bytes without another build.
-   * @evidence contracts/performance.md#reuse-equivalent-work Reuse requires identical source digest and explicit binary selection; changed inputs fail admission rather than silently sharing stale results.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A tracked allocation owns copied source, isolated Go caches and executable until test exit. Native build failure conservatively retains its inputs because direct-child completion does not certify arbitrary tool descendants; a sticky terminal failure prevents repeated allocations. A session whose observer cannot be joined also retains its allocation and disables reuse.
+   * @evidence contracts/performance.md#reuse-equivalent-work Prepared binary reuse requires identical source digest and explicit binary selection. The initial build shares the run's Go module and object caches under Go's module checksums and build keys.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A tracked allocation owns copied source, Go scratch and executable until test exit. Cache retention belongs to the configured Go caches. Native build failure conservatively retains its inputs because direct-child completion does not certify arbitrary tool descendants; a sticky terminal failure prevents repeated allocations. A session whose observer cannot be joined also retains its allocation and disables reuse.
    */
   export function prepare(options: { binary?: string } = {}): Prepared {
     if (preparationFailure) throw preparationFailure;
@@ -105,9 +108,7 @@ export namespace NativeProcessObserver {
               GOARM64: "v8.0",
               CGO_ENABLED: "0",
               GOTOOLCHAIN: "local",
-              GOCACHE: path.join(allocation, "go-cache"),
               GOCACHEPROG: "",
-              GOMODCACHE: path.join(allocation, "go-modules"),
               GOTMPDIR: path.join(allocation, "go-temp"),
             },
             stdio: "pipe",

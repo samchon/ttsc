@@ -501,13 +501,21 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   }
   structure := true
   for _, path := range paths {
-    if reused := s.compiler.Apply(path, changed[path]); !reused {
+    // An earlier update may have changed the import graph and dropped this
+    // member. Apply requires a resident member; the check below reloads.
+    if s.compiler.Program().SourceFile(path) == nil {
+      continue
+    }
+    if reused := s.compiler.Apply(path, changed[path].text); !reused {
       mode = serveModeRebuild
       full = true
       structure = false
     }
+  }
+  for _, path := range paths {
+    edit := changed[path]
     source := s.compiler.Program().SourceFile(path)
-    expected := driver.ApplySourcePreambleToFile(path, changed[path], s.compiler.Program().SourcePreamble)
+    expected := driver.ApplySourcePreambleToFile(path, edit.text, s.compiler.Program().SourcePreamble)
     if source == nil || sourceInputText(source) != expected {
       if err := s.reload(); err != nil {
         return nil, err
@@ -517,6 +525,12 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     if source.IsDeclarationFile {
       mode = serveModeRebuild
       full = true
+    }
+    // The overlay was parsed from the decoded bytes already checked on disk.
+    // Bind that comparison to the final source object. Capture still observes
+    // fresh metadata and reads again if the original disk proof no longer holds.
+    if s.disk != nil {
+      s.disk.texts[path] = diskText{source: source, hash: edit.hash, state: edit.hash}
     }
   }
   if !structure {
@@ -936,8 +950,14 @@ func hashesChanged(disk *diskWitness, previous map[string][sha256.Size]byte) (bo
   return false, nil
 }
 
-func changedSources(disk *diskWitness, previous map[string][sha256.Size]byte) (map[string]string, bool, error) {
-  changed := map[string]string{}
+// changedSource carries compiler overlay text and the hash of its raw bytes.
+type changedSource struct {
+  text string
+  hash [sha256.Size]byte
+}
+
+func changedSources(disk *diskWitness, previous map[string][sha256.Size]byte) (map[string]changedSource, bool, error) {
+  changed := map[string]changedSource{}
   for path, oldHash := range previous {
     metadata := disk.stat(path)
     if hash, ok := disk.proven(path, metadata); ok && hash == oldHash {
@@ -956,7 +976,7 @@ func changedSources(disk *diskWitness, previous map[string][sha256.Size]byte) (m
       if !ok {
         return nil, false, fmt.Errorf("ttscgraph: decode %s", path)
       }
-      changed[path] = decoded
+      changed[path] = changedSource{text: decoded, hash: hash}
     }
   }
   return changed, false, nil
@@ -992,7 +1012,7 @@ type auxiliaryInput struct {
 // while its metadata stands for the bytes, and an identity-only one is never
 // read (samchon/ttsc#1975).
 func captureDiskStates(disk *diskWitness, inputs []auxiliaryInput) map[string]diskState {
-  absent := &diskAbsence{disk: disk, directories: map[string]bool{}}
+  absent := &diskAbsence{disk: disk, directories: map[string]*directoryAbsence{}}
   captured := make([]diskState, len(inputs))
   forEachConcurrently(len(inputs), func(index int) {
     captured[index] = captureDiskState(disk, absent, inputs[index])
