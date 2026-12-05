@@ -7,7 +7,7 @@ import { isProcessRunning } from "./isProcessRunning";
 /**
  * Give one test run its own temporary root and reclaim abandoned ones.
  *
- * The first process of a run allocates `ttsc-test-run-*` under its temporary
+ * The first process of a run allocates `ttsc-run-*` under its temporary
  * parent, records its pid there and points TEMP, TMP and TMPDIR at the root, so
  * every allocation and descendant of the run lands inside it. Descendants
  * inherit the root through `TTSC_TEST_RUN_ROOT` and never claim it. At exit the
@@ -28,7 +28,7 @@ export namespace TestRunRoot {
   /** Environment name that hands the run root to descendants. */
   export const ENV = "TTSC_TEST_RUN_ROOT";
 
-  const PREFIX = "ttsc-test-run-";
+  const PREFIX = "ttsc-run-";
   const OWNER = "owner.pid";
   const RETAINED = "retained.log";
   // A pid file is written right after allocation; a root without one is

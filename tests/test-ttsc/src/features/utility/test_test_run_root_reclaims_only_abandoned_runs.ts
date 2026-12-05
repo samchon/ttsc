@@ -23,7 +23,7 @@ import { TestRunRoot } from "../../../../utils/src/TestRunRoot";
  */
 export async function test_test_run_root_reclaims_only_abandoned_runs(): Promise<void> {
   const parent = TestProject.physicalPath(
-    TestProject.tmpdir("ttsc-run-root-sweep-"),
+    TestProject.tmpdir("ttsc-sweep-fixture-"),
   );
   const live = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
     stdio: "ignore",
@@ -35,7 +35,7 @@ export async function test_test_run_root_reclaims_only_abandoned_runs(): Promise
     });
     assert.ifError(exited.error);
     const seed = (name: string, pid?: number): string => {
-      const root = path.join(parent, `ttsc-test-run-${name}`);
+      const root = path.join(parent, `ttsc-run-${name}`);
       fs.mkdirSync(root);
       fs.writeFileSync(path.join(root, "input.txt"), name);
       if (pid !== undefined)
@@ -124,19 +124,19 @@ export async function test_test_run_root_reclaims_only_abandoned_runs(): Promise
     );
     assert.equal(fs.existsSync(later.root), false);
 
-    const owned = fs.mkdtempSync(path.join(parent, "ttsc-test-run-owner-"));
+    const owned = fs.mkdtempSync(path.join(parent, "ttsc-run-owner-"));
     const inherited = bind("", { [TestRunRoot.ENV]: owned });
     assert.equal(inherited.root, owned);
     assert.equal(fs.statSync(owned).isDirectory(), true);
     assert.deepEqual(
       fs
         .readdirSync(parent)
-        .filter((name) => name.startsWith("ttsc-test-run-"))
+        .filter((name) => name.startsWith("ttsc-run-"))
         .sort(),
       [
-        "ttsc-test-run-live",
+        "ttsc-run-live",
         path.basename(owned),
-        "ttsc-test-run-unowned",
+        "ttsc-run-unowned",
       ].sort(),
     );
   } finally {
