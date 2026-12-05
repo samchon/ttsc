@@ -13,7 +13,7 @@ import { inspectScenarioOwnership } from "../../../../utils/src/inspectScenarioO
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the same registration index as legacy E2E discovery with authored source bytes and actual TypeScript binding.
  * @evidence contracts/testing.md#independent-expectations Authored entry bodies identify their one called helper and tuple callback. Literal expected paths record which of the distinct files owns execution.
- * @evidence contracts/testing.md#distinguishing-cases Separates direct and callback registration from import-only references, ignored arguments, iteration without invocation, uncalled helpers, never-called class and object-literal methods versus a called method, a property-assigned arrow and a constructor run through new, an unreachable module, literal dead branches and shadowed local names.
+ * @evidence contracts/testing.md#distinguishing-cases Separates direct and callback registration from import-only references, ignored arguments, iteration without invocation, uncalled helpers, never-called class and object-literal methods versus a called method, a property-assigned arrow, a constructor run through new, and a called versus an unused binding destructured from a literal dynamic import, an unreachable module, literal dead branches and shadowed local names.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit entry discovers this export. The source map needs neither file effects nor native builds or child lifetimes.
  */
 export function test_scenario_ownership_follows_selected_callback_registrations(): void {
@@ -41,6 +41,8 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
     "case_called_method",
     "case_constructed",
     "case_assigned_property",
+    "case_dynamic_destructured",
+    "case_dynamic_unused",
   ];
   const sources = new Map(
     names.map((name) => [file(name), `export function ${name}() {}`]),
@@ -85,6 +87,12 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
           run() { case_called_method(); },
           assigned: () => case_assigned_property(),
         };
+        const { case_dynamic_destructured: dynamic } = await import(
+          "./case_dynamic_destructured"
+        );
+        const { case_dynamic_unused } = await import("./case_dynamic_unused");
+        void case_dynamic_unused;
+        await dynamic();
         helpers.run();
         helpers.assigned();
         class Constructed { constructor() { case_constructed(); } }
@@ -147,6 +155,7 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
       [file("case_called_method"), ["batch_one"]],
       [file("case_constructed"), ["batch_one"]],
       [file("case_direct"), ["batch_one"]],
+      [file("case_dynamic_destructured"), ["batch_one"]],
       [file("case_invoked_argument"), ["batch_one"]],
       [file("case_worker"), ["batch_one"]],
       [file("test_tuple"), ["batch_two"]],

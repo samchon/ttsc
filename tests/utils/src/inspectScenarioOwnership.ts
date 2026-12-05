@@ -117,6 +117,25 @@ export function inspectScenarioOwnership(props: {
       collect(loop.expression);
     }
 
+    function importedExport(
+      from: ts.Node,
+      specifier: ts.Expression,
+      name: string,
+    ): ts.Symbol | undefined {
+      if (!ts.isStringLiteralLike(specifier) || !specifier.text.startsWith("."))
+        return undefined;
+      const target = path.resolve(
+        path.dirname(from.getSourceFile().fileName),
+        specifier.text,
+      );
+      const candidate = props.sources.has(target)
+        ? target
+        : target.endsWith(".js")
+          ? `${target.slice(0, -3)}.ts`
+          : `${target}.ts`;
+      return exported(candidate, name);
+    }
+
     function follow(symbol: ts.Symbol): void {
       if (followed.has(symbol)) return;
       followed.add(symbol);
@@ -125,21 +144,26 @@ export function inspectScenarioOwnership(props: {
           const clause = declaration.parent.parent;
           const specifier = clause.parent.moduleSpecifier;
           if (declaration.isTypeOnly || clause.isTypeOnly) continue;
-          if (!ts.isStringLiteral(specifier) || !specifier.text.startsWith("."))
-            continue;
-          const target = path.resolve(
-            path.dirname(declaration.getSourceFile().fileName),
-            specifier.text,
-          );
-          const candidate = props.sources.has(target)
-            ? target
-            : target.endsWith(".js")
-              ? `${target.slice(0, -3)}.ts`
-              : `${target}.ts`;
-          const imported = exported(
-            candidate,
+          const imported = importedExport(
+            declaration,
+            specifier,
             (declaration.propertyName ?? declaration.name).text,
           );
+          if (imported) follow(imported);
+        } else if (
+          ts.isBindingElement(declaration) &&
+          ts.isObjectBindingPattern(declaration.parent) &&
+          ts.isVariableDeclaration(declaration.parent.parent)
+        ) {
+          // `const { name } = await import("./module")` binds that export.
+          const specifier = dynamicImportSpecifier(
+            declaration.parent.parent.initializer,
+          );
+          const name = declaration.propertyName ?? declaration.name;
+          const imported =
+            specifier &&
+            ts.isIdentifier(name) &&
+            importedExport(declaration, specifier, name.text);
           if (imported) follow(imported);
         } else {
           const source = path.normalize(declaration.getSourceFile().fileName);
@@ -182,6 +206,22 @@ export function inspectScenarioOwnership(props: {
                 visit(member.body, false);
         }
       }
+    }
+
+    function dynamicImportSpecifier(
+      expression: ts.Expression | undefined,
+    ): ts.Expression | undefined {
+      while (
+        expression &&
+        (ts.isAwaitExpression(expression) ||
+          ts.isParenthesizedExpression(expression))
+      )
+        expression = expression.expression;
+      return expression &&
+        ts.isCallExpression(expression) &&
+        expression.expression.kind === ts.SyntaxKind.ImportKeyword
+        ? expression.arguments[0]
+        : undefined;
     }
 
     function readWorker(node: ts.Node): void {

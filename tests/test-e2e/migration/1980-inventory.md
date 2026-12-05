@@ -4,7 +4,7 @@ The reference checkout is `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. The four l
 
 The source index follows imported calls, callback collections and the compiler topology worker's explicit module argument from the ten entry exports. It rejects a new feature file that has no registration. A callback at an unselected source or a source branch never taken supplies no execution evidence. Source ownership has no power to certify returned results.
 
-`legacy-unregistered.txt` records baseline paths without an observed source owner. Keep a dormant donor visible until a live replacement or justified disposition is recorded. It contributes no baseline execution coverage. `MIGRATION.md` covers transfers preceding this campaign. This directory's domain records identify owners being rehearsed in #1979. Use `unit-transfers.json` for migrated unit IDs and `runCandidateBoundaries` for the required per-cell callback IDs.
+`legacy-unregistered.txt` records baseline paths without an observed source owner. Keep a dormant donor visible until a live replacement or justified disposition is recorded. A dormant entry contributes no baseline execution coverage. The list's last section is the exception: the baseline installation entry ran those 13 cases through computed import URLs, which the source index cannot attribute. `MIGRATION.md` covers transfers preceding this campaign. This directory's domain records identify owners being rehearsed in #1979. Use `unit-transfers.json` for migrated unit IDs and `runCandidateBoundaries` for the required per-cell callback IDs.
 
 To inspect the registration map locally without running a test population, run:
 
