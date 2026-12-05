@@ -92,28 +92,16 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
     }
     paths = append(paths, resolved)
   }
-  changed, ok := s.program.changedSourcePaths(paths, external)
+  updates, loads, ok := s.program.applyChangedSources(paths, external)
   if !ok {
     s.close()
     return false
   }
-  reused := true
-  for _, location := range changed {
-    // An earlier update in this request may have changed the import graph and
-    // dropped this file; the rebuilt Program then no longer selects it.
-    if s.program.sourceFileByPath(location) == nil {
-      continue
-    }
-    if s.program.applyChange(location) {
-      s.programUpdates++
-    } else {
-      // UpdateProgram returned a fully reconstructed Program. Count the real
-      // parse boundary as a load and do not advertise the cycle as reused.
-      s.programLoads++
-      reused = false
-    }
-  }
-  return reused
+  s.programUpdates += updates
+  // A full reconstruction is a real parse boundary: count it as a load and do
+  // not advertise the cycle as reused.
+  s.programLoads += loads
+  return loads == 0
 }
 
 func residentCheckPath(location string) (string, bool) {

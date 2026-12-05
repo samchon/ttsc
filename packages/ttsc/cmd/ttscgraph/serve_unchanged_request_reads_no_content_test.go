@@ -57,14 +57,19 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   var mutex sync.Mutex
   var rewriteAfterRead string
   disk.read = func(path string) ([]byte, error) {
+    // Reads can run concurrently; the counts and the one pending rewrite share
+    // the mutex, so only the first read of main.ts takes the rewrite.
     mutex.Lock()
     // The compiler spells an installed file by its real path.
     reads[filepath.Base(path)]++
+    rewrite := ""
+    if filepath.Base(path) == "main.ts" {
+      rewrite, rewriteAfterRead = rewriteAfterRead, ""
+    }
     mutex.Unlock()
     content, err := os.ReadFile(path)
-    if err == nil && filepath.Base(path) == "main.ts" && rewriteAfterRead != "" {
-      err = os.WriteFile(path, []byte(rewriteAfterRead), 0o644)
-      rewriteAfterRead = ""
+    if err == nil && rewrite != "" {
+      err = os.WriteFile(path, []byte(rewrite), 0o644)
     }
     return content, err
   }
@@ -122,7 +127,9 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
     t.Fatal(err)
   }
   settle()
+  mutex.Lock()
   rewriteAfterRead = second
+  mutex.Unlock()
   complete(serveModeIncremental)
   source := compiler.Program().SourceFile(entry)
   if source == nil || sourceInputText(source) != first {

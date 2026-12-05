@@ -157,17 +157,9 @@ func (c *residentProgramCache) applyChanges(
   c.mu.Lock()
   defer c.mu.Unlock()
   for key, prog := range c.entries {
-    changed, ok := prog.changedSourcePaths(paths, external)
-    if !ok {
+    if _, _, ok := prog.applyChangedSources(paths, external); !ok {
       prog.close()
       delete(c.entries, key)
-      continue
-    }
-    for _, path := range changed {
-      // An earlier edit may have changed the import graph and dropped this file.
-      if prog.sourceFileByPath(path) != nil {
-        prog.applyChange(path)
-      }
     }
   }
 }

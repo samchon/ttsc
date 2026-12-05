@@ -533,6 +533,30 @@ func (p *program) changedSourcePaths(paths []string, external map[string]struct{
   return changed, true
 }
 
+// applyChangedSources moves the resident Program to the current contents of
+// the changed sources, one update per distinct source. It reports false, having
+// changed nothing, when a path is neither a source nor a declared external
+// input, which requires a reload. A source dropped by an earlier update in the
+// same call is no longer selected and is skipped. The counts separate in-place
+// updates from full reconstructions that tsgo chose.
+func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
+  changed, ok := p.changedSourcePaths(paths, external)
+  if !ok {
+    return 0, 0, false
+  }
+  for _, path := range changed {
+    if p.sourceFileByPath(path) == nil {
+      continue
+    }
+    if p.applyChange(path) {
+      updates++
+    } else {
+      loads++
+    }
+  }
+  return updates, loads, true
+}
+
 // applyChange incrementally updates the resident Program for one changed file:
 // tsgo re-parses only that file and reuses every other file's AST, and the
 // optional standalone lint checker is rebuilt over the new Program. File
