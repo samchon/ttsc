@@ -18,7 +18,7 @@ The fallback registers the following `ttsc/watch` scenarios. Their names also id
 
 [Referenced external inputs](../src/features/ttsc/watch/test_watch_topology_tracks_external_inputs_across_project_references.ts). The direct unit preserves the quiet build-info path, a same-directory JSON glob insertion and a previously missing external exact input. The native topology actor keeps both reference membership and OS delivery in one graph.
 
-[Declared paths and physical registration](../src/features/ttsc/watch/test_watch_topology_registers_physical_watch_paths.ts). The matching source unit records the physical subscription and the incoming event's declared spelling. `watch-directory-alias` delivers the actual event through a directory junction or link. A host without an admitted distinct alias returns a capability skip.
+[Declared paths and physical registration](../src/features/ttsc/watch/test_watch_topology_registers_physical_watch_paths.ts). The matching source unit records the physical subscription and the incoming event's declared spelling. `watch-directory-alias` delivers the actual event through a directory junction or link. Every boundary cell can create that alias, so a host that cannot fails the case instead of skipping it.
 
 [Reload symlink target and retarget](../src/features/ttsc/watch/test_watch_topology_watches_reload_symlink_targets.ts). The direct unit exercises target and lexical entry observations, target rebinding and stable aliases. The topology actor keeps a real target edit and link retarget with alternate content. A host that cannot create the link cannot prove that native row.
 

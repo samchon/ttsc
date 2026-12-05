@@ -35,8 +35,7 @@
           "id": "watch-plugin-source"
         },
         {
-          "id": "watch-directory-alias",
-          "skipReason": "directory alias unavailable"
+          "id": "watch-directory-alias"
         },
         {
           "id": "packaging.compiler-volume-case"
@@ -150,8 +149,7 @@
           "id": "watch-plugin-source"
         },
         {
-          "id": "watch-directory-alias",
-          "skipReason": "directory alias unavailable"
+          "id": "watch-directory-alias"
         },
         {
           "id": "packaging.compiler-volume-case"
@@ -291,8 +289,7 @@
           "id": "watch-plugin-source"
         },
         {
-          "id": "watch-directory-alias",
-          "skipReason": "directory alias unavailable"
+          "id": "watch-directory-alias"
         },
         {
           "id": "packaging.compiler-volume-case"
