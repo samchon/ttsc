@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../packages/ttsc/lib/compiler/internal/sharedHost/SidecarEnvironment.js";
 import { E2eProcessTrace } from "./E2eProcessTrace";
+import { TestRunRoot } from "./TestRunRoot";
 
 // Every temp dir handed out by this module is tracked here for process-exit
 // cleanup unless its owner explicitly retains unresolved process inputs.
@@ -326,6 +327,8 @@ export namespace TestProject {
     reason: string,
     description: string,
   ): void {
+    // The run root must outlive its owner for a withheld allocation too.
+    TestRunRoot.recordRetention(identities[0]!.location, reason);
     const ancestors = new Set(identities.map((identity) => identity.location));
     for (const [allocation, recorded] of TEMP_IDENTITIES) {
       if (
