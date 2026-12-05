@@ -9,7 +9,7 @@ The `test` workflow runs the replacement while the `e2e` workflow preserves the 
 | macOS arm64  | Latest stable | 7.0                |
 | Linux x64    | 24.x          | Pinned 7.1 nightly |
 
-Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. Download `unit-observations-*` to inspect the exact owner records.
+Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. `test_unit_transfer_ledger_lists_every_named_unit_owner` fails when a migration record names a Go test or unit file that the ledger omits, so every named owner is under this gate. Download `unit-observations-*` to inspect the exact owner records.
 
 Each selected TypeScript module must export a callable named after its file. A malformed module fails its run independently of healthy neighbors. Transfer receipts require start followed by success. TypeScript pairs must agree on writer and invocation identity and advance the writer sequence.
 
@@ -58,7 +58,7 @@ Use the Windows durations from baseline run `47176785190` to rank migration work
 
 The four legacy artifacts from run `47197195260` pass the comparison's input reader. Each carries ten batch outcomes and 225 fallback receipts with the planned skips. The same head's build and candidate failed, so the report excludes it from timing.
 
-Run `47285259147` recorded ten batch outcomes and 225 fallback receipts on every cell. It exposed a missing legacy disposition for the high-descriptor test. The ledger requires the non-Darwin skip and permits the Darwin skip only through the existing kernel-cap observation. Linux-only watcher callbacks and the Windows cross-volume callback now emit their platform skips. Case-sensitivity setup and unavailable Node loader observation also report their existing capability limits. Earlier receipts that reported an unsupported host as a return fail the updated ledger.
+Run `47285259147` recorded ten batch outcomes and 225 fallback receipts on every cell. It exposed a missing legacy disposition for the high-descriptor test. The ledger's `legacy.skips` now requires the non-Darwin skip and permits the Darwin skip only through the existing kernel-cap observation. Only the comparison's legacy reader applies these per-cell skip rules; the legacy workflow itself does not, so a legacy run counts as evidence only after that reader accepts it. Linux-only watcher callbacks and the Windows cross-volume callback now emit their platform skips. Case-sensitivity setup and unavailable Node loader observation also report their existing capability limits. Earlier receipts that reported an unsupported host as a return fail the updated ledger.
 
 The successful runs `47325771604`, `47325771657` and `47325771645` share one head. The comparison excludes them because the Windows legacy runner used image version `20261129.326.1` and the candidate used `20261123.321.1`.
 

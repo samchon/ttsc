@@ -162,6 +162,7 @@
     "tests/test-ttsc/src/features/utility/test_scenario_ownership_follows_selected_callback_registrations.ts",
     "tests/test-ttsc/src/features/utility/test_test_executor_requires_each_named_case.ts",
     "tests/test-ttsc/src/features/utility/test_unit_transfer_gate_requires_ordered_receipts.ts",
+    "tests/test-ttsc/src/features/utility/test_unit_transfer_ledger_lists_every_named_unit_owner.ts",
     "tests/test-ttsc/src/features/watch/test_project_input_compiler_output_overlap_is_reused.ts",
     "tests/test-ttsc/src/features/watch/test_project_input_snapshots_reject_non_local_paths_and_mismatched_roots.ts",
     "tests/test-ttsc/src/features/watch/test_resident_check_planning_preserves_duplicate_entry_buffers.ts",
