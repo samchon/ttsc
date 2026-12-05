@@ -16,9 +16,9 @@ import { SourcePublication } from "../internal/ttsc/SourcePublication";
  * 2. Change module and toolchain inputs and check the actual executions.
  * 3. Borrow the retained executable from an installed runtime process.
  *
- * @evidence contracts/testing.md#behavioral-verification The source builder executes Go for actual copies, authored replacements, workspace overlays and toolchain epochs. The installed ttsx preload borrows its retained executable, observes the raced TypeScript bytes and distinguishes old-cache reuse from native lowering after a same-file rewrite.
+ * @evidence contracts/testing.md#behavioral-verification The source builder executes Go for actual copies, authored replacements, workspace overlays and toolchain epochs. The installed ttsx preload borrows its retained executable, observes the raced TypeScript bytes, keeps the marked old artifact after a same-file rewrite that moves only ctime, and lowers anew once the executable's mtime moves.
  * @evidence contracts/testing.md#independent-expectations Fixture source labels, authored file and assembly paths, Go argv and exit status, toolchain metadata and literal runtime receipt values establish separate expectations. The preload requires the original source value after the raced value, and marks the old artifact before rewriting its compiler.
- * @evidence contracts/testing.md#distinguishing-cases The Go owner covers cold, warm, repair, authored path changes, copied module roles, toolchain movement, terminal source and Go errors and failed lease release. The borrower distinguishes changed bytes during lowering, restored source and same-byte compiler rewrite.
+ * @evidence contracts/testing.md#distinguishing-cases The Go owner covers cold, warm, repair, authored path changes, copied module roles, toolchain movement, terminal source and Go errors and failed lease release. The borrower distinguishes changed bytes during lowering, restored source, a ctime-only same-byte compiler rewrite and a moved compiler mtime.
  * @evidence contracts/testing.md#execution-ownership The compatibility runner awaits source.publication using its prepared SDK and selected TypeScript compiler. The legacy runtime batch calls the same producer and loads the same preload. Direct source and cache units own portable selection and digest behavior.
  * @evidence contracts/e2e.md#necessary-boundary Real Go assembly, workspace metadata reads, native lease completion and a disjoint Node process consuming the produced executable each require the actual filesystem and process connection.
  * @evidence contracts/e2e.md#shared-execution One materialized Go graph supplies the artifact, and the case borrows the installed SDK. Its unique dependency keeps the cold Go action distinct while the lane shares unrelated Go objects. One Node lifetime verifies both runtime transitions.
@@ -119,6 +119,8 @@ export function case_source_publication(input: {
     warm: "lowered",
     warmMarker: true,
     rewritten: "lowered",
-    rewrittenMarker: false,
+    rewrittenMarker: true,
+    retimed: "lowered",
+    retimedMarker: false,
   });
 }

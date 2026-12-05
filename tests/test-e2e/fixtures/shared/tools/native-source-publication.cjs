@@ -154,11 +154,24 @@ try {
   assert.equal(after.mtimeNs, before.mtimeNs);
   assert.equal(after.size, before.size);
   assert.deepEqual(fs.readFileSync(compiler), compilerBytes);
+  assert.notEqual(after.ctimeNs, before.ctimeNs, "the real rewrite must move the change time");
+  // Only ctime moved. Executable keys omit it, since Windows moves it when an
+  // executable merely runs; the identity owner re-reads the bytes instead, so
+  // the same bytes keep the key and the marked artifact.
   delete require.cache[require.resolve(identitySource)];
   const rewritten = require(identitySource);
   assert.equal(rewritten.value, "lowered");
-  assert.equal(rewritten.cachedMarker, undefined, "a real same-byte executable rewrite must not borrow the marked old artifact");
-  fs.writeFileSync(path.join(root, "tools/source-publication/runtime-identity.json"), JSON.stringify({ first: initial.value, warm: warm.value, warmMarker: warm.cachedMarker, rewritten: rewritten.value, rewrittenMarker: rewritten.cachedMarker === true }));
+  assert.equal(rewritten.cachedMarker, true, "a same-byte rewrite that moves only ctime must keep the marked artifact");
+  // A moved modification time changes the key, so the next load lowers anew
+  // and publishes its own artifact.
+  fs.utimesSync(compiler, stamp + 1, stamp + 1);
+  const retimedEntries = new Set(fs.readdirSync(orphanCache));
+  delete require.cache[require.resolve(identitySource)];
+  const retimed = require(identitySource);
+  assert.equal(retimed.value, "lowered");
+  assert.equal(retimed.cachedMarker, undefined, "a moved executable mtime must not borrow the marked old artifact");
+  assert.equal(fs.readdirSync(orphanCache).filter((name) => name.endsWith(".js") && !retimedEntries.has(name)).length, 1, "the retimed executable must publish one new lowering");
+  fs.writeFileSync(path.join(root, "tools/source-publication/runtime-identity.json"), JSON.stringify({ first: initial.value, warm: warm.value, warmMarker: warm.cachedMarker, rewritten: rewritten.value, rewrittenMarker: rewritten.cachedMarker === true, retimed: retimed.value, retimedMarker: retimed.cachedMarker === true }));
 } finally {
   if (priorCompiler === undefined) delete process.env.TTSC_TSGO_BINARY;
   else process.env.TTSC_TSGO_BINARY = priorCompiler;
