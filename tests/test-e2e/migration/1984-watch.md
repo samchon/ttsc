@@ -105,7 +105,7 @@ Candidate native topology and plugin-free watch use the current workspace compil
 
 The Linux arm64 `watch-resident-inputs` actor now adds TypeScript root insertion and deletion to its existing JSON and Markdown sequence. A live executable observation locates that resident's private cache record. Editing source must refresh the aged record without replacing the resident. Removing the executable and editing source must republish the path and start a replacement. Both extra PIDs must be gone after close.
 
-`watch-resident-check-and-transform`, `watch-replace-contributor` and `watch-emit-selection` retain their original executors and distinct cache, status and output assertions. `watch-native-go-inputs` combines native option/linker failure, external recovery, selected source, sibling package and owning-module edits in one relocated Go producer and watcher.
+`watch-resident-check-and-transform`, `watch-replace-contributor` and `watch-emit-selection` retain their original executors and distinct cache, status and output assertions. `watch-workspace-projects` adds the watch lane of the one-shot workspace delegation (#1994): each linked package's own lint config and strict compiler options, edits only a package or the workspace manifest sees, and manifest removal and restoration. `watch-native-go-inputs` combines native option/linker failure, external recovery, selected source, sibling package and owning-module edits in one relocated Go producer and watcher.
 
 The installed utility fixture passes the same ScriptGraph state from its actual CLI epochs to the normal raw host. The 7.1 driver retains its failed reply and repaired dependency result. Its project borrows the existing utility lint source and Go object cache.
 

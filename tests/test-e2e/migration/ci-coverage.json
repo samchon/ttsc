@@ -224,6 +224,9 @@
           "id": "watch-replace-contributor"
         },
         {
+          "id": "watch-workspace-projects"
+        },
+        {
           "id": "watch-emit-selection"
         },
         {
@@ -562,6 +565,7 @@
       "test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed",
       "test_plugin_corpus_check_watch_records_use_of_its_plugin_binary",
       "test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors",
+      "test_plugin_corpus_check_watch_checks_the_owning_workspace_projects",
       "test_plugin_corpus_check_watch_reuses_resident_program",
       "test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed",
       "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint",

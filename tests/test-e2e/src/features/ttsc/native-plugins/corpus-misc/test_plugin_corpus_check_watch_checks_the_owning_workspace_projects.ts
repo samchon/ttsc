@@ -75,7 +75,10 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
       }),
     );
     write(`${directory}/lint.config.ts`, lintConfig("error"));
-    write(`${directory}/src/index.ts`, `debugger;\nexport var ${exported} = 1;\n`);
+    write(
+      `${directory}/src/index.ts`,
+      `debugger;\nexport var ${exported} = 1;\n`,
+    );
     fs.symlinkSync(
       path.join(root, directory),
       path.join(root, "node_modules", name),
@@ -97,8 +100,9 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     await session.waitForBuilds(builds + 1);
     await session.waitForIdle();
     const transcript = session.transcript();
-    builds = transcript.match(/\[ttsc\] watch build (?:complete|failed)/g)!
-      .length;
+    builds = transcript.match(
+      /\[ttsc\] watch build (?:complete|failed)/g,
+    )!.length;
     return transcript.slice(transcript.lastIndexOf("[ttsc] rebuilding at"));
   };
   try {
@@ -121,7 +125,9 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     });
     assert.match(source, /\[ttsc\] watch build failed/, source);
     assert.equal(source.match(/\[no-debugger\]/g)?.length, 1, source);
-    assert.match(source, /fixture-link[/\\]src[/\\]index\.ts/, source);
+    // A delegated project with no findings prints no header.
+    assert.match(source, /fixture-link[/\\]tsconfig\.json/, source);
+    assert.doesNotMatch(source, /fixture-source[/\\]tsconfig\.json/, source);
     assert.doesNotMatch(source, /TS7006|\[no-var\]/, source);
 
     const linked = await cycle(() =>

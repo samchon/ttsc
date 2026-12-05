@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { test_watch_native_compiler_topology } from "../boundaries/test_watch_native_compiler_topology";
 import { test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package } from "../features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package";
+import { test_plugin_corpus_check_watch_checks_the_owning_workspace_projects } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_checks_the_owning_workspace_projects";
 import { test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin";
 import { test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors";
 import { test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs";
@@ -95,6 +96,10 @@ export async function watchBoundaries(
   await run(
     "watch-replace-contributor",
     test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors,
+  );
+  await run(
+    "watch-workspace-projects",
+    test_plugin_corpus_check_watch_checks_the_owning_workspace_projects,
   );
   await run(
     "watch-emit-selection",

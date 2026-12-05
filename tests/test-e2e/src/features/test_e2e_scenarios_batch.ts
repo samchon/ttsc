@@ -19,6 +19,7 @@ import { test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package } from
 import { test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source } from "./ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source";
 import { test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings";
 import { test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists";
+import { test_plugin_corpus_check_watch_checks_the_owning_workspace_projects } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_checks_the_owning_workspace_projects";
 import { test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags";
 import { test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident";
 import { test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin } from "./ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin";
@@ -412,6 +413,10 @@ const SCENARIOS: readonly (readonly [string, () => unknown])[] = [
   [
     "test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors",
     test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors,
+  ],
+  [
+    "test_plugin_corpus_check_watch_checks_the_owning_workspace_projects",
+    test_plugin_corpus_check_watch_checks_the_owning_workspace_projects,
   ],
   [
     "test_plugin_corpus_check_watch_reuses_resident_program",
