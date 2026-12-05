@@ -90,7 +90,12 @@ export function runExternalEmitProvenance(options: {
   /** Capture the read-only probes through pipes; see `spawnNative`. */
   pipe?: boolean;
 
-  /** Execute a read-only configuration or source-list request. */
+  /**
+   * Execute a read-only configuration or source-list request; defaults to
+   * `spawnNative`. A supplied operation answers for the selected producer when
+   * its responses cannot be arranged with a real compiler, such as shown values
+   * no compiler prints. It receives the same binary, argv and options.
+   */
   runProbe?: (
     ...args: Parameters<typeof spawnNative>
   ) => Pick<

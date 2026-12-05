@@ -7,10 +7,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { externalEmitProvenanceProfiles } from "../../../../utils/src/externalEmitProvenanceProfiles";
 
 /**
- * Checks external provenance admission against literal native JSX layouts.
+ * Verifies external provenance admission against literal native JSX layouts.
  *
  * The authored adapter and its private declarations execute with explicit
- * supplied showConfig/list operations and a fixture-owned writer. Those
+ * supplied showConfig operations and a fixture-owned writer. Those
  * operations are protocol inputs, not a native compiler or canonicalization
  * oracle. The fixture deliberately returns status 7, so association cannot be
  * mistaken for build success. Actual selected-producer emission remains
@@ -20,11 +20,12 @@ import { externalEmitProvenanceProfiles } from "../../../../utils/src/externalEm
  * 2. Keep malformed shown numeric/string values, missing inputs and ambiguous
  *    writers unknown.
  * 3. Preserve source observations, response frames, original arguments and
- *    supplied failure status.
+ *    supplied failure status, and send showConfig with the original arguments
+ *    to the selected binary, again after emission for a probed layout.
  *
  * @evidence contracts/testing.md#behavioral-verification Executes the exact authored provenance adapter and all private declarations, with real source/config/response/executable-identity files and real fixture writes; supplied read-only probe responses isolate admission and attribution without running a compiler.
  * @evidence contracts/testing.md#independent-expectations Literal canonical native JSX names use preserve=.jsx and all four other modes=.js. Literal invalid shown values have no supported producer contract; two distinct selected physical contributors remain ambiguous, and a missing selected source cannot establish ownership. Status 7 and literal diagnostics are preserved independently of association.
- * @evidence contracts/testing.md#distinguishing-cases All five canonical strings cover both TSX and JSX; react-native also covers TS/MTS/CTS/JS/MJS/CJS, with its own ambiguous and missing controls; numeric 1 through 5, 0, 6, empty, uppercase, unknown, null, one-element enum-name arrays, objects and boolean shown values remain unsupported. Undefined JSX with TS, supplied last overrides/case-normalized values, a real response frame, conflicting physical owners and missing source distinguish native layout admission from fabricated ownership.
+ * @evidence contracts/testing.md#distinguishing-cases All five canonical strings cover both TSX and JSX; react-native also covers TS/MTS/CTS/JS/MJS/CJS, with its own ambiguous and missing controls; numeric 1 through 5, 0, 6, empty, uppercase, unknown, null, one-element enum-name arrays, objects and boolean shown values remain unsupported. Undefined JSX with TS, supplied last overrides/case-normalized values, a real response frame, conflicting physical owners and missing source distinguish native layout admission from fabricated ownership. The recorded probe calls require the original-argument showConfig query before emission and, for a probed layout that no profile pins, again after it; they exclude a substituted binary, rewritten arguments or a source-list run.
  * @evidence contracts/testing.md#execution-ownership The source unit calls the production adapter and supplies only its process operations, using the same 41 authored rows as the legacy recorder. TestProject owns the real fixture files and cleanup. Each case is collected before AggregateError reports failures.
  */
 export function test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners(): void {
@@ -63,17 +64,19 @@ export function test_external_emit_provenance_admits_native_jsx_layouts_without_
         args.push("@" + response);
       }
       const original = [...args];
+      const probes: string[][] = [];
       const suppliedProbe = (
-        _binary: string,
+        probeBinary: string,
         probeArgs: readonly string[],
-      ) => ({
-        status: 0,
-        signal: null,
-        stdout: probeArgs.includes("--showConfig")
-          ? JSON.stringify(shown)
-          : files.join("\n") + "\n",
-        stderr: "",
-      });
+      ) => {
+        probes.push([probeBinary, ...probeArgs]);
+        return {
+          status: 0,
+          signal: null,
+          stdout: JSON.stringify(shown),
+          stderr: "",
+        };
+      };
       let writerArgs: readonly string[] | undefined;
       let writes = 0;
       const result = runExternalEmitProvenance({
@@ -99,11 +102,17 @@ export function test_external_emit_provenance_admits_native_jsx_layouts_without_
       });
       assert.equal(writes, 1);
       assert.deepEqual(args, original);
-      assert.deepEqual(writerArgs!.slice(0, original.length), original);
-      assert.equal(
-        writerArgs!.includes("--listEmittedFiles"),
-        item.admitted !== false || item.missing === true,
+      // An unsupported shown layout refuses before emission, while a missing
+      // source fails ownership after a successful layout probe. No profile
+      // pins both outDir and rootDir, so a probed layout is read again after.
+      const probed = item.admitted !== false || item.missing === true;
+      const showConfig = [binary, ...original, "--showConfig"];
+      assert.deepEqual(
+        probes,
+        probed ? [showConfig, showConfig] : [showConfig],
       );
+      assert.deepEqual(writerArgs!.slice(0, original.length), original);
+      assert.equal(writerArgs!.includes("--listEmittedFiles"), probed);
       assert.equal(result.status, 7);
       assert.equal(result.stderr, "fixture diagnostic preserved");
       assert.deepEqual(
