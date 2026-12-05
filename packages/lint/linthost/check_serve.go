@@ -40,6 +40,14 @@ type serveCheckResponse struct {
   // as `--listFilesOnly` would print them, so the watch topology needs no
   // compiler run of its own to learn the project's membership (#1865).
   ProgramFiles []string `json:"programFiles,omitempty"`
+  // WorkspaceOwner and WorkspaceConfigs name the invoking package's config and
+  // each sibling workspace project this request delegated, as a one-shot check
+  // records them in its observations. Requires --workspace-projects.
+  WorkspaceOwner   string   `json:"workspaceOwner,omitempty"`
+  WorkspaceConfigs []string `json:"workspaceConfigs,omitempty"`
+  // WorkspaceInputs maps each path workspace ownership consulted to its
+  // observation, so the launcher can watch what could move a delegation.
+  WorkspaceInputs map[string]string `json:"workspaceInputs,omitempty"`
   // TypeScriptDiagnosticsReported acknowledges that Stderr holds the loaded
   // Program's complete TypeScript diagnostic batch. Absent on load, config and
   // panic failures, where the launcher still runs its recovery check.
@@ -215,6 +223,12 @@ func (s *residentCheckState) run(
   opts.stdout = &stdout
   opts.stderr = &stderr
   opts.noEmit = true
+  // Ownership is decided afresh per request: the workspace manifests and
+  // package boundaries it reads are not Program inputs, so an earlier
+  // request's delegation says nothing about this one, failed or not.
+  if s.program != nil {
+    s.program.workspaceOwner, s.program.workspaceConfigs, s.program.workspaceInputs = "", nil, nil
+  }
 
   rules, err := loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
@@ -274,10 +288,18 @@ func (s *residentCheckState) run(
     s.program.projectCycle = nil
   }
 
-  astDiags, lintDiags, timing, err := collectDiagnosticsTimed(
+  var workspace *workspaceProjects
+  var consulted *consultedWorkspaceInputs
+  if opts.workspaceProjects {
+    consulted = newConsultedWorkspaceInputs(nil)
+    workspace = discoverWorkspaceProjects(s.program.identity.LogicalConfigPath, consulted)
+  }
+  astDiags, lintDiags, timing, err := collectScopedDiagnostics(
     s.program,
     engine,
+    workspace,
   )
+  s.program.workspaceInputs = consulted.snapshot()
   if err != nil {
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, reused)
@@ -327,7 +349,31 @@ func (s *residentCheckState) response(
       Reused:         reused,
     },
     ProgramFiles: s.programFiles(),
+    WorkspaceOwner:   s.workspaceOwner(),
+    WorkspaceConfigs: s.workspaceConfigs(),
+    WorkspaceInputs:  s.workspaceInputs(),
   }
+}
+
+func (s *residentCheckState) workspaceOwner() string {
+  if s.program == nil {
+    return ""
+  }
+  return s.program.workspaceOwner
+}
+
+func (s *residentCheckState) workspaceConfigs() []string {
+  if s.program == nil {
+    return nil
+  }
+  return s.program.workspaceConfigs
+}
+
+func (s *residentCheckState) workspaceInputs() map[string]string {
+  if s.program == nil {
+    return nil
+  }
+  return s.program.workspaceInputs
 }
 
 // programFiles lists the resident Program's files, or nil when no Program is

@@ -51,6 +51,9 @@ type program struct {
   configInputs     []configDependencyFingerprint
   workspaceConfigs []string
   workspaceOwner   string
+  // workspaceInputs maps each path workspace ownership consulted to its
+  // observation; see consultedWorkspaceInputs.
+  workspaceInputs map[string]string
   tsProgram        *shimcompiler.Program
   parsed           *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper

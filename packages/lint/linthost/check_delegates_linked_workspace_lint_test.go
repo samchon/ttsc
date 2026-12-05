@@ -4,6 +4,8 @@ package linthost
 
 import (
   "bytes"
+  "crypto/sha256"
+  "encoding/hex"
   "encoding/json"
   "os"
   "path/filepath"
@@ -18,7 +20,7 @@ import (
 //  2. Check with a workspace manifest and a consumer-specific lint rule.
 //  3. Assert the delegated config or the consumer's lint diagnostic.
 //
-// @evidence contracts/testing.md#behavioral-verification The real check reports the expected package config and filters its source, or retains a no-var diagnostic under the consumer config.
+// @evidence contracts/testing.md#behavioral-verification The real check reports the expected package config and filters its source, or retains a no-var diagnostic under the consumer config. Its observations also hash the workspace manifest it consulted.
 // @evidence contracts/testing.md#independent-expectations Each case authors its workspace manifest, import, config and expectation independently of the check's resolution output.
 // @evidence contracts/testing.md#distinguishing-cases Ordinary, explicitly named hidden, escaped literal, and injected packages in a custom store delegate. A backslash cannot replace a pattern separator. Wildcard-hidden, ignored, malformed-manifest and same-package alternate-config cases retain consumer lint.
 // @evidence contracts/testing.md#execution-ownership Each subtest invokes RunCheckWithIO directly and reads its own observation file. The launcher and child checks are covered at the E2E boundary.
@@ -92,10 +94,16 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       }
       var result struct {
         WorkspaceConfigs []string `json:"workspaceConfigs"`
-        WorkspaceOwner   string   `json:"workspaceOwner"`
+        WorkspaceOwner   string            `json:"workspaceOwner"`
+        WorkspaceInputs  map[string]string `json:"workspaceInputs"`
       }
       if err := json.Unmarshal(contents, &result); err != nil {
         t.Fatal(err)
+      }
+      // Every case consults the manifest, including the malformed one.
+      digest := sha256.Sum256([]byte(test.manifest))
+      if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml")); observed != "sha256:"+hex.EncodeToString(digest[:]) {
+        t.Fatalf("manifest observation %q in %v", observed, result.WorkspaceInputs)
       }
       if test.delegate {
         expected := filepath.Join(realProjectPath(sibling), "tsconfig.json")
