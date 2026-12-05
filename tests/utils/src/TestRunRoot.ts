@@ -7,13 +7,13 @@ import { isProcessRunning } from "./isProcessRunning";
 /**
  * Give one test run its own temporary root and reclaim abandoned ones.
  *
- * The first process of a run allocates `ttsc-run-*` under its temporary
- * parent, records its pid there and points TEMP, TMP and TMPDIR at the root, so
- * every allocation and descendant of the run lands inside it. Descendants
- * inherit the root through `TTSC_TEST_RUN_ROOT` and never claim it. At exit the
- * owner removes the root unless some process recorded a retention in it. A
- * retained root, or one whose owner was killed, belongs to the first later run
- * that finds its owner gone.
+ * The first process of a run allocates `ttsc-run-*` under its temporary parent,
+ * records its pid there and points TEMP, TMP and TMPDIR at the root, so every
+ * allocation and descendant of the run lands inside it. Descendants inherit the
+ * root through `TTSC_TEST_RUN_ROOT` and never claim it. At exit the owner
+ * removes the root unless some process recorded a retention in it. A retained
+ * root, or one whose owner was killed, belongs to the first later run that
+ * finds its owner gone.
  *
  * @evidence contracts/common.md#principled-implementation The owner's pid file and the actual process table decide abandonment; an on-disk retention record keeps a root that any process of the run retained.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns run-root allocation, inheritance, retention recording, exit release and the stale sweep; per-allocation cleanup stays with TestProject.
@@ -45,6 +45,14 @@ export namespace TestRunRoot {
    * @param env Environment to bind; descendants inherit it.
    * @param parent Directory that holds the run roots.
    * @returns The run root.
+   * @evidence contracts/common.md#principled-implementation An inherited root comes from the environment descendants receive; a new root is a fresh mkdtemp allocation whose pid file names this process as its owner.
+   * @evidence contracts/common.md#clear-and-simple-design Binding sweeps, allocates, records the owner, points the temporary variables and registers release in one call per run.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A descendant never claims or releases the root it inherited, so only the first process of a run removes it.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the inherited and owning paths and which variables are bound.
+   * @evidence contracts/portability.md#os-neutral-implementation os.tmpdir and mkdtempSync choose the native temporary parent, and TEMP, TMP and TMPDIR cover the Windows and POSIX readers.
+   * @evidence contracts/performance.md#efficient-algorithms An inherited root costs one lookup; a new one costs one sweep of the parent listing, one directory and one small file.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each run must own a fresh root; descendants reuse it only through inheritance.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The exit listener releases the root unless a retention was recorded; no handle stays open.
    */
   export function bind(
     env: NodeJS.ProcessEnv = process.env,
@@ -71,6 +79,14 @@ export namespace TestRunRoot {
    *
    * @param location Physical path of the retained directory.
    * @param reason Why it is retained.
+   * @evidence contracts/common.md#principled-implementation The record lives inside the run root, so the owner's release and later sweeps read the same on-disk fact whichever process retained.
+   * @evidence contracts/common.md#clear-and-simple-design One append records a retention; release only tests that the record exists.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Locations outside the current run root are ignored instead of keeping an unrelated run alive.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the scope and why the location is compared as given.
+   * @evidence contracts/portability.md#os-neutral-implementation path.relative and realpathSync.native compare native spellings, and the containment test uses path.sep.
+   * @evidence contracts/performance.md#efficient-algorithms One realpath, one relative comparison and one append per retention.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each retention is a distinct fact appended once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One line per retention in a file the run root owns; appendFileSync closes its handle.
    */
   export function recordRetention(location: string, reason: string): void {
     const root = process.env[ENV];
@@ -96,6 +112,14 @@ export namespace TestRunRoot {
    * still has open, is left for a later sweep.
    *
    * @param parent Directory that holds the run roots.
+   * @evidence contracts/common.md#principled-implementation Abandonment is the recorded owner's absence from the process table, or no pid file well past the allocation window.
+   * @evidence contracts/common.md#clear-and-simple-design One pass lists the parent and removes each abandoned run root; the abandonment test stays private.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only prefixed directories are considered, and a live, unreadable or current owner keeps its root.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the removal condition and what happens to a root that cannot be removed.
+   * @evidence contracts/portability.md#os-neutral-implementation readdirSync, rmSync and the shared process probe behave alike on Windows, macOS and Linux, and a busy Windows entry is left for a later sweep.
+   * @evidence contracts/performance.md#efficient-algorithms One listing of the parent and one pid read per run root; only abandoned roots are walked for removal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each sweep must observe the current process table and directory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The sweep retains nothing and releases abandoned roots' disk space.
    */
   export function sweep(parent: string): void {
     let entries: fs.Dirent[];

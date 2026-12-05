@@ -23,15 +23,6 @@ type workspaceInputReader interface {
 // or "unavailable" for any other failure. A read outranks a stat of the same
 // path. Reads go through the generation's project input reader when one exists,
 // so a one-shot check keeps its cache observations.
-//
-// @evidence contracts/common.md#principled-implementation Observations come from the reads and stats ownership actually performed, with the read bytes hashed rather than file metadata.
-// @evidence contracts/common.md#clear-and-simple-design One recorder serves the one-shot check and the resident check-serve, wrapping the optional generation reader.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Absence and other failures stay distinct observations; no path is assumed unchanged without a recorded result.
-// @evidence contracts/common.md#meaningful-documentation The paragraph defines each observation spelling and the read-over-stat precedence.
-// @evidence contracts/portability.md#os-neutral-implementation Native absolute paths key the map, and the kinds come from os.FileInfo on every OS.
-// @evidence contracts/performance.md#efficient-algorithms Each consulted path costs one map write; a read additionally hashes the bytes ownership already loaded.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A recorder belongs to one ownership evaluation, and later ones record afresh.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The map holds one string per consulted path for the request and holds no file handle.
 type consultedWorkspaceInputs struct {
   next     *projectInputReader
   observed map[string]string
