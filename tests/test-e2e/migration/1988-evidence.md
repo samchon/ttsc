@@ -85,7 +85,7 @@ Both runners check each unlock through its package command. The local Windows `b
 | graph cites an interface callable | `TestEvidenceSemanticGraphMaterializesAllCallableForms`. |
 | graph confines exclusions to declared carriers | `TestEvidenceSemanticGraphConfinesExclusionsToDeclaredCarriers`. |
 | graph derives no host finding from an empty population | `TestEvidenceSemanticGraphDerivesNoHostFindingFromAnEmptyPopulation`. |
-| graph ignores an empty rooted TypeScript claim | `TestEvidenceSemanticGraphIgnoresAnEmptyRootedTypeScriptClaim`. |
+| graph ignores an empty rooted TypeScript claim | `TestEvidenceSemanticGraphIgnoresAnEmptyRootedTypescriptClaim`. |
 | graph keeps claims independent | `TestClaimsCannotPoolPartialCoverage`. |
 | graph names an unresolvable TypeScript root | The legacy typed configuration is compiled but never selected as a rule. `TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive` checks the actual missing-root policy. |
 | graph refuses code evidence to a document | The legacy fixture only compiles this Markdown claim with a TypeScript reference. Its type shape belongs to `test_evidence_config_preserves_public_rule_types`. `TestFileLinksReportResolutionCauses` checks the live resolver's distinct failures. |
