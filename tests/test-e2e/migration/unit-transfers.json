@@ -158,6 +158,7 @@
     "tests/test-ttsc/src/features/test_plugin_descriptor_reason_honours_only_a_well_formed_envelope.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_runtime_executable_identity_preserves_cross_command_authority.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_runtimebuildcache_replays_only_changed_source_bytes.ts",
+    "tests/test-ttsc/src/features/utility/test_boundary_coverage_ledger_lists_every_named_boundary_id.ts",
     "tests/test-ttsc/src/features/utility/test_case_receipts_require_observed_outcomes.ts",
     "tests/test-ttsc/src/features/utility/test_scenario_ownership_follows_selected_callback_registrations.ts",
     "tests/test-ttsc/src/features/utility/test_test_executor_requires_each_named_case.ts",
