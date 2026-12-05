@@ -8,8 +8,8 @@ import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtsc
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
-import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
+import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
 import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
 import { BuildExecution } from "./BuildExecution";
@@ -23,9 +23,9 @@ import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
+import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
 import { residentCheckRequest } from "./residentCheckRequest";
 import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
-import { workspaceInputsChanged } from "./workspaceInputsChanged";
 import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
 
 /**
@@ -481,40 +481,27 @@ export class ResidentCheckWatchSession {
     return changed;
   }
 
-  /**
-   * Watch what workspace ownership consulted this cycle beside the project
-   * rules' own inputs. A path read before its watcher registered may already
-   * have moved, so a publication that adds paths is checked against what the
-   * cycle read, and a difference requests another cycle.
-   */
+  /** Watch what workspace ownership consulted this cycle beside the rules'. */
   private async publishWorkspaceInputs(
     options: RunBuildOptions,
     consulted: Readonly<Record<string, string>> | undefined,
   ): Promise<void> {
-    const files = Object.keys(consulted ?? {}).sort();
-    if (
-      options.onProjectInputs === undefined ||
-      this.projectInputs === undefined ||
-      (files.length === this.workspaceInputFiles.length &&
-        files.every((file, index) => file === this.workspaceInputFiles[index]))
-    )
+    const publishProjectInputs = options.onProjectInputs;
+    const projectInputs = this.projectInputs;
+    if (publishProjectInputs === undefined || projectInputs === undefined)
       return;
     const generation = this.generation;
-    await options.onProjectInputs(
-      withWorkspaceInputFiles(this.projectInputs, files),
+    this.workspaceInputFiles = await publishConsultedWorkspaceInputs(
+      this.workspaceInputFiles,
+      consulted,
+      async (files) => {
+        await publishProjectInputs(
+          withWorkspaceInputFiles(projectInputs, files),
+        );
+        this.assertOpen(generation);
+      },
+      options.onStaleWatchInputs,
     );
-    this.assertOpen(generation);
-    const added = files.filter(
-      (file) => !this.workspaceInputFiles.includes(file),
-    );
-    this.workspaceInputFiles = files;
-    if (
-      added.length !== 0 &&
-      workspaceInputsChanged(
-        Object.fromEntries(added.map((file) => [file, consulted![file]!])),
-      )
-    )
-      options.onStaleWatchInputs?.();
   }
 
   /**

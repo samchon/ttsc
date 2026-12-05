@@ -21,7 +21,7 @@ import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult"
  * @evidence contracts/common.md#meaningful-documentation The comment identifies selection, lifetime and cycle handling, including which compiler options apply.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpaths and path.dirname anchor each check, while runBuild owns argv and native process spawning.
  * @evidence contracts/performance.md#efficient-algorithms The reached configs are visited once and indexed by physical path. The implementation neither lists unrelated workspace packages nor starts an independent compiler-discovery call. Checks build each reached project with its own options and may share the source-plugin cache.
- * @evidence contracts/performance.md#reuse-equivalent-work Repeated delegated paths share one check inside this invocation. No earlier filesystem generation establishes check reuse.
+ * @evidence contracts/performance.md#reuse-equivalent-work Repeated delegated paths share one check inside this invocation. The default check reuses nothing across invocations; reuse across watch cycles belongs to the check a watch supplies, which proves it from its own project watch.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The cycle owns its visited set and output records. Compilers and source-plugin caches retain their established lifetimes; the closure acquires no background task.
  */
 export function createWorkspaceProjectChecks(
