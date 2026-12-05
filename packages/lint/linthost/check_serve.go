@@ -99,6 +99,11 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   }
   reused := true
   for _, location := range changed {
+    // An earlier update in this request may have changed the import graph and
+    // dropped this file; the rebuilt Program then no longer selects it.
+    if s.program.sourceFileByPath(location) == nil {
+      continue
+    }
     if s.program.applyChange(location) {
       s.programUpdates++
     } else {

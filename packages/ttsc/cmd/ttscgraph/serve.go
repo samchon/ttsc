@@ -501,6 +501,11 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   }
   structure := true
   for _, path := range paths {
+    // An earlier update may have changed the import graph and dropped this
+    // member. Apply requires a resident member; the check below reloads.
+    if s.compiler.Program().SourceFile(path) == nil {
+      continue
+    }
     if reused := s.compiler.Apply(path, changed[path].text); !reused {
       mode = serveModeRebuild
       full = true
