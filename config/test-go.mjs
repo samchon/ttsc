@@ -136,6 +136,7 @@ async function run(args, env = process.env) {
         fs.writeSync(sink, line + "\n");
         renderGoEvent(line, pending);
       }
+      for (const output of pending.values()) process.stdout.write(output);
     } finally {
       fs.closeSync(sink);
     }
@@ -152,6 +153,14 @@ function renderGoEvent(line, pending) {
     return;
   }
   if (row.Test === undefined) {
+    // A test binary that dies mid-test (a panic or timeout) reports no
+    // terminal event for its running tests, only the package's own lines.
+    // Plain `go test` shows their output first, so print it before them.
+    for (const [key, output] of pending)
+      if (key.startsWith(`${row.Package}\0`)) {
+        process.stdout.write(output);
+        pending.delete(key);
+      }
     if (typeof row.Output === "string") process.stdout.write(row.Output);
     return;
   }
