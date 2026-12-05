@@ -105,13 +105,24 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
     ),
     /registration refused/,
   );
-  assert.deepEqual(events, [], "a failed publication requests nothing");
+  assert.deepEqual(
+    events.splice(0),
+    [],
+    "a failed publication requests nothing",
+  );
 
   assert.deepEqual(
-    await publishConsultedWorkspaceInputs(watched, undefined, publish(), () =>
-      events.push("stale"),
+    await publishConsultedWorkspaceInputs(
+      watched,
+      undefined,
+      publish(),
+      onStale,
     ),
     [],
   );
-  assert.deepEqual(events, ["publish:"], "an empty report unwatches the paths");
+  assert.deepEqual(
+    events.splice(0),
+    ["publish:"],
+    "an empty report unwatches the paths",
+  );
 }
