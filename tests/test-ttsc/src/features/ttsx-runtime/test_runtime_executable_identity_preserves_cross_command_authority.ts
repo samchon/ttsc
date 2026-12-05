@@ -60,6 +60,15 @@ export function test_runtime_executable_identity_preserves_cross_command_authori
   );
   assert.equal(key(open())?.split("\0").at(-1), digest);
 
+  // Change time comes from a coarse filesystem clock. Wait until a new write
+  // observes a later stamp, so the link's ctime change is guaranteed.
+  const clock = path.join(root, "clock");
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    fs.writeFileSync(clock, "");
+    if (fs.statSync(clock, { bigint: true }).ctimeNs > before.ctimeNs) break;
+    Atomics.wait(pause, 0, 0, 1);
+  }
   fs.linkSync(compiler, path.join(root, "second-link"));
   const linked = stat();
   assert.notEqual(linked.ctimeNs, before.ctimeNs);
