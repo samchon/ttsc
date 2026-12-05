@@ -568,11 +568,14 @@ func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
 }
 
 // hasSharedVariableDeclarationLine reports whether a declaration containing
-// node shares its opening or closing line with a sibling. A braced body owns
-// the layout of its statements independently of an enclosing declaration.
+// node shares its opening or closing line with a sibling that holds its own
+// width decision. A braced body owns the layout of its statements
+// independently of an enclosing declaration.
 //
 // Compiler declaration order lets the check find adjacent gaps without
-// scanning the list. Delimiters and trivia in the gaps survive both edits.
+// scanning the list. Delimiters and trivia in the gaps survive both edits. A
+// sibling without a reflow target keeps its text whatever this node does, so
+// it cannot reverse this node's decision on the next pass.
 func hasSharedVariableDeclarationLine(node *shimast.Node, src string) bool {
   for child, parent := node, node.Parent; parent != nil; child, parent = parent, parent.Parent {
     switch parent.Kind {
@@ -587,15 +590,26 @@ func hasSharedVariableDeclarationLine(node *shimast.Node, src string) bool {
       index := sort.Search(len(declarations), func(i int) bool {
         return declarations[i].Pos() >= child.Pos()
       })
-      if index > 0 && !sliceContainsNewline(src, declarations[index-1].End(), shimscanner.SkipTrivia(src, child.Pos())) {
+      if index > 0 && containsReflowKind(declarations[index-1]) &&
+        !sliceContainsNewline(src, declarations[index-1].End(), shimscanner.SkipTrivia(src, child.Pos())) {
         return true
       }
-      if index+1 < len(declarations) && !sliceContainsNewline(src, child.End(), shimscanner.SkipTrivia(src, declarations[index+1].Pos())) {
+      if index+1 < len(declarations) && containsReflowKind(declarations[index+1]) &&
+        !sliceContainsNewline(src, child.End(), shimscanner.SkipTrivia(src, declarations[index+1].Pos())) {
         return true
       }
     }
   }
   return false
+}
+
+// containsReflowKind reports whether print-width visits node or any node below
+// it, stopping at the first one.
+func containsReflowKind(node *shimast.Node) bool {
+  if isReflowKind(node.Kind) {
+    return true
+  }
+  return node.ForEachChild(containsReflowKind)
 }
 
 // hasUnbracedControlFlowAncestor keeps both the header and body of an
