@@ -26,17 +26,19 @@ import { E2ETrace } from "./E2ETrace";
  * returned key. Native metadata still brackets or authorizes the content read;
  * physical target, lexical/target modes and actual bytes remain in that key.
  * This allows harmless link-count or timestamp changes without equating changed
- * executable content. Other consumers retain the full metadata identity.
- * Completed Windows compiler builds retain object identity and omit ctime from
- * the returned key. The first command can update ctime without writing bytes.
- * Digest records and individual reads still require unchanged ctime.
+ * executable content. Other consumers retain object identity, size and mtime.
+ *
+ * No returned key carries ctime. Windows updates a new executable's ctime when
+ * it runs without writing its bytes, so a key compared across a launch would
+ * otherwise refuse the compiler that just ran. Digest records and every
+ * streamed read still require unchanged ctime, so a change only ctime reveals
+ * forces a fresh read instead of reusing a recorded digest.
  *
  * @param runtime The executable, absolute.
  * @param identities Optional record store of the caller's plugin cache.
- * @param includeMetadata True retains the full identity. Cross-command retains
- *   object identity, mode, size and mtime. False retains target, modes and
- *   bytes.
- * @evidence contracts/common.md#principled-implementation All returned keys include physical path, both modes and SHA-256. The cross-command projection also keeps device, inode, size and mtime; full metadata adds ctime. Every digest uses the full metadata bracket or a record with a current separable signature, regardless of the returned projection.
+ * @param includeMetadata True retains device, inode, mode, size and mtime.
+ *   False retains target, modes and bytes.
+ * @evidence contracts/common.md#principled-implementation All returned keys include physical path, both modes and SHA-256. The metadata projection also keeps device, inode, size and mtime. Every digest uses the full metadata bracket, ctime included, or a record with a current separable signature, regardless of the returned projection.
  * @evidence contracts/common.md#clear-and-simple-design This one native owner supplies the same identity to runtime capability and plugin caches; the record store owns metadata reuse and a private helper owns the bracketed stream.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Metadata alone never stands for bytes: reuse needs a record written under unchanged separable metadata around an actual read, which a same-tick rewrite or restored timestamps cannot satisfy because change time and the minted reference move.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains absolute-path scope, failure meaning, the record proof and the remaining concurrent-mutation limitation, with separate prose and tags.
@@ -48,7 +50,7 @@ import { E2ETrace } from "./E2ETrace";
 export function runtimeExecutableIdentity(
   runtime: string,
   identities?: PluginContentIdentities.Store,
-  includeMetadata: boolean | "cross-command" = true,
+  includeMetadata = true,
 ): string | undefined {
   if (!path.isAbsolute(runtime)) return undefined;
   const startedAt = new Date().toISOString();
@@ -88,8 +90,8 @@ export function runtimeExecutableIdentity(
     return includeMetadata
       ? [
           physicalPath,
-          fileIdentity(lexical, includeMetadata),
-          fileIdentity(physical, includeMetadata),
+          fileIdentity(lexical, false),
+          fileIdentity(physical, false),
           digest,
         ].join("\0")
       : [
@@ -305,12 +307,12 @@ function streamDigest(
 // Trace-only ordinal distinguishes sequential uses of a reused descriptor.
 let identityTraceOrdinal = 0;
 
-/** Bigint metadata distinguishes file replacement and observed writes. */
-function fileIdentity(
-  stat: fs.BigIntStats,
-  metadata: true | "cross-command" = true,
-): string {
+/**
+ * Bigint metadata distinguishes file replacement and observed writes. Change
+ * time joins the read brackets but no returned key.
+ */
+function fileIdentity(stat: fs.BigIntStats, ctime = true): string {
   const identity = [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs];
-  if (metadata === true) identity.push(stat.ctimeNs);
+  if (ctime) identity.push(stat.ctimeNs);
   return identity.join("\0");
 }

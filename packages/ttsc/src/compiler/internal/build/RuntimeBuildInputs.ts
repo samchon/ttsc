@@ -276,16 +276,11 @@ export namespace RuntimeBuildInputs {
       arg === emitDir || arg.startsWith(emitDir + path.sep)
         ? "<private-output>" + arg.slice(emitDir.length)
         : arg;
-    // Windows can update the selected compiler's ctime on its first launch.
-    // Keep ctime in the byte proof and omit it from the cross-command key, as
-    // the external emission provenance check does for its executable.
-    const compilerMetadata =
-      process.platform === "win32" ? "cross-command" : true;
     const identifyProducer = (binary: string, node: string | undefined) =>
       runtimeExecutableIdentity(
         binary,
         identities,
-        binary === execution.tsgo.binary ? compilerMetadata : binary === node,
+        binary === execution.tsgo.binary || binary === node,
       );
     // A stored result is proven by replaying the filesystem questions its
     // compiler asked, so finding and proving it runs no compiler and reads no

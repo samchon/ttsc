@@ -30,7 +30,7 @@ The generated workspace can require a newer SDK than the source module. The bina
 
 A recorded digest is reused while each file keeps its recorded identity, size and timestamps, and its modification time is older than a reference on the same drive. A changed file or a file still in the same clock tick is read again. The launch writes one reference in the cache. If private system temp is on another drive, the launch writes a second reference in a per-user `ttsc-clock-references` directory there. Files on drives without a reference are read again. A source directory's identity also records its listing and the directory's modification and change times before that listing. The next launch can skip an unchanged listing on a drive where writing the reference advanced the containing directory's timestamps.
 
-On Windows a freshly installed TypeScript compiler can update its filesystem change time on first execution. `ttsx` verifies the compiler bytes again when that timestamp moves. A completed build can still be kept when the compiler bytes, file identity, mode, size and modification time match.
+On Windows a freshly installed executable, such as the TypeScript compiler, can update its filesystem change time when it runs. ttsc verifies the executable bytes again when that timestamp moves, but no cache key includes it. Completed builds, `ttsx` dependency builds and the other caches keyed by an executable stay valid while its bytes, file identity, mode, size and modification time match.
 
 The same checks apply to binaries and plugin sources in package stores, including Nix. A read-only package directory can still contain files whose bytes change in place.
 

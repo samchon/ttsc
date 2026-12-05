@@ -7,15 +7,18 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a completed compiler key survives a change-time-only update.
+ * Verifies an executable key survives a change-time-only update.
+ *
+ * Windows updates a new executable's ctime when it runs, so every consumer that
+ * compares a compiler key across a launch needs a key without ctime.
  *
  * 1. Record an executable digest, and distinguish reuse from a fresh read.
- * 2. Add a hardlink and compare the cross-command and strict identities.
+ * 2. Add a hardlink and compare the default identity.
  * 3. Change same-size bytes under the original mtime and then replace the file.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the executable fingerprint with a real record store before and after metadata, content and inode transitions. Unchanged metadata reuses the record, and changed ctime requires a new digest while keeping the projected key.
+ * @evidence contracts/testing.md#behavioral-verification Calls the executable fingerprint with a real record store before and after metadata, content and inode transitions. Unchanged metadata reuses the record, and changed ctime requires a new digest while keeping the default key.
  * @evidence contracts/testing.md#independent-expectations A literal digest stored in the observed record distinguishes lookup from a fresh read. A hardlink changes ctime with the same inode, bytes, mode and mtime. Authored bytes and native inode observations distinguish later changes.
- * @evidence contracts/testing.md#distinguishing-cases Link creation changes the strict identity. Bytes changed in place with equal size and mtime change the cross-command identity. A same-path replacement with equal bytes, mode and mtime changes it again.
+ * @evidence contracts/testing.md#distinguishing-cases Link creation changes only ctime and keeps the key. Bytes changed in place with equal size and mtime change the key. A same-path replacement with equal bytes, mode and mtime changes it again.
  * @evidence contracts/testing.md#execution-ownership The named test-ttsc unit runs the fingerprint against regular files in a tracked allocation. The installed Windows runtime boundary owns first native execution and the resulting cold/warm cache verdict.
  */
 export function test_runtime_executable_identity_preserves_cross_command_authority(): void {
@@ -30,7 +33,7 @@ export function test_runtime_executable_identity_preserves_cross_command_authori
 
   const stat = () => fs.statSync(compiler, { bigint: true });
   const key = (store?: PluginContentIdentities.Store) =>
-    runtimeExecutableIdentity(compiler, store, "cross-command");
+    runtimeExecutableIdentity(compiler, store);
   const open = () => {
     const store = PluginContentIdentities.open({
       projectRoot: root,
@@ -42,9 +45,7 @@ export function test_runtime_executable_identity_preserves_cross_command_authori
   };
   const before = stat();
   const original = key();
-  const strict = runtimeExecutableIdentity(compiler);
   assert.ok(original);
-  assert.ok(strict);
   const store = open();
   assert.equal(key(store), original);
   const record = PluginContentIdentities.recordLocation(
@@ -66,7 +67,7 @@ export function test_runtime_executable_identity_preserves_cross_command_authori
     [linked.ino, linked.mode, linked.size, linked.mtimeNs],
     [before.ino, before.mode, before.size, before.mtimeNs],
   );
-  assert.notEqual(runtimeExecutableIdentity(compiler), strict);
+  assert.equal(key(), original);
   assert.equal(key(open()), original);
 
   fs.writeFileSync(compiler, "other");
