@@ -200,7 +200,7 @@ export namespace BatchWorkspace {
 
   /** Read actual native option delivery without treating it as a content proof. */
   export function readConfigPathReceipts(
-    workspace: Workspace,
+    workspace: Pick<Workspace, "configPathReceipt">,
   ): Record<string, unknown>[] {
     if (!fs.existsSync(workspace.configPathReceipt)) return [];
     return fs
@@ -208,6 +208,30 @@ export namespace BatchWorkspace {
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => JSON.parse(line));
+  }
+
+  /** Require both native options to use the physical project configuration. */
+  export function assertConfigPathReceipt(
+    root: string,
+    receipts: Record<string, unknown>[],
+  ): void {
+    assert.equal(
+      receipts.length,
+      1,
+      "both retained compiler owners must share the actual linked-project delivery",
+    );
+    const receipt = receipts[0]!;
+    const config = fs.realpathSync.native(
+      path.join(root, "config/banner.config.json"),
+    );
+    assert.equal(receipt.name, "shared-real-program-probe");
+    assert.equal(receipt.config, config);
+    assert.equal(receipt.configFile, config);
+    assert.equal(path.isAbsolute(String(receipt.tsconfig)), true);
+    assert.equal(
+      fs.realpathSync.native(String(receipt.cwd)),
+      fs.realpathSync.native(root),
+    );
   }
 
   /**

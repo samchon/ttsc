@@ -432,6 +432,9 @@
           "id": "unplugin.webpack-rspack"
         },
         {
+          "id": "unplugin.webpack-rspack-config"
+        },
+        {
           "id": "unplugin.rollup-cache"
         },
         {
