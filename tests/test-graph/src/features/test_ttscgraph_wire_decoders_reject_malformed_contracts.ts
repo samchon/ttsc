@@ -14,23 +14,30 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  * authored empty dump is a schema control, not a native-produced snapshot or a
  * certificate of producer, build freshness or artifact identity.
  *
- * 1. Load the prepared decoder modules and accept an authored schema-eight dump
- *    and serve-one envelope in the dump, protocol and viewer decoders.
+ * 1. Load the prepared decoder modules and accept an authored dump at the
+ *    client's schema version and a serve-one envelope in the dump, protocol and
+ *    viewer decoders.
  * 2. Reject independent syntax, schema, body and envelope variants with their
  *    owned diagnostics, preserving each scenario's failure identity.
  * 3. Map each dump rejection to viewer code one and its owned diagnostic.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual parseDump, TtscGraphProtocol.decode and TtscGraphViewSnapshot.decode handle the authored wire input. The viewer must map every malformed dump to ok false, code one and an owned diagnostic before reduction or startup.
- * @evidence contracts/testing.md#independent-expectations The schema-eight dump and protocol-one envelope follow the declared contracts. Authored invalid JSON, version disagreements, unexpected field types and an unknown mode each violate those contracts. The expected diagnostic text and forbidden log strings are authored separately.
+ * @evidence contracts/testing.md#independent-expectations The dump at the client's declared schema version and the protocol-one envelope follow the declared contracts; a stale dump is one version older. Authored invalid JSON, version disagreements, unexpected field types and an unknown mode each violate those contracts. The expected diagnostic text and forbidden log strings are authored separately.
  * @evidence contracts/testing.md#distinguishing-cases Each decoder accepts the current version. The dump and viewer separate syntax, stale schema, absent schema and invalid nodes. The session also separates an absent version, unknown numeric version, invalid routing and mode fields, and an invalid carried dump. Each error requires one owned prefix, with no TypeGuardError, node: or viewer startup text.
  * @evidence contracts/testing.md#execution-ownership This discoverable unit entry calls the graph build's actual decoder operations in-process with authored strings. The common preparation must supply graph lib with generated typia guards; this entry performs no build, new compiler Program, installation, native process, consumer or host startup. Actual native wire production/loading remains owned by the E2E graph boundary and is not certified here.
  */
 export function test_ttscgraph_wire_decoders_reject_malformed_contracts(): void {
   const require_ = createRequire(import.meta.url);
   const lib = path.dirname(require_.resolve("@ttsc/graph"));
-  const { parseDump } = require_(path.join(lib, "model", "loadGraph.js")) as {
+  const { DUMP_SCHEMA_VERSION, parseDump } = require_(
+    path.join(lib, "model", "loadGraph.js"),
+  ) as {
+    DUMP_SCHEMA_VERSION: number;
     parseDump(text: string): ITtscGraphDump;
   };
+  // The client's own schema version, so a schema bump changes no expectation.
+  const current = DUMP_SCHEMA_VERSION;
+  const older = current - 1;
   const { TtscGraphProtocol } = require_(
     path.join(lib, "model", "TtscGraphProtocol.js"),
   ) as {
@@ -51,7 +58,7 @@ export function test_ttscgraph_wire_decoders_reject_malformed_contracts(): void 
     project: "/fixture",
     tsconfig: "tsconfig.json",
     provenance: {
-      schemaVersion: 8,
+      schemaVersion: current,
       capabilities: [],
       producer: { tool: "authored-schema-input", version: "", typescript: "" },
       universe: { configs: [], roots: [] },
@@ -70,24 +77,30 @@ export function test_ttscgraph_wire_decoders_reject_malformed_contracts(): void 
     dump,
   };
   const stale = structuredClone(dump);
-  stale.provenance.schemaVersion = 5;
+  stale.provenance.schemaVersion = older;
   const malformed = { ...dump, nodes: null };
   const dumpNegatives = [
     ["invalid JSON", "not json", /dump output is not valid JSON:/u],
     [
       "stale schema",
       JSON.stringify(stale),
-      /dump is schema v5, this client reads v8[\s\S]*Reinstall @ttsc\/graph so its platform package matches[\s\S]*TTSC_GRAPH_BINARY/u,
+      new RegExp(
+        String.raw`dump is schema v${older}, this client reads v${current}[\s\S]*Reinstall @ttsc/graph so its platform package matches[\s\S]*TTSC_GRAPH_BINARY`,
+        "u",
+      ),
     ],
     [
       "absent schema",
       JSON.stringify({ ...dump, provenance: {} }),
-      /dump is schema unknown, this client reads v8/u,
+      new RegExp(`dump is schema unknown, this client reads v${current}`, "u"),
     ],
     [
       "null nodes",
       JSON.stringify(malformed),
-      /dump output does not match schema v8:[\s\S]*nodes/u,
+      new RegExp(
+        String.raw`dump output does not match schema v${current}:[\s\S]*nodes`,
+        "u",
+      ),
     ],
   ] as const;
   const failures: unknown[] = [];

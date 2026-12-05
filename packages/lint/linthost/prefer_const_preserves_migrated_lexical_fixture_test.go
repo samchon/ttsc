@@ -9,7 +9,7 @@ import (
   "testing"
 )
 
-// TestPreferConstPreservesMigratedLexicalFixture checks the authored lexical
+// TestPreferConstPreservesMigratedLexicalFixture verifies the authored lexical
 // and tagged-template sources through the Go check command.
 //
 //  1. Write both sources and configure the two rules and an unknown rule.

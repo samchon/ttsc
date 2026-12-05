@@ -7,6 +7,13 @@ import { createViteBuildLifecycle } from "../../../../../packages/unplugin/src/c
 /**
  * Verifies Vite supplies polling from the command that owns the watcher.
  *
+ * 1. Configure a build whose server and Rollup options declare polling that the
+ *    build watcher overrides, and require no polling.
+ * 2. Start the build watcher without its own setting, and require inherited
+ *    Rollup polling unless the Chokidar environment refuses it.
+ * 3. Require an explicit build setting, a watcherless build and
+ *    environment-specific watchers to decide polling in turn.
+ *
  * @evidence contracts/testing.md#behavioral-verification Calls the owning lifecycle and bridge polling selector with resolved Vite settings and explicit environment declarations.
  * @evidence contracts/testing.md#independent-expectations Authored booleans describe the active command, the selected build watcher and the Chokidar environment override.
  * @evidence contracts/testing.md#distinguishing-cases Unused server options cannot force build polling. Inherited Rollup options, explicit build overrides, environment-specific watchers, settled configuration changes and a watcherless build retain independent checks.

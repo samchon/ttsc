@@ -5,6 +5,11 @@ import { includeViteRollupProjectRecords } from "../../../../../packages/unplugi
 /**
  * Verifies Vite's Rollup build watcher admits only the owned record pattern.
  *
+ * 1. Run the helper for a serve command and require every watcher unchanged.
+ * 2. Run it for a build and require the record pattern appended to the
+ *    inherited, overridden and unset filters without mutating shared inputs.
+ * 3. Run it again and require each prepared watcher kept by identity.
+ *
  * @evidence contracts/testing.md#behavioral-verification Runs the production configuration helper for root and environment build settings and checks the emitted Chokidar options.
  * @evidence contracts/testing.md#independent-expectations Literal project-record path and authored filters establish the expected options independently of the helper's path construction and merging.
  * @evidence contracts/testing.md#distinguishing-cases An inherited filter, an overridden filter list, an explicitly unset filter and shared input objects cover Vite's option precedence. Serve, watcherless builds and repeat configuration preserve existing identities.

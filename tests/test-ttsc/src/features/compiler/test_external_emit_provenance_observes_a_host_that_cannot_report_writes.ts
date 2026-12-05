@@ -6,8 +6,8 @@ import { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/comp
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Checks that a compiler host unable to report its writes, a plugin library's
- * own executable such as typia's, still yields emit provenance.
+ * Verifies that a compiler host unable to report its writes, a plugin
+ * library's own executable such as typia's, still yields emit provenance.
  *
  * A provenance-requiring build used to reject such a host outright ("does not
  * support required emit provenance"), which broke every ttsx run over it. The
