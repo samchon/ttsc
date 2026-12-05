@@ -65,12 +65,30 @@ func TestLSPFormattingUsesTheCurrentBuffer(t *testing.T) {
     calls: make(chan formattingCall), edits: make(chan *LSPWorkspaceEdit), done: make(chan struct{}),
   }
   input, output := io.Pipe()
-  t.Cleanup(func() { close(source.done); input.Close(); output.Close() })
   proxy := NewProxy(ProxyOptions{EditorOut: output, UpstreamIn: io.Discard, Source: source})
+  // Read every frame before the first envelope, so a publication the proxy
+  // writes synchronously reaches the frame checks instead of blocking it.
+  type response struct {
+    body []byte
+    err  error
+  }
+  replies := make(chan response, 16)
+  done := make(chan struct{})
+  reader := NewFrameReader(input)
+  go func() {
+    defer close(done)
+    for {
+      _, body, err := reader.Read()
+      replies <- response{body, err}
+      if err != nil {
+        return
+      }
+    }
+  }()
+  t.Cleanup(func() { close(source.done); input.Close(); output.Close(); <-done })
   if handled, err := proxy.handleEditorEnvelope(didOpenEnvelope(uri, live), nil); err != nil || handled {
     t.Fatalf("didOpen forwarding admission = %v, %v", handled, err)
   }
-  reader := NewFrameReader(input)
   request := func(id, expected string) {
     t.Helper()
     body := `{"jsonrpc":"2.0","id":` + id + `,"method":"textDocument/formatting","params":{"textDocument":{"uri":` + strconvQuoteJSON(t, uri) + `}}}`
@@ -93,12 +111,6 @@ func TestLSPFormattingUsesTheCurrentBuffer(t *testing.T) {
     case <-time.After(5 * time.Second):
       t.Fatal("formatter did not accept an edit")
     }
-    type response struct {
-      body []byte
-      err  error
-    }
-    replies := make(chan response, 1)
-    go func() { _, body, err := reader.Read(); replies <- response{body, err} }()
     select {
     case frame := <-replies:
       if frame.err != nil {

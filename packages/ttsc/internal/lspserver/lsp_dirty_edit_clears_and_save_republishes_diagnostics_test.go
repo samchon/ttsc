@@ -30,11 +30,12 @@ func (p *savedDiagnosticProducer) Diagnostics(LSPDocumentVersion) LSPDiagnostics
 //
 // 1. Open matching disk bytes and read the first diagnostic publication.
 // 2. Append an unsaved line and require empty diagnostics with no new producer call.
-// 3. Save that version and require the unchanged finding to return once.
+// 3. Save that version and require the unchanged finding to return once: the
+//    next edit's publication must be the following frame.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual proxy didOpen, didChange and didSave handlers publish frames through an owned pipe. Versioned output and the explicitly supplied producer's invocation count distinguish dirty suppression from rerunning a plugin on unchanged disk.
 // @evidence contracts/testing.md#independent-expectations The producer's authored message, code and three-character range are expected wire values; an unrelated append leaves its finding intact. The unsaved phase must publish an empty array to withdraw the prior finding.
-// @evidence contracts/testing.md#distinguishing-cases Clean open, dirty edit and saved edit each have explicit output and call-count observations. The test covers publication policy; lint semantics and native plugin selection stay with their respective owners.
+// @evidence contracts/testing.md#distinguishing-cases Clean open, dirty edit and saved edit each have explicit output and call-count observations; the following dirty edit's publication must immediately follow the save publication. The test covers publication policy; lint semantics and native plugin selection stay with their respective owners.
 // @evidence contracts/testing.md#execution-ownership This discoverable Go unit supplies a PluginSource to the actual proxy and owns the document and pipe. No CLI, running upstream compiler or native sidecar is used.
 func TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics(t *testing.T) {
   source := filepath.Join(t.TempDir(), "main.ts")
@@ -53,11 +54,13 @@ func TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics(t *testing.T) {
     body []byte
     err  error
   }
-  frames := make(chan frameResult, 3)
+  // Drain every frame, so an unexpected publication is observed instead of
+  // blocking the proxy's writer.
+  frames := make(chan frameResult, 16)
   done := make(chan struct{})
   go func() {
     defer close(done)
-    for range 3 {
+    for {
       _, body, err := reader.Read()
       frames <- frameResult{body, err}
       if err != nil {
@@ -128,4 +131,11 @@ func TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics(t *testing.T) {
   }
   notify(methodDidSave, map[string]any{"textDocument": document})
   publish(2, finding, 2)
+  // A later edit supersedes any pending publication of version 2, so a
+  // duplicate save publication can only appear before this frame.
+  notify(methodDidChange, map[string]any{
+    "textDocument":   map[string]any{"uri": uri, "version": 3},
+    "contentChanges": []map[string]string{{"text": original}},
+  })
+  publish(3, []LSPDiagnostic{}, 2)
 }
