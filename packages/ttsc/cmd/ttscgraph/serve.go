@@ -1012,7 +1012,7 @@ type auxiliaryInput struct {
 // while its metadata stands for the bytes, and an identity-only one is never
 // read (samchon/ttsc#1975).
 func captureDiskStates(disk *diskWitness, inputs []auxiliaryInput) map[string]diskState {
-  absent := &diskAbsence{disk: disk, directories: map[string]bool{}}
+  absent := &diskAbsence{disk: disk, directories: map[string]*directoryAbsence{}}
   captured := make([]diskState, len(inputs))
   forEachConcurrently(len(inputs), func(index int) {
     captured[index] = captureDiskState(disk, absent, inputs[index])

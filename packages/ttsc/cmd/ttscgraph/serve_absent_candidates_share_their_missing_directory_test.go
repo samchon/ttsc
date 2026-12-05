@@ -13,11 +13,13 @@ import (
 //
 //  1. Capture three candidates below one missing directory and count metadata
 //     calls.
-//  2. Create one of them and expect a change.
+//  2. Require the first missing ancestor to be asked exactly once and nothing
+//     below it to be asked.
+//  3. Create one of them and expect a change.
 //
 // @evidence contracts/testing.md#behavioral-verification captureDiskStates and diskStatesChanged observe a real missing directory and a real created file.
-// @evidence contracts/testing.md#independent-expectations The bound follows from the issue: the directories answer for every candidate below them, so no candidate is asked.
-// @evidence contracts/testing.md#distinguishing-cases A missing directory contrasts with one that now holds a candidate.
+// @evidence contracts/testing.md#independent-expectations The bound follows from the issue: the directories answer for every candidate below them, so no candidate is asked. node_modules is the first missing ancestor, so its one answer also covers dep without asking dep.
+// @evidence contracts/testing.md#distinguishing-cases An unshared lookup asks node_modules once per candidate, three times; a shared one asks it once even when the candidates are captured concurrently. A missing directory contrasts with one that now holds a candidate.
 // @evidence contracts/testing.md#execution-ownership Go unit test: only the metadata operation is wrapped, in this process.
 func TestServeAbsentCandidatesShareTheirMissingDirectory(t *testing.T) {
   root := t.TempDir()
@@ -39,9 +41,12 @@ func TestServeAbsentCandidatesShareTheirMissingDirectory(t *testing.T) {
   clear(asked)
   previous := captureDiskStates(disk, inputs)
   for path, count := range asked {
-    if filepath.Dir(path) == missing {
-      t.Fatalf("the candidate %s was asked %d times", path, count)
+    if path == missing || filepath.Dir(path) == missing {
+      t.Fatalf("%s below the missing node_modules was asked %d times", path, count)
     }
+  }
+  if count := asked[filepath.Dir(missing)]; count != 1 {
+    t.Fatalf("the missing node_modules was asked %d times, want once", count)
   }
   if diskStatesChanged(disk, previous) {
     t.Fatal("missing candidates changed")
