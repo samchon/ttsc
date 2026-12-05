@@ -1,17 +1,21 @@
 package evidence
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 /**
  * Verifies Prisma graph findings distinguish a present unacknowledged relation
  * from a citation to an absent model.
  *
  *  1. Cover the Sale model and Seller.id against the actual schema bridge.
- *  2. Require the remaining Seller.sales relation.
- *  3. Add a Discount citation and require its distinct unresolved finding.
+ *  2. Require exactly the uncited Seller model and Seller.sales relation.
+ *  3. Add a Discount citation and require its distinct unresolved finding
+ *     beside the same two obligations.
  *
  * @evidence contracts/testing.md#behavioral-verification The graph rule produces the named relation obligation, then the named unresolved target. The real Prisma bridge supplies the model, column and relation inventory.
- * @evidence contracts/testing.md#independent-expectations The authored Sale hierarchy discharges its members. Seller.sales is a declared relation outside that hierarchy, and Discount is absent from the schema.
+ * @evidence contracts/testing.md#independent-expectations The authored Sale hierarchy discharges its members, so no Sale obligation may appear. Seller.id is cited, while the Seller model and its Seller.sales relation are declared and uncited. Discount is absent from the schema.
  * @evidence contracts/testing.md#distinguishing-cases A missing acknowledgement has a live declared target. The later invalid citation names an undeclared target without satisfying the live obligation.
  * @evidence contracts/testing.md#execution-ownership The Go unit executes the graph rule in process over prepared TypeScript and a real parser bridge. No consumer package installation or compiler host starts.
  */
@@ -31,12 +35,21 @@ export interface ISale {}
     "type":"typescript","files":["src/**"],"symbol":"type",
     "reference":{"type":"prisma","files":["prisma/schema.prisma"],"symbol":["model","column","relation"]}
   }]}`
+  owed := func(t *testing.T, problems []string, extra int) {
+    t.Helper()
+    assertProblemContains(t, problems, "Missing acknowledgement for 'prisma:Seller' ")
+    assertProblemContains(t, problems, "Missing acknowledgement for 'prisma:Seller.sales'")
+    if got := countProblemsContaining(problems, "Missing acknowledgement"); got != 2 || len(problems) != 2+extra {
+      t.Fatalf("expected the Seller and Seller.sales obligations plus %d other findings:\n%s", extra, strings.Join(problems, "\n"))
+    }
+  }
   member := runIndexRuleAtRoot(t, root, files, config)
-  assertProblemContains(t, member, "Missing acknowledgement for 'prisma:Seller.sales'")
+  owed(t, member, 0)
 
   files["src/discount.ts"] = `/** @evidence prisma:Discount The discount row. */
 export interface IDiscount {}
 `
   dangling := runIndexRuleAtRoot(t, root, files, config)
   assertProblemContains(t, dangling, "Unresolved evidence target 'prisma:Discount'")
+  owed(t, dangling, 1)
 }

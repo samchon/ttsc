@@ -10,7 +10,12 @@ import (
 )
 
 // TestFileLinksRefreshBothHostKinds verifies that a renamed member in an
-// explicitly selected ancestor file invalidates both types of file link.
+// explicitly selected ancestor file reaches the next graph check through both
+// types of file link.
+//
+// Each check parses that file again, so a process-level cache keyed by its path
+// would fail here. Resident and watched delivery belong to the evidence
+// consumer boundary.
 //
 //  1. Cite an external member from a Markdown heading and a TypeScript host.
 //  2. Rename the member in place and require a finding assigned to each host.
@@ -19,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real graph rule opens the same external TypeScript path for both relative links. After the member rename, both hosts must receive the missing-member diagnostic and the new member remains owed.
 // @evidence contracts/testing.md#independent-expectations The authored external member begins as read and becomes fetch. The Markdown and TypeScript names and expected error are independent of any prior graph output.
 // @evidence contracts/testing.md#distinguishing-cases Both Markdown and TypeScript must succeed before the rename, both must fail after it and both must recover when their citations change. The external file path is unchanged throughout.
-// @evidence contracts/testing.md#execution-ownership This untagged Go test calls the native graph rule at a prepared project root and uses an actual sibling file. It needs no package assembly, subprocess, or running watcher.
+// @evidence contracts/testing.md#execution-ownership This untagged Go test calls the native graph rule at a prepared project root and uses an actual sibling file. It needs no package assembly, subprocess, or running watcher; the evidence consumer boundary owns resident refresh.
 func TestFileLinksRefreshBothHostKinds(t *testing.T) {
   workspace := t.TempDir()
   project := filepath.Join(workspace, "project")

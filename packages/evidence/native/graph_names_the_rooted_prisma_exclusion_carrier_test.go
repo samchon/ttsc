@@ -2,6 +2,7 @@ package evidence
 
 import (
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -41,4 +42,7 @@ model sales {
   assertProblemContains(t, messages, "Misplaced @evidenceExclude")
   assertProblemContains(t, messages, "'schema/exclude.schema'")
   assertProblemContains(t, messages, "Missing acknowledgement for 'docs/spec.md#deferred'")
+  if len(messages) != 2 || countProblemsContaining(messages, "docs/spec.md#stored") != 0 {
+    t.Fatalf("expected only the misplaced exclusion and the deferred obligation:\n%s", strings.Join(messages, "\n"))
+  }
 }
