@@ -39,7 +39,7 @@ function readRows(file) {
     .readFileSync(file, "utf8")
     .split(/\r?\n/)
     .flatMap((line) => {
-      // pnpm logs its script banner to the same stream as Go's JSON lines.
+      // Only Go's JSON events are test records; skip any other line.
       if (!line.startsWith("{")) return [];
       try {
         return [JSON.parse(line)];
