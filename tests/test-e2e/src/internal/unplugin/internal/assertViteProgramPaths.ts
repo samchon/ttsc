@@ -7,6 +7,15 @@ export function assertViteProgramPaths(
   paths: Record<string, string[]> | null,
 ): void {
   assert.ok(paths, "the actual Program must report its compiler paths");
+  // The exact key set rejects an extra generated key, and the find-only
+  // trailing slash keeps its independently specified grammar: no `@trail`,
+  // `@trail/` or `@trail/*` key.
+  assert.deepEqual(Object.keys(paths).sort(), [
+    "@data",
+    "@trail//*",
+    "@typed",
+    "@typed/*",
+  ]);
   const slash = (value: string) => value.replace(/\\/g, "/");
   assert.deepEqual(paths["@data"], [slash(path.join(root, "src/data.json"))]);
   assert.deepEqual(paths["@typed"], [
@@ -20,10 +29,4 @@ export function assertViteProgramPaths(
   assert.deepEqual(paths["@trail//*"], [
     slash(path.join(root, "src/type-population/*")),
   ]);
-  for (const unsupportedKey of ["@trail", "@trail/", "@trail/*"])
-    assert.equal(
-      Object.hasOwn(paths, unsupportedKey),
-      false,
-      "find-only trailing slash retains its independently specified grammar",
-    );
 }

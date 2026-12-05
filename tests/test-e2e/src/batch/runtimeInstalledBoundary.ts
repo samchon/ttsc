@@ -37,6 +37,7 @@ export function runtimeInstalledBoundary(workspace: {
   );
   const root = path.join(owner, "consumer");
   let unresolved = false;
+  let completed = false;
   try {
     fs.mkdirSync(root);
     const register = createRequire(path.join(root, "package.json")).resolve(
@@ -318,7 +319,11 @@ export function runtimeInstalledBoundary(workspace: {
           ),
         ),
     );
+    completed = true;
   } finally {
-    if (!unresolved) fs.rmSync(owner, { recursive: true });
+    // A failed case keeps its fixture and cache for diagnosis under the
+    // workspace root, whose owner removes it; removing it here could also
+    // replace the original failure with a cleanup error.
+    if (completed && !unresolved) fs.rmSync(owner, { recursive: true });
   }
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { isProcessRunning } from "../../../utils/src/isProcessRunning";
 import { WatchSession } from "../internal/ttsc/internal/watch";
 import { BatchWorkspace } from "./BatchWorkspace";
 import type { NativeWatchWorkspace } from "./NativeWatchWorkspace";
@@ -338,8 +339,14 @@ export async function nativeWatchCorpus(
     try {
       await session.close();
       joined = true;
+      // A retired resident is a grandchild; once closure ends it, a zombie
+      // awaiting collection still answers signal zero.
       for (const pid of retired)
-        assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+        assert.equal(
+          isProcessRunning(pid),
+          false,
+          `resident ${pid} still runs`,
+        );
     } catch (error) {
       retain("native watch did not acknowledge actual native-owner closure");
       failures.push(error);

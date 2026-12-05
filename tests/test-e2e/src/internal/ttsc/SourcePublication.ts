@@ -1022,6 +1022,9 @@ export namespace SourcePublication {
       // rejecting this read cannot rely on a different content key.
       const binary = epochRequest(expected, { TTSC_GO_CACHE_DIR: "" });
       assert.equal(countBuilds(), baseline);
+      // Every request here targets the default cache, so a stray publication
+      // would appear there rather than under this case's own directory.
+      const publishedBefore = published(expected);
       const binaryBytes = fs.readFileSync(binary);
       const launcherBytes = fs.readFileSync(go);
       const launcherMtime = fs.statSync(go, { bigint: true }).mtimeNs;
@@ -1062,7 +1065,8 @@ export namespace SourcePublication {
       assert.equal(countBuilds(), baseline);
       assert.deepEqual([...sources], []);
       assert.deepEqual([...environments], []);
-      assert.deepEqual(published(cache), []);
+      assert.deepEqual(published(expected), publishedBefore);
+      assert.equal(fs.existsSync(cache), false);
       assert.deepEqual(fs.readFileSync(binary), binaryBytes);
       assert.deepEqual(fs.readFileSync(go), launcherBytes);
       assert.equal(fs.statSync(go, { bigint: true }).mtimeNs, launcherMtime);

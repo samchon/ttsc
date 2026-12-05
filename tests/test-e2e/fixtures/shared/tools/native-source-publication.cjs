@@ -108,6 +108,10 @@ try {
     } catch {}
   }
   let rewriteDescriptor;
+  // Windows reports a still-mapped image as a denial rather than as busy.
+  const transient = process.platform === "win32"
+    ? ["EBUSY", "EPERM", "EACCES"]
+    : ["EBUSY", "ETXTBSY"];
   try {
     const deadline = process.hrtime.bigint() + 5_000_000_000n;
     const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -121,7 +125,7 @@ try {
             data: { compiler, code: error.code, message: error.message },
           });
         } catch {}
-        if (!["EBUSY", "ETXTBSY"].includes(error.code) || process.hrtime.bigint() >= deadline)
+        if (!transient.includes(error.code) || process.hrtime.bigint() >= deadline)
           throw error;
         Atomics.wait(pause, 0, 0, 10);
       }

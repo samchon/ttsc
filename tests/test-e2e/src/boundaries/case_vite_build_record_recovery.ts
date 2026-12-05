@@ -218,16 +218,27 @@ export namespace case_vite_build_record_recovery {
       phase = { invalidated: file };
       invalidations.clear();
     };
+    // A later watch phase settles in seconds; two minutes absorbs a loaded
+    // host. The initial build may also compile the native producer from a cold
+    // Go cache, which takes minutes.
+    const phaseTimeout = 120_000;
+    const coldBuildTimeout = 600_000;
     const verifyBuild = async (
       name: string,
       record: string,
       output: RegExp,
       runs: number,
+      timeout: number = phaseTimeout,
     ): Promise<Buffer> => {
       await waitFor(
         () => phase.result !== undefined,
         `Vite watch build after ${name}`,
-        { check: () => failures.throwIfFailed(failure) },
+        {
+          check: () => failures.throwIfFailed(failure),
+          // A missed watch build fails with its phase name, not the parent's
+          // whole-case abort.
+          signal: AbortSignal.timeout(timeout),
+        },
       );
       failures.throwIfFailed(failure);
       const { code, watchFiles, runs: observed } = phase.result!;
@@ -249,7 +260,13 @@ export namespace case_vite_build_record_recovery {
 
     await failures.run(
       async () => {
-        const original = await verifyBuild("initial", primary, /ID: STRING/, 1);
+        const original = await verifyBuild(
+          "initial",
+          primary,
+          /ID: STRING/,
+          1,
+          coldBuildTimeout,
+        );
         assert.equal(fs.existsSync(fallback), false);
 
         expectInvalidation(probe);
@@ -359,6 +376,7 @@ export namespace case_vite_build_record_recovery {
           waitFor(
             () => active === undefined || closes !== 0,
             "last Vite watch build END",
+            { signal: AbortSignal.timeout(phaseTimeout) },
           ),
         async () => {
           requestingClose = true;
@@ -367,7 +385,10 @@ export namespace case_vite_build_record_recovery {
           assert.equal(closeHooks, 1);
         },
         async () => {
-          await once(process, "beforeExit");
+          // A leaked handle keeps the loop alive; name it instead of hanging.
+          await once(process, "beforeExit", {
+            signal: AbortSignal.timeout(phaseTimeout),
+          });
           if (restored)
             assert.equal(programRuns(runLog), 6, "native runs after close");
         },

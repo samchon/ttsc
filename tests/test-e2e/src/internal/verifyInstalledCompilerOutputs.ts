@@ -9,7 +9,9 @@ import type { InstalledSdk } from "./InstalledSdk";
 /**
  * Verifies the packed compiler checks and emits through each project's target.
  *
- * 1. Compare the selected compiler with the project's installed dependency.
+ * 1. Compare the selected compiler with the project's installed dependency, and
+ *    require the launcher to report that compiler's version from the probe
+ *    directory.
  * 2. Initialize missing config, preserve authored config and inspect it.
  * 3. Reject invalid source, then correct and execute the emitted JavaScript.
  * 4. Select the configuration of the same positional entry through a real response
@@ -17,7 +19,7 @@ import type { InstalledSdk } from "./InstalledSdk";
  *
  * @evidence contracts/testing.md#behavioral-verification The packed resolver selects each project's compiler path. The launcher preserves config bytes, reports TS2322, prints raw config, emits runnable CommonJS and forwards a response-file-selected positional request. The published entry resolves its rewritten relative import in Node.
  * @evidence contracts/testing.md#independent-expectations The direct installed manifest and platform dependency supply expected paths. Authored config bytes survive init. A literal string-to-number assignment requires TS2322, and the rewritten import must print the authored 42. The original helper timestamp must survive positional emission.
- * @evidence contracts/testing.md#distinguishing-cases The 7.0 dependency and 7.1 alias own different physical native compilers. Absent versus existing config, disabled versus enabled terminal guard, invalid versus repaired source and whole-project versus response-file positional publication each have separate observations.
+ * @evidence contracts/testing.md#distinguishing-cases The 7.0 dependency and 7.1 alias own different physical native compilers, and each probe directory must report its own line's version. Absent versus existing config, disabled versus enabled terminal guard, invalid versus repaired source and whole-project versus response-file positional publication each have separate observations.
  * @evidence contracts/testing.md#execution-ownership The packaging.compiler-outputs callback passes its installed SDK and both selected leaves. Each direct child settles before the next assertion or edit.
  * @evidence contracts/e2e.md#necessary-boundary The packed launcher and project-local npm packages determine which native compiler handles the real request. A source resolver test can check selection policy without observing this installed connection.
  * @evidence contracts/e2e.md#shared-execution The two prepared compiler leaves and one packed CLI supply every command. Each argument contrast is a separate terminal request. Only the positional entry is replaced after the repaired whole-project emit, whose helper product supplies the runtime import.
@@ -87,6 +89,17 @@ export function verifyInstalledCompilerOutputs(
       return result;
     };
     const cli = (...args: string[]) => run(sdk.installedTtsc, args);
+    // The launcher asks the compiler it selects from this directory for its
+    // version, so the reply names the line that runs every request below.
+    const version = (
+      JSON.parse(fs.readFileSync(platform, "utf8")) as { version: string }
+    ).version;
+    const reported = cli("--version");
+    assert.equal(reported.status, 0, reported.stdout + reported.stderr);
+    assert.ok(
+      reported.stdout.includes(`(Version ${version})`),
+      `${line} probe reported ${reported.stdout}`,
+    );
     if (line === "7.0") {
       const initialized = cli("--init");
       assert.equal(

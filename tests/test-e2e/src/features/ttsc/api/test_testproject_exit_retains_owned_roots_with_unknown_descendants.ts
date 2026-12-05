@@ -18,13 +18,14 @@ const { spawnSync } = E2eProcessTrace;
  *
  * 1. Allocate a tracked root in a real Node child and write distinctive bytes.
  * 2. Reject untracked, aliased, linked, removed and replaced allocation requests.
- * 3. Retain the original root and join the child process.
+ * 3. Retain the original root, and a root allocated through a linked parent by its
+ *    physical spelling, then join the child process.
  * 4. Assert identical directory identity and bytes, then remove the parent
  *    fixture.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual TestProject allocation and retention in a child that really exits; the parent checks surviving native directory identity and literal input bytes rather than a cleanup flag.
- * @evidence contracts/testing.md#independent-expectations The explicit retention contract requires the same originally allocated directory to survive exit. Foreign and retired paths lack allocation authority, and a different path spelling cannot transfer ownership.
- * @evidence contracts/testing.md#distinguishing-cases Checks retained allocation, tracked ancestor protection, idempotent retention and refusal of untracked, trailing-separator alias, native directory link, removed and physically replaced roots; refused replacement occupants and the link target must survive child exit. The normal-release companion checks cleanup without retention.
+ * @evidence contracts/testing.md#independent-expectations The explicit retention contract requires the same originally allocated directory to survive exit. Foreign and retired paths lack allocation authority, and a different path spelling cannot transfer ownership. The physical spelling recorded at allocation names that same allocation, so it must retain the root and its bytes.
+ * @evidence contracts/testing.md#distinguishing-cases Checks retained allocation, tracked ancestor protection, idempotent retention, retention of a linked-parent allocation by its recorded physical spelling, and refusal of untracked, trailing-separator alias, native directory link, removed and physically replaced roots; refused replacement occupants and the link target must survive child exit. The normal-release companion checks cleanup without retention.
  * @evidence contracts/testing.md#execution-ownership Focused lifecycle verification invokes this named API export directly across a real Node exit boundary. Evidence selects the function, but the shared boundary DAG does not discover this legacy API feature file.
  * @evidence contracts/e2e.md#necessary-boundary The owning process exits before the parent reads retained inputs. A mocked exit callback or a direct cleanup call cannot detect erroneous automatic release at real process termination.
  * @evidence contracts/e2e.md#shared-execution One Node child exercises all retention distinctions using the authored helper. No SDK installation, Go producer or product host is started.
@@ -88,7 +89,12 @@ export const test_testproject_exit_retains_owned_roots_with_unknown_descendants 
             "assert.throws(() => TestProject.retainTemporaryDirectory(linked, 'unknown'), /aliased or linked/);",
             "TestProject.retainTemporaryDirectory(root, 'descendant completion is unknown');",
             "TestProject.retainTemporaryDirectory(root, 'still unknown');",
-            "console.log(JSON.stringify({ parent: path.basename(parent), name: path.basename(root), replaced: path.basename(replaced), foreign: path.basename(foreign), linked: path.basename(linked), dev: String(original.dev), ino: String(original.ino), birthtimeNs: String(original.birthtimeNs) }));",
+            "const target = fs.mkdtempSync(path.join(outer, 'target-'));",
+            "fs.symlinkSync(target, path.join(outer, 'via'), process.platform === 'win32' ? 'junction' : 'dir');",
+            "const aliased = TestProject.tmpdir('aliased-', path.join(outer, 'via'));",
+            "fs.writeFileSync(path.join(aliased, 'input.txt'), 'physical input');",
+            "TestProject.retainTemporaryDirectory(fs.realpathSync.native(aliased), 'retained by physical spelling');",
+            "console.log(JSON.stringify({ parent: path.basename(parent), name: path.basename(root), replaced: path.basename(replaced), foreign: path.basename(foreign), linked: path.basename(linked), target: path.basename(target), aliased: path.basename(aliased), dev: String(original.dev), ino: String(original.ino), birthtimeNs: String(original.birthtimeNs) }));",
           ].join("\n"),
         ],
         {
@@ -106,6 +112,8 @@ export const test_testproject_exit_retains_owned_roots_with_unknown_descendants 
         replaced: string;
         foreign: string;
         linked: string;
+        target: string;
+        aliased: string;
         dev: string;
         ino: string;
         birthtimeNs: string;
@@ -115,6 +123,7 @@ export const test_testproject_exit_retains_owned_roots_with_unknown_descendants 
       assert.match(record.replaced, /^replaced-[A-Za-z0-9]+$/);
       assert.match(record.foreign, /^foreign-[A-Za-z0-9]+$/);
       assert.match(record.linked, /^linked-[A-Za-z0-9]+$/);
+      assert.match(record.aliased, /^aliased-[A-Za-z0-9]+$/);
       const root = path.join(outer, record.parent, record.name);
       const actual = fs.lstatSync(root, { bigint: true });
       assert.equal(actual.isDirectory(), true);
@@ -141,6 +150,14 @@ export const test_testproject_exit_retains_owned_roots_with_unknown_descendants 
           "utf8",
         ),
         "untracked input",
+      );
+      assert.equal(
+        fs.readFileSync(
+          path.join(outer, record.target, record.aliased, "input.txt"),
+          "utf8",
+        ),
+        "physical input",
+        "the recorded physical spelling retains the allocation it names",
       );
     } catch (error) {
       failures.push(error);

@@ -27,8 +27,9 @@ const webpack = createRequire(import.meta.url)(
  *
  * A unique child of the selected runner trace root retains actual bridge rows
  * and at most 385 watch diagnostic rows. Without runner tracing, the same
- * observations belong to the fixture cache. Marker booleans and bounded error
- * text distinguish callbacks, delivery and closure without dumping output.
+ * observations belong to an exit-owned temporary directory kept on failure.
+ * Marker booleans and bounded error text distinguish callbacks, delivery and
+ * closure without dumping output.
  *
  * Before those hosts run, a public polling delivery retains its native
  * generation while a separate empty-entry webpack host opens the shared record
@@ -41,7 +42,7 @@ const webpack = createRequire(import.meta.url)(
  * @evidence contracts/testing.md#execution-ownership The selected webpack batch calls one consolidated body. A public native delivery/cache and one empty-entry webpack opening, one watch compiler, four separately closed filesystem-cache compiler lifetimes and three closed Rollup builds share one upfront source island/available native fixture artifact. These are actual additional host/build costs, not zero executions or one Program. Nested collector scenarios are reviewed here rather than independently selected by Evidence.
  * @evidence contracts/e2e.md#necessary-boundary Real webpack loader/watch/filesystem-cache restoration and Rollup's cached module delivery must consult the actual adapter frontier. The recovery case requires an actual native generation and an independent host's real buildStart; direct notify/refresh calls cannot prove admitted native reuse or this opening order. The native producer reads filesystem bytes and emits an envelope; its uppercase result does not prove native typechecker inference.
  * @evidence contracts/e2e.md#shared-execution One upfront project replaces separate watch/type/cache/control/Rollup fixtures. The recovery case reuses its native producer source/artifact and root; its separate empty-entry compiler is necessary to exercise actual buildStart without compiling the temporarily absent project. Ordered cases restore original type/config only after their actual host closes; cache-positive and negative controls use different owned cache namespaces without deleting caches.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Mutable source/config belongs only to this tools subtree. Actual watcher/compiler/bundle closes precede restoration or the next host; failed close or fixture restoration retains the shared graph and blocks further mutations. Independent cleanup errors are collected; recovery config restoration cannot prevent native cwd and declared polling environment restoration attempts. The recovery cache resets in finally and yields to settled generation disposer reactions; reset attempts cleanup rather than certifying native release. Empty-entry output stays in excluded .ttsc. Each compiler-call assertion uses its case's baseline within the shared trace root. A unique runner-owned trace child keeps observations outside compiler inputs; fixture-cache fallback retains standalone ownership. At most 384 bounded diagnostic rows plus one terminal row use synchronous append-close IO; sink failure is collected independently and cannot replace body or release failures. Trace/environment authority restores in finally.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Mutable source/config belongs only to this tools subtree. Actual watcher/compiler/bundle closes precede restoration or the next host; failed close or fixture restoration retains the shared graph and blocks further mutations. Independent cleanup errors are collected; recovery config restoration cannot prevent native cwd and declared polling environment restoration attempts. The recovery cache resets in finally and yields to settled generation disposer reactions; reset attempts cleanup rather than certifying native release. Empty-entry output stays in excluded .ttsc. Each compiler-call assertion uses its case's baseline within the shared trace root. A unique runner-owned trace child keeps observations outside compiler inputs; without one, an exit-owned temporary directory holds them and survives a failure. At most 384 bounded diagnostic rows plus one terminal row use synchronous append-close IO; sink failure is collected independently and cannot replace body or release failures. Trace/environment authority restores in finally.
  * @evidence contracts/e2e.md#preserved-coverage Retains original valid adapter invalidation/cache/loader-redelivery meanings and adds actual opening-host deletion followed by same-generation persistence recovery. Pure record decisions remain in the new accepted-missing-path source unit. Fake compile/Program counts are not restored; private receipts observe real compiler API calls only. This does not certify development serve/HMR behavior.
  */
 export async function bundlerCacheCorpus(
@@ -76,11 +77,12 @@ export async function bundlerCacheCorpus(
     await TestUnpluginRuntime.loadUnpluginAdapter("webpack");
   const replacement = "export interface MyType { id: string; age: number }\n";
   const previousTrace = process.env.TTSC_E2E_TRACE;
-  const traceParent = previousTrace || cache;
-  assert.ok(path.isAbsolute(traceParent));
-  const traceRoot = fs.mkdtempSync(
-    path.join(traceParent, "bundler-cache-observations-"),
-  );
+  if (previousTrace) assert.ok(path.isAbsolute(previousTrace));
+  // Without a runner trace root the observations get their own exit-owned
+  // directory: the plugin cache may be an external root nobody sweeps.
+  const traceRoot = previousTrace
+    ? fs.mkdtempSync(path.join(previousTrace, "bundler-cache-observations-"))
+    : TestProject.tmpdir("ttsc-bundler-cache-observations-");
   process.env.TTSC_E2E_TRACE = traceRoot;
   const previousCache = process.env.TTSC_CACHE_DIR;
   process.env.TTSC_CACHE_DIR = cache;
@@ -664,9 +666,16 @@ export async function bundlerCacheCorpus(
     if (previousCache === undefined) delete process.env.TTSC_CACHE_DIR;
     else process.env.TTSC_CACHE_DIR = previousCache;
   }
-  if (failures.length)
+  if (failures.length) {
+    // Keep the observations that explain the failure.
+    if (!previousTrace)
+      TestProject.retainTemporaryDirectory(
+        traceRoot,
+        "bundler cache observations explain a failed case",
+      );
     throw new AggregateError(
       failures,
       "actual bundler cache frontier failures",
     );
+  }
 }
