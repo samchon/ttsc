@@ -40,6 +40,7 @@ import { withRuntimeDirectoryLock } from "./runtime/withRuntimeDirectoryLock";
 import { AsyncWatchTopology } from "./watch/AsyncWatchTopology";
 import { type WatchInputChange } from "./watch/WatchInputChange";
 import { WatchSettlement } from "./watch/WatchSettlement";
+import { WorkspaceProjectWatch } from "./watch/WorkspaceProjectWatch";
 
 /**
  * CLI entry point for `ttsc`. Dispatches argv to the appropriate lane (build,
@@ -692,6 +693,27 @@ function runWatch(
   let completedBuilds = 0;
   const resident =
     invocation.files.length === 0 ? new ResidentCheckWatchSession() : undefined;
+  // Delegated workspace projects are checked each cycle as a one-shot check
+  // checks them, and each is watched so its own edits start a cycle (#1994).
+  const workspace =
+    invocation.files.length === 0
+      ? new WorkspaceProjectWatch(invocation, {
+          onChange: () => trigger(),
+          onError: (location, error) => {
+            process.stderr.write(
+              `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}
+`,
+            );
+          },
+          onFailure: (error) => {
+            if (closed) return;
+            lastStatus = lastStatus === 0 ? 2 : lastStatus;
+            process.stderr.write(`${formatError(error)}
+`);
+            void finish();
+          },
+        })
+      : undefined;
   const pendingChanges = new PendingResidentCheckWatchChanges();
   // Tracks the most recent build's exit code so the watch session can exit
   // non-zero when its latest rebuild failed, instead of always reporting 0.
@@ -725,9 +747,15 @@ function runWatch(
       const status = await (invocation.files.length !== 0
         ? runSingleFile(invocation, runSingleFileEmit.async)
         : (async () => {
-            const buildOptions = checkOnly
-              ? { ...invocation, emit: false }
-              : invocation;
+            const buildOptions = {
+              ...(checkOnly ? { ...invocation, emit: false } : invocation),
+              ...(workspace === undefined
+                ? {}
+                : {
+                    checkWorkspaceProjects: workspace.checks(),
+                    onStaleWatchInputs: () => trigger(),
+                  }),
+            };
             const result =
               resident === undefined
                 ? await runBuild.async(buildOptions)
@@ -784,6 +812,9 @@ function runWatch(
           );
         }
       }
+      // Delegated projects register, publish and verify before the cycle ends,
+      // so a change they report afterwards requests the next one.
+      if (!closed) await workspace?.settle();
       running = false;
     }
     if (rerun) {
@@ -822,10 +853,12 @@ function runWatch(
     process.off("disconnect", onDisconnect);
     const topologyClosing = topology?.close() ?? Promise.resolve();
     const residentClosing = resident?.close() ?? Promise.resolve();
+    const workspaceClosing = workspace?.close() ?? Promise.resolve();
     const activeClosing = active ?? Promise.resolve();
     closing = Promise.allSettled([
       topologyClosing,
       residentClosing,
+      workspaceClosing,
       activeClosing,
     ]).then((results) => {
       const errors = results.flatMap((result) =>
@@ -962,6 +995,7 @@ function runWatch(
         .wait(
           async () => {
             await topology?.whenIdle();
+            await workspace?.whenIdle();
             if (closed) throw new Error("ttsc: watch closed before settling");
             return started && !running && !rerun && timer === null;
           },
