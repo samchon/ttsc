@@ -265,8 +265,10 @@ function Compare-Run($Build, $Legacy, $Test) {
     }
   }
 
+  # The legacy unit share ends with its last test step. The cache save runs only
+  # on a cache miss, so counting it would move the floor with cache state.
   $unitFloor = Get-LastCompletion ($unitJobs[0].steps | Where-Object {
-    $_.conclusion -eq 'success' -and $_.name -in @('Run pnpm run test:go', 'Run pnpm run test:go:7.1', 'Run pnpm run test:units', 'Save Completed Native Go Caches')
+    $_.conclusion -eq 'success' -and $_.name -in @('Run pnpm run test:go', 'Run pnpm run test:go:7.1', 'Run pnpm run test:units')
   })
   $sharedJobs = @($buildJob, $unitJobs[1], $unitJobs[2])
   $legacyEnd = @($unitFloor, (Get-LastCompletion $sharedJobs), ($cellResults.Legacy.Verdict | Sort-Object | Select-Object -Last 1)) | Sort-Object | Select-Object -Last 1

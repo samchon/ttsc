@@ -67,9 +67,6 @@ function Assert-TestCiCaseOutcomes($Expected, $Observed) {
 
 function Read-TestCiBoundaryReceipts([string]$Folder, $Profile, $Plan) {
   $file = Join-Path $Folder 'receipts/candidate-boundaries.jsonl'
-  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-    $file = Join-Path $Folder 'candidate-boundaries.jsonl'
-  }
   $rows = @(Get-Content -LiteralPath $file -ErrorAction Stop | ConvertFrom-Json)
   $first = $rows[0]
   $last = $rows[-1]

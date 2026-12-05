@@ -265,3 +265,15 @@ jobs:
             }
           }
           if ($failures.Count) { throw ($failures -join "`n") }
+      # Receipts are verified even after a failure, so this job alone can gate a
+      # merge only if it also fails when any job it depends on did not succeed.
+      - name: Require every needed job to succeed
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          TTSC_CI_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          $failed = ($env:TTSC_CI_NEEDS | ConvertFrom-Json).PSObject.Properties |
+            Where-Object { $_.Value.result -ne 'success' } |
+            ForEach-Object { "$($_.Name): $($_.Value.result)" }
+          if ($failed) { throw ("Needed jobs did not succeed:`n" + ($failed -join "`n")) }
