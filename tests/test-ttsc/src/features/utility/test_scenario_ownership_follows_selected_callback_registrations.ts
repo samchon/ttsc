@@ -7,12 +7,13 @@ import { inspectScenarioOwnership } from "../../../../utils/src/inspectScenarioO
  * Verifies selected entry exports own only their reachable case declarations.
  *
  * 1. Prepare a batch, a reachable helper and an unreachable module.
- * 2. Exercise direct calls, reviewed callback arguments and invoked tuples.
+ * 2. Exercise direct calls, reviewed callback arguments, invoked tuples and called
+ *    members.
  * 3. Compare against the owner list excluding unused references and callers.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the same registration index as legacy E2E discovery with authored source bytes and actual TypeScript binding.
  * @evidence contracts/testing.md#independent-expectations Authored entry bodies identify their one called helper and tuple callback. Literal expected paths record which of the distinct files owns execution.
- * @evidence contracts/testing.md#distinguishing-cases Separates direct and callback registration from import-only references, ignored arguments, iteration without invocation, uncalled helpers, an unreachable module, literal dead branches and shadowed local names.
+ * @evidence contracts/testing.md#distinguishing-cases Separates direct and callback registration from import-only references, ignored arguments, iteration without invocation, uncalled helpers, never-called class and object-literal methods versus a called method, a property-assigned arrow and a constructor run through new, an unreachable module, literal dead branches and shadowed local names.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit entry discovers this export. The source map needs neither file effects nor native builds or child lifetimes.
  */
 export function test_scenario_ownership_follows_selected_callback_registrations(): void {
@@ -35,6 +36,11 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
     "case_ignored_argument",
     "case_invoked_argument",
     "case_iterated_only",
+    "case_dormant_class_method",
+    "case_dormant_object_method",
+    "case_called_method",
+    "case_constructed",
+    "case_assigned_property",
   ];
   const sources = new Map(
     names.map((name) => [file(name), `export function ${name}() {}`]),
@@ -51,6 +57,11 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
       import { case_ignored_argument } from "./case_ignored_argument";
       import { case_invoked_argument } from "./case_invoked_argument";
       import { case_iterated_only } from "./case_iterated_only";
+      import { case_dormant_class_method } from "./case_dormant_class_method";
+      import { case_dormant_object_method } from "./case_dormant_object_method";
+      import { case_called_method } from "./case_called_method";
+      import { case_constructed } from "./case_constructed";
+      import { case_assigned_property } from "./case_assigned_property";
       function ignore(value: unknown) { void value; }
       function invoke(callback: () => void) { callback(); }
       const unused = () => case_dead_helper();
@@ -66,6 +77,18 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
         ignore(case_ignored_argument);
         invoke(case_invoked_argument);
         for (const item of [case_iterated_only]) void item;
+        class Dormant { run() { case_dormant_class_method(); } }
+        const dormant = { run() { case_dormant_object_method(); } };
+        void Dormant;
+        void dormant;
+        const helpers = {
+          run() { case_called_method(); },
+          assigned: () => case_assigned_property(),
+        };
+        helpers.run();
+        helpers.assigned();
+        class Constructed { constructor() { case_constructed(); } }
+        new Constructed();
         launch("node", [workerPath("./worker.js")]);
         return;
         case_after_return();
@@ -118,8 +141,11 @@ export function test_scenario_ownership_follows_selected_callback_registrations(
     ]),
   });
   assert.deepEqual(
-    [...owners],
+    [...owners].sort(([left], [right]) => left.localeCompare(right)),
     [
+      [file("case_assigned_property"), ["batch_one"]],
+      [file("case_called_method"), ["batch_one"]],
+      [file("case_constructed"), ["batch_one"]],
       [file("case_direct"), ["batch_one"]],
       [file("case_invoked_argument"), ["batch_one"]],
       [file("case_worker"), ["batch_one"]],

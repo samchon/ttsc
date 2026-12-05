@@ -162,8 +162,24 @@ export function inspectScenarioOwnership(props: {
               declaration.parent.parent,
               declaration.parent.elements.indexOf(declaration),
             );
-          else if (ts.isFunctionDeclaration(declaration) && declaration.body)
+          else if (
+            (ts.isFunctionDeclaration(declaration) ||
+              ts.isMethodDeclaration(declaration) ||
+              ts.isGetAccessorDeclaration(declaration) ||
+              ts.isSetAccessorDeclaration(declaration)) &&
+            declaration.body
+          )
             visit(declaration.body, false);
+          else if (ts.isPropertyAssignment(declaration))
+            visit(declaration.initializer, true);
+          else if (
+            ts.isClassDeclaration(declaration) ||
+            ts.isClassExpression(declaration)
+          )
+            // A reference to the class reaches its construction.
+            for (const member of declaration.members)
+              if (ts.isConstructorDeclaration(member) && member.body)
+                visit(member.body, false);
         }
       }
     }
@@ -192,7 +208,13 @@ export function inspectScenarioOwnership(props: {
         if (symbol) follow(symbol);
       } else if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) {
         if (usedAsValue) visit(node.body, false);
-      } else if (ts.isFunctionDeclaration(node)) {
+      } else if (
+        ts.isFunctionDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node) ||
+        ts.isConstructorDeclaration(node)
+      ) {
         // A declaration's body only executes through a reference to its binding.
       } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         if (!usedAsValue && ts.isPropertyAccessExpression(node.expression)) {
