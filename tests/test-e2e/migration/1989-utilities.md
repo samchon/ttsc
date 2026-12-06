@@ -32,6 +32,7 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
   - Dependency capture retains native names and cache refusal after A-B-A.
   - External wrappers contrast cwd fallback with wrapper precedence.
   - The resident requests retain the failed module and repaired graph.
+- `utility/lint-descriptor-isolation` runs the isolated `ttsx` config evaluator channel boundary and external discovery / CJS directory-retarget checks.
 - `utility/lint-write-commands` retains the six exact writes and format controls.
   - The same format command supplies the raw typed format-only payload.
   - Snapshots require unchanged files outside the selected write inputs.

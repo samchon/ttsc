@@ -23,12 +23,12 @@ Boundary case failures leave partial receipts and native traces. `verify boundar
 
 The domain records keep some legacy registrations as the only executed owner of a distinction. [`retainedLegacyBoundaries`](../src/boundaries/retainedLegacyBoundaries.ts) runs each of them under its legacy ID, after the other boundaries of its cell. The records' "retain", "keep" and "remains in rehearsal" rows refer to these receipts.
 
-| Cell            | Retained entries                            |
-| --------------- | ------------------------------------------- |
-| Windows x64     | None                                        |
-| Linux arm64     | None                                        |
-| macOS arm64     | None                                        |
-| Linux x64 (7.1) | 65 fallback callbacks without another owner |
+| Cell            | Retained entries                             |
+| --------------- | -------------------------------------------- |
+| Windows x64     | None                                         |
+| Linux arm64     | None                                         |
+| macOS arm64     | None                                         |
+| Linux x64 (7.1) | 2 fallback callbacks awaiting unit transfers |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -64,6 +64,7 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | Nine unplugin adapter, precompilation and envelope scenarios (Bun hooks/registration/runtime, Turbopack failure/pass-through, explicit precompilation gates, unproven plugin source preparation and the real-native envelope corpus) | `test_build_cache_leases_follow_compiler_and_session_ownership`, `test_bun_register_preloads_the_runtime_transform_plugin`, `test_bun_registration_locks_detached_pending_options`, `test_failed_module_source_throws_literal_diagnostics`, `test_plugin_preparation_reuses_only_qualified_source_witnesses` and the precompilation units | `unplugin.bun-lifecycle`, `unplugin.turbopack-loader`, `unplugin.precompile-preparation` and `unplugin.envelope-corpus` |
 | Five legacy batches (`graph`, `vite`, `esbuild`, `webpack`, `bun`) plus deduplicated promotion of the runtime/Metro workspace corpora and nightly Bun content mappers | `test_string_corpus_preserves_utf16_values`, `test_vite_compiler_watch_preserves_race_and_fallback_lifetimes`, `test_incomplete_local_generations_share_only_an_explicit_pass` and the Graph/unplugin/watch units | `graph.transport`, `graph.native-lifetimes`, `graph.capability-worker`, `graph.cold-publisher-lifetimes`, `graph.mapper-permission`, `unplugin.vite-compiler-watch`, `unplugin.bun-content-mappers`, `runtime.workspace-corpus`, `metro.workspace-corpus` and the existing Vite/esbuild/webpack/Bun/utility/watch boundaries |
 | Linked workspace-project lint delegation (`plugin_corpus_ttsc_lint_checks_the_owning_workspace_project`) | `TestCheckDelegatesLinkedWorkspaceLint` (including `transitive-junction`, `declaration-only` and `cycle-to-caller`) | `watch-workspace-projects` |
+| 26 duplicate `ttsx-runtime` fallback entries plus promotion of the remaining 37 `ttsx-runtime`, native-plugin and lint-descriptor boundaries (and rescue of the two previously unexecuted canonical-profile boundaries: ESM specifiers and forwarded `rootDir`) | `test_runtime_owner_index_preserves_claims_and_conservative_cleanup`, `test_runtime_owner_observations_preserve_cleanup_policy`, `test_runtime_isolated_emit_preserves_argument_policy`, `test_owned_project_source_preserves_fallback_order_and_identity`, `test_runtime_cleanup_pins_a_retargeted_run_index`, `test_parse_ttsx_cli_preserves_preload_order_program_arguments_and_early_rejections`, `test_commonjs_import_facade_preserves_own_exports_and_getter_outcomes`, `test_runtime_clean_handler_preserves_unknown_runs_and_removes_explicit_cache`, `test_runtime_cache_placement_preserves_empty_boundaries_and_invocation_anchor`, `test_runtime_cache_handler_preserves_an_empty_nested_installation` and `test_cache_paths_dispatch_preserves_schema_and_reported_roots` | `runtime.installed`, `runtime.frontdoors`, `runtime.maps`, `runtime.cache-retarget`, `runtime.source-cache`, `runtime.project-ownership`, `runtime.workspace-corpus`, `runtime.commonjs-profiles`, `runtime.esm-specifiers`, `runtime.owner-lifecycle`, `runtime.native-plugins`, `runtime.decorators`, `runtime.frontdoor-options`, `runtime.project-references`, `runtime.excluded-and-generated`, `runtime.module-and-symlinks`, `compiler.external-response-provenance` and `utility/lint-descriptor-isolation` |
 
 The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.
 

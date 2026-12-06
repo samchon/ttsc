@@ -1,68 +1,5 @@
-import { test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched";
-import { test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache";
-import { test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end";
-import { test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance";
-import { test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir";
-import { test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel";
-import { test_ttsc_lint_descriptor_tracks_external_discovery_candidates } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_descriptor_tracks_external_discovery_candidates";
-import { test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts";
-import { test_ttsx_forks_a_child_whose_entry_path_is_javascript } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_forks_a_child_whose_entry_path_is_javascript";
-import { test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require";
-import { test_ttsx_keeps_a_commonjs_entry_the_main_module_under_an_import_preload } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_keeps_a_commonjs_entry_the_main_module_under_an_import_preload";
-import { test_ttsx_preloads_every_require_spelling_before_the_entry } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_preloads_every_require_spelling_before_the_entry";
-import { test_ttsx_propagates_the_source_loader_to_a_child_process } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_propagates_the_source_loader_to_a_child_process";
-import { test_ttsx_register_runs_checked_commonjs_and_esm_node_entries } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_register_runs_checked_commonjs_and_esm_node_entries";
-import { test_ttsx_runs_a_javascript_entry_with_its_own_argv } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_runs_a_javascript_entry_with_its_own_argv";
-import { test_ttsx_runs_the_entry_as_the_main_module } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_runs_the_entry_as_the_main_module";
-import { test_ttsx_stack_maps_preserve_entry_and_dependency_positions_in_shared_hosts } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_stack_maps_preserve_entry_and_dependency_positions_in_shared_hosts";
-import { test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles } from "../features/ttsc/ttsx-runtime/test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles";
-import { test_external_response_provenance_preserves_the_actual_producer } from "../features/ttsc/ttsx-runtime/test_external_response_provenance_preserves_the_actual_producer";
-import { test_runner_corpus_invalid_tsconfig_prevents_entry_execution } from "../features/ttsc/ttsx-runtime/test_runner_corpus_invalid_tsconfig_prevents_entry_execution";
-import { test_runtime_owner_preload_claims_before_program_and_rejects_a_missing_run } from "../features/ttsc/ttsx-runtime/test_runtime_owner_preload_claims_before_program_and_rejects_a_missing_run";
-import { test_ttsc_clean_removes_the_runtime_directories_no_run_owns } from "../features/ttsc/ttsx-runtime/test_ttsc_clean_removes_the_runtime_directories_no_run_owns";
-import { test_ttsx_and_register_remove_a_run_directory_whose_owners_are_gone } from "../features/ttsc/ttsx-runtime/test_ttsx_and_register_remove_a_run_directory_whose_owners_are_gone";
 import { test_ttsx_builds_a_failing_project_once_for_every_file_it_owns } from "../features/ttsc/ttsx-runtime/test_ttsx_builds_a_failing_project_once_for_every_file_it_owns";
-import { test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it } from "../features/ttsc/ttsx-runtime/test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it";
-import { test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type } from "../features/ttsc/ttsx-runtime/test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type";
-import { test_ttsx_classifies_the_entry_by_a_forwarded_module_flag } from "../features/ttsc/ttsx-runtime/test_ttsx_classifies_the_entry_by_a_forwarded_module_flag";
-import { test_ttsx_compiles_and_checks_a_typescript_preload_outside_include } from "../features/ttsc/ttsx-runtime/test_ttsx_compiles_and_checks_a_typescript_preload_outside_include";
-import { test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink } from "../features/ttsc/ttsx-runtime/test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink";
-import { test_ttsx_decorator_orphan_reexports_honor_the_owning_project } from "../features/ttsc/ttsx-runtime/test_ttsx_decorator_orphan_reexports_honor_the_owning_project";
-import { test_ttsx_dependency_own_type_diagnostics_do_not_fail_the_run_while_inlining_its_map } from "../features/ttsc/ttsx-runtime/test_ttsx_dependency_own_type_diagnostics_do_not_fail_the_run_while_inlining_its_map";
-import { test_ttsx_emits_an_installed_package_root_its_own_build_omits_without_a_type_gate } from "../features/ttsc/ttsx-runtime/test_ttsx_emits_an_installed_package_root_its_own_build_omits_without_a_type_gate";
-import { test_ttsx_emits_an_installed_package_root_whose_config_sets_no_emit_on_error } from "../features/ttsc/ttsx-runtime/test_ttsx_emits_an_installed_package_root_whose_config_sets_no_emit_on_error";
-import { test_ttsx_executes_standard_decorators_in_source_dependencies } from "../features/ttsc/ttsx-runtime/test_ttsx_executes_standard_decorators_in_source_dependencies";
-import { test_ttsx_failure_cleanup_pins_a_linked_run_index } from "../features/ttsc/ttsx-runtime/test_ttsx_failure_cleanup_pins_a_linked_run_index";
-import { test_ttsx_failure_cleanup_retains_physical_cache_generation } from "../features/ttsc/ttsx-runtime/test_ttsx_failure_cleanup_retains_physical_cache_generation";
-import { test_ttsx_follows_directory_references_nested_solutions_and_cycles } from "../features/ttsc/ttsx-runtime/test_ttsx_follows_directory_references_nested_solutions_and_cycles";
-import { test_ttsx_forwards_an_unknown_flag_to_tsgo } from "../features/ttsc/ttsx-runtime/test_ttsx_forwards_an_unknown_flag_to_tsgo";
-import { test_ttsx_keeps_a_run_directory_another_run_named_by_the_same_pid } from "../features/ttsc/ttsx-runtime/test_ttsx_keeps_a_run_directory_another_run_named_by_the_same_pid";
-import { test_ttsx_lets_a_javascript_entry_under_an_import_preload_require_typescript } from "../features/ttsc/ttsx-runtime/test_ttsx_lets_a_javascript_entry_under_an_import_preload_require_typescript";
-import { test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next_run } from "../features/ttsc/ttsx-runtime/test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next_run";
-import { test_ttsx_nested_tsconfig_keeps_the_existing_workspace_cache_root } from "../features/ttsc/ttsx-runtime/test_ttsx_nested_tsconfig_keeps_the_existing_workspace_cache_root";
-import { test_ttsx_no_plugins_skips_plugin_loading } from "../features/ttsc/ttsx-runtime/test_ttsx_no_plugins_skips_plugin_loading";
-import { test_ttsx_preserves_an_empty_nested_node_modules_cache_boundary } from "../features/ttsc/ttsx-runtime/test_ttsx_preserves_an_empty_nested_node_modules_cache_boundary";
-import { test_ttsx_preserves_custom_node_builtin_remaps } from "../features/ttsc/ttsx-runtime/test_ttsx_preserves_custom_node_builtin_remaps";
-import { test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink } from "../features/ttsc/ttsx-runtime/test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink";
-import { test_ttsx_rebuilds_a_root_the_program_rewrites_between_child_processes } from "../features/ttsc/ttsx-runtime/test_ttsx_rebuilds_a_root_the_program_rewrites_between_child_processes";
-import { test_ttsx_reclaims_the_directory_of_a_force_terminated_run } from "../features/ttsc/ttsx-runtime/test_ttsx_reclaims_the_directory_of_a_force_terminated_run";
-import { test_ttsx_register_executes_excluded_standard_decorators } from "../features/ttsc/ttsx-runtime/test_ttsx_register_executes_excluded_standard_decorators";
-import { test_ttsx_register_runs_multiple_out_of_include_mocha_roots } from "../features/ttsc/ttsx-runtime/test_ttsx_register_runs_multiple_out_of_include_mocha_roots";
-import { test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes } from "../features/ttsc/ttsx-runtime/test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes";
-import { test_ttsx_resolves_config_dir_paths_for_an_installed_package_root } from "../features/ttsc/ttsx-runtime/test_ttsx_resolves_config_dir_paths_for_an_installed_package_root";
-import { test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it";
-import { test_ttsx_runs_a_source_file_the_entry_generates_at_runtime } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_a_source_file_the_entry_generates_at_runtime";
-import { test_ttsx_runs_an_entry_that_is_itself_a_symlink } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_an_entry_that_is_itself_a_symlink";
-import { test_ttsx_runs_an_entry_with_the_referenced_project_that_owns_it } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_an_entry_with_the_referenced_project_that_owns_it";
-import { test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options";
-import { test_ttsx_runs_through_a_linked_run_index } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_through_a_linked_run_index";
-import { test_ttsx_serves_a_files_listed_source_outside_the_tsconfig_directory } from "../features/ttsc/ttsx-runtime/test_ttsx_serves_a_files_listed_source_outside_the_tsconfig_directory";
-import { test_ttsx_serves_a_source_whose_twin_has_another_typescript_extension } from "../features/ttsc/ttsx-runtime/test_ttsx_serves_a_source_whose_twin_has_another_typescript_extension";
-import { test_ttsx_shares_one_dependency_build_across_concurrent_processes } from "../features/ttsc/ttsx-runtime/test_ttsx_shares_one_dependency_build_across_concurrent_processes";
-import { test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values } from "../features/ttsc/ttsx-runtime/test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values";
-import { test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered } from "../features/ttsc/ttsx-runtime/test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered";
 import { test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache } from "../features/ttsc/ttsx-runtime/test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache";
-import { test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry } from "../features/ttsc/ttsx-runtime/test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry";
 import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
 
 type Cell =
@@ -76,12 +13,10 @@ type Operation = () => unknown;
 /**
  * Run the legacy entries whose assertions have no other executed owner.
  *
- * The legacy matrix ran ten batch entries on all four cells. Package units and
- * the named boundary cases now own most of their assertions; the migration
- * records list the distinctions that still need the original real process. Each
- * such batch body or fallback scenario runs once here, under its original name,
- * on the cell whose host it needs. The receipt gate checks each name against
- * the coverage ledger.
+ * Only two runtime scenarios await their transferred package unit tests before
+ * final retirement. Each runs once here, under its original name, on the cell
+ * whose host it needs. The receipt gate checks each name against the coverage
+ * ledger.
  *
  * 1. Select the cell's remaining standalone scenarios.
  * 2. Await each scenario under the private temporary parent the fallback used, and
@@ -91,7 +26,7 @@ type Operation = () => unknown;
  * @evidence contracts/testing.md#independent-expectations Expectations stay in the original bodies, authored independently of this placement.
  * @evidence contracts/testing.md#distinguishing-cases Every body has its own receipt, so one failure or skip cannot hide another. A false result becomes the host capability skip that the ledger permits for that cell only.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner calls this function with its receipt observer for the selected cell. The coverage ledger lists every name per cell, and the gate rejects a missing, duplicate or unplanned receipt.
- * @evidence contracts/e2e.md#necessary-boundary The retained distinctions need actual installed or built hosts, native processes, filesystem links or OS notifications, as the migration records state for each one.
+ * @evidence contracts/e2e.md#necessary-boundary The retained distinctions await their direct package unit owners before retirement.
  * @evidence contracts/e2e.md#shared-execution Standalone scenarios prepare private projects and share only the Go object cache, as they did in the fallback.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Bodies run one after another. Standalone scenarios share the physical temporary parent outside the checkout and restore the previous temporary variables afterwards.
  * @evidence contracts/e2e.md#preserved-coverage Each legacy entry without another executed owner runs once on a cell where the legacy matrix also ran it, so no retained assertion depends on the removed workflow.
@@ -133,264 +68,12 @@ const SCENARIOS: Record<
   "darwin-arm64": [],
   "linux-x64-typescript-7.1": [
     [
-      "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
-      test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched,
-    ],
-    [
-      "test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache",
-      test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache,
-    ],
-    [
-      "test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end",
-      test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end,
-    ],
-    [
-      "test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance",
-      test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance,
-    ],
-    [
-      "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir",
-      test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir,
-    ],
-    [
-      "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel",
-      test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel,
-    ],
-    [
-      "test_ttsc_lint_descriptor_tracks_external_discovery_candidates",
-      test_ttsc_lint_descriptor_tracks_external_discovery_candidates,
-    ],
-    [
-      "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts",
-      test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts,
-    ],
-    [
-      "test_ttsx_forks_a_child_whose_entry_path_is_javascript",
-      test_ttsx_forks_a_child_whose_entry_path_is_javascript,
-    ],
-    [
-      "test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require",
-      test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require,
-    ],
-    [
-      "test_ttsx_keeps_a_commonjs_entry_the_main_module_under_an_import_preload",
-      test_ttsx_keeps_a_commonjs_entry_the_main_module_under_an_import_preload,
-    ],
-    [
-      "test_ttsx_preloads_every_require_spelling_before_the_entry",
-      test_ttsx_preloads_every_require_spelling_before_the_entry,
-    ],
-    [
-      "test_ttsx_propagates_the_source_loader_to_a_child_process",
-      test_ttsx_propagates_the_source_loader_to_a_child_process,
-    ],
-    [
-      "test_ttsx_register_runs_checked_commonjs_and_esm_node_entries",
-      test_ttsx_register_runs_checked_commonjs_and_esm_node_entries,
-    ],
-    [
-      "test_ttsx_runs_a_javascript_entry_with_its_own_argv",
-      test_ttsx_runs_a_javascript_entry_with_its_own_argv,
-    ],
-    [
-      "test_ttsx_runs_the_entry_as_the_main_module",
-      test_ttsx_runs_the_entry_as_the_main_module,
-    ],
-    [
-      "test_ttsx_stack_maps_preserve_entry_and_dependency_positions_in_shared_hosts",
-      test_ttsx_stack_maps_preserve_entry_and_dependency_positions_in_shared_hosts,
-    ],
-    [
-      "test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles",
-      test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles,
-    ],
-    [
-      "test_external_response_provenance_preserves_the_actual_producer",
-      test_external_response_provenance_preserves_the_actual_producer,
-    ],
-    [
-      "test_runner_corpus_invalid_tsconfig_prevents_entry_execution",
-      test_runner_corpus_invalid_tsconfig_prevents_entry_execution,
-    ],
-    [
-      "test_runtime_owner_preload_claims_before_program_and_rejects_a_missing_run",
-      test_runtime_owner_preload_claims_before_program_and_rejects_a_missing_run,
-    ],
-    [
-      "test_ttsc_clean_removes_the_runtime_directories_no_run_owns",
-      test_ttsc_clean_removes_the_runtime_directories_no_run_owns,
-    ],
-    [
-      "test_ttsx_and_register_remove_a_run_directory_whose_owners_are_gone",
-      test_ttsx_and_register_remove_a_run_directory_whose_owners_are_gone,
-    ],
-    [
       "test_ttsx_builds_a_failing_project_once_for_every_file_it_owns",
       test_ttsx_builds_a_failing_project_once_for_every_file_it_owns,
     ],
     [
-      "test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it",
-      test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it,
-    ],
-    [
-      "test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type",
-      test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type,
-    ],
-    [
-      "test_ttsx_classifies_the_entry_by_a_forwarded_module_flag",
-      test_ttsx_classifies_the_entry_by_a_forwarded_module_flag,
-    ],
-    [
-      "test_ttsx_compiles_and_checks_a_typescript_preload_outside_include",
-      test_ttsx_compiles_and_checks_a_typescript_preload_outside_include,
-    ],
-    [
-      "test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink",
-      test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink,
-    ],
-    [
-      "test_ttsx_decorator_orphan_reexports_honor_the_owning_project",
-      test_ttsx_decorator_orphan_reexports_honor_the_owning_project,
-    ],
-    [
-      "test_ttsx_dependency_own_type_diagnostics_do_not_fail_the_run_while_inlining_its_map",
-      test_ttsx_dependency_own_type_diagnostics_do_not_fail_the_run_while_inlining_its_map,
-    ],
-    [
-      "test_ttsx_emits_an_installed_package_root_its_own_build_omits_without_a_type_gate",
-      test_ttsx_emits_an_installed_package_root_its_own_build_omits_without_a_type_gate,
-    ],
-    [
-      "test_ttsx_emits_an_installed_package_root_whose_config_sets_no_emit_on_error",
-      test_ttsx_emits_an_installed_package_root_whose_config_sets_no_emit_on_error,
-    ],
-    [
-      "test_ttsx_executes_standard_decorators_in_source_dependencies",
-      test_ttsx_executes_standard_decorators_in_source_dependencies,
-    ],
-    [
-      "test_ttsx_failure_cleanup_pins_a_linked_run_index",
-      test_ttsx_failure_cleanup_pins_a_linked_run_index,
-    ],
-    [
-      "test_ttsx_failure_cleanup_retains_physical_cache_generation",
-      test_ttsx_failure_cleanup_retains_physical_cache_generation,
-    ],
-    [
-      "test_ttsx_follows_directory_references_nested_solutions_and_cycles",
-      test_ttsx_follows_directory_references_nested_solutions_and_cycles,
-    ],
-    [
-      "test_ttsx_forwards_an_unknown_flag_to_tsgo",
-      test_ttsx_forwards_an_unknown_flag_to_tsgo,
-    ],
-    [
-      "test_ttsx_keeps_a_run_directory_another_run_named_by_the_same_pid",
-      test_ttsx_keeps_a_run_directory_another_run_named_by_the_same_pid,
-    ],
-    [
-      "test_ttsx_lets_a_javascript_entry_under_an_import_preload_require_typescript",
-      test_ttsx_lets_a_javascript_entry_under_an_import_preload_require_typescript,
-    ],
-    [
-      "test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next_run",
-      test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next_run,
-    ],
-    [
-      "test_ttsx_nested_tsconfig_keeps_the_existing_workspace_cache_root",
-      test_ttsx_nested_tsconfig_keeps_the_existing_workspace_cache_root,
-    ],
-    [
-      "test_ttsx_no_plugins_skips_plugin_loading",
-      test_ttsx_no_plugins_skips_plugin_loading,
-    ],
-    [
-      "test_ttsx_preserves_an_empty_nested_node_modules_cache_boundary",
-      test_ttsx_preserves_an_empty_nested_node_modules_cache_boundary,
-    ],
-    [
-      "test_ttsx_preserves_custom_node_builtin_remaps",
-      test_ttsx_preserves_custom_node_builtin_remaps,
-    ],
-    [
-      "test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink",
-      test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink,
-    ],
-    [
-      "test_ttsx_rebuilds_a_root_the_program_rewrites_between_child_processes",
-      test_ttsx_rebuilds_a_root_the_program_rewrites_between_child_processes,
-    ],
-    [
-      "test_ttsx_reclaims_the_directory_of_a_force_terminated_run",
-      test_ttsx_reclaims_the_directory_of_a_force_terminated_run,
-    ],
-    [
-      "test_ttsx_register_executes_excluded_standard_decorators",
-      test_ttsx_register_executes_excluded_standard_decorators,
-    ],
-    [
-      "test_ttsx_register_runs_multiple_out_of_include_mocha_roots",
-      test_ttsx_register_runs_multiple_out_of_include_mocha_roots,
-    ],
-    [
-      "test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes",
-      test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes,
-    ],
-    [
-      "test_ttsx_resolves_config_dir_paths_for_an_installed_package_root",
-      test_ttsx_resolves_config_dir_paths_for_an_installed_package_root,
-    ],
-    [
-      "test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it",
-      test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it,
-    ],
-    [
-      "test_ttsx_runs_a_source_file_the_entry_generates_at_runtime",
-      test_ttsx_runs_a_source_file_the_entry_generates_at_runtime,
-    ],
-    [
-      "test_ttsx_runs_an_entry_that_is_itself_a_symlink",
-      test_ttsx_runs_an_entry_that_is_itself_a_symlink,
-    ],
-    [
-      "test_ttsx_runs_an_entry_with_the_referenced_project_that_owns_it",
-      test_ttsx_runs_an_entry_with_the_referenced_project_that_owns_it,
-    ],
-    [
-      "test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options",
-      test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options,
-    ],
-    [
-      "test_ttsx_runs_through_a_linked_run_index",
-      test_ttsx_runs_through_a_linked_run_index,
-    ],
-    [
-      "test_ttsx_serves_a_files_listed_source_outside_the_tsconfig_directory",
-      test_ttsx_serves_a_files_listed_source_outside_the_tsconfig_directory,
-    ],
-    [
-      "test_ttsx_serves_a_source_whose_twin_has_another_typescript_extension",
-      test_ttsx_serves_a_source_whose_twin_has_another_typescript_extension,
-    ],
-    [
-      "test_ttsx_shares_one_dependency_build_across_concurrent_processes",
-      test_ttsx_shares_one_dependency_build_across_concurrent_processes,
-    ],
-    [
-      "test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values",
-      test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values,
-    ],
-    [
-      "test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered",
-      test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered,
-    ],
-    [
       "test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache",
       test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache,
-    ],
-    [
-      "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry",
-      test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry,
     ],
   ],
 };

@@ -17,6 +17,7 @@
         "src/boundaries/utility/utilityBoundaries.ts",
         "src/batch/watchBoundaries.ts",
         "src/boundaries/unpluginBoundaries.ts",
+        "src/boundaries/runtimeBoundaries.ts",
         "src/internal/ttsc/runNativePluginBoundary.ts",
         "src/internal/ttsc/verifyGeneratedWorkspaceBinary.ts",
         "src/internal/ttsc/verifyInstalledPublisherRefusal.ts",

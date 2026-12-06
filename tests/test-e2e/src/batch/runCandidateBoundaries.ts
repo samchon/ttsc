@@ -633,6 +633,11 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         });
       }
     }
+    await group(async () => {
+      const { runtimeBoundaries } =
+        await import("../boundaries/runtimeBoundaries");
+      await runtimeBoundaries(selected, run);
+    });
     // Last, as in the legacy order: the bundler and Bun bodies follow the
     // other shared-workspace consumers of their cell.
     await group(async () => {

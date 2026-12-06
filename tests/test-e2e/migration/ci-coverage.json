@@ -273,6 +273,15 @@
         },
         {
           "id": "metro.workspace-corpus"
+        },
+        {
+          "id": "runtime.commonjs-profiles"
+        },
+        {
+          "id": "runtime.esm-specifiers"
+        },
+        {
+          "id": "runtime.owner-lifecycle"
         }
       ]
     },
@@ -342,6 +351,24 @@
         },
         {
           "id": "unplugin.vite-compiler-watch"
+        },
+        {
+          "id": "compiler.external-response-provenance"
+        },
+        {
+          "id": "runtime.decorators"
+        },
+        {
+          "id": "runtime.frontdoor-options"
+        },
+        {
+          "id": "runtime.project-references"
+        },
+        {
+          "id": "runtime.excluded-and-generated"
+        },
+        {
+          "id": "runtime.module-and-symlinks"
         }
       ]
     },
@@ -564,199 +591,16 @@
           "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project"
         },
         {
-          "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
+          "id": "utility/lint-descriptor-isolation"
         },
         {
-          "id": "test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache"
-        },
-        {
-          "id": "test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end"
-        },
-        {
-          "id": "test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance"
-        },
-        {
-          "id": "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir"
-        },
-        {
-          "id": "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel"
-        },
-        {
-          "id": "test_ttsc_lint_descriptor_tracks_external_discovery_candidates"
-        },
-        {
-          "id": "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts"
-        },
-        {
-          "id": "test_ttsx_forks_a_child_whose_entry_path_is_javascript"
-        },
-        {
-          "id": "test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require"
-        },
-        {
-          "id": "test_ttsx_keeps_a_commonjs_entry_the_main_module_under_an_import_preload"
-        },
-        {
-          "id": "test_ttsx_preloads_every_require_spelling_before_the_entry"
-        },
-        {
-          "id": "test_ttsx_propagates_the_source_loader_to_a_child_process"
-        },
-        {
-          "id": "test_ttsx_register_runs_checked_commonjs_and_esm_node_entries"
-        },
-        {
-          "id": "test_ttsx_runs_a_javascript_entry_with_its_own_argv"
-        },
-        {
-          "id": "test_ttsx_runs_the_entry_as_the_main_module"
-        },
-        {
-          "id": "test_ttsx_stack_maps_preserve_entry_and_dependency_positions_in_shared_hosts"
-        },
-        {
-          "id": "test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles"
-        },
-        {
-          "id": "test_external_response_provenance_preserves_the_actual_producer"
-        },
-        {
-          "id": "test_runner_corpus_invalid_tsconfig_prevents_entry_execution"
-        },
-        {
-          "id": "test_runtime_owner_preload_claims_before_program_and_rejects_a_missing_run"
-        },
-        {
-          "id": "test_ttsc_clean_removes_the_runtime_directories_no_run_owns"
-        },
-        {
-          "id": "test_ttsx_and_register_remove_a_run_directory_whose_owners_are_gone"
+          "id": "runtime.native-plugins"
         },
         {
           "id": "test_ttsx_builds_a_failing_project_once_for_every_file_it_owns"
         },
         {
-          "id": "test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it"
-        },
-        {
-          "id": "test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type"
-        },
-        {
-          "id": "test_ttsx_classifies_the_entry_by_a_forwarded_module_flag"
-        },
-        {
-          "id": "test_ttsx_compiles_and_checks_a_typescript_preload_outside_include"
-        },
-        {
-          "id": "test_ttsx_compiles_the_whole_project_when_rootdir_is_a_symlink"
-        },
-        {
-          "id": "test_ttsx_decorator_orphan_reexports_honor_the_owning_project"
-        },
-        {
-          "id": "test_ttsx_dependency_own_type_diagnostics_do_not_fail_the_run_while_inlining_its_map"
-        },
-        {
-          "id": "test_ttsx_emits_an_installed_package_root_its_own_build_omits_without_a_type_gate"
-        },
-        {
-          "id": "test_ttsx_emits_an_installed_package_root_whose_config_sets_no_emit_on_error"
-        },
-        {
-          "id": "test_ttsx_executes_standard_decorators_in_source_dependencies"
-        },
-        {
-          "id": "test_ttsx_failure_cleanup_pins_a_linked_run_index"
-        },
-        {
-          "id": "test_ttsx_failure_cleanup_retains_physical_cache_generation"
-        },
-        {
-          "id": "test_ttsx_follows_directory_references_nested_solutions_and_cycles"
-        },
-        {
-          "id": "test_ttsx_forwards_an_unknown_flag_to_tsgo"
-        },
-        {
-          "id": "test_ttsx_keeps_a_run_directory_another_run_named_by_the_same_pid"
-        },
-        {
-          "id": "test_ttsx_lets_a_javascript_entry_under_an_import_preload_require_typescript"
-        },
-        {
-          "id": "test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next_run"
-        },
-        {
-          "id": "test_ttsx_nested_tsconfig_keeps_the_existing_workspace_cache_root"
-        },
-        {
-          "id": "test_ttsx_no_plugins_skips_plugin_loading"
-        },
-        {
-          "id": "test_ttsx_preserves_an_empty_nested_node_modules_cache_boundary"
-        },
-        {
-          "id": "test_ttsx_preserves_custom_node_builtin_remaps"
-        },
-        {
-          "id": "test_ttsx_publishes_a_physical_root_for_a_dependency_whose_rootdir_is_a_symlink"
-        },
-        {
-          "id": "test_ttsx_rebuilds_a_root_the_program_rewrites_between_child_processes"
-        },
-        {
-          "id": "test_ttsx_reclaims_the_directory_of_a_force_terminated_run"
-        },
-        {
-          "id": "test_ttsx_register_executes_excluded_standard_decorators"
-        },
-        {
-          "id": "test_ttsx_register_runs_multiple_out_of_include_mocha_roots"
-        },
-        {
-          "id": "test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes"
-        },
-        {
-          "id": "test_ttsx_resolves_config_dir_paths_for_an_installed_package_root"
-        },
-        {
-          "id": "test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it"
-        },
-        {
-          "id": "test_ttsx_runs_a_source_file_the_entry_generates_at_runtime"
-        },
-        {
-          "id": "test_ttsx_runs_an_entry_that_is_itself_a_symlink"
-        },
-        {
-          "id": "test_ttsx_runs_an_entry_with_the_referenced_project_that_owns_it"
-        },
-        {
-          "id": "test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options"
-        },
-        {
-          "id": "test_ttsx_runs_through_a_linked_run_index"
-        },
-        {
-          "id": "test_ttsx_serves_a_files_listed_source_outside_the_tsconfig_directory"
-        },
-        {
-          "id": "test_ttsx_serves_a_source_whose_twin_has_another_typescript_extension"
-        },
-        {
-          "id": "test_ttsx_shares_one_dependency_build_across_concurrent_processes"
-        },
-        {
-          "id": "test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values"
-        },
-        {
-          "id": "test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered"
-        },
-        {
           "id": "test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache"
-        },
-        {
-          "id": "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry"
         }
       ]
     }
