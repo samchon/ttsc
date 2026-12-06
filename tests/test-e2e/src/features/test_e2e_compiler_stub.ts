@@ -26,7 +26,7 @@ import { test_compiler_consumer_local_native_compiler_receives_the_launcher_cont
  * @evidence contracts/e2e.md#necessary-boundary Launcher and adapter readonly probes must reach the actual selected executable and actual output writer; synthetic returned compiler results or extracted functions do not replace that connection.
  * @evidence contracts/e2e.md#shared-execution One package and dispatcher serve forwarding and all selected profiles. The unit suite covers the portable profile decisions without repeating the writer lifetimes.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Forwarding runs before provenance-profile.json exists. Its mutable config is restored from original provenance fixture bytes before adapter rows; the owner is retained on failure. Completion guards of both bodies do not certify arbitrary descendants or loaded executable images.
- * @evidence contracts/e2e.md#preserved-coverage Both calls retain every launcher assertion and each selected profile's writer count, argv, failure status and physical ownership. The legacy runner retains all 41 scripted profiles during rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Both calls retain every launcher assertion and each selected profile's writer count, argv, failure status and physical ownership. The provenance unit runs all 41 authored rows through the production adapter, as migration/1982-compiler.md records.
  */
 export function test_e2e_compiler_stub(profiles?: ReadonlySet<string>): void {
   const forwarding = FixtureFiles.read("ttsc/compiler/consumer-fake");

@@ -56,7 +56,7 @@ interface IInstalledTarget {
  * @evidence contracts/e2e.md#necessary-boundary Compiled adapter exports, host rebuild and dispose callbacks, actual bundle evaluation, and native envelope and process receipts observe connections that direct policy tests omit.
  * @evidence contracts/e2e.md#shared-execution Webpack and Rspack keep one compatible generation per type input state. Three map consumers share one native fixture and its compiler artifacts. Vite watches and restarts before its distinct watcherless startup. Webpack disk cache contrasts require reopened hosts with independent graph settings.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each host family owns its fixture and mutable input. Esbuild and both webpack-family owners attempt actual close after success or failure. The linked-config fixture keeps receipts outside the project and retains its inputs on unknown closure. The envelope child reads authored fixtures from the checkout and allocates the test project under the installed compiler leaf. It retains the installation and shared plugin cache if retirement is unknown.
- * @evidence contracts/e2e.md#preserved-coverage These named witnesses cover each listed host connection during rehearsal. The migration record names portable owners and legacy cases still awaiting an equivalent candidate assertion.
+ * @evidence contracts/e2e.md#preserved-coverage These named witnesses cover each listed host connection. The migration record names portable owners and the legacy cases that run as retained boundaries.
  */
 export async function unpluginBoundaries(
   run: (id: string, operation: () => Promise<void>) => Promise<void>,

@@ -24,7 +24,7 @@ import { projectModules } from "../../../../internal/unplugin/internal/transform
  * @evidence contracts/testing.md#behavioral-verification On Darwin descriptors are opened through 10500 and actual build-scoped transform succeeds before reset and descriptor close.
  * @evidence contracts/testing.md#independent-expectations Descriptor numbers and successful native result make spawn-capacity boundary observable; non-Darwin branch intentionally skips.
  * @evidence contracts/testing.md#distinguishing-cases High descriptor native host spawn/watch boundary, conditional macOS only.
- * @evidence contracts/testing.md#execution-ownership The legacy fallback invokes the Darwin transform and records a false return as a skip. The Darwin compatibility cell also invokes the same actor, with its kernel-cap skip recorded under the boundary's own ID.
+ * @evidence contracts/testing.md#execution-ownership The Darwin compatibility cell invokes this actor, with its kernel-cap skip recorded under the boundary's own ID.
  * @evidence contracts/e2e.md#necessary-boundary Real macOS descriptor population surrounds runtime probes, producer build and native execution, exposing spawn/open failures unavailable through a direct portable unit call.
  * @evidence contracts/e2e.md#shared-execution One single-module project and build scope execute at the high descriptor boundary. Cached native artifacts may skip a cold Go rebuild; success does not certify a cold artifact compilation under the descriptor threshold.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Darwin-only descriptor handles belong to this case; cache reset and reverse descriptor closure run in finally. Non-Darwin returns before preparing artifacts; tracked roots end at process exit.

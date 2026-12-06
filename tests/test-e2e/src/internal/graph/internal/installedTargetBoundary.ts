@@ -79,7 +79,8 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
     `graph-${platform}`,
   );
   // The target project selects the line and its Graph installation supplies
-  // the executable. The legacy runner uses the workspace compiler catalog.
+  // the executable. An unpacked installation, such as the retained Graph
+  // batch's, uses the workspace compiler catalog.
   const line = packed
     ? CompilerTarget.resolve(root, {})
     : CompilerTarget.lineOf(

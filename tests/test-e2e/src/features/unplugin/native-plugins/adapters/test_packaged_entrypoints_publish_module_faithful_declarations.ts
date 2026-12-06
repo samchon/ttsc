@@ -26,7 +26,7 @@ import { packWorkspacePackage } from "../../../../internal/packWorkspacePackage"
  * @evidence contracts/testing.md#behavioral-verification Node loads the packed Rolldown adapter in both module kinds using the published peer export map. Extracted package consumers compile with TypeScript-Go NodeNext/Bundler and legacy NodeNext/Node10.
  * @evidence contracts/testing.md#independent-expectations Independent compiler acceptance against installed declarations is behavioral oracle; skipLibCheck limits library-body checking.
  * @evidence contracts/testing.md#distinguishing-cases ESM/CJS consumers, two compiler families, modern resolver conditions and Node10 deep import.
- * @evidence contracts/testing.md#execution-ownership The scenarios batch invokes this case directly. The packed SDK compatibility runner passes its selected project and native compiler.
+ * @evidence contracts/testing.md#execution-ownership The packaging.unplugin-declarations boundary passes its selected project and native compiler.
  * @evidence contracts/e2e.md#necessary-boundary Actual packed/extracted artifact and consumer compiler processes detect export/type publication mismatch hidden by workspace imports.
  * @evidence contracts/e2e.md#shared-execution Both runtime modes and all four type checks borrow one adapter archive. The packed SDK caller also reuses its existing installed ttsc peer.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private fixture project paths separate mutable inputs and project cache identity from other entries. Child completion is awaited or collected synchronously; sessions and consumers have private tracked roots. Abrupt cancellation is not explicitly verified.

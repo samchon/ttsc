@@ -41,7 +41,7 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * @evidence contracts/e2e.md#necessary-boundary Public config resolution, inherited session state, native compilation and actual worker shutdown cross Node processes. Prepared snapshots cannot certify the connection.
  * @evidence contracts/e2e.md#shared-execution Two workers share Metro's first fixture. A third consumes its edited, failed and recovered states. One separate native configuration serves Metro and Turbopack residents through the same success, failure and repair sequence. Their shared ApplyProgram counter distinguishes independent compiles.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One owned project and session start cold. The count log sits outside the project walk. Children settle before mutation and cleanup, with unconfirmed ownership preserved on abnormal driver exit.
- * @evidence contracts/e2e.md#preserved-coverage Shared generation, authored coordinates, Turbopack dependencies, repeated declaration notification, a new root, a banner configuration edit, genuine type failure and repaired output have direct witnesses. Legacy native cwd, aliases and other native predicate transitions retain their existing owners during rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Shared generation, authored coordinates, Turbopack dependencies, repeated declaration notification, a new root, a banner configuration edit, genuine type failure and repaired output have direct witnesses. Native cwd, aliases and other native predicate transitions keep their owners in the retained Metro batch.
  */
 export async function test_e2e_metro_worker_session(): Promise<void> {
   const workspace = MetroWorkspace.open();

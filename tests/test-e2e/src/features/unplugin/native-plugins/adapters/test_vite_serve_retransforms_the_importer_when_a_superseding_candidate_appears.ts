@@ -29,11 +29,11 @@ import { startViteServer } from "../../../../internal/unplugin/internal/adapter-
  * @evidence contracts/testing.md#behavioral-verification An unrelated creation keeps the exact cached transform after several poll intervals. Preferred candidate creation clears it, sends full-reload and permits another entry request.
  * @evidence contracts/testing.md#independent-expectations The unrelated sibling is outside the app and compiler observations. Resolver priority of supersedingSource requires invalidation on its creation. Literal full-reload identifies the client's event.
  * @evidence contracts/testing.md#distinguishing-cases An unrecorded creation preserves the live generation, while creation of the recorded preferred candidate invalidates it and forces a new delivery.
- * @evidence contracts/testing.md#execution-ownership The legacy scenarios batch and the candidate unplugin.vite-serve receipt both await this function. The actual Vite server, compiler watcher and HMR client own the invalidation proof.
+ * @evidence contracts/testing.md#execution-ownership The unplugin.vite-serve receipt awaits this function, and `retainedLegacyBoundaries` runs this export under its own name on the Linux x64 (7.1) cell. The actual Vite server, compiler watcher and HMR client own the invalidation proof.
  * @evidence contracts/e2e.md#necessary-boundary Actual Vite server/compiler watcher/HMR client connection detects missing-candidate subscription loss.
  * @evidence contracts/e2e.md#shared-execution One server and one fixture serve the cold request and the request after the preferred candidate appears. Both use the same native artifacts.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private fixture paths separate mutable inputs and cache identity across entries. The original client closes before the server. Body and closure failures retain their own causes. Tracked roots end at process exit.
- * @evidence contracts/e2e.md#preserved-coverage The same server retains the 1.6 second unrelated-file control from test_vite_serve_ignores_an_unrelated_missing_file_creation, the preferred-candidate invalidation, full reload and successful re-request. The separate legacy control remains during rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage The same server retains the 1.6 second unrelated-file control from test_vite_serve_ignores_an_unrelated_missing_file_creation, the preferred-candidate invalidation, full reload and successful re-request. The separate control runs as a retained boundary.
  */
 export async function test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears(): Promise<void> {
   const fixture = createLinkedWorkspaceFixture();
