@@ -35,8 +35,6 @@ import {
 } from "../batch/LoaderPoolWorker";
 import { MetroResidentBoundary } from "../batch/MetroResidentBoundary";
 import { observePluginLockGraph } from "../batch/PluginLockGraph";
-import { deadCompilerClaimCorpus } from "../batch/deadCompilerClaimCorpus";
-import { loaderCommandLifetimeCorpus } from "../batch/loaderCommandLifetimeCorpus";
 import { mappedResolutionWitnessCorpus } from "../batch/mappedResolutionWitnessCorpus";
 import {
   buildSourcePlugin,
@@ -179,34 +177,7 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * @evidence contracts/e2e.md#preserved-coverage Metro forwarding and Turbopack source/authored-map/dependency delivery retain the two-worker single-compile distinction. Adds actual shared failed publication/replay/repair and relative nested configFile selection over a discovered-root decoy while preserving initial arguments/authored-map/dependency delivery; The existing Turbopack watching worker additionally owns real declaration signal/repeat/acknowledgment, ignored package bytes, preferred candidate appearance, source membership and persistent record after joined close. Additional native recompilation and predicate revalidation are state costs of this same pool, not claimed as one total Program. A genuinely fresh Metro worker after both old workers close must deliver an offline-edited marker and one accepted fresh generation with trace-qualified cold alias-learning attempts without deleting retained publications; it adds one Node worker and necessary native preparation. The same public entry first collects builtin-only resident and contained-entry transport controls without a compiler preparation, then independently collects deadCompilerClaimCorpus on one upfront native producer project: an actual PID-owned holder lock/native receipt precedes holder death, then a survivor must produce PROBED with a second native receipt and remove the lock. Two additional Node workers and three actual native producer invocations are costs; the survivor owns two completed five-second native holds, each with unchanged temporary environment and separately reported initial/intertick/terminal gaps. The resident graph startup receipt remains separate from that strict native boundary; recorded native departure is separately acquired and native preparation totals remain unmeasured. The original holder joins before the resident pool starts, so synchronous descriptor and metadata operations cannot starve its in-flight lock polling. Both independent failures are collected; an unresolved holder retains the workspace and refuses subsequent shared reuse. A live external bundler watcher remains unproved. The final fresh resident preserves its offline marker and accepted-generation/native-attempt assertions while adding implicit reference selection, distinct native cwd, a real type-error rejection and native-only persistent-key invalidation. Portable four-kind codec, migration, malformed-state and recovery cases remain in their owning unplugin and Metro units.
  */
 export async function test_e2e_metro_batch(): Promise<void> {
-  const failures: unknown[] = [];
-  // The timed holder's lock must be observed while its native call is in flight.
-  // The resident pool also performs synchronous descriptor and Go metadata
-  // operations, which can prevent this parent's polling from running at all.
-  // Collect both owners, but join the timed owner before starting that work.
-  for (const operation of [
-    loaderCommandLifetimeCorpus,
-    async () => {
-      const { root, cache } = await BatchWorkspace.open();
-      await deadCompilerClaimCorpus({
-        root: path.join(root, "tools/native-dead-claim"),
-        cache,
-        retain: BatchWorkspace.retain,
-      });
-    },
-    runResidentLoaderPool,
-  ]) {
-    try {
-      await operation();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "resident loader pool and actual dead claim",
-    );
+  await runResidentLoaderPool();
 }
 
 async function runResidentLoaderPool(): Promise<void> {

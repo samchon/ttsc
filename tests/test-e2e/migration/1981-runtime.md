@@ -20,7 +20,7 @@ A freshly copied Windows compiler advanced ctime at its first `--version` or `--
 
 ## Baseline registrations
 
-At the baseline, the fallback scenarios batch among [the E2E features](https://github.com/samchon/ttsc/tree/d808a31b9acdf1791549771f4f90dac3b6ff0f52/tests/test-e2e/src/features) invoked the exact labeled export named in each linked path. [Runtime batch](../src/features/test_e2e_runtime_batch.ts) calls its front-door helpers. [Canonical profiles](../src/internal/ttsc/internal/runtime-canonical-language-profiles.ts) receives prepared source groups through the fallback CommonJS corpus and calls its original labeled experiments.
+At the baseline, the fallback scenarios batch among [the E2E features](https://github.com/samchon/ttsc/tree/d808a31b9acdf1791549771f4f90dac3b6ff0f52/tests/test-e2e/src/features) invoked the exact labeled export named in each linked path. `runtime.workspace-corpus` ([test_e2e_runtime_batch.ts](../src/features/test_e2e_runtime_batch.ts)) retains the unique runtime workspace checks after retiring its duplicate frontdoor, cache, map and warm-load calls. [Canonical profiles](../src/internal/ttsc/internal/runtime-canonical-language-profiles.ts) receives prepared source groups through the fallback CommonJS corpus and calls its original labeled experiments.
 
 | Baseline path | Registration | Distinctions | Disposition |
 | --- | --- | --- | --- |

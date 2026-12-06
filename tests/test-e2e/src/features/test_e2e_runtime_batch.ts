@@ -13,13 +13,9 @@ import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { NativeProcessObserver } from "../../../utils/src/NativeProcessObserver";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
 import { positionalCompilerCorpus } from "../batch/positionalCompilerCorpus";
-import { runtimeCacheFailureCorpus } from "../batch/runtimeCacheFailureCorpus";
 import { assertRuntimeCliCorpus } from "../batch/runtimeCliCorpus";
-import { runtimeFrontdoorsCorpus } from "../batch/runtimeFrontdoorsCorpus";
-import { runtimeMapsCorpus } from "../batch/runtimeMapsCorpus";
 import { assertRuntimeNodeCorpus } from "../batch/runtimeNodeCorpus";
 import { assertRuntimeNormalPopulation } from "../batch/runtimeNormalPopulation";
-import { runtimePersistentCacheCorpus } from "../batch/runtimePersistentCacheCorpus";
 import { readE2eTracePayload } from "../internal/readE2eTracePayload";
 import {
   denyWrites,
@@ -30,7 +26,6 @@ import {
   verifyRuntimeCleanup,
 } from "../internal/ttsc/internal/runtime-native-root-links";
 import { test_plain_launch_proves_its_runtime_and_compiler_without_streaming } from "./ttsc/compiler/test_plain_launch_proves_its_runtime_and_compiler_without_streaming";
-import { test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection } from "./ttsc/native-plugins/corpus-source/test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection";
 import { test_owned_native_process_joins_cancelled_command_trees } from "./ttsc/project/test_owned_native_process_joins_cancelled_command_trees";
 import { case_compilation_snapshots_survive_source_edits } from "./ttsc/scenes/case_compilation_snapshots_survive_source_edits";
 import { case_project_root_keeps_isolated_plugin_resolution_anchored_at_config } from "./ttsc/scenes/case_project_root_keeps_isolated_plugin_resolution_anchored_at_config";
@@ -856,26 +851,6 @@ export async function test_e2e_runtime_batch(): Promise<void> {
           );
         }
       }
-    }
-    try {
-      await BatchWorkspace.open();
-      await runtimeFrontdoorsCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
-    }
-    try {
-      await BatchWorkspace.open();
-      await runtimeCacheFailureCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
-    }
-    // The warm-load budget needs a record-free plugin cache and edits its own
-    // plugin source, so it prepares a private project instead of borrowing the
-    // shared immutable workspace.
-    try {
-      test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection();
-    } catch (error) {
-      combinedFailures.push(error);
     }
     // The launch budget without plugins needs its own project and runtime
     // cache, which the shared workspace's records would otherwise answer.
@@ -2094,22 +2069,6 @@ export async function test_e2e_runtime_batch(): Promise<void> {
       } catch (error) {
         combinedFailures.push(error);
       }
-    }
-  }
-  if (!workspace.installationOnly) {
-    try {
-      await BatchWorkspace.open();
-      runtimeMapsCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
-    }
-  }
-  if (!workspace.installationOnly) {
-    try {
-      await BatchWorkspace.open();
-      await runtimePersistentCacheCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
     }
   }
   if (!workspace.installationOnly) {

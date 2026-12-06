@@ -23,12 +23,12 @@ Boundary case failures leave partial receipts and native traces. `verify boundar
 
 The domain records keep some legacy registrations as the only executed owner of a distinction. [`retainedLegacyBoundaries`](../src/boundaries/retainedLegacyBoundaries.ts) runs each of them under its legacy ID, after the other boundaries of its cell. The records' "retain", "keep" and "remains in rehearsal" rows refer to these receipts.
 
-| Cell | Retained entries |
-| --- | --- |
-| Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
-| Linux arm64 | The `runtime`, `metro` and `graph` batches |
-| macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 66 fallback callbacks without another owner |
+| Cell            | Retained entries                            |
+| --------------- | ------------------------------------------- |
+| Windows x64     | None                                        |
+| Linux arm64     | None                                        |
+| macOS arm64     | None                                        |
+| Linux x64 (7.1) | 65 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -62,6 +62,8 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | The legacy installation wrapper, Evidence consumer wrapper, 41-row consumer provenance control and Go native transformer sidecar duplicate | `test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners`, its two adjacent provenance units, `test_evidence_config_preserves_public_rule_types` and the 48 `packages/evidence/native` Go tests | `packaging.install` (and its peer packaging boundaries), `evidence.consumer`, `evidence.backend`, `compiler.scripted-transport`, `test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection` and `utility/linked-emit` |
 | Four promoted compiler and watch boundaries (resolution recorder, transform-host failure recovery, shared compiler Program corpus and project-rule lifecycle) | `test_plugin_failure_recheck_follows_the_transform_host_report`, `TestProjectIdentityMintsDistinctProgramLifecycles` and the compiler/watch units | `compiler.resolution-recorder`, `compiler.transform-host-failure`, `compiler.shared-program` and `watch-project-rule-lifecycle` on Linux arm64 |
 | Nine unplugin adapter, precompilation and envelope scenarios (Bun hooks/registration/runtime, Turbopack failure/pass-through, explicit precompilation gates, unproven plugin source preparation and the real-native envelope corpus) | `test_build_cache_leases_follow_compiler_and_session_ownership`, `test_bun_register_preloads_the_runtime_transform_plugin`, `test_bun_registration_locks_detached_pending_options`, `test_failed_module_source_throws_literal_diagnostics`, `test_plugin_preparation_reuses_only_qualified_source_witnesses` and the precompilation units | `unplugin.bun-lifecycle`, `unplugin.turbopack-loader`, `unplugin.precompile-preparation` and `unplugin.envelope-corpus` |
+| Five legacy batches (`graph`, `vite`, `esbuild`, `webpack`, `bun`) plus deduplicated promotion of the runtime/Metro workspace corpora and nightly Bun content mappers | `test_string_corpus_preserves_utf16_values`, `test_vite_compiler_watch_preserves_race_and_fallback_lifetimes`, `test_incomplete_local_generations_share_only_an_explicit_pass` and the Graph/unplugin/watch units | `graph.transport`, `graph.native-lifetimes`, `graph.capability-worker`, `graph.cold-publisher-lifetimes`, `graph.mapper-permission`, `unplugin.vite-compiler-watch`, `unplugin.bun-content-mappers`, `runtime.workspace-corpus`, `metro.workspace-corpus` and the existing Vite/esbuild/webpack/Bun/utility/watch boundaries |
+| Linked workspace-project lint delegation (`plugin_corpus_ttsc_lint_checks_the_owning_workspace_project`) | `TestCheckDelegatesLinkedWorkspaceLint` (including `transitive-junction`, `declaration-only` and `cycle-to-caller`) | `watch-workspace-projects` |
 
 The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.
 

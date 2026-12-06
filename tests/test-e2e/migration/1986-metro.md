@@ -4,7 +4,7 @@ Baseline `d808a31b9` registers `test_e2e_metro_batch` in the ten-entry E2E runne
 
 ## Active registrations
 
-Line numbers refer to the baseline [`test_e2e_metro_batch.ts`](../src/features/test_e2e_metro_batch.ts). All rows still run through the retained `metro` batch. The boundaries below identify which claims can move and which independent observations require a surviving callable.
+Line numbers refer to [`test_e2e_metro_batch.ts`](../src/features/test_e2e_metro_batch.ts). Its deduplicated resident pool runs as `metro.workspace-corpus` on Linux arm64 (`compiler.loader-command-lifetimes` and `compiler.native-claim-recovery` own the two retired upfront entries). The boundaries below identify which claims moved and which independent observations remain in `metro.workspace-corpus`.
 
 ### Entry, preparation and native plugin lifecycle
 

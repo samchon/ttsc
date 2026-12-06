@@ -456,8 +456,18 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           ]),
         );
       });
+      await run("runtime.workspace-corpus", async () => {
+        const { test_e2e_runtime_batch } =
+          await import("../features/test_e2e_runtime_batch");
+        await test_e2e_runtime_batch();
+      });
+      await run("metro.workspace-corpus", async () => {
+        const { test_e2e_metro_batch } =
+          await import("../features/test_e2e_metro_batch");
+        await test_e2e_metro_batch();
+      });
     }
-    if (selected === "darwin-arm64")
+    if (selected === "darwin-arm64") {
       await run("unplugin.high-descriptors", async () => {
         const test =
           await import("../features/unplugin/native-plugins/transform/test_transformttsc_survives_high_darwin_descriptors");
@@ -470,6 +480,14 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           };
         return undefined;
       });
+      await run("unplugin.vite-compiler-watch", async () => {
+        const {
+          test_vite_compiler_watch_tracks_subscription_and_alias_boundaries,
+        } =
+          await import("../features/unplugin/native-plugins/adapters/test_vite_compiler_watch_tracks_subscription_and_alias_boundaries");
+        await test_vite_compiler_watch_tracks_subscription_and_alias_boundaries();
+      });
+    }
     if (selected === "win32-x64" || selected === "linux-x64-typescript-7.1") {
       const sdk = installed;
       const project = selected === "win32-x64" ? sdk?.root : projects?.["7.1"];
@@ -591,6 +609,26 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             project,
             version: compiler71Version,
             retain,
+          });
+          await run("unplugin.bun-content-mappers", async () => {
+            const { enterScenarioTemporaryParent } =
+              await import("../internal/enterScenarioTemporaryParent");
+            const { test_bun_content_mapper_permissions_and_dependencies } =
+              await import("../features/unplugin/native-plugins/adapters/test_bun_content_mapper_permissions_and_dependencies");
+            const restore = enterScenarioTemporaryParent();
+            try {
+              await BatchWorkspace.reopen(compiler71Version!);
+              if (
+                (await test_bun_content_mapper_permissions_and_dependencies()) ===
+                false
+              )
+                return {
+                  skip: "Content mappers require TypeScript 7.1",
+                };
+              return undefined;
+            } finally {
+              restore();
+            }
           });
         });
       }

@@ -51,6 +51,7 @@
     ],
     "lint/linthost": [
       "TestAwaitThenableAwaitExpressionOffersExactSuggestion",
+      "TestCheckDelegatesLinkedWorkspaceLint",
       "TestCheckObservationsRetainsFailedProgramAndRawInputs",
       "TestCheckServeReusesProgramAndMatchesColdCycles",
       "TestCheckServeUpdatesEachChangedSourceOnce",
@@ -194,6 +195,7 @@
     "tests/test-unplugin/src/features/adapters/test_failed_module_source_throws_literal_diagnostics.ts",
     "tests/test-unplugin/src/features/adapters/test_vite_build_preserves_declared_polling.ts",
     "tests/test-unplugin/src/features/adapters/test_vite_compiler_watch_groups_generation_inputs.ts",
+    "tests/test-unplugin/src/features/adapters/test_vite_compiler_watch_preserves_race_and_fallback_lifetimes.ts",
     "tests/test-unplugin/src/features/adapters/test_vite_rollup_build_watches_project_records.ts",
     "tests/test-unplugin/src/features/adapters/test_watch_bridge_takes_every_record_at_its_first_pass.ts",
     "tests/test-unplugin/src/features/test_capture_verdict_follows_only_the_compile_witnesses.ts",
@@ -209,6 +211,7 @@
     "tests/test-unplugin/src/features/transform/test_compiler_snapshot_delivery_keeps_watch_and_pass_boundaries.ts",
     "tests/test-unplugin/src/features/transform/test_deliveries_of_one_drain_round_share_metadata_proofs.ts",
     "tests/test-unplugin/src/features/transform/test_failed_generation_replay_preserves_whole_program_repair.ts",
+    "tests/test-unplugin/src/features/transform/test_incomplete_local_generations_share_only_an_explicit_pass.ts",
     "tests/test-unplugin/src/features/transform/test_link_retargeted_to_the_same_inode_is_rejected.ts",
     "tests/test-unplugin/src/features/transform/test_path_identity_preserves_directory_case_ownership.ts",
     "tests/test-unplugin/src/features/transform/test_persistent_validation_reuses_only_qualified_input_witnesses.ts",

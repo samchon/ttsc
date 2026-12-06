@@ -4,7 +4,7 @@ The legacy Graph batch shares a consumer with other domains. The candidate `grap
 
 ## Active legacy entry
 
-The old owner is `src/features/test_e2e_graph_batch.ts` unless shown otherwise. Corpus filenames refer to `src/batch`. Every legacy registration runs through the retained `graph` batch.
+The legacy Graph batch is retired: `graph.transport`, `graph.native-lifetimes`, `graph.capability-worker`, `graph.cold-publisher-lifetimes`, `graph.mapper-permission`, `evidence.consumer` and the direct Graph Go and TypeScript units own every row below. Corpus filenames refer to `src/batch`.
 
 | Source | Observable distinction | Replacement or retained legacy owner |
 | --- | --- | --- |

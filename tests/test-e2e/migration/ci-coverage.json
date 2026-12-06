@@ -269,13 +269,10 @@
           "id": "compiler.shared-program"
         },
         {
-          "id": "test_e2e_runtime_batch"
+          "id": "runtime.workspace-corpus"
         },
         {
-          "id": "test_e2e_metro_batch"
-        },
-        {
-          "id": "test_e2e_graph_batch"
+          "id": "metro.workspace-corpus"
         }
       ]
     },
@@ -344,13 +341,7 @@
           "skipReason": "Darwin per-process descriptor cap below libuv threshold"
         },
         {
-          "id": "test_e2e_vite_batch"
-        },
-        {
-          "id": "test_e2e_esbuild_batch"
-        },
-        {
-          "id": "test_e2e_webpack_batch"
+          "id": "unplugin.vite-compiler-watch"
         }
       ]
     },
@@ -510,6 +501,9 @@
           "id": "unplugin.envelope-corpus"
         },
         {
+          "id": "unplugin.bun-content-mappers"
+        },
+        {
           "id": "packaging.unplugin-declarations"
         },
         {
@@ -570,12 +564,6 @@
           "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project"
         },
         {
-          "id": "test_e2e_bun_batch"
-        },
-        {
-          "id": "test_bun_content_mapper_permissions_and_dependencies"
-        },
-        {
           "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
         },
         {
@@ -586,9 +574,6 @@
         },
         {
           "id": "test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance"
-        },
-        {
-          "id": "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project"
         },
         {
           "id": "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir"
