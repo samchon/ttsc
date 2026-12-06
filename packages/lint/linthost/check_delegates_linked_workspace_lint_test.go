@@ -90,23 +90,9 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
         "--cwd", app, "--tsconfig", appConfig, "--plugins-json", lintManifest(t),
         "--workspace-projects", "--check-observations-json", report,
       }, &stdout, &stderr)
-      contents, err := os.ReadFile(report)
-      if err != nil {
-        t.Fatalf("check status %d, report: %v\n%s", status, err, stderr.String())
-      }
-      var result struct {
-        WorkspaceConfigs []string          `json:"workspaceConfigs"`
-        WorkspaceOwner   string            `json:"workspaceOwner"`
-        WorkspaceInputs  map[string]string `json:"workspaceInputs"`
-      }
-      if err := json.Unmarshal(contents, &result); err != nil {
-        t.Fatal(err)
-      }
+      result := readWorkspaceDelegationReport(t, status, report, stderr.String())
       // Every case consults the manifest, including the malformed one.
-      digest := sha256.Sum256([]byte(test.manifest))
-      if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml")); observed != "sha256:"+hex.EncodeToString(digest[:]) {
-        t.Fatalf("manifest observation %q in %v", observed, result.WorkspaceInputs)
-      }
+      assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), test.manifest)
       if test.delegate {
         expected := filepath.Join(realProjectPath(sibling), "tsconfig.json")
         if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 1 || result.WorkspaceConfigs[0] != expected {

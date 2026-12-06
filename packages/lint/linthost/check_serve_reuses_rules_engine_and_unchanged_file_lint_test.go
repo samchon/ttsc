@@ -30,6 +30,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Contrasts unchanged pure-AST files, an edited file, a dropped file pruned from the cache, a mixed type-aware plus AST project where an imported type changes, a disk-reading built-in rule whose manifest changes without a source edit, and a lint configuration change.
 // @evidence contracts/testing.md#execution-ownership Invokes residentCheckState in process over temporary TypeScript projects with real UpdateProgram generations.
 func TestCheckServeReusesRulesEngineAndUnchangedFileLint(t *testing.T) {
+  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
+  t.Setenv(pluginConfigDirEnv, "")
   root := seedLintProject(t, "import { value } from \"./dep\";\nimport { other } from \"./other\";\nvar mainVal = value + other;\n")
   mainFile := filepath.Join(root, "src", "main.ts")
   depFile := filepath.Join(root, "src", "dep.ts")

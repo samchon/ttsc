@@ -30,6 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Invokes handleServeLSPLine and program.runDocumentLintCycle in process with test-owned resident caches restored on cleanup.
 func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
+  t.Setenv(pluginConfigDirEnv, "")
   root := seedLintProject(t, "import { sibling } from \"./sibling\";\nvar mainVal = sibling;\nconsole.log(mainVal);\n")
   mainFile := filepath.Join(root, "src", "main.ts")
   siblingFile := filepath.Join(root, "src", "sibling.ts")
@@ -84,9 +85,37 @@ func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
   }
 
   // Both lint-only and format-accepting code-action requests plus
-  // lsp-project-diagnostics must reuse the single cached rule load.
-  send(serveLSPRequest{Verb: "lsp-code-actions", URI: mainURI, ContextJSON: `{"only":["source.fixAll.ttsc"]}`})
-  send(serveLSPRequest{Verb: "lsp-code-actions", URI: mainURI, ContextJSON: `{"only":["source.fixAll.ttsc","source.format"]}`})
+  // lsp-project-diagnostics must reuse the single cached rule load and return
+  // the real fix-all code action payload for main.ts.
+  assertFixAllAction := func(resp serveLSPResponse, label string) {
+    t.Helper()
+    var actions []lspCodeAction
+    if err := json.Unmarshal(resp.Result, &actions); err != nil {
+      t.Fatalf("%s decode actions %q: %v", label, string(resp.Result), err)
+    }
+    for _, action := range actions {
+      if action.Kind != "source.fixAll.ttsc" {
+        continue
+      }
+      if !action.IsPreferred || action.Command == nil || action.Command.Command != commandLintFixAll || len(action.Command.Arguments) != 1 {
+        t.Fatalf("%s malformed source.fixAll.ttsc action = %#v", label, action)
+      }
+      var argURI string
+      if err := json.Unmarshal(action.Command.Arguments[0], &argURI); err != nil || argURI != mainURI {
+        t.Fatalf("%s source.fixAll.ttsc URI arg = %q (err=%v), want %q", label, argURI, err, mainURI)
+      }
+      return
+    }
+    t.Fatalf("%s missing source.fixAll.ttsc action in %#v", label, actions)
+  }
+  assertFixAllAction(
+    send(serveLSPRequest{Verb: "lsp-code-actions", URI: mainURI, ContextJSON: `{"only":["source.fixAll.ttsc"]}`}),
+    "lint-only lsp-code-actions",
+  )
+  assertFixAllAction(
+    send(serveLSPRequest{Verb: "lsp-code-actions", URI: mainURI, ContextJSON: `{"only":["source.fixAll.ttsc","source.format"]}`}),
+    "lint+format lsp-code-actions",
+  )
   send(serveLSPRequest{Verb: "lsp-project-diagnostics"})
   if ruleCache.loads != 1 {
     t.Fatalf("lsp-serve rule loads across 4 verbs = %d, want 1", ruleCache.loads)
@@ -116,6 +145,15 @@ func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
     if unknown == "sibling-only-unknown" {
       t.Fatalf("runDocumentLintCycle walked sibling.ts when asked for main.ts: unknown=%v", engine.UnknownRules())
     }
+  }
+  // matchingSourceFiles must not memoize arbitrary request target paths in
+  // program.physicalPaths (only the Program's own SourceFiles are memoized).
+  unrelatedTarget := filepath.Join(root, "src", "unrelated-request-target.ts")
+  if matched := prog.matchingSourceFiles(prog.userSourceFiles(), unrelatedTarget); len(matched) != 0 {
+    t.Fatalf("matchingSourceFiles(%q) = %#v, want empty", unrelatedTarget, matched)
+  }
+  if _, leaked := prog.physicalPaths[absoluteProjectPath(prog.cwd, unrelatedTarget)]; leaked {
+    t.Fatalf("matchingSourceFiles leaked arbitrary target %q into physicalPaths", unrelatedTarget)
   }
 
   // Editing lint.config.json must invalidate residentRules on the next request.

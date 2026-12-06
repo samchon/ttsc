@@ -94,6 +94,7 @@ func runFix(opts *subcommandOpts) int {
   cascadeConverged := false
   var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
+    engine.resetUnknownDirectives()
     // Fix reads the whole lint scope because it prints diagnostics once the
     // cascade settles, and writes only the project's own files: an imported
     // source reaches the report below, never the disk.
@@ -137,6 +138,7 @@ func runFix(opts *subcommandOpts) int {
     astDiags = prog.programDiagnostics()
     lintDiags = findingsToLintDiagnostics(finalFindings)
   } else {
+    engine.resetUnknownDirectives()
     var err error
     astDiags, lintDiags, err = collectDiagnostics(prog, engine)
     if err != nil {

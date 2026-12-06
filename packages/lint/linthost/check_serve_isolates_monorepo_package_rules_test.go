@@ -31,6 +31,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Contrasts two packages with distinct local configs, a third package initially inheriting a parent root config, creation of a nearer package config, creation of an ambiguous sibling config, and editing one package's config without perturbing siblings.
 // @evidence contracts/testing.md#execution-ownership Invokes residentCheckState in process over a temporary multi-package workspace with real compiler programs and config discovery.
 func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
+  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv(pluginConfigDirEnv, "")
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")

@@ -653,13 +653,12 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
     // A failed load clears the memo rather than leaving the previous answer
     // reachable: the next request has to see the same failure, not a rule set
     // from before the edit that broke it.
+    cache.key = ""
     cache.resolver = nil
     cache.configs = nil
     cache.generation = 0
     return nil, 0, err
   }
-  cache.key = key
-  cache.resolver = resolver
   snapshot := hashRuleConfigs(resolver, started)
   if snapshot != nil && autoDiscovered {
     afterDiscovered, discoverErr := findLintConfigFile(cwd, tsconfigPath)
@@ -670,14 +669,19 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
       snapshot.discoveredPath = beforeDiscovered
     }
   }
-  cache.configs = snapshot
-  if cache.configs != nil {
-    cache.nextGeneration++
-    cache.generation = cache.nextGeneration
-    return resolver, cache.generation, nil
+  if snapshot == nil {
+    cache.key = ""
+    cache.resolver = nil
+    cache.configs = nil
+    cache.generation = 0
+    return resolver, 0, nil
   }
-  cache.generation = 0
-  return resolver, 0, nil
+  cache.key = key
+  cache.resolver = resolver
+  cache.configs = snapshot
+  cache.nextGeneration++
+  cache.generation = cache.nextGeneration
+  return resolver, cache.generation, nil
 }
 
 // inspectAutoDiscoveredConfig checks whether loadRules will use upward

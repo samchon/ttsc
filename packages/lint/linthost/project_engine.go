@@ -134,6 +134,18 @@ func (r *projectReporter) snapshotLocked(close bool) publicrule.ProjectRuleResul
   return publicrule.NewProjectRuleResult(status, r.state, findings, r)
 }
 
+func (c *projectCycle) hasActiveReporters() bool {
+  if c == nil || c.results == nil {
+    return false
+  }
+  for _, entry := range c.results.byName {
+    if entry.reporter != nil {
+      return true
+    }
+  }
+  return false
+}
+
 func (c *projectCycle) finalize() []*Finding {
   if c == nil || c.results == nil {
     return nil

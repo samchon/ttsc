@@ -939,6 +939,7 @@ type Engine struct {
   needsFileChecker           bool
   needsStandalone            bool
   needsStandaloneFileChecker bool
+  hasContributorFileRules    bool
   serial                     bool
   projectSettings            map[string]ProjectRuleSetting
   configError                error
@@ -1127,6 +1128,9 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     if formatOnly && !isFormatRule(rule) {
       continue
     }
+    if !isBuiltInFileRule(name, rule) {
+      eng.hasContributorFileRules = true
+    }
     if ruleNeedsTypeChecker(rule) {
       eng.needsTypeChecker = true
       eng.needsFileChecker = true
@@ -1209,8 +1213,8 @@ func (e *Engine) UnknownRules() []string {
   return out
 }
 
-// resetUnknownDirectives clears per-cycle directive warnings before a resident
-// check-serve session reuses this immutable Engine across requests.
+// resetUnknownDirectives clears per-cycle directive warnings before reusing
+// this immutable Engine across cycles or requests.
 func (e *Engine) resetUnknownDirectives() {
   if e == nil {
     return

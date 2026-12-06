@@ -427,9 +427,9 @@ func (p *program) runLintCycle(engine *Engine) []*Finding {
 
 // runDocumentLintCycle evaluates project rules over the full lint source set
 // while running file rules only on the SourceFile(s) whose physical identity
-// matches target. LSP document verbs filter findings to target immediately
-// afterward, so walking sibling files wastes O(files) rule execution per save
-// and cursor move while project rules still receive the full source set.
+// matches target, except when contributor file rules run alongside an active
+// project rule (in which case file rules walk the full lint source set so
+// sibling ProjectRuleResult.Report/Fail calls reach project finalization).
 func (p *program) runDocumentLintCycle(engine *Engine, target string) []*Finding {
   if p == nil || engine == nil {
     return nil
@@ -438,19 +438,23 @@ func (p *program) runDocumentLintCycle(engine *Engine, target string) []*Finding
   if p.projectCycle == nil {
     p.projectCycle = engine.evaluateProject(p.identity, files, p.checker, p.projectInputReaders()...)
   }
-  targetFiles := p.matchingSourceFiles(files, target)
+  walkFiles := files
+  if !engine.hasContributorFileRules || !p.projectCycle.hasActiveReporters() {
+    walkFiles = p.matchingSourceFiles(files, target)
+  }
   var fileFindings []*Finding
-  if len(targetFiles) > 0 {
-    fileFindings = p.runFileRules(engine, targetFiles)
+  if len(walkFiles) > 0 {
+    fileFindings = p.runFileRules(engine, walkFiles)
   }
   return append(p.projectCycle.finalize(), fileFindings...)
 }
 
 // matchingSourceFiles selects every non-bundled file in files whose physical
 // identity equals target's physical identity, preserving symlink/junction
-// aliases while reusing the Program's physicalPaths memo.
+// aliases while reusing the Program's physicalPaths memo only for its own
+// SourceFiles.
 func (p *program) matchingSourceFiles(files []*shimast.SourceFile, target string) []*shimast.SourceFile {
-  want := canonicalProjectPath("", p.resolvePhysicalPath(absoluteProjectPath(p.cwd, target)))
+  want := canonicalProjectPath("", realProjectPath(absoluteProjectPath(p.cwd, target)))
   var matched []*shimast.SourceFile
   for _, file := range files {
     if file == nil {
@@ -659,7 +663,9 @@ func (p *program) applyChange(absPath string) bool {
     p.inputObserver = nil
     p.configInputs = nil
     p.tsProgram = newProg
-    if p.physicalPaths != nil {
+    if !reused {
+      p.physicalPaths = nil
+    } else if p.physicalPaths != nil {
       delete(p.physicalPaths, absoluteProjectPath(p.cwd, absPath))
       delete(p.physicalPaths, absoluteProjectPath(p.cwd, string(name)))
     }
