@@ -54,7 +54,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *
  * @evidence contracts/testing.md#behavioral-verification Calls invalidateImporters, reloadImporters, createAliasPaths, BoundedMap, pluginSourceFilesDigest and matchesCachedExternalInputs against real temporary files and counting observers, asserting exact graph scan counts, delivered nodes, regex shadowing, LRU retention, 128-entry digest eviction and early mismatch short-circuiting.
  * @evidence contracts/testing.md#independent-expectations Literal file lists, node identities, regex patterns, LRU sequences, ttsc pluginSourceDigest byte hashes and first-mismatch probe counts independently define expected scan counts (1 on miss, 0 on hit), shadowed keys, eviction order and zero trailing or post-mismatch metadata probes.
- * @evidence contracts/testing.md#distinguishing-cases Fallback misses across multiple importers contrast with exact-hit fast paths; stateful g/y regexes contrast with non-matching string aliases; touched entries, undefined values and fractional/NaN/zero caps contrast with untouched evicted entries; evicted vs touched plugin source directories contrast under held metadata; early external mismatch contrasts with post-mismatch signature recapture and trailing probes.
+ * @evidence contracts/testing.md#distinguishing-cases Fallback misses across multiple importers contrast with exact-hit fast paths; stateful g/y regexes contrast with non-matching string aliases; touched entries, undefined values and fractional/NaN/negative/zero caps contrast with untouched evicted entries; evicted vs touched plugin source directories contrast under held metadata; early external mismatch contrasts with post-mismatch signature recapture and trailing probes.
  * @evidence contracts/testing.md#execution-ownership In-process source unit operating over temporary files and structural ViteDevServerLike objects without starting a Vite dev server, Go toolchain or native compiler.
  */
 export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds(): Promise<void> {
@@ -192,6 +192,13 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
   assert.equal(lru.has("missing"), false);
   BoundedMap.set(lru, "d", 4, 0);
   assert.equal(lru.size, 0);
+  BoundedMap.set(lru, "x", 10, 2);
+  BoundedMap.set(lru, "y", 20, -1);
+  assert.equal(
+    lru.size,
+    0,
+    "negative cap must clear the map instead of retaining entries",
+  );
   BoundedMap.set(lru, "x", 10, 2);
   BoundedMap.set(lru, "y", 20, Number.NaN);
   assert.equal(

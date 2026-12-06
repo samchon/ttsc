@@ -43,7 +43,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createTurbopackWatchState and createEsbuildOptions with injected bridge/refresh/transform observers across real temporary multi-package and symlinked fixtures, asserting per-root bridge isolation, physical-identity deduplication, refresh retries, independent disposal and safe mid-load disposal.
  * @evidence contracts/testing.md#independent-expectations Literal package root paths, symlink/case aliases, refresh counts, error injections, registration counts, watchFiles lists and close counts independently specify multi-root isolation, deduplication, retry and disposal-race expectations without reading production internals.
- * @evidence contracts/testing.md#distinguishing-cases Distinct roots with equal arguments contrast with repeated same-root and symlink/case-equivalent deliveries, changed arguments, transient refresh failures in watching vs one-shot modes, overlapping esbuild contexts, an unstarted context disposal, and normal registration vs mid-load disposal.
+ * @evidence contracts/testing.md#distinguishing-cases Distinct roots with equal arguments contrast with repeated same-root and symlink/case-equivalent deliveries, changed arguments, transient refresh failures in watching vs one-shot modes, overlapping esbuild contexts, an unstarted context disposal, normal registration vs mid-load disposal with no replacement bridge, and mid-load disposal followed by a restarted replacement bridge.
  * @evidence contracts/testing.md#execution-ownership In-process source unit using injected HostWatchBridge and transform doubles over temporary source files and directory links; no native watcher, compiler binary, esbuild binary or Next.js server runs.
  */
 export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): Promise<void> {
@@ -350,18 +350,21 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
   ctxB.dispose();
   assert.equal(esbuildOpened[1]!.closes, 1);
 
-  // 4. onDispose during an in-flight onLoad neither throws nor registers into the closed bridge.
+  // 4. onDispose during an in-flight onLoad neither throws nor registers into the closed bridge or a replacement bridge.
   const raceBridges: ReturnType<typeof makeBridge>[] = [];
-  let releaseInFlight!: () => void;
-  let notifyInFlightEntered!: () => void;
-  const inFlightEntered = new Promise<void>((resolve) => {
-    notifyInFlightEntered = resolve;
-  });
-  const inFlightGate = new Promise<void>((resolve) => {
-    releaseInFlight = resolve;
-  });
+  const makeGate = () => {
+    let notifyEntered!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      notifyEntered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { entered, notifyEntered, gate, release };
+  };
+  let nextGate: ReturnType<typeof makeGate> | undefined;
   const recordFile = path.join(toolA, "project-record.json");
-  let callIndex = 0;
   const racePlugin = createEsbuildOptions(
     resolveOptions({ plugins: false }),
     isTransformTarget,
@@ -371,10 +374,11 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
       return created.instance;
     },
     async (_id, source, _opts, _aliases, _cache, hooks) => {
-      const currentCall = ++callIndex;
-      if (currentCall === 1) {
-        notifyInFlightEntered();
-        await inFlightGate;
+      const gate = nextGate;
+      nextGate = undefined;
+      if (gate !== undefined) {
+        gate.notifyEntered();
+        await gate.gate;
       }
       hooks?.project?.register({
         failed: false,
@@ -424,14 +428,17 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
   };
 
   const raceCtx = makeRaceContext(rootA);
+
+  // 4a. Dispose while onLoad is suspended and resume while bridge === undefined.
+  const firstGate = makeGate();
+  nextGate = firstGate;
   raceCtx.start();
   const inFlightLoad = raceCtx.load(path.join(rootA, "src", "a.ts"));
-  await inFlightEntered;
+  await firstGate.entered;
   assert.equal(raceBridges.length, 1);
-  // Dispose while the first onLoad is suspended inside transform before register runs.
   raceCtx.dispose();
   assert.equal(raceBridges[0]!.closes, 1);
-  releaseInFlight();
+  firstGate.release();
   const raceResult = await inFlightLoad;
   assert.equal(
     raceResult?.errors,
@@ -448,16 +455,48 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
     "in-flight onLoad must still report recordFile in watchFiles",
   );
 
-  // Sanity check: a live (non-disposed) load DOES register into its active bridge.
+  // 4b. Dispose while a second onLoad is suspended, restart and complete a live
+  // load opening a replacement bridge BEFORE releasing the suspended onLoad.
+  const secondGate = makeGate();
+  nextGate = secondGate;
+  raceCtx.start();
+  const replacedInFlightLoad = raceCtx.load(path.join(rootA, "src", "a.ts"));
+  await secondGate.entered;
+  assert.equal(raceBridges.length, 2);
+  raceCtx.dispose();
+  assert.equal(raceBridges[1]!.closes, 1);
+
   raceCtx.start();
   const liveResult = await raceCtx.load(path.join(rootA, "src", "a.ts"));
   assert.equal(liveResult?.errors, undefined);
-  assert.equal(raceBridges.length, 2);
+  assert.equal(raceBridges.length, 3);
+  assert.equal(
+    raceBridges[2]!.registers,
+    1,
+    "live onLoad must register into its active replacement bridge",
+  );
+
+  secondGate.release();
+  const replacedResult = await replacedInFlightLoad;
+  assert.equal(
+    replacedResult?.errors,
+    undefined,
+    "onDispose followed by restart during an in-flight onLoad must not throw",
+  );
   assert.equal(
     raceBridges[1]!.registers,
+    0,
+    "stale in-flight onLoad must not register into its closed bridge",
+  );
+  assert.equal(
+    raceBridges[2]!.registers,
     1,
-    "live onLoad must register into its active bridge",
+    "stale in-flight onLoad must not register into a replacement bridge opened after dispose",
+  );
+  assert.ok(
+    replacedResult?.watchFiles?.includes(recordFile),
+    "stale in-flight onLoad must still report recordFile in watchFiles",
   );
   raceCtx.dispose();
-  assert.equal(raceBridges[1]!.closes, 1);
+  assert.equal(raceBridges[2]!.closes, 1);
 }
