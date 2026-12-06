@@ -417,9 +417,12 @@ func captureBootstrapMainCommands(commands [][]string) ([]int, string, error) {
 // @evidence contracts/testing.md#execution-ownership The discovered TestContributorBootstrapIsSingleOwnerForReusableMain entry runs its two Main calls directly in the shared Go process; fresh initialization executes once in TestMain and is not repeated for this case.
 func TestContributorBootstrapIsSingleOwnerForReusableMain(t *testing.T) {
   for _, command := range [][]string{{"lsp-command-ids"}, {"lsp-code-action-kinds"}} {
-    code, _, stderr := captureCommandOutput(t, func() int { return Main(command) })
-    if code != 0 || stderr != "" {
-      t.Fatalf("Main(%q): code=%d stderr=%q", command[0], code, stderr)
+    codes, stderr, err := captureBootstrapMainCommands([][]string{command})
+    if err != nil {
+      t.Fatalf("Main(%q): %v", command[0], err)
+    }
+    if len(codes) != 1 || codes[0] != 0 || stderr != "" {
+      t.Fatalf("Main(%q): codes=%v stderr=%q", command[0], codes, stderr)
     }
   }
 }

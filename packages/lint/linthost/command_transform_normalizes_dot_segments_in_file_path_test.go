@@ -32,13 +32,11 @@ func TestCommandTransformNormalizesDotSegmentsInFilePath(t *testing.T) {
   // already-clean base instead of passed through Join.
   sep := string(filepath.Separator)
   dottedFile := filepath.Join(root, "src") + sep + ".." + sep + "src" + sep + "main.ts"
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "transform",
-      "--cwd", root,
-      "--file", dottedFile,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "transform",
+    "--cwd", root,
+    "--file", dottedFile,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stderr != "" || !strings.Contains(stdout, "exports.value") {
     t.Fatalf("transform mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

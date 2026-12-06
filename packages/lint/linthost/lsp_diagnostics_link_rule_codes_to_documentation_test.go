@@ -34,13 +34,11 @@ export const empty = null;
   })
 
   uri := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-diagnostics",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--uri", uri,
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-diagnostics",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--uri", uri,
   })
   if code != 0 || stderr != "" {
     t.Fatalf("lsp-diagnostics mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

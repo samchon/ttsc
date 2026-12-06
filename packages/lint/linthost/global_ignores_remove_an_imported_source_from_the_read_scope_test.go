@@ -32,12 +32,10 @@ func TestGlobalIgnoresRemoveAnImportedSourceFromTheReadScope(t *testing.T) {
   )
   seedLintRules(t, root, map[string]string{"no-var": "error"})
 
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, _, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || !diagnosticOutputContains(stderr, "[no-var]") || !diagnosticOutputContains(stderr, "extra.ts") {
     t.Fatalf("imported source did not report before the ignore: code=%d stderr=%q", code, stderr)
@@ -47,12 +45,10 @@ func TestGlobalIgnoresRemoveAnImportedSourceFromTheReadScope(t *testing.T) {
     "ignores": []any{"src/extra.ts"},
     "rules":   map[string]any{"no-var": "error"},
   })
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("ignored imported source still reported: code=%d stdout=%q stderr=%q", code, stdout, stderr)

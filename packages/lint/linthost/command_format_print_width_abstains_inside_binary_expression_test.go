@@ -60,13 +60,11 @@ func TestCommandFormatPrintWidthAbstainsInsideBinaryExpression(t *testing.T) {
   main := filepath.Join(root, "src", "main.ts")
 
   for pass := 1; pass <= 2; pass++ {
-    code, stdout, stderr := captureCommandOutput(t, func() int {
-      return run([]string{
-        "format",
-        "--cwd", root,
-        "--plugins-json", lintManifest(t),
-        "--single-threaded",
-      })
+    code, stdout, stderr := runCommand(t, []string{
+      "format",
+      "--cwd", root,
+      "--plugins-json", lintManifest(t),
+      "--single-threaded",
     })
     if code != 0 || stdout != "" || stderr != "" {
       t.Fatalf("pass %d: format command mismatch: code=%d stdout=%q stderr=%q",

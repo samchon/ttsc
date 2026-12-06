@@ -34,7 +34,7 @@ func TestCommandFixUnicornTemplateIndentConvergesAndIsIdempotent(t *testing.T) {
   seedLintRules(t, root, map[string]string{unicornTemplateIndentRuleName: "error"})
   args := []string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)}
   for pass := 1; pass <= 2; pass++ {
-    code, stdout, stderr := captureCommandOutput(t, func() int { return run(args) })
+    code, stdout, stderr := runCommand(t, args)
     if code != 0 || stdout != "" || stderr != "" {
       t.Fatalf("fix pass %d mismatch: code=%d stdout=%q stderr=%q", pass, code, stdout, stderr)
     }

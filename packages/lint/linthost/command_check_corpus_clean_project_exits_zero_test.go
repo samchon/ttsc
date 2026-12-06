@@ -29,12 +29,12 @@ func TestCommandCheckCorpusCleanProjectExitsZero(t *testing.T) {
     }
   }`, "export const value: string = \"hi\";\nconst _value: number = value.length;\nvoid _value;\n")
   args := []string{"check", "--cwd", root, "--noEmit", "--plugins-json", lintManifest(t)}
-  code, stdout, stderr := captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr := runCommand(t, args)
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("original clean corpus failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   writeFile(t, filepath.Join(root, "src", "main.ts"), "export var value: string = \"hi\";\n")
-  code, stdout, stderr = captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr = runCommand(t, args)
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[no-var]") {
     t.Fatalf("violating control was not checked: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

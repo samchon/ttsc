@@ -190,6 +190,19 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close the Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
+  return runCheckServeWithIO(in, out, os.Stderr, args)
+}
+
+func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  if in == nil {
+    in = strings.NewReader("")
+  }
+  if out == nil {
+    out = io.Discard
+  }
+  if errOut == nil {
+    errOut = io.Discard
+  }
   var startup bytes.Buffer
   base, err := parseSubcommandFlagsWithIO(
     "check-serve",
@@ -198,7 +211,7 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
     &startup,
   )
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(errOut, err)
     return 2
   }
   base.noEmit = true
@@ -211,13 +224,13 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
       if err := handleServeCheckLine(line, base, state, encoder); err != nil {
-        fmt.Fprintf(os.Stderr, "@ttsc/lint check-serve: write error: %v\n", err)
+        fmt.Fprintf(errOut, "@ttsc/lint check-serve: write error: %v\n", err)
         return 2
       }
     }
     if readErr != nil {
       if readErr != io.EOF {
-        fmt.Fprintf(os.Stderr, "@ttsc/lint check-serve: read error: %v\n", readErr)
+        fmt.Fprintf(errOut, "@ttsc/lint check-serve: read error: %v\n", readErr)
         return 2
       }
       return 0

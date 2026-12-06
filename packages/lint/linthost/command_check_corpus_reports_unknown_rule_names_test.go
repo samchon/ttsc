@@ -12,13 +12,13 @@ import "testing"
 func TestCommandCheckCorpusReportsUnknownRuleNames(t *testing.T) {
   root := seedCommandLintCorpusProject(t, `{"rules":{"made-up-rule":"error"}}`, "export const value: string = \"ok\";\n")
   args := []string{"check", "--cwd", root, "--noEmit", "--plugins-json", lintManifest(t)}
-  code, stdout, stderr := captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr := runCommand(t, args)
   const warning = "@ttsc/lint: ignoring unknown rule \"made-up-rule\"\n"
   if code != 0 || stdout != "" || stderr != warning {
     t.Fatalf("original unknown corpus mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   seedLintRules(t, root, map[string]string{})
-  code, stdout, stderr = captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr = runCommand(t, args)
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("known-empty control mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

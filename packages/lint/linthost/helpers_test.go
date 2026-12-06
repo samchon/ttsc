@@ -5,8 +5,10 @@
 package linthost
 
 import (
+  "bytes"
   "encoding/json"
   "fmt"
+  "io"
   "net/url"
   "os"
   "path/filepath"
@@ -232,53 +234,19 @@ func seedProjectTtsc(t *testing.T, root string) string {
   return launcher
 }
 
-// captureCommandOutput records stdout and stderr for command-frontdoor tests.
+// captureCommandOutput records stdout and stderr for command-frontdoor tests
+// without mutating process-global os.Stdout or os.Stderr.
 //
-// The lint package writes directly to process streams because it is a native
-// sidecar command. Capturing the real streams keeps tests close to host
-// behavior while still allowing assertions on rendered diagnostics.
-//
-// 1. Swap os.Stdout and os.Stderr for temporary files around the command.
-// 2. Execute the command and close files before reading captured output.
-// 3. Restore process streams before returning to the caller.
-func captureCommandOutput(t *testing.T, fn func() int) (int, string, string) {
+// 1. Allocate isolated in-memory buffers for stdout and stderr.
+// 2. Pass the writers to fn and record rendered rule behavioral witnesses.
+// 3. Return the exit status and captured stream strings.
+func captureCommandOutput(t *testing.T, fn func(stdout, stderr io.Writer) int) (int, string, string) {
   t.Helper()
-  prevOut, prevErr := os.Stdout, os.Stderr
-  outputDirectory := t.TempDir()
-  outWriter, err := os.Create(filepath.Join(outputDirectory, "stdout"))
-  if err != nil {
-    t.Fatal(err)
-  }
-  errWriter, err := os.Create(filepath.Join(outputDirectory, "stderr"))
-  if err != nil {
-    t.Fatal(err)
-  }
-  os.Stdout = outWriter
-  os.Stderr = errWriter
-  defer func() {
-    os.Stdout = prevOut
-    os.Stderr = prevErr
-  }()
-  code := fn()
-  if err := outWriter.Close(); err != nil {
-    t.Fatal(err)
-  }
-  if err := errWriter.Close(); err != nil {
-    t.Fatal(err)
-  }
-  os.Stdout = prevOut
-  os.Stderr = prevErr
-  out, err := os.ReadFile(outWriter.Name())
-  if err != nil {
-    t.Fatal(err)
-  }
-  errOut, err := os.ReadFile(errWriter.Name())
-  if err != nil {
-    t.Fatal(err)
-  }
-  stderr := string(errOut)
+  var stdout, stderr bytes.Buffer
+  code := fn(&stdout, &stderr)
+  stderrText := stderr.String()
   public := registeredBuiltInNonFormatRuleSet()
-  normalizedStderr := ansiControlSequencePattern.ReplaceAllString(stderr, "")
+  normalizedStderr := ansiControlSequencePattern.ReplaceAllString(stderrText, "")
   for _, match := range renderedRuleDiagnosticPattern.FindAllStringSubmatch(normalizedStderr, -1) {
     if len(match) != 2 {
       continue
@@ -291,7 +259,25 @@ func captureCommandOutput(t *testing.T, fn func() int) (int, string, string) {
       )
     }
   }
-  return code, string(out), stderr
+  return code, stdout.String(), stderrText
+}
+
+// runCommand invokes the command dispatcher with isolated in-memory stdout and
+// stderr buffers and empty stdin.
+func runCommand(t *testing.T, args []string) (int, string, string) {
+  t.Helper()
+  return captureCommandOutput(t, func(stdout, stderr io.Writer) int {
+    return runWithIO(args, nil, stdout, stderr)
+  })
+}
+
+// runCommandWithStdin invokes the command dispatcher with an explicit in-memory
+// stdin reader and isolated stdout and stderr buffers.
+func runCommandWithStdin(t *testing.T, input string, args []string) (int, string, string) {
+  t.Helper()
+  return captureCommandOutput(t, func(stdout, stderr io.Writer) int {
+    return runWithIO(args, strings.NewReader(input), stdout, stderr)
+  })
 }
 
 // seedLintProject materializes a minimal project for command-frontdoor tests.

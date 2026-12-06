@@ -123,9 +123,7 @@ func TestCommandFormatPrintWidthConvergesOnUnbracedControlFlow(t *testing.T) {
       main := filepath.Join(root, "src", "main.ts")
       var previous string
       for pass := 0; pass < 2; pass++ {
-        code, _, stderr := captureCommandOutput(t, func() int {
-          return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t), "--single-threaded"})
-        })
+        code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t), "--single-threaded"})
         if code != 0 {
           t.Fatalf("pass %d: code=%d stderr=%q", pass, code, stderr)
         }
@@ -153,9 +151,7 @@ func TestCommandFormatPrintWidthConvergesOnUnbracedControlFlow(t *testing.T) {
   seedLintConfig(t, root, map[string]any{"format": map[string]any{"printWidth": 40}})
   var previous string
   for pass := 0; pass < 2; pass++ {
-    code, _, stderr := captureCommandOutput(t, func() int {
-      return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t), "--single-threaded"})
-    })
+    code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t), "--single-threaded"})
     if code != 0 {
       t.Fatalf("braced pass %d: code=%d stderr=%q", pass, code, stderr)
     }

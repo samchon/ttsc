@@ -22,13 +22,11 @@ import (
 // @evidence contracts/testing.md#execution-ownership TestCommandFixRejectsEmitFlag is a selected Go unit entry calling command dispatch or its owning helper in-process; output capture observes the owned stdout/stderr route without building a native artifact, installing a consumer or spawning a product process.
 func TestCommandFixRejectsEmitFlag(t *testing.T) {
   root := seedLintProject(t, "const value = 1;\nJSON.stringify(value);\n")
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "fix",
-      "--emit",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "fix",
+    "--emit",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 {
     t.Fatalf("expected exit code 2, got code=%d stdout=%q stderr=%q", code, stdout, stderr)

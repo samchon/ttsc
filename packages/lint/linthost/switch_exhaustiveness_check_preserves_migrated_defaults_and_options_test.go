@@ -116,9 +116,7 @@ switch (oldDefaultComment) { case "known": break; /* no default */ }
   for _, test := range cases {
     writeFile(t, filepath.Join(root, "src", "main.ts"), test.source)
     seedLintConfig(t, root, map[string]any{"rules": map[string]any{switchExhaustivenessCheckRuleName: test.setting}})
-    code, stdout, stderr := captureCommandOutput(t, func() int {
-      return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-    })
+    code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
     if stdout != "" {
       t.Fatalf("%s wrote stdout: %q", test.name, stdout)
     }

@@ -10,6 +10,7 @@ import (
   "fmt"
   "io"
   "os"
+  "strings"
 )
 
 // Version is the build banner string the `version` subcommand prints.
@@ -83,22 +84,36 @@ func MainWithIO(args []string, stdout, stderr io.Writer) int {
   }
 }
 
-// run is the package-local dispatcher invoked by Main and by the package's
-// command tests, which exercise subcommand routing through the same entry point
-// the CLI uses.
+// run is the package-local dispatcher invoked by Main.
 func run(args []string) int {
+  return runWithIO(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+// runWithIO dispatches every lint subcommand with explicit standard streams so
+// callers and in-process tests can observe output without replacing
+// process-global os.Stdin, os.Stdout or os.Stderr.
+func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+  if stdin == nil {
+    stdin = strings.NewReader("")
+  }
+  if stdout == nil {
+    stdout = io.Discard
+  }
+  if stderr == nil {
+    stderr = io.Discard
+  }
   if len(args) == 0 {
-    fmt.Fprintln(os.Stderr, "@ttsc/lint: command required (expected check|fix|format|build|transform|lsp-*|version)")
+    fmt.Fprintln(stderr, "@ttsc/lint: command required (expected check|fix|format|build|transform|lsp-*|version)")
     return 2
   }
   switch args[0] {
   case "-v", "--version", "version":
     // Don't pay contributor-registration cost for the version banner.
-    fmt.Fprintf(os.Stdout, "@ttsc/lint %s\n", Version)
+    fmt.Fprintf(stdout, "@ttsc/lint %s\n", Version)
     return 0
   case "check", "check-serve", "fix", "format", "build", "transform", "project-inputs", "lsp-command-ids", "lsp-code-action-kinds", "lsp-diagnostics", "lsp-project-diagnostics", "lsp-code-actions", "lsp-execute-command", "lsp-hints", "graph-nodes", "lsp-serve":
   default:
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: unknown command %q\n", args[0])
+    fmt.Fprintf(stderr, "@ttsc/lint: unknown command %q\n", args[0])
     return 2
   }
   // Wire init-time contributor rules into the engine's dispatch table once,
@@ -106,37 +121,37 @@ func run(args []string) int {
   registerContributorsOnce()
   switch args[0] {
   case "check":
-    return RunCheck(args[1:])
+    return RunCheckWithIO(args[1:], stdout, stderr)
   case "check-serve":
-    return RunCheckServe(os.Stdin, os.Stdout, args[1:])
+    return runCheckServeWithIO(stdin, stdout, stderr, args[1:])
   case "fix":
-    return RunFix(args[1:])
+    return runFixWithIO(args[1:], stdout, stderr)
   case "format":
-    return RunFormat(args[1:])
+    return runFormatWithIO(args[1:], stdout, stderr)
   case "build":
-    return RunBuild(args[1:])
+    return RunBuildWithIO(args[1:], stdout, stderr)
   case "transform":
-    return RunTransform(args[1:])
+    return RunTransformWithIO(args[1:], stdout, stderr)
   case "project-inputs":
-    return RunProjectInputs(args[1:])
+    return runProjectInputsWithIO(args[1:], stdout, stderr)
   case "lsp-command-ids":
-    return RunLSPCommandIDs(args[1:])
+    return runLSPCommandIDsWithIO(args[1:], stdout, stderr)
   case "lsp-code-action-kinds":
-    return RunLSPCodeActionKinds(args[1:])
+    return runLSPCodeActionKindsWithIO(args[1:], stdout, stderr)
   case "lsp-diagnostics":
-    return RunLSPDiagnostics(args[1:])
+    return runLSPDiagnosticsWithIO(args[1:], stdout, stderr)
   case "lsp-project-diagnostics":
-    return RunLSPProjectDiagnostics(args[1:])
+    return runLSPProjectDiagnosticsWithIO(args[1:], stdout, stderr)
   case "lsp-code-actions":
-    return RunLSPCodeActions(args[1:])
+    return runLSPCodeActionsWithIO(args[1:], stdout, stderr)
   case "lsp-execute-command":
-    return RunLSPExecuteCommand(args[1:])
+    return runLSPExecuteCommandWithIO(args[1:], stdin, stdout, stderr)
   case "lsp-hints":
-    return RunLSPHints(args[1:])
+    return runLSPHintsWithIO(args[1:], stdout, stderr)
   case "graph-nodes":
-    return RunGraphNodes(args[1:])
+    return runGraphNodesWithIO(args[1:], stdout, stderr)
   case "lsp-serve":
-    return RunLSPServe(os.Stdin, os.Stdout, args[1:])
+    return runLSPServeWithIO(stdin, stdout, stderr, args[1:])
   }
   return 2
 }

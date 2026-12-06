@@ -40,9 +40,7 @@ func TestCommandFormatDecoratedDeclarationIndentIsIdempotent(t *testing.T) {
   main := filepath.Join(root, "src", "main.ts")
 
   for pass := 0; pass < 2; pass++ {
-    code, _, stderr := captureCommandOutput(t, func() int {
-      return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
-    })
+    code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
     if code != 0 {
       t.Fatalf("pass %d: format exited %d stderr=%q", pass, code, stderr)
     }

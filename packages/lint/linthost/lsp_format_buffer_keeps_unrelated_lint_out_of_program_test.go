@@ -58,10 +58,10 @@ func TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram(t *testing.T) {
     if err != nil {
       t.Fatal(err)
     }
-    code, stdout, stderr := captureCommandOutputWithStdin(t, buffer, func() int {
-      return run([]string{"lsp-execute-command", "--cwd", root,
-        "--plugins-json", lintManifest(t), "--command", commandFormatDocument,
-        "--arguments-json", string(args), "--content-stdin"})
+    code, stdout, stderr := runCommandWithStdin(t, buffer, []string{
+      "lsp-execute-command", "--cwd", root,
+      "--plugins-json", lintManifest(t), "--command", commandFormatDocument,
+      "--arguments-json", string(args), "--content-stdin",
     })
     if code != 2 || stdout != "" || !strings.Contains(stderr, `invalid options for rule "no-var": rule does not accept options`) {
       t.Fatalf("invalid lint configuration: code=%d stdout=%q stderr=%q", code, stdout, stderr)

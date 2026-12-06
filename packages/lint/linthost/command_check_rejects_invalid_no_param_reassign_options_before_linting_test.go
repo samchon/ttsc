@@ -70,12 +70,10 @@ JSON.stringify(mutate);
           "no-param-reassign": []any{"error", tc.options},
         },
       })
-      code, stdout, stderr := captureCommandOutput(t, func() int {
-        return run([]string{
-          "check",
-          "--cwd", root,
-          "--plugins-json", lintManifest(t),
-        })
+      code, stdout, stderr := runCommand(t, []string{
+        "check",
+        "--cwd", root,
+        "--plugins-json", lintManifest(t),
       })
       if code != 2 || stdout != "" || stderr != tc.want || strings.Contains(stderr, "[no-param-reassign]") {
         t.Fatalf("invalid no-param-reassign command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

@@ -26,12 +26,10 @@ func runSwitchExhaustivenessCheckForTest(
   seedLintConfig(t, root, map[string]any{
     "rules": map[string]any{switchExhaustivenessCheckRuleName: setting},
   })
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if stdout != "" {
     t.Fatalf("switch-exhaustiveness-check wrote stdout: %q", stdout)

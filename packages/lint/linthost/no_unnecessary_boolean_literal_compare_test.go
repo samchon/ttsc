@@ -35,12 +35,10 @@ JSON.stringify(yes);
 `)
   seedLintRules(t, root, map[string]string{"typescript/no-unnecessary-boolean-literal-compare": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/no-unnecessary-boolean-literal-compare]") {
     t.Fatalf("no-unnecessary-boolean-literal-compare diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

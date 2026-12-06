@@ -23,9 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns build dispatch into the shared flag validator; check conflict and successful custom output emission are separate cases.
 // @evidence contracts/testing.md#execution-ownership TestCommandBuildRejectsConflictingEmitFlags is a selected Go unit entry calling command dispatch or its owning helper in-process; output capture observes the owned stdout/stderr route without building a native artifact, installing a consumer or spawning a product process.
 func TestCommandBuildRejectsConflictingEmitFlags(t *testing.T) {
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"build", "--emit", "--noEmit"})
-  })
+  code, stdout, stderr := runCommand(t, []string{"build", "--emit", "--noEmit"})
   if code != 2 || stdout != "" || !strings.Contains(stderr, "mutually exclusive") {
     t.Fatalf("build flag conflict mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

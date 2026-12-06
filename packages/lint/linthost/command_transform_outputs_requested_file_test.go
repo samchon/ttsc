@@ -26,13 +26,11 @@ import (
 func TestCommandTransformOutputsRequestedFile(t *testing.T) {
   root := seedLintProject(t, "export const value = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "off"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "transform",
-      "--cwd", root,
-      "--file", filepath.Join(root, "src", "main.ts"),
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "transform",
+    "--cwd", root,
+    "--file", filepath.Join(root, "src", "main.ts"),
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stderr != "" || !strings.Contains(stdout, "exports.value") {
     t.Fatalf("transform mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

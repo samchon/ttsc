@@ -24,15 +24,13 @@ func runLSPCodeActionsForRangeForTest(
   contextJSON string,
 ) []lspCodeAction {
   t.Helper()
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-code-actions",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--uri", uri,
-      "--range-json", rangeJSON,
-      "--context-json", contextJSON,
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-code-actions",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--uri", uri,
+    "--range-json", rangeJSON,
+    "--context-json", contextJSON,
   })
   if code != 0 || stderr != "" {
     t.Fatalf("lsp-code-actions mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

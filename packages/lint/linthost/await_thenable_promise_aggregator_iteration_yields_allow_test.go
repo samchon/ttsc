@@ -36,12 +36,10 @@ Promise.race(structuralPromises);
 `)
   seedLintRules(t, root, map[string]string{"typescript/await-thenable": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || strings.Contains(stderr, "[typescript/await-thenable]") {
     t.Fatalf("Promise-yielding custom iterables were reported: code=%d stdout=%q stderr=%q", code, stdout, stderr)

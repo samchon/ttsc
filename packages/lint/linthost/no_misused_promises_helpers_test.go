@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "io"
-  "os"
   "path/filepath"
   "reflect"
   "regexp"
@@ -80,9 +78,7 @@ func runNoMisusedPromisesCase(
   seedLintConfig(t, root, map[string]any{
     "rules": map[string]any{"typescript/no-misused-promises": setting},
   })
-  code, stdout, stderr := captureNoMisusedPromisesOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   rendered := noMisusedPromisesANSI.ReplaceAllString(stderr, "")
   matches := noMisusedPromisesRenderedDiagnostic.FindAllStringSubmatch(rendered, -1)
   lines := make([]int, 0, len(matches))
@@ -95,41 +91,4 @@ func runNoMisusedPromisesCase(
   }
   sort.Ints(lines)
   return lines, code, stdout, stderr
-}
-
-func captureNoMisusedPromisesOutput(t *testing.T, runCommand func() int) (int, string, string) {
-  t.Helper()
-  stdoutFile, err := os.CreateTemp(t.TempDir(), "stdout-*.txt")
-  if err != nil {
-    t.Fatal(err)
-  }
-  stderrFile, err := os.CreateTemp(t.TempDir(), "stderr-*.txt")
-  if err != nil {
-    t.Fatal(err)
-  }
-  previousOut, previousErr := os.Stdout, os.Stderr
-  os.Stdout, os.Stderr = stdoutFile, stderrFile
-  code := runCommand()
-  os.Stdout, os.Stderr = previousOut, previousErr
-  if _, err := stdoutFile.Seek(0, 0); err != nil {
-    t.Fatal(err)
-  }
-  if _, err := stderrFile.Seek(0, 0); err != nil {
-    t.Fatal(err)
-  }
-  stdout, err := io.ReadAll(stdoutFile)
-  if err != nil {
-    t.Fatal(err)
-  }
-  stderr, err := io.ReadAll(stderrFile)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if err := stdoutFile.Close(); err != nil {
-    t.Fatal(err)
-  }
-  if err := stderrFile.Close(); err != nil {
-    t.Fatal(err)
-  }
-  return code, string(stdout), string(stderr)
 }

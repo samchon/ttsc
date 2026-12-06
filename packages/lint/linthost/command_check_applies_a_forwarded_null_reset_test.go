@@ -45,9 +45,7 @@ func TestCommandCheckAppliesAForwardedNullReset(t *testing.T) {
   writeFile(t, filepath.Join(root, "src", "main.ts"), "export const value: number = 1;\n")
 
   check := func(tsgoArgs string) (int, string) {
-    code, _, stderr := captureCommandOutput(t, func() int {
-      return run([]string{"check", "--cwd", root, "--tsgo-args", tsgoArgs})
-    })
+    code, _, stderr := runCommand(t, []string{"check", "--cwd", root, "--tsgo-args", tsgoArgs})
     return code, stderr
   }
 

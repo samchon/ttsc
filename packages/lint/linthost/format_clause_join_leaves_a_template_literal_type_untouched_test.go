@@ -28,12 +28,10 @@ func TestFormatClauseJoinLeavesATemplateLiteralTypeUntouched(t *testing.T) {
     "outer:\n  {\n    const v: `a${string}\n     b` = z;\n  }\n",
   )
   seedLintConfig(t, root, map[string]any{"format": map[string]any{}})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "format",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "format",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("format command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

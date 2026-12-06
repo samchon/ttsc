@@ -55,12 +55,10 @@ func assertNoUnsafeAssignmentFileCase(t *testing.T, fileName, source string) {
 
   root := seedNoUnsafeAssignmentProject(t, fileName, source)
   seedLintRules(t, root, map[string]string{"typescript/no-unsafe-assignment": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
 
   rendered := noUnsafeAssignmentANSI.ReplaceAllString(stderr, "")

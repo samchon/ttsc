@@ -28,9 +28,7 @@ func TestCommandFormatSkipsUnusedProjectChecks(t *testing.T) {
   beforeCalls := dirtyBufferFormatProjectCalls.Load()
   format := func() {
     t.Helper()
-    code, stdout, stderr := captureCommandOutput(t, func() int {
-      return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
-    })
+    code, stdout, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
     if code != 0 || stdout != "" || stderr != "" {
       t.Fatalf("format command: code=%d stdout=%q stderr=%q", code, stdout, stderr)
     }

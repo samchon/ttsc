@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "io"
   "os"
   "slices"
 
@@ -29,7 +30,11 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work Acquisition uses dependency-validated config reuse and, when installed by the resident host, its warm Program policy. Project evaluation uses the current Program cycle, with resident updates/request setup owning invalidation; the command adds no separate artifact-response cache. Caller result reuse requires unchanged project/rule inputs and valid published state, not merely equal addresses or a quiet watcher.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The acquisition callback drops one-shot checker state on all later returns; a resident acquisition preserves the warm Program under its host owner instead. Graph records and JSON buffers are temporary for this invocation, with nested field backing potentially shared with publisher state. The latest project cycle and config/Program caches can outlive the command under their separate owners; this entry sets no node/payload-byte cap, cache eviction or caller deadline.
 func RunGraphNodes(args []string) int {
-  opts, ok := parseLSPCommandOptions("graph-nodes", args)
+  return runGraphNodesWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runGraphNodesWithIO(args []string, stdout, stderr io.Writer) int {
+  opts, ok := parseLSPCommandOptionsWithIO("graph-nodes", args, stderr)
   if !ok {
     return 2
   }
@@ -37,21 +42,22 @@ func RunGraphNodes(args []string) int {
   if code != 0 {
     return code
   }
-  return writeJSON(nodes)
+  return writeJSONWithIO(stdout, stderr, nodes)
 }
 
 // computeGraphNodes builds the artifact set for one project. Split from
 // RunGraphNodes so a resident loop can reuse it over a warm Program, the same
 // split computeLSPHints takes.
 func computeGraphNodes(opts *lspCommandOptions) ([]publicrule.GraphNode, int) {
+  stderr := opts.stderrWriter()
   rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine.SetCurrentDirectory(opts.cwd)
@@ -67,7 +73,7 @@ func computeGraphNodes(opts *lspCommandOptions) ([]publicrule.GraphNode, int) {
     defer closeProgram()
   }
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: %v\n", err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
   }
   if prog == nil || len(parseDiags) > 0 {
@@ -76,7 +82,7 @@ func computeGraphNodes(opts *lspCommandOptions) ([]publicrule.GraphNode, int) {
     // would make a consumer treat a syntax error mid-typing as a broken plugin.
     return []publicrule.GraphNode{}, 0
   }
-  return collectProjectGraphNodes(prog.runProjectCycle(engine)), 0
+  return collectProjectGraphNodes(stderr, prog.runProjectCycle(engine)), 0
 }
 
 // hasGraphPublisher reports whether any declared project rule can publish
@@ -121,7 +127,7 @@ func (e *Engine) hasGraphPublisher() (publishes bool, needsChecker bool) {
 // passed and published state: a rule that failed materialized a description of
 // a Program it just rejected, and indexing that would answer questions from
 // facts the rule itself disowns.
-func collectProjectGraphNodes(cycle *projectCycle) []publicrule.GraphNode {
+func collectProjectGraphNodes(stderr io.Writer, cycle *projectCycle) []publicrule.GraphNode {
   if cycle == nil || cycle.results == nil {
     return nil
   }
@@ -143,7 +149,7 @@ func collectProjectGraphNodes(cycle *projectCycle) []publicrule.GraphNode {
     if snapshot.Status != publicrule.ProjectRulePassed || snapshot.State == nil {
       continue
     }
-    nodes = append(nodes, ruleGraphNodes(name, provider, result, snapshot)...)
+    nodes = append(nodes, ruleGraphNodes(stderr, name, provider, result, snapshot)...)
   }
   return dropUnusableGraphNodes(nodes)
 }
@@ -153,15 +159,19 @@ func collectProjectGraphNodes(cycle *projectCycle) []publicrule.GraphNode {
 // The barrier matches the metadata-inspection contract: a contributor panicking
 // while describing itself loses its contribution rather than the process.
 func ruleGraphNodes(
+  stderr io.Writer,
   name string,
   provider publicrule.GraphRule,
   result projectCycleResult,
   snapshot publicrule.ProjectRuleResult,
 ) (nodes []publicrule.GraphNode) {
+  if stderr == nil {
+    stderr = os.Stderr
+  }
   defer func() {
     if recovered := recover(); recovered != nil {
       fmt.Fprintf(
-        os.Stderr,
+        stderr,
         "@ttsc/lint: project rule %q panicked while publishing graph nodes: %v; dropping its artifacts\n",
         name,
         recovered,

@@ -37,9 +37,7 @@ func TestCommandFormatConvergesOnLeadingSemiGuardInCallback(t *testing.T) {
   })
   main := filepath.Join(root, "src", "main.ts")
 
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 0 || strings.Contains(stderr, "did not converge") {
     t.Fatalf("format did not converge: code=%d stderr=%q", code, stderr)
   }
@@ -56,9 +54,7 @@ func TestCommandFormatConvergesOnLeadingSemiGuardInCallback(t *testing.T) {
   }
 
   // Second run must be a no-op (true fixed point).
-  code2, _, _ := captureCommandOutput(t, func() int {
-    return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code2, _, _ := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
   second, err := os.ReadFile(main)
   if err != nil {
     t.Fatalf("ReadFile: %v", err)

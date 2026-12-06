@@ -39,14 +39,12 @@ func executeLSPCommandEditWithArgumentsForTest(
   if err != nil {
     t.Fatal(err)
   }
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-execute-command",
-      "--cwd", root,
-      "--plugins-json", pluginsJSON,
-      "--command", command,
-      "--arguments-json", string(argsJSON),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-execute-command",
+    "--cwd", root,
+    "--plugins-json", pluginsJSON,
+    "--command", command,
+    "--arguments-json", string(argsJSON),
   })
   if code != 0 || stderr != "" {
     t.Fatalf("lsp-execute-command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

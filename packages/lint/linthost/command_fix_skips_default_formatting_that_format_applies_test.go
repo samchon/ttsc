@@ -34,12 +34,10 @@ func TestCommandFixSkipsDefaultFormattingThatFormatApplies(t *testing.T) {
 
   fixRoot := seedLintProject(t, source)
   seedLintRules(t, fixRoot, map[string]string{"no-var": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "fix",
-      "--cwd", fixRoot,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "fix",
+    "--cwd", fixRoot,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("fix mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -54,12 +52,10 @@ func TestCommandFixSkipsDefaultFormattingThatFormatApplies(t *testing.T) {
 
   formatRoot := seedLintProject(t, source)
   seedLintRules(t, formatRoot, map[string]string{"no-var": "error"})
-  code, stdout, stderr = captureCommandOutput(t, func() int {
-    return run([]string{
-      "format",
-      "--cwd", formatRoot,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr = runCommand(t, []string{
+    "format",
+    "--cwd", formatRoot,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("format mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

@@ -23,9 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns an otherwise known transform command missing its mandatory option; requested-file output and path normalization execute separately.
 // @evidence contracts/testing.md#execution-ownership TestCommandTransformRequiresFile is a selected Go unit entry calling command dispatch or its owning helper in-process; output capture observes the owned stdout/stderr route without building a native artifact, installing a consumer or spawning a product process.
 func TestCommandTransformRequiresFile(t *testing.T) {
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"transform"})
-  })
+  code, stdout, stderr := runCommand(t, []string{"transform"})
   if code != 2 || stdout != "" || !strings.Contains(stderr, "--file is required") {
     t.Fatalf("transform missing file mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

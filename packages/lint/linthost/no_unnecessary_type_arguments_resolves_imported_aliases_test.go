@@ -48,9 +48,7 @@ export type OwnDefault<T = number> = Contract<T>;
   writeFile(t, filepath.Join(root, "src", "forward.ts"), "export { Contract as ForwardedContract } from './origin';\n")
   const rule = "typescript/no-unnecessary-type-arguments"
   seedLintRules(t, root, map[string]string{rule: "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" {
     t.Fatalf("imported diagnostics: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

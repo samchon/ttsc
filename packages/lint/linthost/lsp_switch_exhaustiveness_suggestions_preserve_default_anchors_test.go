@@ -193,12 +193,10 @@ func applySwitchExhaustivenessSuggestionForTest(
 func assertSwitchExhaustivenessSuggestedSourceForTest(t *testing.T, root string, source string) {
   t.Helper()
   writeFile(t, filepath.Join(root, "src", "main.ts"), source)
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("suggested source did not re-check cleanly: code=%d stdout=%q stderr=%q\n%s", code, stdout, stderr, source)

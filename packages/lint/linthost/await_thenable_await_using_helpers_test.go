@@ -31,12 +31,10 @@ func seedAwaitUsingLintProject(t *testing.T, source string) string {
 // of lint by invoking the real check front door with no lint plugin entry.
 func assertAwaitUsingProjectTypeChecks(t *testing.T, root string) {
   t.Helper()
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", "[]",
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", "[]",
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("await-using fixture does not type-check: code=%d stdout=%q stderr=%q", code, stdout, stderr)

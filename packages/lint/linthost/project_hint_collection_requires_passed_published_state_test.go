@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "io"
   "testing"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
@@ -92,7 +93,7 @@ func TestProjectHintCollectionRequiresPassedPublishedState(t *testing.T) {
     passedName:    SeverityWarn,
     statelessName: SeverityError,
   })
-  hints := collectProjectHints(engine.evaluateProject(publicrule.ProjectIdentity{}, nil, nil))
+  hints := collectProjectHints(io.Discard, engine.evaluateProject(publicrule.ProjectIdentity{}, nil, nil))
   if len(hints) != 1 || hints[0].Insert != passedName {
     t.Fatalf("only passed-and-published hints should survive: %#v", hints)
   }

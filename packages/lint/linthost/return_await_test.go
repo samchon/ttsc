@@ -39,12 +39,10 @@ void main();
 `)
   seedLintRules(t, root, map[string]string{"typescript/return-await": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/return-await]") {
     t.Fatalf("return-await diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

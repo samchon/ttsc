@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "io"
   "sort"
   "testing"
 
@@ -27,7 +28,7 @@ func TestJSDocCheckTagNamesPublishesCanonicalHints(t *testing.T) {
   const name = "jsdoc/check-tag-names"
   engine := NewEngine(RuleConfig{name: SeverityWarn})
   cycle := engine.evaluateProject(publicrule.ProjectIdentity{}, nil, nil)
-  hints := collectProjectHints(cycle)
+  hints := collectProjectHints(io.Discard, cycle)
 
   tags := make([]string, 0, len(knownJSDocTags))
   for tag := range knownJSDocTags {

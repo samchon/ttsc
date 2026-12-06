@@ -79,9 +79,7 @@ console.log(
   }
 }
 `)
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr, "")
   pattern := regexp.MustCompile(`(?m)(case\.ts|unused\.ts):(\d+):(\d+)\s+-\s+error\s+(TS\d+):\s*\[([@\w/-]+)\]`)
   type diagnostic struct {

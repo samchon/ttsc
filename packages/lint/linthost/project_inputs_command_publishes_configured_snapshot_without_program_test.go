@@ -68,12 +68,10 @@ func TestProjectInputsCommandPublishesConfiguredSnapshotWithoutProgram(t *testin
     },
   })
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "project-inputs",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "project-inputs",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 {
     t.Fatalf("project-inputs exit %d: %s", code, stderr)

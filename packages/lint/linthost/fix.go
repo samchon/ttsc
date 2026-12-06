@@ -9,6 +9,7 @@ package linthost
 
 import (
   "fmt"
+  "io"
   "os"
   "path/filepath"
   "sort"
@@ -35,23 +36,33 @@ const maxFixPasses = 10
 // @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes, reloading Programs after writes so subsequent findings use updated source positions, and reuses the final converged pass's findings instead of repeating an identical file walk on the unmodified Program. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
 func RunFix(args []string) int {
-  opts, err := parseSubcommandFlags("fix", args)
+  return runFixWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runFixWithIO(args []string, stdout, stderr io.Writer) int {
+  if stdout == nil {
+    stdout = io.Discard
+  }
+  if stderr == nil {
+    stderr = io.Discard
+  }
+  opts, err := parseSubcommandFlagsWithIO("fix", args, stdout, stderr)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   if opts.emit {
-    fmt.Fprintln(os.Stderr, "@ttsc/lint fix: --emit is not supported")
+    fmt.Fprintln(stderr, "@ttsc/lint fix: --emit is not supported")
     return 2
   }
   opts.noEmit = true
-  return runFix(opts)
+  return runFix(opts, stdout, stderr)
 }
 
-func runFix(opts *subcommandOpts) int {
+func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   rules, err := loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   // `ttsc fix` runs lint autofixes AND format-rule edits in one pass. Formatting
@@ -67,14 +78,14 @@ func runFix(opts *subcommandOpts) int {
   // website lint docs.
   engine := NewEngineWithResolver(newConfiguredFormatCommandResolver(rules))
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   engine.SetSerial(opts.singleThreaded)
   engine.SetCurrentDirectory(opts.cwd)
   needsRuleChecker := engine.needsStandalone
 
-  prog, code := loadFixProgram(opts, needsRuleChecker)
+  prog, code := loadFixProgram(opts, needsRuleChecker, stderr)
   if code != 0 {
     return code
   }
@@ -104,7 +115,7 @@ func runFix(opts *subcommandOpts) int {
       prog.projectWritableFindings(findings),
     )
     if err != nil {
-      fmt.Fprintln(os.Stderr, err)
+      fmt.Fprintln(stderr, err)
       return 3
     }
     if fixed == 0 {
@@ -113,7 +124,7 @@ func runFix(opts *subcommandOpts) int {
       break
     }
     totalFixes += fixed
-    prog, code = reloadFixProgram(prog, opts, needsRuleChecker)
+    prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr)
     if code != 0 {
       return code
     }
@@ -125,7 +136,7 @@ func runFix(opts *subcommandOpts) int {
     // surface below as ordinary diagnostics, and the exit code below
     // is bumped to 2 so a CI gate like `ttsc fix && echo ok` does not
     // silently accept the buggy-fixer state.
-    fmt.Fprintf(os.Stderr,
+    fmt.Fprintf(stderr,
       "@ttsc/lint: fix cascade did not converge after %d passes; remaining diagnostics are reported below\n",
       maxFixPasses)
   }
@@ -142,12 +153,12 @@ func runFix(opts *subcommandOpts) int {
     var err error
     astDiags, lintDiags, err = collectDiagnostics(prog, engine)
     if err != nil {
-      fmt.Fprintln(os.Stderr, err)
+      fmt.Fprintln(stderr, err)
       return 2
     }
   }
-  warnUnknownRules(os.Stderr, engine.UnknownRules())
-  errCount := shimdw.FormatMixedDiagnostics(os.Stderr, astDiags, lintDiags, opts.cwd)
+  warnUnknownRules(stderr, engine.UnknownRules())
+  errCount := shimdw.FormatMixedDiagnostics(stderr, astDiags, lintDiags, opts.cwd)
   if errCount > 0 {
     return 2
   }
@@ -158,14 +169,14 @@ func runFix(opts *subcommandOpts) int {
     return 2
   }
   if opts.verbose && totalFixes > 0 {
-    fmt.Fprintf(os.Stdout, "@ttsc/lint: fixed=%d edits\n", totalFixes)
+    fmt.Fprintf(stdout, "@ttsc/lint: fixed=%d edits\n", totalFixes)
   }
   return 0
 }
 
 // loadFixProgram loads the TypeScript program for a fix/format pass with
 // NoEmit forced on. Returns (nil, 2) when loading or config parsing fails.
-func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool) (*program, int) {
+func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer) (*program, int) {
   prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     forceNoEmit:        true,
     outDir:             opts.outDir,
@@ -178,11 +189,11 @@ func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool) (*program, int)
     projectIdentity:    opts.projectIdentity,
   })
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: %v\n", err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
   }
   if len(parseDiags) > 0 {
-    shimdw.FormatASTDiagnosticsWithColorAndContext(os.Stderr, parseDiags, opts.cwd)
+    shimdw.FormatASTDiagnosticsWithColorAndContext(stderr, parseDiags, opts.cwd)
     return nil, 2
   }
   return prog, 0
@@ -191,11 +202,11 @@ func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool) (*program, int)
 // reloadFixProgram closes `current` and loads a fresh program from disk.
 // Used between cascade passes so the engine sees edits applied in the
 // previous pass rather than stale in-memory AST nodes.
-func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker bool) (*program, int) {
+func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer) (*program, int) {
   if current != nil {
     current.close()
   }
-  return loadFixProgram(opts, needsRuleChecker)
+  return loadFixProgram(opts, needsRuleChecker, stderr)
 }
 
 // fileFixes groups all pending automatic TextEdit fixes for a single file,

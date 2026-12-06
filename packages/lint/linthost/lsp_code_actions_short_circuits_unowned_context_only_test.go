@@ -30,15 +30,13 @@ func TestLSPCodeActionsShortCircuitsUnownedContextOnly(t *testing.T) {
   if err := os.WriteFile(filepath.Join(root, "src", "main.ts"), []byte("var x = 1\n"), 0o644); err != nil {
     t.Fatal(err)
   }
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-code-actions",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--uri", uri,
-      "--range-json", `{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}`,
-      "--context-json", `{"only":["quickfix.other"]}`,
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-code-actions",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--uri", uri,
+    "--range-json", `{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}`,
+    "--context-json", `{"only":["quickfix.other"]}`,
   })
   if code != 0 || stdout != "[]\n" || stderr != "" {
     t.Fatalf("lsp-code-actions mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

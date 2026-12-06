@@ -126,9 +126,7 @@ func TestCommandFormatRestoresStrandedBraceFromOneLineBlock(t *testing.T) {
 // resulting file text, failing the test when the cascade does not converge.
 func formatOnceForBrace(t *testing.T, root string, main string) string {
   t.Helper()
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 0 || strings.Contains(stderr, "did not converge") {
     t.Fatalf("format did not converge: code=%d stderr=%q", code, stderr)
   }

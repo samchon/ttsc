@@ -34,12 +34,10 @@ JSON.stringify(out);
 `)
   seedLintRules(t, root, map[string]string{"typescript/no-unnecessary-type-arguments": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/no-unnecessary-type-arguments]") {
     t.Fatalf("no-unnecessary-type-arguments diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
