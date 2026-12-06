@@ -1,11 +1,16 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
+import { BoundedMap } from "../transform/utils/BoundedMap";
 import { PROJECT_SELECTION_ENTRIES } from "./PROJECT_SELECTION_ENTRIES";
+import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { readProjectMembershipPolicy } from "./readProjectMembershipPolicy";
 import { readTsconfigReferences } from "./readTsconfigReferences";
 import { readTsconfigSourceSnapshot } from "./readTsconfigSourceSnapshot";
 import { resolveNativeRootPath } from "./resolveNativeRootPath";
+
+/** Maximum retained project-selection memo entries in this process. */
+const MAX_PROJECT_SELECTION_ENTRIES = 256;
 
 /**
  * Read one config's root-file selection and `references`, reusing the memoized
@@ -50,31 +55,36 @@ import { resolveNativeRootPath } from "./resolveNativeRootPath";
  *   Native paragraphs explain metadata and preset-resolution changes, unproven
  *   first reads and the non-atomic observation limit, with reasons for memo states.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   PROJECT_SELECTION_ENTRIES owns strong entries for distinct lexical configs
- *   throughout the process lifetime. There is no eviction or fixed byte bound;
- *   each entry retains a policy, reference list and stamp, not an open file handle.
+ *   PROJECT_SELECTION_ENTRIES is bounded to at most 256 least-recently-used
+ *   lexical configs via BoundedMap, evicting oldest entries in long-running
+ *   processes. Each entry retains a policy, reference list and stamp, not an
+ *   open file handle.
  * @evidence contracts/performance.md#efficient-algorithms
  *   A hit freshly traverses, reads, sorts and hashes the config graph, including
  *   native resolution and source/path bytes, while avoiding policy extraction.
- *   A miss adds the policy reader's locally shared parsing, a separate reference
- *   read and another graph stamp; these phases do not share one transaction.
- *   sameFiles also compares the ordered source list. Exact current bytes and
- *   fresh resolution are needed because metadata and old paths cannot prove it.
+ *   A miss shares one TsconfigReadTransaction across policy and reference
+ *   extraction, followed by a fresh post-read graph stamp so concurrent edits
+ *   stay detectable. sameFiles also compares the ordered source list. Exact
+ *   current bytes and fresh resolution are needed because metadata and old paths
+ *   cannot prove it.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Delivered modules share a policy/reference entry only while a fresh extends
- *   graph, source contents and observed identity spelling match the proven stamp. Newly
- *   installed or redirected presets change that graph and force new extraction.
+ *   graph, source contents and observed identity spelling match the proven stamp.
+ *   Misses reuse the decoded config across policy and reference reads within one
+ *   transaction. Newly installed or redirected presets change that graph and
+ *   force new extraction.
  */
 export function readProjectSelectionEntry(tsconfig: string): {
   policy: ReturnType<typeof readProjectMembershipPolicy>;
   references: readonly string[];
 } {
   const key = path.resolve(tsconfig);
-  const cached = PROJECT_SELECTION_ENTRIES.get(key);
+  const cached = BoundedMap.touch(PROJECT_SELECTION_ENTRIES, key);
   const before = cached === undefined ? undefined : stampOf(key);
   if (cached !== undefined && before === cached.stamp) return cached;
-  const policy = readProjectMembershipPolicy(key);
-  const references = readTsconfigReferences(key);
+  const configs = new TsconfigReadTransaction();
+  const policy = readProjectMembershipPolicy(key, configs);
+  const references = readTsconfigReferences(key, configs);
   const after = stampOf(key);
   const entry = {
     policy,
@@ -86,7 +96,12 @@ export function readProjectSelectionEntry(tsconfig: string): {
         ? after
         : undefined,
   };
-  PROJECT_SELECTION_ENTRIES.set(key, entry);
+  BoundedMap.set(
+    PROJECT_SELECTION_ENTRIES,
+    key,
+    entry,
+    MAX_PROJECT_SELECTION_ENTRIES,
+  );
   return entry;
 }
 

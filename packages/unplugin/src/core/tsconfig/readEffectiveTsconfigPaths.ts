@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import type { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { absolutizePathsTarget } from "./absolutizePathsTarget";
 import { findDeclaredPaths } from "./findDeclaredPaths";
 
@@ -53,18 +54,21 @@ import { findDeclaredPaths } from "./findDeclaredPaths";
  *   Output assembly scans every mapping and target, retaining only strings;
  *   native anchoring and separator conversion also depend on target lengths.
  *   The temporary filtered arrays and output grow with the selected targets.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This reader assembles one paths overlay. The enclosing transform-config
- *   capture owns equivalence across reads through its source-chain signature;
- *   a previous overlay alone does not establish current config contents.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   An optional `TsconfigReadTransaction` shares source, identity and extends
+ *   observations with sibling views within one synchronous read. The enclosing
+ *   transform-config capture owns cross-read equivalence through its
+ *   source-chain signature; a previous overlay alone does not establish current
+ *   config contents.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   Its output is local and handed to the caller.
  */
 export function readEffectiveTsconfigPaths(
   tsconfig: string,
+  configs?: Map<string, unknown> | TsconfigReadTransaction,
 ): Record<string, string[]> {
   const resolved = path.resolve(tsconfig);
-  const declared = findDeclaredPaths(resolved, new Set());
+  const declared = findDeclaredPaths(resolved, new Set(), configs);
   if (declared === null) {
     return {};
   }

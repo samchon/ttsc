@@ -47,18 +47,19 @@ import { startsWithConfigDirTemplate } from "./startsWithConfigDirTemplate";
  *   source/identity witness work; output follows mapping,
  *   list and target lengths; mixed lists retain all entries when materialized.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   One call shares graph observations across scalar, list and paths searches.
+ *   One call shares graph observations across scalar, list and paths searches,
+ *   or across caller-supplied views sharing one `TsconfigReadTransaction`.
  *   Query-local values require matching physical ancestry intersections; every
- *   subsequent call starts a fresh owner to observe changed configuration.
+ *   subsequent independent call starts a fresh owner to observe changed configuration.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   Its output is local and handed to the caller.
  */
 export function readEffectiveTsconfigTemplateCompilerOptions(
   tsconfig: string,
   configDir: string = path.dirname(path.resolve(tsconfig)),
+  configs: TsconfigReadTransaction = new TsconfigReadTransaction(),
 ): Record<string, unknown> {
   const resolved = path.resolve(tsconfig);
-  const configs = new TsconfigReadTransaction();
   const output: Record<string, unknown> = {};
   for (const key of CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS) {
     const declared = findDeclaredCompilerOption(resolved, key, configs);

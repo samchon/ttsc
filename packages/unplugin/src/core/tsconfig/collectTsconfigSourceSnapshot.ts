@@ -1,10 +1,7 @@
-import fs from "node:fs";
 import path from "node:path";
-import { parseJsonc, tsconfigExtendsFileCandidates } from "ttsc/tsconfig";
 
+import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { extendsSpecifiers } from "./extendsSpecifiers";
-import { resolveExtendsConfig } from "./resolveExtendsConfig";
-import { resolveRealPath } from "./resolveRealPath";
 
 /**
  * Capture every config source independently of which option declares a value.
@@ -40,8 +37,9 @@ import { resolveRealPath } from "./resolveRealPath";
  *   ancestry cuts cycles. Native resolution/parsing follows sources, graph
  *   edges and source bytes; copied ancestor sets cost the sum of visited depths.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   The output map is shared across the extends chain, so a config already
- *   read is not read again.
+ *   The output map is shared across the extends chain, and an optional
+ *   `TsconfigReadTransaction` shares raw source bytes, physical cycle identities
+ *   and resolved `extends` edges with other views read in the same transaction.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   The ancestor set is local to each call, and the output map is handed to
  *   the caller.
@@ -50,35 +48,27 @@ export function collectTsconfigSourceSnapshot(
   tsconfig: string,
   seen: Set<string>,
   output: Map<string, string | null>,
+  configs: TsconfigReadTransaction = new TsconfigReadTransaction(),
 ): void {
   const resolved = path.resolve(tsconfig);
   if (output.has(resolved)) return;
-  const canonical = resolveRealPath(resolved);
+  const canonical = configs.canonicalPath(resolved);
   if (seen.has(canonical)) return;
   const ancestors = new Set([...seen, canonical]);
 
-  let contents: string;
-  let parsed: { extends?: unknown };
-  try {
-    contents = fs.readFileSync(resolved, "utf8");
-    output.set(resolved, contents);
-    parsed = parseJsonc(contents) as typeof parsed;
-  } catch {
-    output.set(resolved, null);
-    return;
-  }
-  if (typeof parsed !== "object" || parsed === null) return;
+  const { contents, parsed } = configs.readSource(resolved);
+  output.set(resolved, contents);
+  if (parsed === null) return;
 
-  for (const specifier of extendsSpecifiers(parsed.extends)) {
-    const base = resolveExtendsConfig(resolved, specifier);
-    if (base !== null) {
-      collectTsconfigSourceSnapshot(base, ancestors, output);
+  for (const specifier of extendsSpecifiers(
+    (parsed as { extends?: unknown }).extends,
+  )) {
+    const edge = configs.resolveEdge(resolved, specifier);
+    if (edge.file !== null) {
+      collectTsconfigSourceSnapshot(edge.file, ancestors, output, configs);
       continue;
     }
-    for (const candidate of tsconfigExtendsFileCandidates(
-      resolved,
-      specifier,
-    ) ?? []) {
+    for (const candidate of edge.candidates) {
       if (!output.has(candidate)) output.set(candidate, null);
     }
   }
