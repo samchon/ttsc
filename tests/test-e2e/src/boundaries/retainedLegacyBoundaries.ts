@@ -76,16 +76,7 @@ import { test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values }
 import { test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered } from "../features/ttsc/ttsx-runtime/test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered";
 import { test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache } from "../features/ttsc/ttsx-runtime/test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache";
 import { test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry } from "../features/ttsc/ttsx-runtime/test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry";
-import { test_bun_adapter_forwards_bundler_build_start } from "../features/unplugin/native-plugins/adapters/test_bun_adapter_forwards_bundler_build_start";
 import { test_bun_content_mapper_permissions_and_dependencies } from "../features/unplugin/native-plugins/adapters/test_bun_content_mapper_permissions_and_dependencies";
-import { test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order } from "../features/unplugin/native-plugins/adapters/test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order";
-import { test_bun_register_preload_only_registers_a_single_default_plugin } from "../features/unplugin/native-plugins/adapters/test_bun_register_preload_only_registers_a_single_default_plugin";
-import { test_bun_runtime_does_not_rehash_the_project_per_module } from "../features/unplugin/native-plugins/adapters/test_bun_runtime_does_not_rehash_the_project_per_module";
-import { test_turbopack_loader_keeps_its_worker_through_a_failed_compile } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_keeps_its_worker_through_a_failed_compile";
-import { test_turbopack_loader_passes_through_an_out_of_program_module } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_passes_through_an_out_of_program_module";
-import { test_real_native_envelope_shared_corpus } from "../features/unplugin/native-plugins/envelope/test_real_native_envelope_shared_corpus";
-import { case_explicit_precompilation_overlaps_project_gates } from "../features/unplugin/scenes/case_explicit_precompilation_overlaps_project_gates";
-import { case_unproven_plugin_source_is_rejected_after_native_preparation } from "../features/unplugin/scenes/case_unproven_plugin_source_is_rejected_after_native_preparation";
 import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
 
 type Cell =
@@ -194,14 +185,6 @@ const SCENARIOS: Record<
   "linux-arm64": [],
   "darwin-arm64": [],
   "linux-x64-typescript-7.1": [
-    [
-      "case_explicit_precompilation_overlaps_project_gates",
-      case_explicit_precompilation_overlaps_project_gates,
-    ],
-    [
-      "case_unproven_plugin_source_is_rejected_after_native_preparation",
-      case_unproven_plugin_source_is_rejected_after_native_preparation,
-    ],
     [
       "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
       test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched,
@@ -465,34 +448,6 @@ const SCENARIOS: Record<
     [
       "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry",
       test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry,
-    ],
-    [
-      "test_bun_adapter_forwards_bundler_build_start",
-      test_bun_adapter_forwards_bundler_build_start,
-    ],
-    [
-      "test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order",
-      test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order,
-    ],
-    [
-      "test_bun_register_preload_only_registers_a_single_default_plugin",
-      test_bun_register_preload_only_registers_a_single_default_plugin,
-    ],
-    [
-      "test_bun_runtime_does_not_rehash_the_project_per_module",
-      test_bun_runtime_does_not_rehash_the_project_per_module,
-    ],
-    [
-      "test_turbopack_loader_keeps_its_worker_through_a_failed_compile",
-      test_turbopack_loader_keeps_its_worker_through_a_failed_compile,
-    ],
-    [
-      "test_turbopack_loader_passes_through_an_out_of_program_module",
-      test_turbopack_loader_passes_through_an_out_of_program_module,
-    ],
-    [
-      "test_real_native_envelope_shared_corpus",
-      test_real_native_envelope_shared_corpus,
     ],
   ],
 };

@@ -28,7 +28,7 @@ The domain records keep some legacy registrations as the only executed owner of 
 | Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
 | Linux arm64 | The `runtime`, `metro` and `graph` batches |
 | macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 75 fallback callbacks without another owner |
+| Linux x64 (7.1) | The `bun` batch and the 66 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -61,6 +61,7 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | A typed lint config loaded without a ttsx on PATH | None | `utility/lint-config-transport`, whose installed command now names no ttsx and drops every PATH directory holding one |
 | The legacy installation wrapper, Evidence consumer wrapper, 41-row consumer provenance control and Go native transformer sidecar duplicate | `test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners`, its two adjacent provenance units, `test_evidence_config_preserves_public_rule_types` and the 48 `packages/evidence/native` Go tests | `packaging.install` (and its peer packaging boundaries), `evidence.consumer`, `evidence.backend`, `compiler.scripted-transport`, `test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection` and `utility/linked-emit` |
 | Four promoted compiler and watch boundaries (resolution recorder, transform-host failure recovery, shared compiler Program corpus and project-rule lifecycle) | `test_plugin_failure_recheck_follows_the_transform_host_report`, `TestProjectIdentityMintsDistinctProgramLifecycles` and the compiler/watch units | `compiler.resolution-recorder`, `compiler.transform-host-failure`, `compiler.shared-program` and `watch-project-rule-lifecycle` on Linux arm64 |
+| Nine unplugin adapter, precompilation and envelope scenarios (Bun hooks/registration/runtime, Turbopack failure/pass-through, explicit precompilation gates, unproven plugin source preparation and the real-native envelope corpus) | `test_build_cache_leases_follow_compiler_and_session_ownership`, `test_bun_register_preloads_the_runtime_transform_plugin`, `test_bun_registration_locks_detached_pending_options`, `test_failed_module_source_throws_literal_diagnostics`, `test_plugin_preparation_reuses_only_qualified_source_witnesses` and the precompilation units | `unplugin.bun-lifecycle`, `unplugin.turbopack-loader`, `unplugin.precompile-preparation` and `unplugin.envelope-corpus` |
 
 The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.
 

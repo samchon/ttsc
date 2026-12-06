@@ -498,6 +498,18 @@
           "id": "unplugin.shared-compile"
         },
         {
+          "id": "unplugin.bun-lifecycle"
+        },
+        {
+          "id": "unplugin.turbopack-loader"
+        },
+        {
+          "id": "unplugin.precompile-preparation"
+        },
+        {
+          "id": "unplugin.envelope-corpus"
+        },
+        {
           "id": "packaging.unplugin-declarations"
         },
         {
@@ -562,12 +574,6 @@
         },
         {
           "id": "test_bun_content_mapper_permissions_and_dependencies"
-        },
-        {
-          "id": "case_explicit_precompilation_overlaps_project_gates"
-        },
-        {
-          "id": "case_unproven_plugin_source_is_rejected_after_native_preparation"
         },
         {
           "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
@@ -766,27 +772,6 @@
         },
         {
           "id": "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry"
-        },
-        {
-          "id": "test_bun_adapter_forwards_bundler_build_start"
-        },
-        {
-          "id": "test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order"
-        },
-        {
-          "id": "test_bun_register_preload_only_registers_a_single_default_plugin"
-        },
-        {
-          "id": "test_bun_runtime_does_not_rehash_the_project_per_module"
-        },
-        {
-          "id": "test_turbopack_loader_keeps_its_worker_through_a_failed_compile"
-        },
-        {
-          "id": "test_turbopack_loader_passes_through_an_out_of_program_module"
-        },
-        {
-          "id": "test_real_native_envelope_shared_corpus"
         }
       ]
     }

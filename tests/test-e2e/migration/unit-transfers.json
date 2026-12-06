@@ -188,6 +188,7 @@
     "tests/test-ttsc/src/features/watch/test_watch_topology_reports_deleted_config_and_recreation.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_tracks_external_inputs_across_project_references.ts",
     "tests/test-ttsc/src/features/watch/test_watch_topology_watches_reload_symlink_targets.ts",
+    "tests/test-unplugin/src/features/adapters/test_build_cache_leases_follow_compiler_and_session_ownership.ts",
     "tests/test-unplugin/src/features/adapters/test_bun_register_preloads_the_runtime_transform_plugin.ts",
     "tests/test-unplugin/src/features/adapters/test_bun_registration_locks_detached_pending_options.ts",
     "tests/test-unplugin/src/features/adapters/test_failed_module_source_throws_literal_diagnostics.ts",
