@@ -1,6 +1,6 @@
 # Unplugin assertion owners
 
-The baseline is `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. The [legacy runner](https://github.com/samchon/ttsc/blob/d808a31b9acdf1791549771f4f90dac3b6ff0f52/tests/test-e2e/src/main.ts) selects the Vite, esbuild, webpack, Bun and [scenarios](https://github.com/samchon/ttsc/blob/d808a31b9acdf1791549771f4f90dac3b6ff0f52/tests/test-e2e/src/features/test_e2e_scenarios_batch.ts) batches. The fallback imports and calls the listed feature exports. Cases with another caller are identified below. The source units belong to `tests/test-unplugin/src/features/`.
+The baseline is `d808a31b9acdf1791549771f4f90dac3b6ff0f52`. The [legacy runner](https://github.com/samchon/ttsc/blob/d808a31b9acdf1791549771f4f90dac3b6ff0f52/tests/test-e2e/src/main.ts) selects the Vite, esbuild, webpack, Bun and scenarios batches from [its features](https://github.com/samchon/ttsc/tree/d808a31b9acdf1791549771f4f90dac3b6ff0f52/tests/test-e2e/src/features). The fallback imports and calls the listed feature exports. Cases with another caller are identified below. The source units belong to `tests/test-unplugin/src/features/`.
 
 The [candidate](../src/boundaries/unpluginBoundaries.ts) exposes fifteen awaited Linux case IDs. Darwin also runs the high-descriptor boundary with an explicit skip for a measured kernel cap. Each candidate row needs a CI execution receipt. These mappings supplement the transfers in [MIGRATION.md](../MIGRATION.md).
 
