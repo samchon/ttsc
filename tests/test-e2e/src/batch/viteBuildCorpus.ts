@@ -513,7 +513,14 @@ export async function viteBuildCorpus(
       "one shared native Program observes the entire alias population",
     );
     assert.equal(nativePaths[0]!.name, "shared-real-program-probe");
-    assertViteProgramPaths(workspace.root, nativePaths[0]!.paths);
+    // The shared fixture tsconfig declares `@lib/*`, which no alias names.
+    assertViteProgramPaths(workspace.root, nativePaths[0]!.paths, {
+      "@lib/*": [
+        path
+          .join(workspace.root, "src/runtime-corpus/require-shadow/lib/*")
+          .replace(/\\/g, "/"),
+      ],
+    });
     assert.ok(chunks[0]!.map, "the actual host must return a source map");
     assert.equal(
       initial.watchFiles.filter(
