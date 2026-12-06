@@ -5,8 +5,8 @@ import path from "node:path";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
- * Run standalone scenarios under a private temporary parent outside the
- * checkout.
+ * Point the temporary directory at a private parent outside the checkout for
+ * standalone scenarios.
  *
  * The scenarios were written for a standalone project in the system temporary
  * directory. The suite's own temporary parent lies inside the checkout, where
@@ -19,15 +19,17 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * 1. Resolve the inherited parent physically and refuse one inside the checkout.
  * 2. Name a private directory below it through the three variables.
- * 3. Await the operation, then restore the previous variables.
+ * 3. Return a function that restores the previous variables.
+ *
+ * The caller restores in its own `finally` instead of passing a callback, so a
+ * registration loop stays in the caller's body, where the legacy ownership
+ * index reads it.
  *
  * @evidence contracts/common.md#clear-and-simple-design The legacy fallback and the retained boundary scenarios share this one allocation instead of two copies of the same environment rules.
  * @evidence contracts/portability.md#os-neutral-implementation The physical parent resolves macOS's /var link, and path.relative decides containment even across Windows volumes. All three platform variables name the same directory.
  * @evidence contracts/performance.md#efficient-algorithms One realpath, one directory allocation and three variable writes per call, independent of the scenario count.
  */
-export async function withScenarioTemporaryParent<T>(
-  operation: () => Promise<T>,
-): Promise<T> {
+export function enterScenarioTemporaryParent(): () => void {
   // Physical, as the suite's own parent is: macOS names its temporary directory
   // through /var, a link to /private/var, and the scenarios compare the paths
   // they allocate with the physical ones processes report.
@@ -47,13 +49,10 @@ export async function withScenarioTemporaryParent<T>(
   const names = ["TEMP", "TMP", "TMPDIR"] as const;
   const previous = names.map((name) => process.env[name]);
   for (const name of names) process.env[name] = parent;
-  try {
-    return await operation();
-  } finally {
+  return () =>
     names.forEach((name, index) => {
       const value = previous[index];
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     });
-  }
 }

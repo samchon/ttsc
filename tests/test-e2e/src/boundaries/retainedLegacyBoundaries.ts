@@ -181,7 +181,7 @@ import { test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that
 import { test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir } from "../features/unplugin/native-plugins/transform/test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir";
 import { case_explicit_precompilation_overlaps_project_gates } from "../features/unplugin/scenes/case_explicit_precompilation_overlaps_project_gates";
 import { case_unproven_plugin_source_is_rejected_after_native_preparation } from "../features/unplugin/scenes/case_unproven_plugin_source_is_rejected_after_native_preparation";
-import { withScenarioTemporaryParent } from "../internal/withScenarioTemporaryParent";
+import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
 
 type Cell =
   | "win32-x64"
@@ -237,7 +237,8 @@ export async function retainedLegacyBoundaries(
         ? { skip: capability ?? "Legacy callback returned false" }
         : undefined,
     );
-  await withScenarioTemporaryParent(async () => {
+  const restore = enterScenarioTemporaryParent();
+  try {
     for (const [id, operation, capability] of scenarios)
       await scenario(id, operation, capability);
     if (nightly.length === 0) return;
@@ -255,7 +256,9 @@ export async function retainedLegacyBoundaries(
     ) as { version: string };
     await BatchWorkspace.reopen(version);
     for (const [id, operation] of nightly) await scenario(id, operation);
-  });
+  } finally {
+    restore();
+  }
 }
 
 /** Legacy batch bodies, in their legacy order, by cell. */

@@ -1,5 +1,5 @@
 import { CaseReceipts } from "../../../utils/src/CaseReceipts";
-import { withScenarioTemporaryParent } from "../internal/withScenarioTemporaryParent";
+import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
 import { test_e2e_compiler_stub } from "./test_e2e_compiler_stub";
 import { test_e2e_evidence } from "./test_e2e_evidence";
 import { test_e2e_installation } from "./test_e2e_installation";
@@ -270,18 +270,20 @@ export async function test_e2e_scenarios_batch(): Promise<void> {
       const { id, elapsedMs, status } = receipt;
       const label = status === "skipped" ? " (skipped)" : "";
       process.stdout.write(
-        `scenario ${id}: ${Math.round(elapsedMs)} ms${label}
-`,
+        `scenario ${id}: ${Math.round(elapsedMs)} ms${label}\n`,
       );
     },
   });
-  await withScenarioTemporaryParent(async () => {
+  const restore = enterScenarioTemporaryParent();
+  try {
     for (const [name, run] of SCENARIOS) {
       await receipts.run(name, async () =>
         (await run()) === false ? { skip } : undefined,
       );
     }
-  });
+  } finally {
+    restore();
+  }
   receipts.verify();
 }
 
