@@ -21,7 +21,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 2. Name a private directory below it through the three variables.
  * 3. Return a function that restores the previous variables.
  *
- * @evidence contracts/common.md#clear-and-simple-design The retained boundary scenarios share this one allocation, as the fallback batch they came from did, instead of a copy of the same environment rules per scenario.
+ * @evidence contracts/common.md#clear-and-simple-design Standalone boundary scenarios share this one allocation instead of duplicating the same temporary-parent environment rules per scenario.
  * @evidence contracts/portability.md#os-neutral-implementation The physical parent resolves macOS's /var link, and path.relative decides containment even across Windows volumes. All three platform variables name the same directory.
  * @evidence contracts/performance.md#efficient-algorithms One realpath, one directory allocation and three variable writes per call, independent of the scenario count.
  */

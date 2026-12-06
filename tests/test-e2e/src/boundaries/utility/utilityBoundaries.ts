@@ -26,7 +26,7 @@ import { prepareUtilityConfigWorkspace } from "./prepareUtilityConfigWorkspace";
  * @evidence contracts/e2e.md#necessary-boundary Installation, native registration and output publication, dependency runtime loading and the actual WASM linker output require real product executions.
  * @evidence contracts/e2e.md#shared-execution The callbacks borrow one SDK, compiler and Go object cache. Compatible native compilation inputs reuse the utility plugin cache. The WASM check reads prebuilt artifacts.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each consumer gets a tracked child root and a shared object cache. An unresolved launcher marks its mutable inputs retained. Explicit workspace executable fallback is cleared so compiler resolution remains with the prepared root.
- * @evidence contracts/e2e.md#preserved-coverage The candidate keeps the original raw loader, lint write and linked paths assertions. The raw host follows the CLI graph epochs and checks failure and recovery in one process. The legacy commands stay registered through rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Keeps the raw loader, lint write, linked paths, combined utility build, installed banner and WASM release assertions across the named utility/* boundaries on Linux x64 (7.1). The raw host follows the CLI graph epochs and checks failure and recovery in one process.
  */
 export function utilityBoundaries(installation: {
   root: string;

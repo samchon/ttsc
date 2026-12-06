@@ -1,6 +1,6 @@
 # Metro assertion transfer
 
-Baseline `d808a31b9` registers `test_e2e_metro_batch` in the ten-entry E2E runner. Its Windows batch took 762,798 ms on [Dec 3](https://github.com/samchon/ttsc/actions/runs/47128692386/job/144332092160). That total combines Metro with compiler, native plugin, descriptor, Go tool and Turbopack duties. The 13 files in [Metro scenes](../src/features/metro/scenes) have no caller on that revision. Their assertions describe useful controls, but carry no baseline timing or execution credit.
+Baseline `d808a31b9` registers `test_e2e_metro_batch` in the ten-entry E2E runner. Its Windows batch took 762,798 ms on [Dec 3](https://github.com/samchon/ttsc/actions/runs/47128692386/job/144332092160). That total combines Metro with compiler, native plugin, descriptor, Go tool and Turbopack duties. The 13 dormant files formerly under `src/features/metro/scenes` had no caller on that revision and have been removed post-cutover; their assertions describe useful controls whose live owners are recorded below, but carried no baseline timing or execution credit.
 
 ## Active registrations
 
@@ -38,7 +38,7 @@ Lines 6369–6674 run two sequential worker lifetimes against one sibling projec
 
 ## Scene dispositions
 
-Every `case_metro_*` name below denotes a file in [the dormant scene directory](../src/features/metro/scenes). Direct test names resolve under [`test-metro/src/features`](../../test-metro/src/features). `metro.worker-session-records` resolves to [`test_e2e_metro_worker_session`](../src/boundaries/test_e2e_metro_worker_session.ts).
+Every `case_metro_*` name below denotes a dormant file removed from `src/features/metro/scenes` post-cutover. Direct test names resolve under [`test-metro/src/features`](../../test-metro/src/features). `metro.worker-session-records` resolves to [`test_e2e_metro_worker_session`](../src/boundaries/test_e2e_metro_worker_session.ts).
 
 ### `case_metro_cache_key_changes_when_a_recorded_external_input_changes`
 

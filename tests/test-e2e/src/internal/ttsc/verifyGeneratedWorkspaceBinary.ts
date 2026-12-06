@@ -15,7 +15,7 @@ import { buildSourcePlugin } from "../../../../../packages/ttsc/lib/plugin/inter
  * @evidence contracts/testing.md#behavioral-verification The production builder compiles and reuses a real executable, then chooses a different cache artifact after delegation changes.
  * @evidence contracts/testing.md#independent-expectations Authored main functions print distinct literal values when the selected SDK defaults enable their tags.
  * @evidence contracts/testing.md#distinguishing-cases Contrasts cold publication, stable adoption, and changed PATH precedence with unchanged source and overlay bytes. A caller can require the exact installed alternate SDK. Otherwise hosts with one SDK report unavailable coverage subject to the CI preset.
- * @evidence contracts/testing.md#execution-ownership The legacy preparation and the native boundary both invoke this case with the built host SDK and a separate plugin cache.
+ * @evidence contracts/testing.md#execution-ownership SourcePublication.verify (under source.publication on Windows x64) and runNativePluginBoundary (under native_sdk_delegation on Linux x64 7.1) invoke this helper with the built host SDK and a separate plugin cache.
  * @evidence contracts/e2e.md#necessary-boundary Real Go builds and executable outputs prove the generated workspace reading survives production cache admission.
  * @evidence contracts/e2e.md#shared-execution Borrows installed SDKs and copies only the delegated executable, with two compilations for distinct defaults.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The fixture owns its source, overlay, candidate cache and SDK aliases. It removes the aliases without modifying the installed SDK.

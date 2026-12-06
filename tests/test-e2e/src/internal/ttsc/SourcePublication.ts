@@ -18,7 +18,10 @@ import { isOrdinarilyClosedReadonlyLauncher } from "../../../../utils/src/isOrdi
 import { shellQuote } from "./internal/source-build";
 import { verifyGeneratedWorkspaceBinary } from "./verifyGeneratedWorkspaceBinary";
 
-/** Shares the actual Go publication and input-motion fixture with both runners. */
+/**
+ * Owns the actual Go publication and input-motion fixture for
+ * source.publication.
+ */
 export namespace SourcePublication {
   /**
    * Verify native source materialization, cache adoption and toolchain retries.

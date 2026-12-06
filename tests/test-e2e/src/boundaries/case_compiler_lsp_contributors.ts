@@ -21,7 +21,7 @@ import { test_e2e_lsp_batch } from "../features/test_e2e_lsp_batch";
  * @evidence contracts/e2e.md#necessary-boundary The actual editor stream, workspace Go plugin generation and child command execution must agree. Direct completion, formatter, lint and selection units cannot certify native dispatch or retirement.
  * @evidence contracts/e2e.md#shared-execution One dependency and object-cache preparation serves the editor and every selection. The source-mutating selection uses its own editable lint package. Unrelated runtime, adapter, Metro and package-install preparations are outside this fixture.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Authored editor, argv and terminal selector inputs occupy disjoint directories. Only the selector mutates its copied producer. The carried session owners join before restoring inputs and retain uncertain roots. TestProject owns normal cleanup of the allocation.
- * @evidence contracts/e2e.md#preserved-coverage The original editor and terminal protocol assertions remain callable by legacy and compact preparations. The packed ordinary editor and native process cases retain separate roles.
+ * @evidence contracts/e2e.md#preserved-coverage Runs the full editor and terminal protocol assertions under compiler.lsp.contributors on Linux arm64. The packed ordinary editor and native process cases retain separate roles under compiler.lsp.transport.
  */
 export async function case_compiler_lsp_contributors(): Promise<void> {
   const allocatedRoot = TestProject.tmpdir("ttsc-lsp-contributors-");

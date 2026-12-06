@@ -15,9 +15,9 @@ import { deadCompilerClaimCorpus } from "../batch/deadCompilerClaimCorpus";
  * @evidence contracts/testing.md#distinguishing-cases The interrupted holder, preserved residual claim, two completed successor epochs and released final claim retain their original controls.
  * @evidence contracts/testing.md#execution-ownership The Windows candidate compatibility runner awaits this case independently of Metro and emits a required receipt.
  * @evidence contracts/e2e.md#necessary-boundary Controlled actual native holder death and successor publication require both real workers and original kernel lifetime observations.
- * @evidence contracts/e2e.md#shared-execution One isolated fixture and existing shared Go/plugin cache serve all three native invocations without the legacy Metro preparation.
+ * @evidence contracts/e2e.md#shared-execution One isolated fixture and existing shared Go/plugin cache serve all three native invocations without preparing a full Metro workspace.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The project and cache remain allocated when the original corpus refuses restoration or reuse. The existing test project owner releases settled allocations at exit.
- * @evidence contracts/e2e.md#preserved-coverage Both candidate and legacy paths call the same claim assertions with the same source fixtures. The legacy batch keeps its independent Metro transport and adapter checks.
+ * @evidence contracts/e2e.md#preserved-coverage Preserves the dead-claim assertions under compiler.native-claim-recovery with the original source fixtures. Independent Metro transport and adapter checks live under metro.worker-session-records, metro.compiler-project-roots and metro.workspace-corpus.
  */
 export async function case_compiler_dead_claim(): Promise<void> {
   const allocated = TestProject.tmpdir("ttsc-compiler-dead-claim-");

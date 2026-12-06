@@ -25,9 +25,9 @@ import {
  * @evidence contracts/testing.md#behavioral-verification Built CLI, loader, resident session and MCP execute a real framed Node mapper; defaults and explicit false fail, mapped declarations/imports resolve, unchanged requests reuse their model, and source/config/schema changes refresh it.
  * @evidence contracts/testing.md#independent-expectations Authored numeric inputs prescribe literal 42/43 sets on the exported type alias; changing the schema to number removes the finite set. Permission denial must retain upstream's runExternalCode message.
  * @evidence contracts/testing.md#distinguishing-cases Covers omitted versus true/false permission, inherited true withdrawn by false, nonidentity mapping, unchanged reuse, mapped source edits, structural reload and external mapper-input changes.
- * @evidence contracts/testing.md#execution-ownership The legacy Graph batch and candidate graph.mapper-permission receipt invoke this case. One private project uses a 7.1 producer through CLI, API and MCP.
+ * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries invokes this case under graph.mapper-permission on Linux x64 (7.1). One private project uses the verified packed 7.1 launcher and producer through CLI, API and MCP.
  * @evidence contracts/e2e.md#necessary-boundary Actual flag transport, compiler permission, external mapper IO and resident snapshot publication cannot be proven by parser-only units.
- * @evidence contracts/e2e.md#shared-execution The candidate passes its verified packed launcher and producer. The legacy caller uses the built 7.1 executable. All mapper cases share one authored project and one resident edit/reload sequence.
+ * @evidence contracts/e2e.md#shared-execution runCandidateBoundaries passes its verified packed 7.1 launcher and producer. All mapper cases share one authored project and one resident edit/reload sequence.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The project and mapper log are private. Session close and MCP stdin/exit joins finish before exit-owned fixture cleanup; unresolved closure retains the inputs.
  * @evidence contracts/e2e.md#preserved-coverage Adds the previously missing content-mapper boundary while existing graph scenes retain ordinary native, permission-repair and cancellation coverage.
  */

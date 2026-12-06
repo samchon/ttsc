@@ -11,16 +11,16 @@ import { MetroResidentBoundary } from "../batch/MetroResidentBoundary";
 /**
  * Run only the real initial resident installation/proof/descriptor boundary.
  *
- * The default index selects nine full callbacks. This local diagnostic borrows
- * their actual packed installation/fixture preparation and shared assertions,
- * not their acceptance result. Upfront dead-claim, public cold/cache/failure
- * controls, two-adapter sharing and later mutation/repair/restart controls are
- * not selected and require full Metro.
+ * The boundary runner selects planned cells via runCandidateBoundaries. This
+ * local diagnostic borrows the packed installation/fixture preparation and
+ * shared assertions, not their acceptance result. Upfront dead-claim, public
+ * cold/cache/failure controls, two-adapter sharing and later
+ * mutation/repair/restart controls are not selected and require full Metro.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual Metro worker completes public prepare without a Program tick, then runs the original two native graph captures and descriptor/runtime-input commands with their exact shared assertions and joined stderr markers.
  * @evidence contracts/testing.md#independent-expectations Shared assertion owners retain literal served source/nativePrograms2, actual declaration immutability, exact descriptor failures/contributors and original runtime-input/config fingerprints; this entry cannot replace them with prepared outputs.
  * @evidence contracts/testing.md#distinguishing-cases Readiness error, delivery refusal, descriptor failure and joined close remain independently collected failures. Failed work retains its workspace and native trace; startup or close does not certify a reusable generation.
- * @evidence contracts/testing.md#execution-ownership This opt-in file is outside the default index's nine selected feature paths. Its supported campaign invocation selects this TestExecutor location under an existing qualified native supervisor; arbitrary bare invocation is not certified contained. One Metro worker replaces the full pool's two workers for this subset, with no later restart; the omitted Turbopack/full scopes remain unverified.
+ * @evidence contracts/testing.md#execution-ownership This opt-in local diagnostic lives under src/local outside runCandidateBoundaries' planned cells and runs only when invoked directly under a qualified native supervisor; arbitrary bare invocation is not certified contained. One Metro worker replaces the full pool's two workers for this subset, with no later restart; the omitted Turbopack/full scopes remain unverified.
  * @evidence contracts/e2e.md#necessary-boundary Actual packed preparation and resident native/descriptor line responses detect installation, IPC and publication defects that pure helper calls do not exercise.
  * @evidence contracts/e2e.md#shared-execution BatchWorkspace.open supplies the original single installation/fixture family. The same resident owns one public prepare call, two graph captures and the same two descriptor commands; descriptor/native admission re-observation remains actual work, not a zero-cost or warmed result.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A fresh owned session and descriptor population are created before preparation. Successful graceful close precedes config restoration; failed close or unknown borrower retirement retains inputs, and retention failures accompany the original error.

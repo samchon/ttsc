@@ -10,7 +10,7 @@ import { CompilerArchives } from "../../../utils/src/CompilerArchives";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { pnpmInvocation } from "./pnpmInvocation";
 
-/** Owns the packed SDK preparation shared by the legacy and candidate runners. */
+/** Owns the packed SDK preparation shared across boundary cells. */
 export namespace InstalledSdk {
   export function prepare(
     consumer: string,

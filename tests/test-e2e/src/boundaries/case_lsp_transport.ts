@@ -29,7 +29,7 @@ import {
  * @evidence contracts/e2e.md#necessary-boundary Direct proxy and compiler units cannot prove the installed launcher selected a runnable native server, forwarded stdio and delivered a diagnostic from the real upstream process after a live edit.
  * @evidence contracts/e2e.md#shared-execution Both buffers and the unknown-method control use a single server session. The two pipe lifetimes each destroy their connection and require new processes. All three use the same installed leaf, launcher and compiler resolution.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each call owns a unique child directory beneath that candidate. Each process joins before the next starts or the project is released. On failure the current process is checked separately for direct closure. Unresolved close carries the owning directory and original failure to the caller.
- * @evidence contracts/e2e.md#preserved-coverage The installed launcher retains registration, hover, symbol, reference, completion, diagnostics, edit and close observations. It also runs the original open-pipe exit and immediate-EOF assertions with their original deadlines. The legacy editor and terminal corpora retain sidecar actions, native mutation and abrupt termination.
+ * @evidence contracts/e2e.md#preserved-coverage The installed launcher retains registration, hover, symbol, reference, completion, diagnostics, edit and close observations under compiler.lsp.transport. It also runs the original open-pipe exit and immediate-EOF assertions with their original deadlines. compiler.lsp.contributors retains sidecar actions, native mutation and abrupt termination.
  */
 export async function case_lsp_transport(options: {
   launcher: string;

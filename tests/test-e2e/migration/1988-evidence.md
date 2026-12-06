@@ -72,7 +72,7 @@ The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ra
 | `heading-annotations-reported` | `TestGraphPreservesRejectedHeadingAnnotationCounts` preserves two malformed cases, an unreadable heading and two outstanding obligations. |
 | HTTP baseline | Actual fetch of `/openapi.json?revision=1`, exact requests recorded after close, and complete native response. Same server fixture in `evidence.consumer`. |
 
-`case_evidence_file_rules_share_one_consumer_check` verifies the file-rule phases and typed config rows. Default resident call identity, one original response per row, and shared `extends` membership are separate assertions. The expected outcomes live in `prepareFileRuleBatch.ts` and `graphTypingConfigurations.ts`.
+The retired `case_evidence_file_rules_share_one_consumer_check` previously verified the file-rule phases and typed config rows (whose expected outcomes lived in the removed `prepareFileRuleBatch.ts` and `graphTypingConfigurations.ts`). Default resident call identity, one original response per row, and shared `extends` membership are covered by `evidence.consumer` and the direct unit owners below.
 
 | Row | Candidate owner |
 | --- | --- |
@@ -98,7 +98,7 @@ The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ra
 
 ## Watch callbacks
 
-`case_evidence_positive_watch_consumers_share_one_watcher` awaits `PositiveWatchBatch.run` and all its authored callbacks. The candidate keeps one watcher and replaces the standalone ancestor phase with the same two real channels inside the Alpha phase. A remote query, local and external files, and cold parity share that phase. The distinct scoped configs still trigger real reloads.
+The retired `case_evidence_positive_watch_consumers_share_one_watcher` previously awaited `PositiveWatchBatch.run` and all its authored callbacks. `evidence.consumer` (`test_e2e_evidence_boundary`) now invokes `PositiveWatchBatch.run` directly, keeping one watcher and folding the ancestor edits into the Alpha phase alongside the remote query, local and external files, and cold parity; distinct scoped configs still trigger real reloads.
 
 | Authored phase | Mutation and candidate ownership |
 | --- | --- |

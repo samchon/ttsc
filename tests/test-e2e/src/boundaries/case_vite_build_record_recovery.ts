@@ -38,7 +38,7 @@ import { programRuns } from "../internal/unplugin/internal/real-native-envelope/
  * @evidence contracts/e2e.md#necessary-boundary The native declaration observation must cross the record into the real Vite/Rollup watcher and invalidate the cached delivery.
  * @evidence contracts/e2e.md#shared-execution One small type-edge project, one adapter and one watcher span all phases. Edits change the compiler input only when a new Program is expected.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity All mutations occur in the child's owned allocation. Build results close before their END is accepted. The parent has one deadline for the contained process and retains the allocation and shared cache if retirement is unknown.
- * @evidence contracts/e2e.md#preserved-coverage Primary, fallback and restored publications keep their literal outputs and held primary bytes. The prepared watcher now covers the notification chain and native retirement; the legacy graph retains its distinct value, alias and map receipts.
+ * @evidence contracts/e2e.md#preserved-coverage Primary, fallback and restored publications keep their literal outputs and held primary bytes under unplugin.vite-watch-record-recovery. The prepared watcher covers the notification chain and native retirement; unplugin.vite-native-paths and unplugin.source-maps retain the distinct value, alias and map receipts.
  */
 export async function case_vite_build_record_recovery(): Promise<void> {
   const allocation = TestProject.tmpdir("ttsc-vite-record-recovery-");

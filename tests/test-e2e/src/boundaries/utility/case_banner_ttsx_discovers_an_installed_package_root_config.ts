@@ -27,7 +27,7 @@ import path from "node:path";
  * @evidence contracts/e2e.md#necessary-boundary ttsx dependency transpilation, per-package plugin discovery and the runtime manifest meet only in a real runtime process.
  * @evidence contracts/e2e.md#shared-execution Reuses the installed compiler and launchers; the authored dependency is copied once. Its distinct native dependency compilation and runtime loading use one ttsx entry.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The package is copied only into this scenario's node_modules and the consumer has no ancestor banner configuration. Metadata is read after the actual dependency require; only its singleton independently resolved source output is inspected. The synchronous command result precedes assertions without certifying arbitrary descendant shutdown.
- * @evidence contracts/e2e.md#preserved-coverage Retains the exact root-ran bannered=true output and independent package/config inputs. The legacy runtime batch's package-root source-owner successor also stays selected through rehearsal.
+ * @evidence contracts/e2e.md#preserved-coverage Retains the exact root-ran bannered=true output and independent package/config inputs under utility/banner-package on Linux x64 (7.1). runtime.workspace-corpus independently covers the package-root source-owner successor.
  */
 export function case_banner_ttsx_discovers_an_installed_package_root_config(
   root: string,
