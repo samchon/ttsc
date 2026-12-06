@@ -59,10 +59,10 @@ The candidate and fallback watch entries preserve the following observations. Th
 
 | Legacy owner | Executable owner or remaining observation |
 | --- | --- |
-| [Resident Program](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reuses_resident_program.ts) | `watch-resident-inputs` requires TS root add/drop, diagnostic withdrawal and two distinct Program reloads in the same resident. The legacy one-shot command retains the clean-source verdict. |
+| Resident Program | `watch-resident-inputs` requires TS root add/drop, diagnostic withdrawal and two distinct Program reloads in the same resident. |
 | [Check and transform](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin.ts) | Stable dual PIDs, pass/fail, no-plugin |
-| [Removed binary](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed.ts) | `watch-resident-inputs` moves the running binary out of its Linux private cache, then requires a restored executable path and the edited source diagnostic from the replacement. |
-| [Binary use](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_records_use_of_its_plugin_binary.ts) | The same candidate watcher requires the original PID and a refreshed `.last-used` after an edited source is checked. |
+| Removed binary | `watch-resident-inputs` moves the running binary out of its Linux private cache, then requires a restored executable path and the edited source diagnostic from the replacement. |
+| Binary use | The same candidate watcher requires the original PID and a refreshed `.last-used` after an edited source is checked. |
 | [Changed contributors](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors.ts) | Alpha/beta and retired PID |
 | [Markdown/Swagger](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs.ts) | `watch-declared-documents` retains exact diagnostics, quiet unrelated input, and the retired Go source in one watcher. Direct snapshot validation owns relative and Windows extended paths. Direct topology tests own React Native and preserve output classification. The legacy entry still owns real positional output and path protocol cases. |
 | [Project rule lifecycle](../src/features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch.ts) | Distinct blocked lifecycle IDs |
@@ -71,9 +71,9 @@ The candidate and fallback watch entries preserve the following observations. Th
 
 `watch-resident-inputs` also owns the real transitions from these fallback entries.
 
-- `test_plugin_corpus_check_watch_preserves_duplicate_resident_entries` requires two replies from one resident, one initial load and one later update for the changed source.
-- `test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident` requires loads on creation and removal, an update for the JSON edit and unchanged counters for Markdown, with the same PID throughout.
-- `test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags` supplies `--noImplicitAny` with a non-strict project and requires another TS7006 after killing the resident sidecar.
+- `plugin_corpus_check_watch_preserves_duplicate_resident_entries` requires two replies from one resident, one initial load and one later update for the changed source.
+- `plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident` requires loads on creation and removal, an update for the JSON edit and unchanged counters for Markdown, with the same PID throughout.
+- `plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags` supplies `--noImplicitAny` with a non-strict project and requires another TS7006 after killing the resident sidecar.
 
 Source `test_resident_check_planning_preserves_duplicate_entry_buffers`, `test_resident_check_watch_change_forwards_program_invalidation`, and watch topology membership units own their portable slices. Native PID and rebuild observations come from the boundary.
 

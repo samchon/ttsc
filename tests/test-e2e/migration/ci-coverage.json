@@ -571,28 +571,7 @@
           "id": "test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source"
         },
         {
-          "id": "test_plugin_corpus_auto_discovered_lint_prefer_const_tracks_lexical_bindings"
-        },
-        {
           "id": "test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists"
-        },
-        {
-          "id": "test_plugin_corpus_check_watch_fallback_keeps_forwarded_compiler_flags"
-        },
-        {
-          "id": "test_plugin_corpus_check_watch_invalidates_json_input_membership_without_restarting_resident"
-        },
-        {
-          "id": "test_plugin_corpus_check_watch_preserves_duplicate_resident_entries"
-        },
-        {
-          "id": "test_plugin_corpus_check_watch_rebuilds_a_plugin_binary_the_cache_removed"
-        },
-        {
-          "id": "test_plugin_corpus_check_watch_records_use_of_its_plugin_binary"
-        },
-        {
-          "id": "test_plugin_corpus_check_watch_reuses_resident_program"
         },
         {
           "id": "test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed"
@@ -634,22 +613,10 @@
           "id": "test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache"
         },
         {
-          "id": "test_plugin_corpus_ttsc_lint_applies_forwarded_strict_flag"
-        },
-        {
           "id": "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project"
         },
         {
-          "id": "test_plugin_corpus_ttsc_lint_failure_does_not_duplicate_typescript_diagnostics"
-        },
-        {
-          "id": "test_plugin_corpus_ttsc_lint_fix_rewrites_source_before_final_check"
-        },
-        {
           "id": "test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source"
-        },
-        {
-          "id": "test_plugin_corpus_ttsc_lint_no_emit_skips_redundant_tsgo_check"
         },
         {
           "id": "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir"
