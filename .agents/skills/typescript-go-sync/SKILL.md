@@ -42,7 +42,7 @@ Never add a permanent absolute `replace`. When `go work sync` leaves a module st
 
 ## Verifying
 
-CI runs `pnpm --filter ttsc shim:audit` on both targets, the Go suites through `pnpm run test:go` and `pnpm run test:go:7.1`, and an E2E lane on the pinned 7.1 nightly. Accept a new gap with `-write-baseline` only on purpose, and give every `producer_exemptions` entry a rationale.
+CI runs `pnpm --filter ttsc shim:audit` on both targets, the Go suites through `pnpm run test:go` and `pnpm run test:go:7.1`, and the `linux-x64-typescript-7.1` boundary cell, which installs the pinned 7.1 nightly through the packed SDK. Accept a new gap with `-write-baseline` only on purpose, and give every `producer_exemptions` entry a rationale.
 
 The audit proves only that code compiles. For each new graph-walk operation, add a runtime probe in `packages/lint/linthost/` that walks a Checker loaded through `loadProgram`.
 

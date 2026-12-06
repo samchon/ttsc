@@ -80,7 +80,12 @@ export class TtsgraphClient {
   static start(
     cwd: string,
     nativeSpawnReceipt?: string,
-    options: { cacheDir?: string; goBuildCacheDir?: string } = {},
+    options: {
+      cacheDir?: string;
+      goBuildCacheDir?: string;
+      launcher?: string;
+      binary?: string;
+    } = {},
   ): TtsgraphClient {
     if (nativeSpawnReceipt !== undefined)
       fs.writeFileSync(nativeSpawnReceipt, "", { flag: "wx" });
@@ -93,7 +98,7 @@ export class TtsgraphClient {
               "--import",
               new URL("./nativeSpawnObserver.mjs", import.meta.url).href,
             ]),
-        resolveGraphLauncher(),
+        options.launcher ?? resolveGraphLauncher(),
         "--cwd",
         cwd,
       ],
@@ -103,7 +108,7 @@ export class TtsgraphClient {
         // test project needs no installed `ttsc` of its own.
         env: {
           ...process.env,
-          TTSC_GRAPH_BINARY: resolveTtscgraphBinary(),
+          TTSC_GRAPH_BINARY: options.binary ?? resolveTtscgraphBinary(),
           ...(options.cacheDir === undefined
             ? {}
             : { TTSC_CACHE_DIR: options.cacheDir }),

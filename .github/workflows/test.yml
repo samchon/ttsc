@@ -2,6 +2,10 @@ name: test
 
 on: pull_request
 
+defaults:
+  run:
+    shell: pwsh
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -31,47 +35,46 @@ jobs:
         with:
           go-version-file: packages/ttsc/go.mod
           cache: false
-      - name: Locate Go caches
-        id: go-cache
-        shell: bash
-        run: |
-          printf 'modules=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'objects=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'GOCACHE=%s\n' "$(go env GOCACHE)" >> "$GITHUB_ENV"
-          printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
-          printf 'node-arch=%s\n' "$(node -p process.arch)" >> "$GITHUB_OUTPUT"
-          printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
       - name: Restore Go modules and objects
         id: go-objects
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/prepare-test-caches
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          # Go validates each object's source, compiler and flags; share only object/module caches.
-          # A weekly snapshot admits new objects without creating a copy for every source edit/workflow.
-          key: ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.go-cache.outputs.epoch }}
-          restore-keys: |
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
+          go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @ttsc/lint run build
-      - run: pnpm --filter @ttsc/evidence run build
-      - name: Prepare generated Graph implementation once
+      - name: Prepare native and JavaScript artifacts
         id: native-build
-        shell: bash
+        shell: pwsh
+        env:
+          TTSC_CI_PLATFORM: ${{ matrix.platform }}
         run: |
+          if ($env:TTSC_CI_PLATFORM -eq 'win32-x64') {
+            pnpm run build --host-graph
+            exit $LASTEXITCODE
+          }
+          pnpm --filter @ttsc/lint run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter @ttsc/evidence run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter ttsc run build
-          pnpm --filter @ttsc/${{ matrix.platform }} run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter "@ttsc/$env:TTSC_CI_PLATFORM" run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter @ttsc/graph run build
-      - run: pnpm run test:go
+          exit $LASTEXITCODE
+      - name: Run pnpm run test:go
         id: go-tests
+        env:
+          # Go's event stream feeds the receipt gate; the console stays plain.
+          TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.0.jsonl
+        run: pnpm run test:go
       # The same first-party Go modules against the TypeScript 7.1 compiler
       # target, independent of the 7.0 verdict.
-      - run: pnpm run test:go:7.1
+      - name: Run pnpm run test:go:7.1
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        env:
+          # Go's event stream feeds the receipt gate; the console stays plain.
+          TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
+        run: pnpm run test:go:7.1
       # Distinct Programs emitting at once must share no unsynchronized driver
       # state. The race detector needs cgo, which the Linux runner provides.
       - run: pnpm run test:go:race
@@ -86,16 +89,174 @@ jobs:
           $installed = go env GOVERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
-          go version
-      - run: pnpm run test:units
+          $second = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
+          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
+      - name: Run pnpm run test:units
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        timeout-minutes: 30
         env:
           TTSC_TEST_REQUIRE_GO_DELEGATION: "1"
+          TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces
+        run: |
+          [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
+          pnpm run test:units
+          exit $LASTEXITCODE
+      - name: Require migrated unit outcomes
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        run: node .github/workflows/scripts/verify-test-transfers.mjs
+      - name: Preserve migrated unit observations
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-observations-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/go-7.0.jsonl
+            ${{ runner.temp }}/go-7.1.jsonl
+            ${{ runner.temp }}/test-unit-traces/**/*.jsonl
+            ${{ runner.temp }}/test-unit-traces/**/*.jsonl.integrity
+            ${{ runner.temp }}/test-unit-transfers.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Save Completed Native Go Caches
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          key: ${{ steps.go-objects.outputs.cache-primary-key }}
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
+      - name: Run compatibility boundaries
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Windows' }}
+        uses: ./.github/actions/run-test-boundaries
+        with:
+          cell: win32-x64
+          node: 24.x
+        env:
+          TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
+          TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
+
+  boundaries:
+    name: boundaries (${{ matrix.cell }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cell: linux-arm64, runner: ubuntu-24.04-arm, node: floor }
+          - { cell: darwin-arm64, runner: macos-15, node: current }
+          - { cell: linux-x64-typescript-7.1, runner: ubuntu-latest, node: 24.x }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        id: go-objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+        shell: pwsh
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ matrix.cell == 'linux-x64-typescript-7.1' }}
+      - run: npm install --global yarn
+        shell: pwsh
+        if: ${{ matrix.cell == 'linux-x64-typescript-7.1' }}
+      - name: Prepare a second Go SDK for the delegation regression
+        if: ${{ matrix.cell == 'linux-x64-typescript-7.1' }}
+        shell: pwsh
+        run: |
+          $env:GOTOOLCHAIN = 'local'
+          $installed = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
+          $second = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
+          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
+      - run: pnpm run build --host-graph
+        shell: pwsh
+      - name: Run compatibility boundaries
+        id: compatibility
+        uses: ./.github/actions/run-test-boundaries
+        with:
+          cell: ${{ matrix.cell }}
+          node: ${{ matrix.node }}
+        env:
+          TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
+          TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
+          TTSC_TEST_REQUIRE_GO_DELEGATION: ${{ matrix.cell == 'linux-x64-typescript-7.1' && '1' || '' }}
+      - name: Save Completed Native Go Caches
+        # The unit matrix already owns Windows, Darwin and Linux x64 snapshots.
+        if: ${{ !cancelled() && matrix.cell == 'linux-arm64' && steps.compatibility.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
+
+  boundary-receipts:
+    name: verify boundary receipts
+    needs: [test, boundaries]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: boundary-observations-*-${{ github.run_attempt }}
+          path: boundary-observations
+      - name: Require all compatibility cells
+        shell: pwsh
+        env:
+          TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          . ./.github/workflows/scripts/test-ci-observations.ps1
+          $coverage = Get-TestCiCoverage
+          $failures = @()
+          foreach ($entry in $coverage.boundary.PSObject.Properties) {
+            $cell = $entry.Name
+            try {
+              $folder = Join-Path 'boundary-observations' "boundary-observations-$cell-$env:GITHUB_RUN_ATTEMPT"
+              $profile = Read-TestCiProfile $folder @{
+                suite = 'boundary'
+                cell = $cell
+                head = $env:TTSC_CI_HEAD
+                checkout = $env:GITHUB_SHA
+                run = $env:GITHUB_RUN_ID
+                event = $env:GITHUB_EVENT_NAME
+                attempt = $env:GITHUB_RUN_ATTEMPT
+              }
+              $cases = (Read-TestCiBoundaryReceipts $folder $profile $entry.Value).Cases
+              Write-Host "Verified boundary cell $cell with $($cases.Count) receipts"
+            } catch {
+              $failures += "${cell}: $($_.Exception.Message)"
+            }
+          }
+          if ($failures.Count) { throw ($failures -join "`n") }
+      # Receipts are verified even after a failure, so this job alone can gate a
+      # merge only if it also fails when any job it depends on did not succeed.
+      - name: Require every needed job to succeed
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          TTSC_CI_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          $failed = ($env:TTSC_CI_NEEDS | ConvertFrom-Json).PSObject.Properties |
+            Where-Object { $_.Value.result -ne 'success' } |
+            ForEach-Object { "$($_.Name): $($_.Value.result)" }
+          if ($failed) { throw ("Needed jobs did not succeed:`n" + ($failed -join "`n")) }

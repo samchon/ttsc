@@ -7,22 +7,23 @@ import { resetTtscTransformCache } from "../transform/cache/resetTtscTransformCa
  *
  * Every start opens a delivery pass, including repeated starts of one context.
  * Only a started identity can release ownership; the last disposal resets the
- * cache before returning true to let the caller clear and close its bridge.
- * Bridge acquisition, sequence tokens and asynchronous close remain
- * caller-owned.
+ * shared cache and returns true to report that final cache release occurred.
+ * Per-context watch bridges and sequence tokens remain independently owned by
+ * each setup closure.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Weak owner identities count each started context once. Unknown disposal
  *   cannot reset another context's cache; the last known owner resets it.
  * @evidence contracts/common.md#clear-and-simple-design
- *   One weak set and count own registration and final release. The returned
- *   boolean separates cache release from the adapter's bridge cleanup.
+ *   One weak set and count own shared-cache registration and final cache
+ *   release, returning whether this disposal reset the cache.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Uses the actual cache pass and reset operations without changing its entries,
  *   substituting a compiler, or manufacturing notification authority.
  * @evidence contracts/common.md#meaningful-documentation
- *   Native prose distinguishes repeated pass starts, counted ownership and
- *   caller-owned bridge effects, following the documentation guidance.
+ *   Native prose distinguishes repeated pass starts, counted cache ownership
+ *   and independent per-context bridge ownership, following the documentation
+ *   guidance.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation
  *   Context identities and the borrowed cache are opaque; this operation
  *   chooses no native path, case policy or watch backend.

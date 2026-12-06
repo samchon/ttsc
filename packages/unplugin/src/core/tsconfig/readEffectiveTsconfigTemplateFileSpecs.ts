@@ -47,19 +47,20 @@ const CONFIG_DIR_TEMPLATE_FILE_SPECS = ["exclude", "files", "include"] as const;
  *   Source bytes, raw-list scans/copies and anchored path lengths drive work.
  *   Only lists containing a template receive the materialized output copy.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Queries share source, failed reads, identities and edges by lexical config;
- *   selected values require matching ancestry intersections and preserve list
- *   precedence/anchors. Later calls use a fresh owner to read current inputs.
+ *   Queries share source, failed reads, identities and edges by lexical config
+ *   within this call or a caller-supplied `TsconfigReadTransaction`; selected
+ *   values require matching ancestry intersections and preserve list
+ *   precedence/anchors. Later independent calls use a fresh owner to read current inputs.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   Acquires no handle, timer or retained state of its own.
  */
 export function readEffectiveTsconfigTemplateFileSpecs(
   tsconfig: string,
   configDir: string = path.dirname(path.resolve(tsconfig)),
+  configs: TsconfigReadTransaction = new TsconfigReadTransaction(),
 ): Record<string, unknown> {
   const resolved = path.resolve(tsconfig);
   const output: Record<string, unknown> = {};
-  const configs = new TsconfigReadTransaction();
   for (const key of CONFIG_DIR_TEMPLATE_FILE_SPECS) {
     const declared = findDeclaredFileSpecs(resolved, key, undefined, configs);
     if (

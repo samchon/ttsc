@@ -1,33 +1,20 @@
-import path from "node:path";
+import util from "node:util";
 
-import { TestExecutor } from "../../utils/src/TestExecutor";
-import { BatchWorkspace } from "./batch/BatchWorkspace";
-import { assertScenarioOwnership } from "./batch/assertScenarioOwnership";
+import { runCandidateBoundaries } from "./batch/runCandidateBoundaries";
 
-// Immutable consumers finish before the editor changes source bytes. Each file
-// owns its explicit DAG consumers; webpack includes two real hosts. No legacy scenario discovery remains.
-const batches = [
-  "runtime",
-  "vite",
-  "esbuild",
-  "webpack",
-  "bun",
-  "metro",
-  "evidence",
-  "graph",
-  "lsp",
-  "scenarios",
-] as const;
-if (process.argv.some((argument) => argument.startsWith("--package=")))
-  throw new Error("The shared DAG suite runs the shared boundary DAG together");
-// Every scenario file must be reachable from a batch before any batch runs.
-assertScenarioOwnership(import.meta.dirname);
-await TestExecutor.main({
-  location: (process.argv.includes("--installation")
-    ? (["runtime"] as const)
-    : batches
-  ).map((name) =>
-    path.join(import.meta.dirname, "features", `test_e2e_${name}_batch.ts`),
-  ),
-});
-if (!process.exitCode) await BatchWorkspace.close();
+const boundaryOption = "--boundary-cell=";
+const boundary = process.argv.find((argument) =>
+  argument.startsWith(boundaryOption),
+);
+if (boundary === undefined)
+  throw new Error(
+    `Select one compatibility cell with ${boundaryOption}<cell>; package units own every other assertion`,
+  );
+try {
+  await runCandidateBoundaries(boundary.slice(boundaryOption.length));
+} catch (error) {
+  // Node prints an uncaught error two levels deep, which hides each case's
+  // own assertion below the cell and coverage aggregates.
+  console.error(util.inspect(error, { depth: Infinity }));
+  process.exitCode = 1;
+}

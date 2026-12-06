@@ -9,34 +9,31 @@ import {
   path,
   spawnSourcePluginWorker,
   waitForCondition,
+  waitForSourcePluginWaiter,
 } from "../../../../internal/ttsc/internal/source-build";
 
 /**
  * Verifies buildSourcePlugin waiter reuses the binary a holder publishes as it
  * releases.
  *
- * Companion pin for issue #421's success-side race: the holder publishes the
- * binary and retires its generation while the waiter is between observations.
- * Whatever the interleaving — the waiter sees the binary directly, or first
- * sees the released generation and re-checks — it must reuse the binary, never
- * rebuild it and never report the routine release as reclaiming an abandoned
- * lock.
+ * The waiter must reuse the holder's binary after observing its live lock.
+ * Issue #421 records the invalid abandonment report during ordinary release.
  *
  * 1. Start a holder worker whose fake `go build` writes a barrier file and blocks;
  *    start a waiter on the same cache key once the barrier exists.
- * 2. Release the holder after the waiter's fake-go invocation log shows it passed
- *    its pre-lock toolchain probes; the holder publishes and exits 0.
+ * 2. Release the holder after the waiter records its fence for the held
+ *    generation. The holder publishes and exits 0.
  * 3. Assert both workers exit 0 and print the same binary path.
- * 4. Assert the waiter never ran `go build`, never printed the cold-build banner,
- *    and never reported an abandoned lock.
+ * 4. Assert the holder built once and the waiter did not build or report an
+ *    abandoned lock.
  *
  * @evidence contracts/testing.md#behavioral-verification Both real workers must succeed and return one binary path with the literal published bytes; the waiter must have no build invocation, cold-build banner or abandoned-lock diagnostic.
- * @evidence contracts/testing.md#independent-expectations Holder build and waiter pre-lock probe files establish observed sequencing, not an independently witnessed blocked-lock interleaving. The waiter invocation log exposes an extra build even if it returned the same pathname.
+ * @evidence contracts/testing.md#independent-expectations The fixture prescribes the same literal published bytes for the two processes. The unmodified protocol records both process identities and the observed held generation. The two invocation logs expose an extra build even when the pathname matches.
  * @evidence contracts/testing.md#distinguishing-cases Publication during normal release is the positive handoff, with negative build/banner/abandonment/invalid-age controls; the failure-side twin separately owns reacquisition after a failed payload.
- * @evidence contracts/testing.md#execution-ownership TestExecutor discovers this generic async export, starting real holder/waiter processes invoking the built workspace builder and scripted Go admission fixture, then observing actual statuses/signals and publication bytes; real Go semantics/packed installation are not certified.
+ * @evidence contracts/testing.md#execution-ownership runNativePluginBoundary invokes this named async export on Linux x64 (7.1) via runCandidateBoundaries, starting real holder/waiter processes invoking the built workspace builder and scripted Go admission fixture, then observing actual statuses/signals and publication bytes; real Go semantics/packed installation are not certified.
  * @evidence contracts/e2e.md#necessary-boundary Cross-process publication visibility must connect ordinary lease release to the waiting builder without misclassifying abandonment or duplicating payload work; pure result equality cannot establish the no-build process behavior.
  * @evidence contracts/e2e.md#shared-execution One source tree, worker script, cache key and fixture compiler serve both roles; only the holder produces the binary, and the waiter process is the consumer whose absence of build is asserted.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private role-specific barriers/logs and child-only hooks isolate this fresh publication graph. Workers register immediately; body/barrier-release/registered-worker failures aggregate. Ordinary helper outcomes settle on actual direct close; a separate deadline rejects unresolved ownership rather than certifying kill/join, and root is retained before preparation. Probe log does not prove blocked-lock observation or arbitrary descendant closure.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A private cache and release barrier hold the exact generation until the waiter records its fence. Body, release and worker failures aggregate. Worker results settle on direct close. A separate unknown-close deadline leaves owned inputs retained and establishes no descendant closure.
  * @evidence contracts/e2e.md#preserved-coverage Same path, literal bytes, both statuses and every negative waiter log/diagnostic assertion remain here; the invocation log, not pathname equality alone, distinguishes reuse from rebuilding.
  */
 export const test_buildsourceplugin_waiter_reuses_binary_published_during_release =
@@ -50,8 +47,9 @@ export const test_buildsourceplugin_waiter_reuses_binary_published_during_releas
     writePluginSource(plugin);
     const fakeGo = createFakeGoBinary(root);
     const environment = fakeLocalGoEnvironment(root);
+    const cache = path.join(root, "cache");
     const script = createSourcePluginWorkerScript({
-      cacheDir: path.join(root, "cache"),
+      cacheDir: cache,
       pluginName: "lock-publish-race",
       root,
       source: plugin,
@@ -59,18 +57,25 @@ export const test_buildsourceplugin_waiter_reuses_binary_published_during_releas
 
     const holderBarrier = path.join(root, "holder-building.txt");
     const holderRelease = path.join(root, "holder-release.txt");
+    const holderLog = path.join(root, "holder-go.log");
     const waiterLog = path.join(root, "waiter-go.log");
 
     const workers: Array<ReturnType<typeof spawnSourcePluginWorker>> = [];
     const failures: unknown[] = [];
+    let holderPid: number | undefined;
+    let waiterPid: number | undefined;
     try {
       const holder = spawnSourcePluginWorker({
         env: {
           ...environment,
           FAKE_GO_BUILD_BARRIER_FILE: holderBarrier,
           FAKE_GO_BUILD_RELEASE_FILE: holderRelease,
+          FAKE_GO_INVOCATION_LOG: holderLog,
         },
         goBinary: fakeGo,
+        observePid: (pid) => {
+          holderPid = pid;
+        },
         script,
       });
       workers.push(holder);
@@ -83,16 +88,20 @@ export const test_buildsourceplugin_waiter_reuses_binary_published_during_releas
       const waiter = spawnSourcePluginWorker({
         env: { ...environment, FAKE_GO_INVOCATION_LOG: waiterLog },
         goBinary: fakeGo,
+        observePid: (pid) => {
+          waiterPid = pid;
+        },
         script,
       });
       workers.push(waiter);
       void waiter.catch(() => undefined);
-      await waitForCondition(
-        () =>
-          fs.existsSync(waiterLog) &&
-          fs.readFileSync(waiterLog, "utf8").includes("env -json"),
-        "the waiter to finish its pre-lock toolchain probes",
-      );
+      await waitForSourcePluginWaiter({
+        project: root,
+        cache,
+        holderPid,
+        waiterPid,
+      });
+      assert.match(fs.readFileSync(waiterLog, "utf8"), /^env -json/m);
       fs.writeFileSync(holderRelease, "release\n", "utf8");
 
       const [holderResult, waiterResult] = await Promise.all([holder, waiter]);
@@ -107,6 +116,10 @@ export const test_buildsourceplugin_waiter_reuses_binary_published_during_releas
       assert.equal(
         fs.readFileSync(waiterBinary, "utf8"),
         "fake plugin binary\n",
+      );
+      assert.equal(
+        fs.readFileSync(holderLog, "utf8").match(/^build /gm)?.length,
+        1,
       );
       assert.doesNotMatch(fs.readFileSync(waiterLog, "utf8"), /^build /m);
       assert.doesNotMatch(waiterResult.stderr, /building source plugin/);

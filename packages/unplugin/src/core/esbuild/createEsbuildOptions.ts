@@ -30,9 +30,10 @@ import { createEsbuildBuildLifecycle } from "./createEsbuildBuildLifecycle";
  * named by every module's result with one content, the generation's state, so
  * no result masks another.
  *
- * Esbuild tells a plugin nothing about whether its context watches, so the
- * bridge opens for a one-shot `build()` as well, and closes when the last
- * context of this plugin is disposed, which `build()` reports at its end.
+ * Esbuild tells a plugin nothing about whether its context watches, so each
+ * context opens its own root-anchored bridge for a one-shot `build()` as well,
+ * and closes it when that context is disposed, which `build()` reports at its
+ * end.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The native file loader returns source, parser/map and available project
@@ -64,28 +65,30 @@ import { createEsbuildBuildLifecycle } from "./createEsbuildBuildLifecycle";
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Concurrent contexts of one plugin share its cache; build start opens a new
  *   delivery pass that re-proves the retained generation, and transform validity
- *   uses generation inputs. The shared pass token can advance when another
- *   started context opens a pass; each loader captures its token before awaiting
- *   disk/compile work. Owner identity prevents
- *   a setup that never started from releasing another context's cache.
+ *   uses generation inputs. Each setup owns its own root-anchored bridge and
+ *   pass token so concurrent contexts with distinct working directories never
+ *   clobber each other's pass tokens or share an observer anchored at another
+ *   root. Owner identity prevents a setup that never started from releasing
+ *   another context's cache.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Active started contexts own cache/bridge retention. The last onDispose resets
- *   the cache and initiates bridge close with rejection suppressed; the hook
- *   does not await native cleanup or promise cancellation of running compiles.
- *   Previous lists remain with host-owned setup closures, without a fixed entry
- *   or byte cap. A setup that never started acquires no counted ownership and
- *   its dispose cannot release another context's cache.
+ *   Active started contexts own shared cache retention, while each setup owns
+ *   and closes its own root-anchored bridge on `onDispose` (with rejection
+ *   suppressed) so disposing one context releases its observer immediately
+ *   without waiting for unrelated sibling contexts. The last started `onDispose`
+ *   resets the shared cache; hooks do not await native cleanup or cancel running
+ *   compiles. Previous lists remain with host-owned setup closures, without a
+ *   fixed entry or byte cap. A setup that never started acquires no counted
+ *   cache ownership or bridge and its dispose cannot release another context's
+ *   cache.
  */
 export function createEsbuildOptions(
   options: ResolvedTtscUnpluginOptions,
   includes: (file: string) => boolean,
+  openBridge: typeof openHostWatchBridge = openHostWatchBridge,
+  transform: typeof transformTtsc = transformTtsc,
 ): UnpluginOptions {
   const cache = createTtscTransformCache();
   const lifecycle = createEsbuildBuildLifecycle(cache);
-  let bridge: HostWatchBridge | undefined;
-  // The bridge's change sequence when the current pass opened, which every
-  // delivery of the pass is registered against (samchon/ttsc#1460).
-  let passStartedAt: number | undefined;
   return {
     name: "ttsc-unplugin",
     esbuild: {
@@ -93,6 +96,10 @@ export function createEsbuildOptions(
         const root = path.resolve(
           build.initialOptions.absWorkingDir ?? process.cwd(),
         );
+        let bridge: HostWatchBridge | undefined;
+        // The bridge's change sequence when this context's current pass opened,
+        // which every delivery of its pass is registered against (samchon/ttsc#1460).
+        let passStartedAt: number | undefined;
         // Setup can fail validation without receiving onDispose. Acquire only
         // at onStart, and retain a generation while another owner is active.
         build.onStart(() => {
@@ -103,11 +110,11 @@ export function createEsbuildOptions(
           passStartedAt = bridge?.begin();
         });
         build.onDispose(() => {
-          if (!lifecycle.dispose(build)) return;
           const open = bridge;
           bridge = undefined;
           passStartedAt = undefined;
           open?.close().catch(() => undefined);
+          lifecycle.dispose(build);
         });
         // The record each module's last result named, kept through a failed
         // load so the repair is observed by the same context.
@@ -117,12 +124,14 @@ export function createEsbuildOptions(
           async ({ path: file }) => {
             if (!includes(file)) return;
             const watchFiles = new Set<string>([file]);
-            const startedAt = (passStartedAt ??= (bridge ??=
-              openHostWatchBridge(root)).begin());
+            const activeBridge = (bridge ??= openBridge(root));
+            const startedAt = (passStartedAt ??= activeBridge.begin());
             const register = (registration: TtscProjectRegistration) =>
               registerProjectRecord({
                 addWatchFile: (input) => watchFiles.add(input),
-                bridge: { instance: bridge!, startedAt },
+                ...(bridge === activeBridge
+                  ? { bridge: { instance: activeBridge, startedAt } }
+                  : {}),
                 registration,
               });
             let contents: string;
@@ -130,7 +139,7 @@ export function createEsbuildOptions(
             try {
               const source = await fs.promises.readFile(file, "utf8");
               const fallback = fallbackToolDirectoryLocation(root);
-              const result = await transformTtsc(
+              const result = await transform(
                 file,
                 source,
                 options,

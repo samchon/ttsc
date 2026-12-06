@@ -13,13 +13,9 @@ import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { NativeProcessObserver } from "../../../utils/src/NativeProcessObserver";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
 import { positionalCompilerCorpus } from "../batch/positionalCompilerCorpus";
-import { runtimeCacheFailureCorpus } from "../batch/runtimeCacheFailureCorpus";
 import { assertRuntimeCliCorpus } from "../batch/runtimeCliCorpus";
-import { runtimeFrontdoorsCorpus } from "../batch/runtimeFrontdoorsCorpus";
-import { runtimeMapsCorpus } from "../batch/runtimeMapsCorpus";
 import { assertRuntimeNodeCorpus } from "../batch/runtimeNodeCorpus";
 import { assertRuntimeNormalPopulation } from "../batch/runtimeNormalPopulation";
-import { runtimePersistentCacheCorpus } from "../batch/runtimePersistentCacheCorpus";
 import { readE2eTracePayload } from "../internal/readE2eTracePayload";
 import {
   denyWrites,
@@ -30,7 +26,6 @@ import {
   verifyRuntimeCleanup,
 } from "../internal/ttsc/internal/runtime-native-root-links";
 import { test_plain_launch_proves_its_runtime_and_compiler_without_streaming } from "./ttsc/compiler/test_plain_launch_proves_its_runtime_and_compiler_without_streaming";
-import { test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection } from "./ttsc/native-plugins/corpus-source/test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection";
 import { test_owned_native_process_joins_cancelled_command_trees } from "./ttsc/project/test_owned_native_process_joins_cancelled_command_trees";
 import { case_compilation_snapshots_survive_source_edits } from "./ttsc/scenes/case_compilation_snapshots_survive_source_edits";
 import { case_project_root_keeps_isolated_plugin_resolution_anchored_at_config } from "./ttsc/scenes/case_project_root_keeps_isolated_plugin_resolution_anchored_at_config";
@@ -237,7 +232,7 @@ import { case_worker_modules_preserve_inherited_node_execution_options } from ".
  * units and the actual Windows absent-owner scene retain positive deletion
  * coverage. No platform name chooses the expected result.
  *
- * @evidence contracts/testing.md#execution-ownership Both new families borrow the existing main ttsx host, installed consumer, upfront Program and retained register actor. Source-only package compilation, two configless isolated emits, package-own and consumer/workspace Programs are real internal work in each process that reaches them; this test does not claim one Program or measure their counts. No new installation, native plugin producer or host is added for those graph families. The main graph invokes TestProject.spawnAsync once while its outer event loop owns authenticated descendant control. The existing native-process controls borrow that same observer only after controller requests and roles join; the outer Runtime closes the session once. Its main-thread declaration preload uses actual public API output capture, one installed CLI forced-emit dispatch on the shared nested source graph, one shared rejected-bootstrap Node actor and one retained fresh installed-register Node actor; the existing lock-holder actor supplies the negative checked load. No legacy test or profile launcher is invoked. Native emission, default preparation, orphan lowering, the four retained actor lifetimes (including the detached registered descendant), one abandoned sibling launcher/program pair, its clean launcher and up to three readonly entry children are explicit costs, not one-process or one-Program claims. The upfront frontdoor corpus separately restores eight actual startup/terminal launcher requests and their four CLI entry children. runtimeMapsCorpus additionally uses two root-option launcher lifetimes to combine native V8 coverage and stack consumers; real native preparations remain additional work. The appended worker-startup scene owns a separate Node eval consumer, its actual transform workers and native compiler work. Independent failures collect together.
+ * @evidence contracts/testing.md#execution-ownership Both new families borrow the existing main ttsx host, installed consumer, upfront Program and retained register actor. Source-only package compilation, two configless isolated emits, package-own and consumer/workspace Programs are real internal work in each process that reaches them; this test does not claim one Program or measure their counts. No new installation, native plugin producer or host is added for those graph families. The main graph invokes TestProject.spawnAsync once while its outer event loop owns authenticated descendant control. The existing native-process controls borrow that same observer only after controller requests and roles join; the outer Runtime closes the session once. Its main-thread declaration preload uses actual public API output capture, one installed CLI forced-emit dispatch on the shared nested source graph, one shared rejected-bootstrap Node actor and one retained fresh installed-register Node actor; the existing lock-holder actor supplies the negative checked load. No legacy test or profile launcher is invoked. Native emission, default preparation, orphan lowering, the four retained actor lifetimes (including the detached registered descendant), one abandoned sibling launcher/program pair, its clean launcher and up to three readonly entry children are explicit costs, not one-process or one-Program claims. Frontdoor and source-map corpora run separately under the runtime.frontdoors and runtime.maps boundaries (case_installed_runtime_contract). The appended worker-startup scene owns a separate Node eval consumer, its actual transform workers and native compiler work. Independent failures collect together.
  * @evidence contracts/e2e.md#necessary-boundary Static name units cannot establish native ESM linking and shared CommonJS evaluation through served compiler output. Ownership units cannot establish which installed transform actually runs through ttsx and register. Public ttsx connects native transforms, source publication and actual Node loading. Go rule units cannot establish the loaded graph's observed values or source preservation.
  * @evidence contracts/e2e.md#shared-execution Static fixtures join the existing runtime graph and register actor; one package-own project supplies both sibling sources, and one consumer project supplies its physical workspace. No per-case launcher or new native producer is introduced. One consumer and its runtime process carry the value graph, source-race/identity loads and installed clean dispatch. The existing lock-holder child also requires a checked module after its actual emitted file is removed: acquired-holder stdout, missing-owned stderr and exit1 establish both real negative transport and the exited holder. Exact output bytes restore before the main graph. Legacy/default/explicit dispatch controls share that consumer. Selective generation cleanup additionally reuses the inherited descendant's namespace with one plugin-free sibling launcher/program pair and one actual clean launcher; post-retirement API cleanup reuses that state and distinguishes absent-owner removal from conservative protection. Raw same-scan trace consumption and generation byte snapshots add filesystem work without a process or repeated liveness probe. Real Go metadata/build/smoke and isolated emit children remain disclosed internal costs, not standalone source projects or one-Program certification. The worker-startup success and absent-config requests share their private project and the batch compiler cache without another installation or plugin producer.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Batch setup proves the lowercase installed spelling aliases the authored uppercase store, creating a link only where native spelling is distinct. Physical workspace links retain native source identity. Complete authored input trees are captured before consumers and compared after joins; no private cache reset or source rewrite manufactures the result. Native errors are outside the positive tsconfig population. The excluded orphan changes during its actual compiler read, restores original bytes before the second require and finally, and its environment authority restores before the main graph. The private compiler copy is the actual delegate of those two required race lowerings before its identity/cache controls; the witness waits for that compiler child to close, with no additional preparation CLI or claim that kernel metadata writers are quiescent. The first identity artifact, unchanged marked reuse and same-physical same-byte rewrite remain distinct expectations. Observation-only preparation receipts stay outside the exact five-field behavior report. The authored sibling runtimeCliCache independently names the CLI-selected cache for explicit orphan placement; the shared plugin cache remains a separate environment authority, while the manifestless register still selects the project-local default cache. The main source remains immutable. Register, API and emission receipt windows precede a distinct MAIN reporting projection; original base and automatic-marker bytes restore only after actual main and all original borrower joins. MAIN receipts are captured immediately at main close and checked against actual reporting driver Programs with literal contributor values. Nonreporting emit-only builds retain their native status and constructor facts; a nonzero result additionally requires consumed project emission attributed to that command's selected config and private output generation. Child-specific post-clean consumed JavaScript and its inline map bind the authenticated child to the authored lazy source without requiring a new compiler spawn on valid reuse. Process error/signal/null status fails and unknown closure retains the common owner.
@@ -856,26 +851,6 @@ export async function test_e2e_runtime_batch(): Promise<void> {
           );
         }
       }
-    }
-    try {
-      await BatchWorkspace.open();
-      await runtimeFrontdoorsCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
-    }
-    try {
-      await BatchWorkspace.open();
-      await runtimeCacheFailureCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
-    }
-    // The warm-load budget needs a record-free plugin cache and edits its own
-    // plugin source, so it prepares a private project instead of borrowing the
-    // shared immutable workspace.
-    try {
-      test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection();
-    } catch (error) {
-      combinedFailures.push(error);
     }
     // The launch budget without plugins needs its own project and runtime
     // cache, which the shared workspace's records would otherwise answer.
@@ -1791,7 +1766,9 @@ export async function test_e2e_runtime_batch(): Promise<void> {
           warm: "lowered",
           warmMarker: true,
           rewritten: "lowered",
-          rewrittenMarker: false,
+          rewrittenMarker: true,
+          retimed: "lowered",
+          retimedMarker: false,
         },
       );
       assertRuntimeNodeCorpus(
@@ -2092,22 +2069,6 @@ export async function test_e2e_runtime_batch(): Promise<void> {
       } catch (error) {
         combinedFailures.push(error);
       }
-    }
-  }
-  if (!workspace.installationOnly) {
-    try {
-      await BatchWorkspace.open();
-      runtimeMapsCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
-    }
-  }
-  if (!workspace.installationOnly) {
-    try {
-      await BatchWorkspace.open();
-      await runtimePersistentCacheCorpus(workspace);
-    } catch (error) {
-      combinedFailures.push(error);
     }
   }
   if (!workspace.installationOnly) {

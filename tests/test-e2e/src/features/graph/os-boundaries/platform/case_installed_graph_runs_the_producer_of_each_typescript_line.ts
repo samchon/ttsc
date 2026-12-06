@@ -20,7 +20,7 @@ import path from "node:path";
  * @evidence contracts/testing.md#behavioral-verification Runs both packed producers' --version and the installed launcher's dump for both projects; the printed compiler and each dump's provenance.producer.typescript are the observed results.
  * @evidence contracts/testing.md#independent-expectations The 7.0 producer must name 7.0.2, the consumer's installed TypeScript, and the 7.1 producer 7.1.0-dev, the version its pinned compiler declares; both are literals.
  * @evidence contracts/testing.md#distinguishing-cases The two projects differ only by their installed TypeScript line, so one producer graphing both would record one compiler twice.
- * @evidence contracts/testing.md#execution-ownership test_e2e_installation supplies the packed graph installation and the projects of the compiler-target case; this case starts two producer version processes and two launcher dumps.
+ * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries (packaging.graph-producers) supplies the packed graph installation and the projects of the compiler-target case; this case starts two producer version processes and two launcher dumps.
  * @evidence contracts/e2e.md#necessary-boundary The packed platform package's producers and the installed client's selection meet only in an installation; the source unit resolves inert files.
  * @evidence contracts/e2e.md#shared-execution Reuses the consumer and both projects of the compiler-target case instead of installing TypeScript again.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Dumps write to stdout only and leave the projects as the compiler-target case left them.

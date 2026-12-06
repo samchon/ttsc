@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
+import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { compilerEnvironmentIdentity } from "../tsconfig/compilerEnvironmentIdentity";
@@ -47,12 +48,14 @@ export function createTransformCacheKey(props: {
   compilerOptions: Record<string, unknown>;
   /** Effective compiler argument snapshot selected before cache lookup. */
   compilerEnvironment?: NodeJS.ProcessEnv;
+  /** Optional cache-owned filesystem view for resolving config/root identities. */
+  filesystem?: TtscTransformFilesystemOperations;
   plugins?: ResolvedTtscUnpluginOptions["plugins"];
   /** Common source root; omission defaults to the config directory. */
   projectRoot?: string;
   tsconfig: string;
 }): string {
-  const identities = createHostPathIdentityContext();
+  const identities = createHostPathIdentityContext(props.filesystem);
   return stableStringify({
     aliasPaths: JSON.stringify(props.aliasPaths),
     compilerOptions: JSON.stringify(props.compilerOptions),

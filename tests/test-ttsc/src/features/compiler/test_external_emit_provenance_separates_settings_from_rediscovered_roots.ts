@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "ts-legacy";
 
-import { CompilerArgumentsInspection } from "../../../../../packages/ttsc/src/compiler/internal/CompilerArgumentsInspection";
-import { CompilerDiagnostics } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerDiagnostics";
-import { PassthroughFlags } from "../../../../../packages/ttsc/src/compiler/internal/build/PassthroughFlags";
-import type { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
-import { readCompilerOptionOccurrence } from "../../../../../packages/ttsc/src/flags/readCompilerOptionOccurrence";
-import { resolveFlagSpec } from "../../../../../packages/ttsc/src/flags/resolveFlagSpec";
-import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
+import { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -26,34 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Executes the authored adapter and private functions with supplied read-only compiler reports and real fixture source/output/executable files. Assertions distinguish completed-source ownership from fresh root discovery while preserving one producer invocation, status and streams.
  * @evidence contracts/testing.md#independent-expectations Literal rootDir/outDir and the fixture-written main.js define ownership of the physical main.ts. A new root has no emitted output; independent option/include changes and unavailable reports cannot establish unchanged settings.
  * @evidence contracts/testing.md#distinguishing-cases Both modes cover stable configuration, formatting, added roots, changed layout, nested options, include patterns and failed/malformed config inspection; a reporting producer is reinspected because its command line does not fix its layout. An observed host also rejects a newly selected output collision and unavailable post-emission source selection; a reporting producer's own listing is its selection, so a written output that no listed source predicts stays unowned. Source text edits retain physical owners. The native response E2E owns real root expansion.
- * @evidence contracts/testing.md#execution-ownership One discovered source unit extracts the actual functions with ts-legacy and supplies their process boundary, following the adjacent provenance units. TestProject owns temporary allocation/cleanup; no compiler or host is launched. All rows finish before AggregateError reports their named failures.
+ * @evidence contracts/testing.md#execution-ownership One discovered unit calls the production adapter with supplied process operations. TestProject owns temporary allocation/cleanup; no compiler or host is launched. All rows finish before AggregateError reports their named failures.
  */
 export function test_external_emit_provenance_separates_settings_from_rediscovered_roots(): void {
-  const text = fs.readFileSync(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance.ts",
-    ),
-    "utf8",
-  );
-  const parsed = ts.createSourceFile(
-    "runExternalEmitProvenance.ts",
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const javascript = ts.transpileModule(
-    parsed.statements
-      .filter(ts.isFunctionDeclaration)
-      .map((node) => node.getText(parsed))
-      .join("\n"),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-      },
-    },
-  ).outputText;
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-provenance-settings-"),
   );
@@ -144,57 +112,31 @@ export function test_external_emit_provenance_separates_settings_from_rediscover
         if (fs.existsSync(output)) fs.unlinkSync(output);
         let emitted = false;
         let calls = 0;
-        const operation = new Function(
-          "exports",
-          "fs",
-          "path",
-          "CompilerArgumentsInspection",
-          "readCompilerOptionOccurrence",
-          "resolveFlagSpec",
-          "ensureExecutable",
-          "spawnNative",
-          "CompilerDiagnostics",
-          "PassthroughFlags",
-          "systemTempOutsideProject",
-          javascript + "\nreturn runExternalEmitProvenance;",
-        )(
-          {},
-          fs,
-          path,
-          CompilerArgumentsInspection,
-          readCompilerOptionOccurrence,
-          resolveFlagSpec,
-          () => {
-            throw new Error("Unexpected native permission operation");
-          },
-          (_binary: string, args: readonly string[]) => ({
-            status: emitted ? (item.status ?? 0) : 0,
-            signal: null,
-            stdout: args.includes("--showConfig")
-              ? JSON.stringify(
-                  emitted ? item.after : before,
-                  null,
-                  emitted && item.pretty ? 2 : undefined,
-                )
-              : emitted && item.missingSourceList
-                ? ""
-                : [
-                    source,
-                    ...(emitted && item.addRoot ? [added] : []),
-                    ...(emitted && item.conflict ? [conflicting] : []),
-                  ].join("\n") + "\n",
-            stderr: "",
-          }),
-          CompilerDiagnostics,
-          PassthroughFlags,
-          systemTempOutsideProject,
-        ) as typeof runExternalEmitProvenance;
+        const runProbe = (_binary: string, args: readonly string[]) => ({
+          status: emitted ? (item.status ?? 0) : 0,
+          signal: null,
+          stdout: args.includes("--showConfig")
+            ? JSON.stringify(
+                emitted ? item.after : before,
+                null,
+                emitted && item.pretty ? 2 : undefined,
+              )
+            : emitted && item.missingSourceList
+              ? ""
+              : [
+                  source,
+                  ...(emitted && item.addRoot ? [added] : []),
+                  ...(emitted && item.conflict ? [conflicting] : []),
+                ].join("\n") + "\n",
+          stderr: "",
+        });
         const args = ["-p", config];
         const stdout =
           writes === "reported"
             ? (item.mismatch ? added : source) + "\nTSFILE: " + output + "\n"
             : "host output\n";
-        const result = operation({
+        const result = runExternalEmitProvenance({
+          runProbe,
           args,
           binary,
           cwd: root,

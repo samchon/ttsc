@@ -8,26 +8,35 @@ import (
 
 // prismaBridgeRoot materializes a project the real Node bridge can load from.
 //
-// The temporary project is owned by this Go package. Node package self-reference
-// resolves the enclosing @ttsc/evidence manifest and its built loader; fixture
-// preparation never installs a consumer or compiles the loader.
+// The temporary project lies outside the checkout. Its node_modules links this
+// package and the Prisma parser it pins, as a consumer install would, so the
+// bridge resolves @ttsc/evidence and the project's own parser from the root.
+// Fixture preparation never installs a consumer or compiles the loader.
 func prismaBridgeRoot(t *testing.T, files map[string]string) string {
   t.Helper()
-  suite := "."
   if _, err := os.Stat(filepath.Join("..", "lib", "internal", "loadPrismaModels.js")); err != nil {
     t.Fatalf("the bridge loader must be compiled before it can be exercised; run `pnpm build`: %v", err)
   }
-  created, err := os.MkdirTemp(suite, "prisma-bridge-")
+  evidence, err := filepath.Abs("..")
   if err != nil {
     t.Fatal(err)
   }
-  t.Cleanup(func() { _ = os.RemoveAll(created) })
-  // Absolute, because the bridge builds a `createRequire` base from this and
-  // Node rejects a relative one. Every production caller resolves the project
-  // root through `filepath.Abs` for the same reason.
-  root, err := filepath.Abs(created)
+  parser, err := filepath.EvalSymlinks(filepath.Join(evidence, "node_modules", "@prisma", "prisma-schema-wasm"))
   if err != nil {
     t.Fatal(err)
+  }
+  // The root is absolute, as every production caller passes it.
+  root := t.TempDir()
+  for link, target := range map[string]string{
+    filepath.Join(root, "node_modules", "@ttsc", "evidence"):             evidence,
+    filepath.Join(root, "node_modules", "@prisma", "prisma-schema-wasm"): parser,
+  } {
+    if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    if err := linkDirectory(t, target, link); err != nil {
+      t.Fatal(err)
+    }
   }
   for relative, content := range files {
     absolute := filepath.Join(root, filepath.FromSlash(relative))

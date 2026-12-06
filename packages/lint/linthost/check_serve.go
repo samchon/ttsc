@@ -40,19 +40,35 @@ type serveCheckResponse struct {
   // as `--listFilesOnly` would print them, so the watch topology needs no
   // compiler run of its own to learn the project's membership (#1865).
   ProgramFiles []string `json:"programFiles,omitempty"`
+  // WorkspaceOwner and WorkspaceConfigs name the invoking package's config and
+  // each sibling workspace project this request delegated, as a one-shot check
+  // records them in its observations. Requires --workspace-projects.
+  WorkspaceOwner   string   `json:"workspaceOwner,omitempty"`
+  WorkspaceConfigs []string `json:"workspaceConfigs,omitempty"`
+  // WorkspaceInputs maps each path workspace ownership consulted to its
+  // observation, so the launcher can watch what could move a delegation.
+  WorkspaceInputs map[string]string `json:"workspaceInputs,omitempty"`
   // TypeScriptDiagnosticsReported acknowledges that Stderr holds the loaded
   // Program's complete TypeScript diagnostic batch. Absent on load, config and
   // panic failures, where the launcher still runs its recovery check.
   TypeScriptDiagnosticsReported bool `json:"typeScriptDiagnosticsReported,omitempty"`
 }
 
-// residentCheckState owns the one warm Program in a check-serve process.
-// Engines, project cycles, diagnostics writers, and output buffers remain
-// request-scoped so no rule or reporter state leaks between watch cycles.
+// residentCheckState owns the one warm Program, validated rule/engine memo and
+// bounded per-file AST lint cache in a check-serve process. Project cycles,
+// diagnostics writers, and output buffers remain request-scoped so no rule or
+// reporter state leaks between watch cycles.
 type residentCheckState struct {
-  program        *program
-  programLoads   int
-  programUpdates int
+  program          *program
+  programLoads     int
+  programUpdates   int
+  rules            residentRuleCache
+  engine           *Engine
+  engineGeneration uint64
+  engineSerial     bool
+  engineCwd        string
+  engineBuilds     int
+  fileCache        residentFileLintCache
 }
 
 func (s *residentCheckState) close() {
@@ -60,11 +76,52 @@ func (s *residentCheckState) close() {
     s.program.close()
     s.program = nil
   }
+  s.fileCache.clear()
+}
+
+func (s *residentCheckState) resetEngine() {
+  s.engine = nil
+  s.engineGeneration = 0
+  s.fileCache.clear()
+}
+
+func (s *residentCheckState) acquireEngine(opts *subcommandOpts) (*Engine, error) {
+  rules, generation, err := s.rules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  if err != nil {
+    s.resetEngine()
+    return nil, err
+  }
+  if s.engine != nil &&
+    generation != 0 &&
+    s.engineGeneration == generation &&
+    s.engineSerial == opts.singleThreaded &&
+    s.engineCwd == opts.cwd {
+    s.engine.resetUnknownDirectives()
+    return s.engine, nil
+  }
+  engine := NewEngineWithResolver(rules)
+  if err := engine.ConfigError(); err != nil {
+    s.resetEngine()
+    return nil, err
+  }
+  engine.SetSerial(opts.singleThreaded)
+  engine.SetCurrentDirectory(opts.cwd)
+  s.engineBuilds++
+  if generation != 0 {
+    s.engine = engine
+    s.engineGeneration = generation
+    s.engineSerial = opts.singleThreaded
+    s.engineCwd = opts.cwd
+  } else {
+    s.resetEngine()
+  }
+  return engine, nil
 }
 
 // apply translates a compatible filesystem transition into incremental Program
 // updates. An unknown non-external path changes the selected compiler topology
-// and therefore drops the Program; a declared data input never does.
+// and therefore drops the Program; a declared data input never does. Repeated
+// notifications for one source share the first update in the request.
 func (s *residentCheckState) apply(req serveCheckRequest) bool {
   if req.Invalidate {
     s.close()
@@ -82,35 +139,25 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
       external[canonicalProjectPath("", realProjectPath(resolved))] = struct{}{}
     }
   }
-  changed := make([]string, 0, len(req.Changed))
+  paths := make([]string, 0, len(req.Changed))
   for _, location := range req.Changed {
     resolved, ok := residentCheckPath(location)
     if !ok {
       s.close()
       return false
     }
-    if s.program.sourceFileByPath(resolved) == nil {
-      key := canonicalProjectPath("", realProjectPath(resolved))
-      if _, ok := external[key]; ok {
-        continue
-      }
-      s.close()
-      return false
-    }
-    changed = append(changed, resolved)
+    paths = append(paths, resolved)
   }
-  reused := true
-  for _, location := range changed {
-    if s.program.applyChange(location) {
-      s.programUpdates++
-    } else {
-      // UpdateProgram returned a fully reconstructed Program. Count the real
-      // parse boundary as a load and do not advertise the cycle as reused.
-      s.programLoads++
-      reused = false
-    }
+  updates, loads, ok := s.program.applyChangedSources(paths, external)
+  if !ok {
+    s.close()
+    return false
   }
-  return reused
+  s.programUpdates += updates
+  // A full reconstruction is a real parse boundary: count it as a load and do
+  // not advertise the cycle as reused.
+  s.programLoads += loads
+  return loads == 0
 }
 
 func residentCheckPath(location string) (string, bool) {
@@ -135,13 +182,13 @@ func residentCheckPath(location string) (string, bool) {
 // failures appear in each response.
 //
 // @evidence contracts/common.md#principled-implementation The line protocol separates fixed compiler options from filesystem transitions, resets rule state per cycle and rebuilds when an unknown non-external path changes program topology.
-// @evidence contracts/common.md#clear-and-simple-design The loop owns protocol lifetime and one state object owns the warm Program. Each processed request creates fresh engines and output buffers; the Program can retain its latest project-cycle memo until update, the next diagnostic run or close.
+// @evidence contracts/common.md#clear-and-simple-design The loop owns protocol lifetime and one state object owns the warm Program, validated rule/engine memo and bounded per-file AST cache. Project cycles and output buffers remain request-scoped; the Program can retain its latest project-cycle memo until update, the next diagnostic run or close.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source.
 // @evidence contracts/common.md#meaningful-documentation Native prose states serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes declared external/changed paths. Source membership scans n Program files for each of c changed paths and again during applyChange, with path comparison/physical-identity work; supported compiler updates and dependency-validated config loads add their own input-dependent work. Diagnostics still traverse selected sources/rules and format/encode findings. Temporary request/response space grows with path lists, line bytes and diagnostic bytes; no globally linear transition or unmeasured speedup is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading revalidates recorded executable dependencies under its cache premises. New engines and cleared project-cycle memos avoid replaying prior request results; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close its standalone checker and drop that reference; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure built-in AST walks and directive parsing via exact SourceFile pointer caching while type-aware, external-state, contributor and project rules still evaluate current state. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close the Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   var startup bytes.Buffer
   base, err := parseSubcommandFlagsWithIO(
@@ -224,19 +271,18 @@ func (s *residentCheckState) run(
   opts.stdout = &stdout
   opts.stderr = &stderr
   opts.noEmit = true
+  // Ownership is decided afresh per request: the workspace manifests and
+  // package boundaries it reads are not Program inputs, so an earlier
+  // request's delegation says nothing about this one, failed or not.
+  if s.program != nil {
+    s.program.workspaceOwner, s.program.workspaceConfigs, s.program.workspaceInputs = "", nil, nil
+  }
 
-  rules, err := loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  engine, err := s.acquireEngine(&opts)
   if err != nil {
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, false)
   }
-  engine := NewEngineWithResolver(rules)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(&stderr, err)
-    return s.response(2, stdout, stderr, false)
-  }
-  engine.SetSerial(opts.singleThreaded)
-  engine.SetCurrentDirectory(opts.cwd)
 
   if s.program == nil || (engine.needsStandalone && s.program.checker == nil) {
     if s.program != nil {
@@ -283,10 +329,22 @@ func (s *residentCheckState) run(
     s.program.projectCycle = nil
   }
 
-  astDiags, lintDiags, timing, err := collectDiagnosticsTimed(
+  var workspace *workspaceProjects
+  var consulted *consultedWorkspaceInputs
+  if opts.workspaceProjects {
+    consulted = newConsultedWorkspaceInputs(nil)
+    workspace = discoverWorkspaceProjects(s.program.identity.LogicalConfigPath, consulted)
+  }
+  s.fileCache.prepare(engine, opts.cwd)
+  s.program.fileCache = &s.fileCache
+  astDiags, lintDiags, timing, err := collectScopedDiagnostics(
     s.program,
     engine,
+    workspace,
   )
+  s.program.fileCache = nil
+  s.fileCache.prune(s.program.tsProgram.SourceFiles())
+  s.program.workspaceInputs = consulted.snapshot()
   if err != nil {
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, reused)
@@ -335,8 +393,32 @@ func (s *residentCheckState) response(
       ProgramUpdates: s.programUpdates,
       Reused:         reused,
     },
-    ProgramFiles: s.programFiles(),
+    ProgramFiles:     s.programFiles(),
+    WorkspaceOwner:   s.workspaceOwner(),
+    WorkspaceConfigs: s.workspaceConfigs(),
+    WorkspaceInputs:  s.workspaceInputs(),
   }
+}
+
+func (s *residentCheckState) workspaceOwner() string {
+  if s.program == nil {
+    return ""
+  }
+  return s.program.workspaceOwner
+}
+
+func (s *residentCheckState) workspaceConfigs() []string {
+  if s.program == nil {
+    return nil
+  }
+  return s.program.workspaceConfigs
+}
+
+func (s *residentCheckState) workspaceInputs() map[string]string {
+  if s.program == nil {
+    return nil
+  }
+  return s.program.workspaceInputs
 }
 
 // programFiles lists the resident Program's files, or nil when no Program is

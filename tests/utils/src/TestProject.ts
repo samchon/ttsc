@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../packages/ttsc/lib/compiler/internal/sharedHost/SidecarEnvironment.js";
 import { E2eProcessTrace } from "./E2eProcessTrace";
+import { TestRunRoot } from "./TestRunRoot";
 
 // Every temp dir handed out by this module is tracked here for process-exit
 // cleanup unless its owner explicitly retains unresolved process inputs.
@@ -247,30 +248,39 @@ export namespace TestProject {
   /**
    * Keep an allocated root when a process may still read its inputs.
    *
-   * Only the exact returned spelling and its original native directory and
-   * ancestor identities can transfer out of exit cleanup. Retention is sticky:
-   * the caller reports the unresolved descendant and owns later reclamation
-   * after joining it. This operation never allocates or follows a foreign root.
-   * Tracked ancestors are withheld too, so their recursive cleanup cannot erase
-   * retained inputs. Failed identity validation also withdraws cleanup
-   * authority over the obsolete spelling without accepting retention identity.
-   * Existing one-argument fixture owners use an explicit pending-closure
-   * reason; neither that default nor a supplied reason certifies a live process
-   * or join.
+   * Only the exact returned spelling, or the physical spelling recorded for it
+   * at allocation, and its original native directory and ancestor identities
+   * can transfer out of exit cleanup. The physical spelling serves owners that
+   * hand their consumers `realpathSync.native` of the returned root. Retention
+   * is sticky: the caller reports the unresolved descendant and owns later
+   * reclamation after joining it. This operation never allocates or follows a
+   * foreign root. Tracked ancestors are withheld too, so their recursive
+   * cleanup cannot erase retained inputs. Failed identity validation also
+   * withdraws cleanup authority over the obsolete spelling without accepting
+   * retention identity. Existing one-argument fixture owners use an explicit
+   * pending-closure reason; neither that default nor a supplied reason
+   * certifies a live process or join.
    *
    * @evidence contracts/common.md#principled-implementation Allocation records the physical directory and ancestor identities; retention checks the same native objects before withholding that exact owned root from exit cleanup.
    * @evidence contracts/common.md#clear-and-simple-design One explicit transfer changes only an existing tracked allocation; ordinary allocations retain their exit cleanup behavior.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Aliases, links, replaced or removed directories and untracked inputs cannot acquire retention authority. It does not manufacture process-join evidence.
-   * @evidence contracts/common.md#meaningful-documentation States the exact spelling requirement, sticky transfer, diagnostic reason and caller's unresolved reclamation responsibility.
+   * @evidence contracts/common.md#meaningful-documentation States the accepted returned and recorded physical spellings, sticky transfer, diagnostic reason and caller's unresolved reclamation responsibility.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and lstat distinguish actual directories from path aliases and reparse links; dev, ino and birth time compare the recorded filesystem identity without assuming case policy.
    * @evidence contracts/performance.md#efficient-algorithms Captures directory ancestors once per allocation. Retention validates that depth and scans the finite tracked allocation population to withhold actual ancestor owners without traversing fixture contents.
    * @evidence contracts/performance.md#reuse-equivalent-work The recorded identity can authorize repeated retention only while every original directory and ancestor remains the same native object; changed identities are refused rather than reused.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Normal roots remain exit-owned; unresolved roots and tracked ancestors transfer to caller-owned later reclamation. The retained population grows with unresolved allocations, and no automatic release is claimed before descendant closure is established.
    */
   export function retainTemporaryDirectory(
-    root: string,
+    spelling: string,
     reason: string = "Caller retains fixture inputs pending process closure observation",
   ): void {
+    // The recorded physical spelling names the same allocation; any other
+    // alias still has no retention authority.
+    const root = TRACKED_TEMP_DIRS.has(spelling)
+      ? spelling
+      : ([...TRACKED_TEMP_DIRS].find(
+          (dir) => TEMP_IDENTITIES.get(dir)?.[0]?.location === spelling,
+        ) ?? spelling);
     const identities = TEMP_IDENTITIES.get(root);
     if (!TRACKED_TEMP_DIRS.has(root) || !identities || !reason.trim())
       throw new Error(
@@ -317,6 +327,8 @@ export namespace TestProject {
     reason: string,
     description: string,
   ): void {
+    // The run root must outlive its owner for a withheld allocation too.
+    TestRunRoot.recordRetention(identities[0]!.location, reason);
     const ancestors = new Set(identities.map((identity) => identity.location));
     for (const [allocation, recorded] of TEMP_IDENTITIES) {
       if (

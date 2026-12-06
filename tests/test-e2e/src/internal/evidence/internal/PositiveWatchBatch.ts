@@ -5,6 +5,7 @@ import path from "node:path";
 import { EvidenceProcessOwnership } from "../../../../../utils/src/evidence/EvidenceProcessOwnership";
 import type { ICreateProjectProps } from "../../../../../utils/src/evidence/ICreateProjectProps";
 import { FixtureFiles } from "../../FixtureFiles";
+import { TransitionProject } from "./TransitionProject";
 import {
   FIRST_BUILD_TIMEOUT,
   type IRunResult,
@@ -31,11 +32,11 @@ import { positiveWatchCases } from "./positiveWatchCases";
  *
  * @evidence contracts/common.md#principled-implementation Original primary graph settings, compiler options, include populations and authored mutation bytes exercise the same actual watcher; an independent canonical cold check keeps identical physical inputs. Plain default consumer configs remain plain, typed named consumers retain their public type checks, and file-qualified links retain their original primary/sibling layout.
  * @evidence contracts/common.md#clear-and-simple-design One owner prepares the consumer/library, exposes guarded writes/removal with recorded bytes or absence and settled-cycle operations, forwards each actual build transcript with its phase, collects assertion failures and independently requests watcher closure and fixture cleanup before throwing.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No result, PID, count, cache proof, source identity or watcher is replaced. The canonical live producer is selected from startup to preserve the original cold exception without package-junction changes; real library deletion occurs only after verified detachment.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Real results, process telemetry and cache proof come from the selected host. evidence.consumer keeps one selected producer for its live and cold checks, and library deletion occurs only after verified detachment.
  * @evidence contracts/common.md#meaningful-documentation Explains first-claim identity, same-directory cold oracle, bounded settle/reset behavior, config-driven Program reloads and final irreversible private loader revocation.
  * @evidence contracts/performance.md#efficient-algorithms Activation visits the previous and next finite authored file maps once and mutation resets read only tracked changed paths. Settling consumes actual cycles while awaiting idle and rejects a batch exceeding eight cycles. Empty owned directories remain until final cleanup rather than recursively scanning each transition.
- * @evidence contracts/performance.md#reuse-equivalent-work Watch consumers share one canonical producer, workspace and watcher lifetime. Missing Swagger is preserved at actual startup; empty Markdown and later source/config/include populations activate at genuine phase boundaries and may reload Programs. The three Alpha cases retain one phase Program, one necessary fresh cold Program remains, and one private parser-library copy serves both last-phase cache controls with independent original source filters.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One workspace, private library and native watcher remain until all phases finish. Watch closure and strict project cleanup are independently attempted; unknown descendant closure retains inputs and blocks writes, while failures aggregate. Normal Node closure alone is not independent native-descendant join proof. Session transcript retention belongs to startWatch; logging forwards each actual consumed cycle once.
+ * @evidence contracts/performance.md#reuse-equivalent-work Watch consumers share one producer, workspace and watcher lifetime. Missing Swagger is preserved at actual startup; empty Markdown and later source/config/include populations activate at genuine phase boundaries and may reload Programs. evidence.consumer joins its linked external-input checks to the Alpha phase. One fresh cold Program and one private library preserve the differential and the two final parser controls.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One workspace, private library and native watcher remain until all phases finish. The batch joins the watcher and releases the project only when it owns it. Unknown descendant closure retains inputs and blocks writes, while failures aggregate. Session transcript retention belongs to startWatch; logging forwards each actual consumed cycle once.
  * @evidence contracts/portability.md#os-neutral-implementation Native path APIs construct exact owned roots, existing helpers own junction detachment and Node process execution, and source/protocol literals remain platform-neutral. Physical ancestor targets stay outside compiler project membership.
  */
 export namespace PositiveWatchBatch {
@@ -48,6 +49,14 @@ export namespace PositiveWatchBatch {
       ICreateProjectProps,
       "workspaceParent" | "preparedModules"
     > = {},
+    linked?: {
+      project: ITtscEvidenceProject;
+      alpha: Pick<
+        ICreateProjectProps,
+        "files" | "workspaceFiles" | "lintConfig"
+      >;
+      examine: (context: positiveWatchCases.Context) => Promise<void>;
+    },
   ): Promise<void> {
     const failures: unknown[] = [];
     const check = (assertion: () => void): void => {
@@ -60,14 +69,21 @@ export namespace PositiveWatchBatch {
     let project: ITtscEvidenceProject | undefined;
     let watcher: ReturnType<typeof startWatch> | undefined;
     try {
-      const authored = watchScenes();
-      // The default canonical workspace producer is the original cold oracle's
-      // producer. Keeping it from startup preserves same-root identity.
-      project = createProject({
-        ...authored[0].props,
-        ...preparation,
-        name: "positive-watch-batch",
-      });
+      const authored = watchScenes(linked);
+      if (linked === undefined) {
+        project = createProject({
+          ...authored[0].props,
+          ...preparation,
+          name: "positive-watch-batch",
+        });
+      } else {
+        project = linked.project;
+        TransitionProject.enter(project, {
+          lintConfig: authored[0].props.lintConfig,
+          files: authored[0].props.files,
+          compilerOptions: { exactOptionalPropertyTypes: true },
+        });
+      }
       const owned = project;
       const library = privatizeLibrary(owned.directory);
       assert.ok(
@@ -255,6 +271,7 @@ export namespace PositiveWatchBatch {
             check,
           };
           for (const mutate of phase.cases) {
+            const started = performance.now();
             observation = phase.props.name + " " + mutate.name + " mutation";
             const before = failures.length;
             try {
@@ -301,7 +318,8 @@ export namespace PositiveWatchBatch {
               "Positive watch " +
                 mutate.name +
                 ": " +
-                (failures.length === before ? "PASS" : "FAILED"),
+                (failures.length === before ? "PASS" : "FAILED") +
+                ` (${(performance.now() - started).toFixed(1)} ms)`,
             );
           }
         } catch (error) {
@@ -321,7 +339,7 @@ export namespace PositiveWatchBatch {
         failures.push(error);
       }
       try {
-        if (project) {
+        if (project && linked === undefined) {
           project.cleanup();
           assert.ok(
             !fs.existsSync(project.workspace),
@@ -403,7 +421,9 @@ interface IWatchScene {
 }
 
 /** Original source, compiler and reference populations for each watch phase. */
-function watchScenes(): [IWatchScene, ...IWatchScene[]] {
+function watchScenes(
+  linked?: Parameters<typeof PositiveWatchBatch.run>[1],
+): [IWatchScene, ...IWatchScene[]] {
   const graph = (
     claims: readonly unknown[],
     typing: "plain" | "consumer" | "graph" = "plain",
@@ -510,26 +530,34 @@ function watchScenes(): [IWatchScene, ...IWatchScene[]] {
     {
       props: {
         name: "positive-alpha",
-        lintConfig: graph([
-          {
-            type: "typescript",
-            files: ["src/**/*.ts"],
-            symbol: "type",
-            reference: {
-              type: "markdown",
-              files: ["docs/**/*.md"],
-              symbol: "h2",
+        lintConfig:
+          linked?.alpha.lintConfig ??
+          graph([
+            {
+              type: "typescript",
+              files: ["src/**/*.ts"],
+              symbol: "type",
+              reference: {
+                type: "markdown",
+                files: ["docs/**/*.md"],
+                symbol: "h2",
+              },
             },
-          },
-        ]),
+          ]),
         files: {
+          ...linked?.alpha.files,
           "README.md": "# Fixture\n",
           "docs/spec.md": positiveWatchCases.alpha,
           "src/implementation.ts":
             "/** @evidence docs/spec.md#alpha Implements the current specification section. */\nexport interface Implementation {}\n",
         },
+        workspaceFiles: linked?.alpha.workspaceFiles,
       },
-      cases: [positiveWatchCases.markdown, positiveWatchCases.cold],
+      cases: [
+        positiveWatchCases.markdown,
+        positiveWatchCases.cold,
+        ...(linked === undefined ? [] : [linked.examine]),
+      ],
     },
     {
       props: {
@@ -542,37 +570,42 @@ function watchScenes(): [IWatchScene, ...IWatchScene[]] {
       },
       cases: [positiveWatchCases.swaggerRefresh],
     },
-    {
-      props: {
-        name: "positive-outside",
-        lintConfig: graph([
+    ...(linked === undefined
+      ? ([
           {
-            type: "typescript",
-            files: ["src/**/*.ts"],
-            symbol: "type",
-            reference: [
-              {
-                type: "markdown",
-                root: "../docs",
-                files: ["requirements/**"],
-                symbol: "h2",
+            props: {
+              name: "positive-outside",
+              lintConfig: graph([
+                {
+                  type: "typescript",
+                  files: ["src/**/*.ts"],
+                  symbol: "type",
+                  reference: [
+                    {
+                      type: "markdown",
+                      root: "../docs",
+                      files: ["requirements/**"],
+                      symbol: "h2",
+                    },
+                    { type: "swagger", file: "../contracts/swagger.json" },
+                  ],
+                },
+              ]),
+              files: FixtureFiles.read("evidence/PositiveWatchBatch/inputs-3"),
+              workspaceFiles: {
+                "docs/requirements/pricing.md":
+                  "## Discount Policy {#discounts}\n",
+                "contracts/swagger.json": positiveWatchCases.swagger(
+                  ["post"],
+                  "/members",
+                  true,
+                ),
               },
-              { type: "swagger", file: "../contracts/swagger.json" },
-            ],
+            },
+            cases: [positiveWatchCases.outside],
           },
-        ]),
-        files: FixtureFiles.read("evidence/PositiveWatchBatch/inputs-3"),
-        workspaceFiles: {
-          "docs/requirements/pricing.md": "## Discount Policy {#discounts}\n",
-          "contracts/swagger.json": positiveWatchCases.swagger(
-            ["post"],
-            "/members",
-            true,
-          ),
-        },
-      },
-      cases: [positiveWatchCases.outside],
-    },
+        ] satisfies readonly IWatchScene[])
+      : []),
     {
       props: {
         name: "positive-code-link",
@@ -651,8 +684,14 @@ function watchScenes(): [IWatchScene, ...IWatchScene[]] {
           "prisma/schema.prisma": positiveWatchCases.schema(["Sale"]),
           "src/sale.ts":
             "/** @evidence prisma:Sale This contract materializes the sale row. */\nexport interface ISale {}\n",
-          "api/swagger.json": positiveWatchCases.swagger(["post"]),
-          "src/members.ts": members,
+          "api/swagger.json": positiveWatchCases.swagger(
+            ["post"],
+            positiveWatchCases.cacheSwaggerOperation,
+          ),
+          "src/members.ts": members.replace(
+            "POST:/members",
+            `POST:${positiveWatchCases.cacheSwaggerOperation}`,
+          ),
           "src/unrelated.ts": "export const version = 1;\n",
         },
       },

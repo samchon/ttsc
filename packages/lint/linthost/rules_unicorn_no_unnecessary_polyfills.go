@@ -53,6 +53,10 @@ func (unicornNoUnnecessaryPolyfills) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindImportDeclaration, shimast.KindCallExpression}
 }
 
+// ReadsExternalState marks this rule dynamic for per-file AST caching because
+// it reads package.json, Browserslist config files, and the current clock.
+func (unicornNoUnnecessaryPolyfills) ReadsExternalState() bool { return true }
+
 type unicornNoUnnecessaryPolyfillsOptions struct {
   Targets json.RawMessage `json:"targets"`
 }

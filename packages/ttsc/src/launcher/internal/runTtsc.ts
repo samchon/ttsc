@@ -31,6 +31,7 @@ import { PendingResidentCheckWatchChanges } from "./PendingResidentCheckWatchCha
 import type { TtscBuildMode } from "./TtscBuildMode";
 import { createWorkspaceProjectChecks } from "./createWorkspaceProjectChecks";
 import { getCompilerVersionText } from "./getCompilerVersionText";
+import { normalizeTtscBuildOptions } from "./normalizeTtscBuildOptions";
 import { parseTtscBuildArgs } from "./parseTtscBuildArgs";
 import { prepareTtscBuildMode } from "./prepareTtscBuildMode";
 import { resolveCacheDir } from "./resolveCacheDir";
@@ -40,6 +41,7 @@ import { withRuntimeDirectoryLock } from "./runtime/withRuntimeDirectoryLock";
 import { AsyncWatchTopology } from "./watch/AsyncWatchTopology";
 import { type WatchInputChange } from "./watch/WatchInputChange";
 import { WatchSettlement } from "./watch/WatchSettlement";
+import { WorkspaceProjectWatch } from "./watch/WorkspaceProjectWatch";
 
 /**
  * CLI entry point for `ttsc`. Dispatches argv to the appropriate lane (build,
@@ -146,7 +148,7 @@ function runCompatibleBuild(
 ): number {
   const checkOnly = mode !== "build";
   const options = prepareTtscBuildMode(
-    normalizeBuildOptions(parseTtscBuildArgs(argv)),
+    normalizeTtscBuildOptions(parseTtscBuildArgs(argv)),
     mode,
   );
   if (options.watch) return runWatch(options, checkOnly);
@@ -158,17 +160,6 @@ function runCompatibleBuild(
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   return result.status;
-}
-
-function normalizeBuildOptions(
-  options: ReturnType<typeof parseTtscBuildArgs>,
-): ReturnType<typeof parseTtscBuildArgs> {
-  const cwd = path.resolve(options.cwd ?? process.cwd());
-  return {
-    ...options,
-    cacheDir: resolveCacheDir(cwd, options.cacheDir),
-    cwd,
-  };
 }
 
 function runPrepare(argv: readonly string[]): number {
@@ -692,6 +683,25 @@ function runWatch(
   let completedBuilds = 0;
   const resident =
     invocation.files.length === 0 ? new ResidentCheckWatchSession() : undefined;
+  // Each cycle checks the delegated workspace projects a one-shot check would,
+  // and watches each one so its own edits start a cycle (#1994).
+  const workspace =
+    invocation.files.length === 0
+      ? new WorkspaceProjectWatch(invocation, {
+          onChange: () => trigger(),
+          onError: (location, error) => {
+            process.stderr.write(
+              `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
+            );
+          },
+          onFailure: (error) => {
+            if (closed) return;
+            lastStatus = lastStatus === 0 ? 2 : lastStatus;
+            process.stderr.write(`${formatError(error)}\n`);
+            void finish();
+          },
+        })
+      : undefined;
   const pendingChanges = new PendingResidentCheckWatchChanges();
   // Tracks the most recent build's exit code so the watch session can exit
   // non-zero when its latest rebuild failed, instead of always reporting 0.
@@ -725,9 +735,16 @@ function runWatch(
       const status = await (invocation.files.length !== 0
         ? runSingleFile(invocation, runSingleFileEmit.async)
         : (async () => {
-            const buildOptions = checkOnly
-              ? { ...invocation, emit: false }
-              : invocation;
+            const buildOptions = {
+              ...(checkOnly ? { ...invocation, emit: false } : invocation),
+              ...(workspace === undefined
+                ? {}
+                : {
+                    checkWorkspaceProjects: workspace.checks(),
+                    checkWorkspaceProjectsAsync: workspace.checksAsync(),
+                    onStaleWatchInputs: () => trigger(),
+                  }),
+            };
             const result =
               resident === undefined
                 ? await runBuild.async(buildOptions)
@@ -784,6 +801,9 @@ function runWatch(
           );
         }
       }
+      // Delegated projects register, publish and verify before the cycle ends,
+      // so a change they report afterwards requests the next one.
+      if (!closed) await workspace?.settle(completed);
       running = false;
     }
     if (rerun) {
@@ -822,10 +842,12 @@ function runWatch(
     process.off("disconnect", onDisconnect);
     const topologyClosing = topology?.close() ?? Promise.resolve();
     const residentClosing = resident?.close() ?? Promise.resolve();
+    const workspaceClosing = workspace?.close() ?? Promise.resolve();
     const activeClosing = active ?? Promise.resolve();
     closing = Promise.allSettled([
       topologyClosing,
       residentClosing,
+      workspaceClosing,
       activeClosing,
     ]).then((results) => {
       const errors = results.flatMap((result) =>
@@ -962,6 +984,7 @@ function runWatch(
         .wait(
           async () => {
             await topology?.whenIdle();
+            await workspace?.whenIdle();
             if (closed) throw new Error("ttsc: watch closed before settling");
             return started && !running && !rerun && timer === null;
           },

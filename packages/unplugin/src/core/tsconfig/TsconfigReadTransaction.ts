@@ -61,9 +61,151 @@ import { resolveRealPath } from "./resolveRealPath";
  */
 export class TsconfigReadTransaction {
   private readonly nodes = new Map<string, ConfigNode>();
+  private readonly rawSources = new Map<
+    string,
+    { contents: string | null; parsed: object | null }
+  >();
 
   /** Optional decoded sources belong to this same caller-owned transaction. */
   public constructor(private readonly configs = new Map<string, unknown>()) {}
+
+  /**
+   * Read raw UTF-8 text and decoded JSONC for a lexical config once.
+   *
+   * Matches `collectTsconfigSourceSnapshot`: both an unreadable file and a file
+   * whose JSONC fails to parse record `null` contents and `null` parsed object.
+   * Valid non-object JSON values retain their raw source text while reporting a
+   * `null` parsed object.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   Shares one native read and JSONC parse across raw-snapshot and decoded-option
+   *   consumers within the transaction; failed reads or parses keep null contents.
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   One loader populates both raw text and parsed JSONC maps so derived views
+   *   and source snapshots observe identical bytes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   Uses the same host JSONC parser without fabricating config text or reusing
+   *   bytes across independent transactions.
+   * @evidence contracts/common.md#meaningful-documentation
+   *   Native prose states failed-read, parse-error and non-object value handling.
+   * @evidence contracts/portability.md#os-neutral-implementation
+   *   Node reads the caller's native lexical path spelling without case folding.
+   * @evidence contracts/performance.md#efficient-algorithms
+   *   Reads and parses each lexical config at most once per transaction, avoiding
+   *   redundant disk reads and JSONC parses across membership, paths, templates
+   *   and source-snapshot views.
+   * @evidence contracts/performance.md#reuse-equivalent-work
+   *   Both decoded objects and raw UTF-8 source strings are shared by lexical key
+   *   within this caller-owned transaction only.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources
+   *   Retains raw source strings in the caller-owned transaction map until the
+   *   synchronous read ends; no native handle is retained.
+   */
+  public readSource(file: string): {
+    contents: string | null;
+    parsed: object | null;
+  } {
+    let entry = this.rawSources.get(file);
+    if (entry === undefined) {
+      try {
+        const contents = fs.readFileSync(file, "utf8");
+        const parsed = parseJsonc(contents);
+        entry = {
+          contents,
+          parsed: typeof parsed === "object" && parsed !== null ? parsed : null,
+        };
+        this.configs.set(file, parsed);
+      } catch {
+        entry = { contents: null, parsed: null };
+        this.configs.set(file, undefined);
+      }
+      this.rawSources.set(file, entry);
+    }
+    return entry;
+  }
+
+  /**
+   * Resolve and memoize a lexical config's physical path for cycle detection
+   * within this transaction.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   Physical identity is cached per lexical key only within one synchronous
+   *   transaction so branch-cycle detection matches across views.
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   Shares the same ConfigNode table used by option inheritance queries.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   Delegates to resolveRealPath without merging lexical keys or caching across
+   *   separate reads.
+   * @evidence contracts/common.md#meaningful-documentation
+   *   States per-transaction cycle-identity purpose.
+   * @evidence contracts/portability.md#os-neutral-implementation
+   *   Uses native realpath resolution through resolveRealPath without OS case guesses.
+   * @evidence contracts/performance.md#efficient-algorithms
+   *   Resolves each lexical config's realpath at most once per transaction.
+   * @evidence contracts/performance.md#reuse-equivalent-work
+   *   Shares physical identity across option queries and source snapshots within
+   *   one synchronous transaction.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources
+   *   Retained in the transaction's caller-owned node map until return.
+   */
+  public canonicalPath(file: string): string {
+    return this.nodeOf(file).canonical;
+  }
+
+  /**
+   * Resolve and memoize one outgoing `extends` edge from `file` within this
+   * transaction.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   Caches both resolved base paths and unresolved candidate lists per lexical
+   *   config and specifier so all views observe identical `extends` edges.
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   Shares the transaction node edge table between `find` and source snapshot
+   *   collection.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   Uses host extends resolution and candidate enumeration without synthesizing
+   *   missing configs.
+   * @evidence contracts/common.md#meaningful-documentation
+   *   States edge resolution and candidate caching scope.
+   * @evidence contracts/portability.md#os-neutral-implementation
+   *   Delegates native package/relative resolution to host extends primitives.
+   * @evidence contracts/performance.md#efficient-algorithms
+   *   Each visited outgoing specifier from a lexical config resolves at most once
+   *   per transaction.
+   * @evidence contracts/performance.md#reuse-equivalent-work
+   *   Option inheritance and source snapshot traversal share resolved edges within
+   *   one transaction only.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources
+   *   Edges live in the caller-owned transaction node map until the read ends.
+   */
+  public resolveEdge(
+    file: string,
+    specifier: string,
+  ): { file: string | null; candidates: readonly string[] } {
+    const node = this.nodeOf(file);
+    let edge = node.edges.get(specifier);
+    if (edge === undefined) {
+      const base = resolveExtendsConfig(file, specifier);
+      edge = {
+        file: base,
+        candidates:
+          base === null
+            ? (tsconfigExtendsFileCandidates(file, specifier) ?? [])
+            : [],
+      };
+      node.edges.set(specifier, edge);
+    }
+    return edge;
+  }
+
+  private nodeOf(file: string): ConfigNode {
+    let node = this.nodes.get(file);
+    if (node === undefined) {
+      node = { canonical: resolveRealPath(file), edges: new Map() };
+      this.nodes.set(file, node);
+    }
+    return node;
+  }
 
   /**
    * Read a lexical source once; unavailable or non-object sources return null.
@@ -82,15 +224,11 @@ export class TsconfigReadTransaction {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Synchronous reads leave no open handle. Decoded values and failed keys remain in the transaction's caller-owned map until that observation ends; an explicitly supplied map retains its caller's lifetime.
    */
   public read(file: string): object | null {
-    try {
-      if (!this.configs.has(file))
-        this.configs.set(file, parseJsonc(fs.readFileSync(file, "utf8")));
+    if (this.configs.has(file)) {
       const parsed = this.configs.get(file);
       return typeof parsed === "object" && parsed !== null ? parsed : null;
-    } catch {
-      this.configs.set(file, undefined);
-      return null;
     }
+    return this.readSource(file).parsed;
   }
 
   /**
@@ -129,12 +267,7 @@ export class TsconfigReadTransaction {
     const completed = new Map<string, Selection>();
     const ancestors = new Set(seen);
     const visit = (file: string): Selection => {
-      let node = this.nodes.get(file);
-      if (node === undefined) {
-        node = { canonical: resolveRealPath(file), edges: new Map() };
-        this.nodes.set(file, node);
-      }
-      const canonical = node.canonical;
+      const canonical = this.canonicalPath(file);
       if (ancestors.has(canonical))
         return {
           declared: null,
@@ -170,18 +303,7 @@ export class TsconfigReadTransaction {
           ancestors.add(canonical);
           try {
             for (const specifier of specifiers) {
-              let edge = node.edges.get(specifier);
-              if (edge === undefined) {
-                const base = resolveExtendsConfig(file, specifier);
-                edge = {
-                  file: base,
-                  candidates:
-                    base === null
-                      ? (tsconfigExtendsFileCandidates(file, specifier) ?? [])
-                      : [],
-                };
-                node.edges.set(specifier, edge);
-              }
+              const edge = this.resolveEdge(file, specifier);
               if (edge.file === null) {
                 for (const candidate of edge.candidates) sources.add(candidate);
                 continue;

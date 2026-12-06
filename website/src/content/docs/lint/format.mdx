@@ -185,6 +185,8 @@ For each list-shaped expression in the file (object literals, array literals, fu
 
 It measures the flat form. If flat fits within `printWidth` (counting the column where the node starts), the flat layout is kept. If it doesn't fit, the broken layout is emitted.
 
+Initializers in comma-separated variable declarations keep their line breaks when an adjacent binding on the same line also holds a call, literal, conditional or other list that format reflows. Format can reflow the initializers independently when a line break separates the bindings, or when the neighbor holds nothing to reflow.
+
 ```ts
 // Before (printWidth: 20)
 const user = { id: "8f5d2f3a", name: "Sam", email: "samchon.github@gmail.com" };

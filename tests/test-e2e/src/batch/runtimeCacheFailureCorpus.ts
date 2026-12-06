@@ -5,6 +5,8 @@ import path from "node:path";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
 import { BatchWorkspace } from "./BatchWorkspace";
+import type { RuntimeBoundaryWorkspace } from "./RuntimeBoundaryWorkspace";
+import { runtimeTraceDirectory } from "./runtimeTraceDirectory";
 
 /**
  * Verifies failed preparation cleans the allocated physical generation.
@@ -28,8 +30,9 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/e2e.md#preserved-coverage Preserves both original runtime-root and linked-run-index failure-cleanup assertions: nonzero status, missing-source message, singleton victim bytes and original empty index. Additional native preparation cost is unmeasured and single-digit independent execution is not certified.
  */
 export function runtimeCacheFailureCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: RuntimeBoundaryWorkspace,
 ): void {
+  const retain = workspace.retain ?? BatchWorkspace.retain;
   const root = path.join(workspace.root, "tools/runtime-cache-failure");
   const storage = path.join(root, "storage");
   const failures: unknown[] = [];
@@ -57,6 +60,14 @@ export function runtimeCacheFailureCorpus(
       );
       const env: NodeJS.ProcessEnv = {
         ...process.env,
+        TTSC_BINARY: undefined,
+        TTSC_TSGO_BINARY: undefined,
+        NODE_OPTIONS: undefined,
+        NODE_PATH: undefined,
+        TTSC_E2E_TRACE: runtimeTraceDirectory(
+          workspace.cache,
+          `runtime-cache-failure-${mode}`,
+        ),
         TTSC_TEST_ORIGINAL_RUNS: originalRuns,
         TTSC_TEST_VICTIM_RUNS: victimRuns,
         TTSC_TEST_RETARGET_ALIAS: alias,
@@ -83,9 +94,7 @@ export function runtimeCacheFailureCorpus(
       );
       if (!isOrdinarilyClosedReadonlyLauncher(result)) {
         closureUnresolved = true;
-        BatchWorkspace.retain(
-          "cache failure launcher closure remained unresolved",
-        );
+        retain("cache failure launcher closure remained unresolved");
         throw new Error("cache failure launcher closure remained unresolved", {
           cause: result.error,
         });
@@ -96,16 +105,12 @@ export function runtimeCacheFailureCorpus(
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
           closureUnresolved = true;
-          BatchWorkspace.retain(
-            "cache failure PID departure could not be observed",
-          );
+          retain("cache failure PID departure could not be observed");
           throw error;
         }
       }
       if (closureUnresolved) {
-        BatchWorkspace.retain(
-          "cache failure PID remained live after synchronous return",
-        );
+        retain("cache failure PID remained live after synchronous return");
         throw new Error(
           "cache failure PID remained live after synchronous return",
         );

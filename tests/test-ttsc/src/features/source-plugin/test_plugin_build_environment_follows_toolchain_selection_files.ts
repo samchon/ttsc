@@ -31,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification The direct answer reader over a real Go SDK and private store returns the working digest while selection holds, then produces a different digest and refuses the preceding witness whenever Go's selection files move.
  * @evidence contracts/testing.md#independent-expectations Go's toolchain selection rules give the ancestor workspace precedence and reject the authored higher requirement with path-only lookup. Restoring the original requirement restores the original build inputs.
  * @evidence contracts/testing.md#distinguishing-cases Covers absent, created, removed and edited selectors, native link retargeting, dot-parent launcher and capture boundaries and a Linux launcher parent without a UTF-8 spelling. An earlier positive launcher stat cannot erase a nested refusal. Relative cache and pending requests start under two bases. With a second SDK, earlier PATH candidates invalidate initial and delegated selection, including a POSIX candidate that only gained execute permission.
- * @evidence contracts/testing.md#execution-ownership The unit runs native Go queries in temporary modules, through the real preparation worker and a bounded POSIX Node child with its own temp environment. The worker case pins and restores its Go variables and cwd. Real package inspection prepares a scratch workspace and shares the answer store and installed SDKs with the direct workspace observations. No plugin build or installed ttsc host runs.
+ * @evidence contracts/testing.md#execution-ownership The unit runs native Go queries in temporary modules, through the real preparation worker and a bounded POSIX Node child with its own temp environment. The worker case pins and restores its Go variables and cwd. Real package inspection prepares a scratch workspace and shares the answer store and installed SDKs with the direct workspace observations. Independent earlier PATH entries let each contrast start empty without deleting a recently executed Go binary.
  */
 export async function test_plugin_build_environment_follows_toolchain_selection_files(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -484,6 +484,7 @@ function verifyDelegatedEnvironment(props: {
     path.basename(binary),
   );
   const early = path.join(root, "earlier-sdk");
+  const sharedEarly = path.join(root, "earlier-shared-sdk");
   const late = path.join(root, "later-sdk");
   const defaults = (sdk: string, tags: string) =>
     fs.writeFileSync(path.join(sdk, "go.env"), `GOFLAGS=-tags=${tags}\n`);
@@ -492,25 +493,32 @@ function verifyDelegatedEnvironment(props: {
     fs.copyFileSync(executable, candidate);
     if (process.platform !== "win32") fs.chmodSync(candidate, 0o755);
   };
-  for (const sdk of [early, late]) {
+  for (const sdk of [early, sharedEarly, late]) {
     for (const component of ["bin", "pkg/tool", "src/runtime"])
       fs.mkdirSync(path.join(sdk, component), { recursive: true });
   }
   defaults(early, "earlier");
+  defaults(sharedEarly, "earlier");
   defaults(late, "later");
   install(late);
-  const delegated = SidecarEnvironment.merge(env, {
-    GOTOOLCHAIN: `${version}+path`,
-    PATH: [early, late]
-      .map((sdk) =>
-        process.platform === "win32"
-          ? `"${path.join(sdk, "bin")}"`
-          : path.join(sdk, "bin"),
-      )
-      .join(path.delimiter),
-    ...(process.platform === "win32" ? { PATHEXT: "EXE" } : {}),
-  });
-  const read = (tags: string, launcher = binary, root?: string) => {
+  const delegationEnv = (first: string) =>
+    SidecarEnvironment.merge(env, {
+      GOTOOLCHAIN: `${version}+path`,
+      PATH: [first, late]
+        .map((sdk) =>
+          process.platform === "win32"
+            ? `"${path.join(sdk, "bin")}"`
+            : path.join(sdk, "bin"),
+        )
+        .join(path.delimiter),
+      ...(process.platform === "win32" ? { PATHEXT: "EXE" } : {}),
+    });
+  const read = (
+    delegated: NodeJS.ProcessEnv,
+    tags: string,
+    launcher = binary,
+    root?: string,
+  ) => {
     // Start the copied SDK before capturing its reusable metadata. Windows
     // can update the executable's change time on its first native load.
     const native = launch(
@@ -535,30 +543,31 @@ function verifyDelegatedEnvironment(props: {
     assert.equal(PluginBuildEnvironmentWitness.reusable(witness), true);
     return witness;
   };
-  const first = read("later");
-  read("later");
+  const delegated = delegationEnv(early);
+  const first = read(delegated, "later");
+  read(delegated, "later");
   defaults(late, "later_edited");
   assert.equal(PluginBuildEnvironmentWitness.holds(first), false);
-  const edited = read("later_edited");
+  const edited = read(delegated, "later_edited");
   install(early);
   assert.equal(PluginBuildEnvironmentWitness.holds(edited), false);
-  read("earlier");
+  read(delegated, "earlier");
 
-  fs.unlinkSync(path.join(early, "bin", version + path.extname(binary)));
   const sharedLauncher = path.join(late, "bin", path.basename(binary));
   fs.copyFileSync(binary, sharedLauncher);
   if (process.platform !== "win32") fs.chmodSync(sharedLauncher, 0o755);
   fs.writeFileSync(path.join(late, "VERSION"), `${version}\n`);
-  const shared = read("later_edited", sharedLauncher, late);
-  install(early);
+  const sharedEnv = delegationEnv(sharedEarly);
+  const shared = read(sharedEnv, "later_edited", sharedLauncher, late);
+  install(sharedEarly);
   assert.equal(PluginBuildEnvironmentWitness.holds(shared), false);
-  read("earlier", sharedLauncher, early);
+  read(sharedEnv, "earlier", sharedLauncher, sharedEarly);
 
-  const configured = SidecarEnvironment.merge(delegated, {
+  const configured = SidecarEnvironment.merge(sharedEnv, {
     GOTOOLCHAIN: "local",
     TTSC_GO_BINARY: path.basename(sharedLauncher),
   });
-  const earlierLauncher = path.join(early, "bin", path.basename(binary));
+  const earlierLauncher = path.join(sharedEarly, "bin", path.basename(binary));
   const readInitialLauncher = () => {
     const witness: PluginBuildEnvironmentWitness.Record = new Map();
     const digest = pluginBuildEnvironment(module, configured, witness, store);
@@ -643,6 +652,7 @@ function verifyGeneratedWorkspaceToolchain(props: {
     );
   }
   const early = path.join(props.root, "workspace-early");
+  const inspectionEarly = path.join(props.root, "inspection-early");
   const late = path.join(props.root, "workspace-late");
   const install = (sdk: string, tag: string): void => {
     const tool = path.join(
@@ -654,16 +664,18 @@ function verifyGeneratedWorkspaceToolchain(props: {
     if (process.platform !== "win32") fs.chmodSync(tool, 0o755);
     fs.writeFileSync(path.join(sdk, "go.env"), `GOFLAGS=-tags=${tag}\n`);
   };
-  for (const sdk of [early, late])
+  for (const sdk of [early, inspectionEarly, late])
     for (const component of ["bin", "pkg/tool", "src/runtime"])
       fs.mkdirSync(path.join(sdk, component), { recursive: true });
   install(late, "workspace_late");
-  const env = SidecarEnvironment.merge(props.env, {
-    PATH: [early, late]
-      .map((name) => path.join(name, "bin"))
-      .join(path.delimiter),
-    GOTOOLCHAIN: "path",
-  });
+  const workspaceEnv = (first: string) =>
+    SidecarEnvironment.merge(props.env, {
+      PATH: [first, late]
+        .map((name) => path.join(name, "bin"))
+        .join(path.delimiter),
+      GOTOOLCHAIN: "path",
+    });
+  const env = workspaceEnv(early);
   const opts = {
     directory: workspace,
     env,
@@ -671,10 +683,10 @@ function verifyGeneratedWorkspaceToolchain(props: {
     identities: props.store,
     projectRoot: props.root,
   };
-  const native = () =>
+  const native = (runEnv = env) =>
     spawnSync(props.older, ["env", "GOVERSION"], {
       cwd: workspace,
-      env,
+      env: runEnv,
       encoding: "utf8",
       windowsHide: true,
     });
@@ -809,21 +821,18 @@ function verifyGeneratedWorkspaceToolchain(props: {
   fs.writeFileSync(path.join(workspace, "base.go"), "package source\n");
   const ancestor = path.join(props.root, "go.work");
   fs.writeFileSync(ancestor, `go ${props.olderVersion.slice(2)}\n`);
-  const earlier = path.join(
-    early,
-    "bin",
-    props.newerVersion + path.extname(props.newer),
-  );
-  fs.unlinkSync(earlier);
+  const inspectionEnv = workspaceEnv(inspectionEarly);
   try {
-    const origin = native();
+    const origin = native(inspectionEnv);
     assert.equal(origin.status, 0, origin.stderr);
     assert.equal(origin.stdout.trim(), props.olderVersion);
     const inspect = () =>
       NativeSourcePackages.inspect({
         source: workspace,
         packages: [{ entry: "." }],
-        env: SidecarEnvironment.merge(env, { TTSC_GO_BINARY: props.older }),
+        env: SidecarEnvironment.merge(inspectionEnv, {
+          TTSC_GO_BINARY: props.older,
+        }),
         identities: props.store,
         pluginName: "generated-workspace-inspection",
         projectRoot: props.root,
@@ -831,8 +840,8 @@ function verifyGeneratedWorkspaceToolchain(props: {
     const before = inspect();
     assert.equal(before?.Error, undefined);
     assert.deepEqual(before?.GoFiles, ["base.go", "workspace_late.go"]);
-    install(early, "workspace_early");
-    assert.equal(native().stdout.trim(), props.olderVersion);
+    install(inspectionEarly, "workspace_early");
+    assert.equal(native(inspectionEnv).stdout.trim(), props.olderVersion);
     const after = inspect();
     assert.equal(after?.Error, undefined);
     assert.deepEqual(after?.GoFiles, ["base.go", "workspace_early.go"]);

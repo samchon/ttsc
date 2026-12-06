@@ -31,7 +31,7 @@ const { spawnSync } = E2eProcessTrace;
  * @evidence contracts/testing.md#behavioral-verification Three fresh host processes yield compile counts two, three and four and the PLUGIN:FIRST, PLUGIN:FIRST, PLUGIN:SECOND outputs.
  * @evidence contracts/testing.md#independent-expectations The run log's byte count fixes the compiles, and the authored helper content fixes each output.
  * @evidence contracts/testing.md#distinguishing-cases A cold process, a new process over an unchanged project and a new process after an offline dependency edit are separate rows.
- * @evidence contracts/testing.md#execution-ownership This scenario owns fresh Node processes of the built adapter, a private project, run log and host record directory; each process completes before its counts are asserted.
+ * @evidence contracts/testing.md#execution-ownership The `unplugin.shared-compile` boundary awaits this export on the Linux x64 (7.1) cell under the scenario temporary parent. This scenario owns fresh Node processes of the built adapter, a private project, run log and host record directory; each process completes before its counts are asserted.
  * @evidence contracts/e2e.md#necessary-boundary The record is written by one process and read by another through the built adapter and the real native producer; an in-process cache cannot show the cross-process witness.
  * @evidence contracts/e2e.md#shared-execution One fixture project and record directory are reused across this case's processes; native artifacts share the suite's build cache.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private project, run log, external helper and record directory keep other cases' records out; no session store is opened, so no publication can be adopted instead.

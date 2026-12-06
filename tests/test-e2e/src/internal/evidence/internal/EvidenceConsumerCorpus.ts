@@ -35,7 +35,7 @@ export namespace EvidenceConsumerCorpus {
    * incompatible compiler options. Each response selects its original graph.
    *
    * @evidence contracts/common.md#principled-implementation The checked-in corpus preserves each authored UTF-8 source/configuration string and relative filename. Population prefixes retain their disjoint selected members and public config imports within the actual shared consumer.
-   * @evidence contracts/common.md#clear-and-simple-design One immutable text corpus replaces separate scenario trees; the reader returns a fresh relative-path map while ConsumerBatch owns membership and the caller owns actual compiler lifetimes.
+   * @evidence contracts/common.md#clear-and-simple-design One immutable text corpus replaces separate scenario trees; the reader returns a fresh relative-path map while test_e2e_evidence_boundary (evidence.consumer) selects populations and owns actual compiler lifetimes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No status, diagnostic, producer identity or expected product output is supplied. Invalid text entries and missing populations fail instead of silently reducing selected input.
    * @evidence contracts/common.md#meaningful-documentation Distinguishes one shared fixture population from its named conditions, and records the three actual compiler-option families rather than equating file counts with Program counts.
    * @evidence contracts/performance.md#efficient-algorithms Parses the finite authored text map once and scans its entries to construct each selected population; it creates no compiler, installation or process.

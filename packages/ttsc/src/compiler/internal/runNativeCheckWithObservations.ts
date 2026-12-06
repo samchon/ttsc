@@ -188,6 +188,7 @@ function parseObservations(
   | "graph"
   | "compilerObservations"
   | "workspaceConfigs"
+  | "workspaceInputs"
   | "workspaceOwner"
 > {
   if (!isRecord(value) || !Array.isArray(value.hostInputs))
@@ -227,7 +228,11 @@ function parseObservations(
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
     ...(graph === undefined ? {} : { graph }),
     ...(workspaceProjectChecks
-      ? parseWorkspaceCheckConfigs(value.workspaceConfigs, value.workspaceOwner)
+      ? parseWorkspaceCheckConfigs(
+          value.workspaceConfigs,
+          value.workspaceOwner,
+          value.workspaceInputs,
+        )
       : {}),
     ...(graphUnavailable ? { observationsComplete: false as const } : {}),
     hostInputs: [...inputs],

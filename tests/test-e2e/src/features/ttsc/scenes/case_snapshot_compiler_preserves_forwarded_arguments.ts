@@ -17,14 +17,14 @@ import { TestProject } from "../../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification runPreparedBuild executes a check-only fixture and the real api-compile host; emitted files and provenance prove the snapshot branch completed.
  * @evidence contracts/testing.md#independent-expectations Authored value 42 and the declaration option establish expected output independently of transport encoding.
  * @evidence contracts/testing.md#distinguishing-cases A check-only host forces default compiler snapshot emission rather than transform or custom compiler dispatch; a forwarded option and a private path containing spaces exercise argv boundaries. Argument units own absent and empty payloads.
- * @evidence contracts/testing.md#execution-ownership The scenarios batch owns this named E2E scenario and its real native compiler process.
+ * @evidence contracts/testing.md#execution-ownership The compiler protocol boundary runs this scenario under its own name with its real native compiler process.
  * @evidence contracts/e2e.md#necessary-boundary JavaScript environment serialization must agree with the real Go driver's array decoding, which pure argument units cannot establish.
  * @evidence contracts/e2e.md#shared-execution One project and check host precede one native compile, reusing the normal shared compiler artifact cache.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity TestProject owns the unique fixture and outputs through exit cleanup; synchronous children complete before assertions and no global environment changes.
  * @evidence contracts/e2e.md#preserved-coverage Existing snapshot race scenarios remain unchanged; this adds their missing check-only dispatch branch.
  */
 export function case_snapshot_compiler_preserves_forwarded_arguments(): void {
-  const root = TestProject.createProject({
+  const allocated = TestProject.createProject({
     "package.json": '{"private":true,"type":"commonjs"}',
     "tsconfig.json": JSON.stringify({
       compilerOptions: { target: "es2020", module: "commonjs", types: [] },
@@ -34,6 +34,7 @@ export function case_snapshot_compiler_preserves_forwarded_arguments(): void {
     "check.cjs":
       "require('node:assert/strict').equal(process.argv[2], 'check'); require('node:fs').writeFileSync('checked', 'yes');\n",
   });
+  const root = TestProject.physicalPath(allocated);
   fs.symlinkSync(
     path.join(TestProject.WORKSPACE_ROOT, "tests", "test-e2e", "node_modules"),
     path.join(root, "node_modules"),

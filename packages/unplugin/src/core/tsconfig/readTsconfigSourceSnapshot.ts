@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { ITsconfigSourceSnapshotEntry } from "./ITsconfigSourceSnapshotEntry";
+import type { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { collectTsconfigSourceSnapshot } from "./collectTsconfigSourceSnapshot";
 
 /**
@@ -39,15 +40,22 @@ import { collectTsconfigSourceSnapshot } from "./collectTsconfigSourceSnapshot";
  *   lexical graph edges and copied ancestor depths. Deterministic output sorts
  *   s source keys with O(s log s) string comparisons whose cost follows key
  *   lengths, then creates one output entry per source.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   Each call must observe current contents and extends resolution. Reusing
- *   a snapshot across calls requires a validity proof owned by its consumer.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   An optional `TsconfigReadTransaction` shares raw source text, physical cycle
+ *   identities and resolved `extends` edges within one synchronous read. Callers
+ *   without a transaction observe fresh bytes on every call.
  */
 export function readTsconfigSourceSnapshot(
   tsconfig: string,
+  configs?: TsconfigReadTransaction,
 ): ITsconfigSourceSnapshotEntry[] {
   const output = new Map<string, string | null>();
-  collectTsconfigSourceSnapshot(path.resolve(tsconfig), new Set(), output);
+  collectTsconfigSourceSnapshot(
+    path.resolve(tsconfig),
+    new Set(),
+    output,
+    configs,
+  );
   return [...output.entries()]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([source, contents]) => ({ contents, path: source }));

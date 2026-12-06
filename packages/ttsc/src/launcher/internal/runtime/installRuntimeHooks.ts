@@ -18,6 +18,7 @@ import type { PluginContentIdentities } from "../../../plugin/internal/source/Pl
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
+import { MemoizedProjectBuild } from "./MemoizedProjectBuild";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import { PluginDescriptorInputObservation } from "./PluginDescriptorInputObservation";
 import { PluginDescriptorInputObserver } from "./PluginDescriptorInputObserver";
@@ -795,7 +796,8 @@ function rememberRuntimeEntry(
   return result;
 }
 
-const builtProjects = new Map<string, DependencyBuildGeneration.BuiltProject>();
+const projectBuilds =
+  new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
 
 const commonJsNameScanSources = new Map<string, string | null>();
 
@@ -2074,18 +2076,16 @@ function ensureRootBuilt(
   const paths = dependencyCachePaths(tsconfig, identity);
   const { cacheDir, lockDir, metaPath, root, canChange } = paths;
   const memo = cacheDir;
-  const cached = builtRoots.get(memo);
-  if (cached !== undefined && canUseDependencyEmit(cached, canChange)) {
-    return cached;
-  }
-  const failed = failedRoots.get(memo);
-  if (failed !== undefined) {
-    throw failed;
+  const cached = rootBuilds.get(memo, (value) =>
+    canUseDependencyEmit(value, canChange),
+  );
+  if (cached.hit) {
+    return cached.value;
   }
   const reuse = readDependencyCache(cacheDir, metaPath, canChange);
   if (reuse !== null) {
     if (canChange !== undefined) dependencyEmitGuards.set(reuse, canChange);
-    builtRoots.set(memo, reuse);
+    rootBuilds.set(memo, reuse);
     return reuse;
   }
   if (canChange?.(root) === false)
@@ -2104,21 +2104,16 @@ function ensureRootBuilt(
   } catch (error) {
     // The same content fails the same way, so a second reach of this root in
     // the process (a name scan, then the load) reports without building again.
-    failedRoots.set(memo, error);
+    rootBuilds.setError(memo, error);
     throw error;
   }
   if (canChange !== undefined) dependencyEmitGuards.set(built, canChange);
-  builtRoots.set(memo, built);
+  rootBuilds.set(memo, built);
   return built;
 }
 
-const builtRoots = new Map<string, DependencyBuildGeneration.BuiltProject>();
-
-/**
- * Roots whose build failed in this process, by the same key as
- * {@link builtRoots}.
- */
-const failedRoots = new Map<string, unknown>();
+const rootBuilds =
+  new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
 
 /** SHA-256 of a file's bytes, or of nothing when it cannot be read. */
 function contentDigest(file: string): string {
@@ -2287,35 +2282,24 @@ function ensureProjectBuilt(
   tsconfig: string,
 ): DependencyBuildGeneration.BuiltProject {
   const selection = `${runtimePluginPolicy() === false ? "plain" : "plugins"}\0${tsconfig}`;
-  const selected = selectedProjects.get(selection);
-  if (selected !== undefined) {
-    if (selected.built === undefined) throw selected.error;
-    if (
-      canUseDependencyEmit(
-        selected.built,
-        dependencyEmitGuards.get(selected.built),
+  return selectedProjects.run(
+    selection,
+    () => {
+      const built = buildSelectedProject(tsconfig);
+      // The launcher starts this project's build early next run. Only a project
+      // the program itself reached is noted, not one a prebuild worker built.
+      const runDir = process.env.TTSX_RUNTIME_RUN_DIR;
+      if (
+        !prebuilding &&
+        runDir !== undefined &&
+        path.isAbsolute(runDir) &&
+        process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1"
       )
-    )
-      return selected.built;
-  }
-  try {
-    const built = buildSelectedProject(tsconfig);
-    selectedProjects.set(selection, { built });
-    // The launcher starts this project's build early next run. Only a project
-    // the program itself reached is noted, not one a prebuild worker built.
-    const runDir = process.env.TTSX_RUNTIME_RUN_DIR;
-    if (
-      !prebuilding &&
-      runDir !== undefined &&
-      path.isAbsolute(runDir) &&
-      process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1"
-    )
-      noteDependencyProject(runDir, tsconfig);
-    return built;
-  } catch (error) {
-    selectedProjects.set(selection, { error });
-    throw error;
-  }
+        noteDependencyProject(runDir, tsconfig);
+      return built;
+    },
+    (built) => canUseDependencyEmit(built, dependencyEmitGuards.get(built)),
+  );
 }
 
 /** Record usage under the managed manifest's current run boundary. */
@@ -2374,10 +2358,8 @@ function canUseDependencyEmit(
  * What this process serves for a config under a plugin policy: its one build,
  * or the failure every later module of the project reports again.
  */
-const selectedProjects = new Map<
-  string,
-  { built?: DependencyBuildGeneration.BuiltProject; error?: unknown }
->();
+const selectedProjects =
+  new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
 
 /**
  * Find or make the shared build of `tsconfig` at its content-keyed cache
@@ -2389,19 +2371,17 @@ function buildSelectedProject(
   const { DependencyBuildAdmission, readDependencyCache } = runtimeBuildPath();
   const paths = dependencyCachePaths(tsconfig);
   const { cacheDir, lockDir, metaPath, root, canChange } = paths;
-  const cached = builtProjects.get(cacheDir);
-  if (cached !== undefined && canUseDependencyEmit(cached, canChange)) {
-    return cached;
-  }
-  const failed = failedProjects.get(cacheDir);
-  if (failed !== undefined) {
-    throw failed;
+  const cached = projectBuilds.get(cacheDir, (value) =>
+    canUseDependencyEmit(value, canChange),
+  );
+  if (cached.hit) {
+    return cached.value;
   }
 
   const reuse = readDependencyCache(cacheDir, metaPath, canChange);
   if (reuse !== null) {
     if (canChange !== undefined) dependencyEmitGuards.set(reuse, canChange);
-    builtProjects.set(cacheDir, reuse);
+    projectBuilds.set(cacheDir, reuse);
     return reuse;
   }
 
@@ -2422,19 +2402,13 @@ function buildSelectedProject(
     // Every file the project owns asks for this build before its own root
     // lane, so a build that produced nothing would otherwise run again for
     // each of them. It is built once per process either way, like a success.
-    failedProjects.set(cacheDir, error);
+    projectBuilds.setError(cacheDir, error);
     throw error;
   }
   if (canChange !== undefined) dependencyEmitGuards.set(built, canChange);
-  builtProjects.set(cacheDir, built);
+  projectBuilds.set(cacheDir, built);
   return built;
 }
-
-/**
- * Project builds that failed in this process, by full cache identity, paired
- * with {@link builtProjects}.
- */
-const failedProjects = new Map<string, unknown>();
 
 interface DependencyCachePaths {
   /** Container of this dependency's generation-stamped emit directories. */

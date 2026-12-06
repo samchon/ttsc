@@ -1,0 +1,65 @@
+name: Run first-party compatibility boundaries
+description: Run required cell cases and keep receipts and diagnostics.
+inputs:
+  cell:
+    description: Required compatibility cell ID.
+    required: true
+  node:
+    description: Node 24.x, the package floor, or the latest stable release.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Select the supported runtime Node release
+      if: ${{ inputs.node != '24.x' }}
+      id: runtime
+      shell: pwsh
+      env:
+        TTSC_CI_NODE_REQUEST: ${{ inputs.node }}
+      run: node .github/workflows/scripts/test-ci-environment.mjs node
+    - uses: actions/setup-node@v7
+      if: ${{ inputs.node != '24.x' }}
+      with:
+        node-version: ${{ steps.runtime.outputs.version }}
+        package-manager-cache: false
+    - name: Run required boundary cases
+      id: run
+      shell: pwsh
+      env:
+        TTSC_CI_SUITE: boundary
+        TTSC_CI_CELL: ${{ inputs.cell }}
+        TTSC_CI_NODE_REQUEST: ${{ inputs.node }}
+        TTSC_BOUNDARY_NODE_VERSION: ${{ steps.runtime.outputs.version }}
+        TTSC_E2E_TRACE: ${{ runner.temp }}/boundary-observations
+      run: |
+        if (-not $env:TTSC_BOUNDARY_NODE_VERSION) {
+          $env:TTSC_BOUNDARY_NODE_VERSION = node -p process.versions.node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        node .github/workflows/scripts/test-ci-environment.mjs profile
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        pnpm --filter @ttsc/test-e2e start "--boundary-cell=$env:TTSC_CI_CELL"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $receipts = Join-Path $env:TTSC_E2E_TRACE 'receipts/candidate-boundaries.jsonl'
+        $first = Get-Content -LiteralPath $receipts -TotalCount 1 -ErrorAction Stop | ConvertFrom-Json
+        $last = Get-Content -LiteralPath $receipts -Tail 1 -ErrorAction Stop | ConvertFrom-Json
+        if ($first.type -ne 'cell' -or $first.cell -ne $env:TTSC_CI_CELL -or $first.commit -ne $env:GITHUB_SHA) {
+          throw "Candidate suite ran against an unexpected checkout for $env:TTSC_CI_CELL"
+        }
+        if ($last.type -ne 'complete' -or $last.cell -ne $env:TTSC_CI_CELL) {
+          throw "Candidate suite did not complete $env:TTSC_CI_CELL"
+        }
+    - name: Preserve boundary receipts and diagnostics
+      if: ${{ always() && (steps.run.outcome == 'success' || steps.run.outcome == 'failure') }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: boundary-observations-${{ inputs.cell }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/boundary-observations/**/ci-profile.json
+          ${{ runner.temp }}/boundary-observations/**/*.jsonl
+          ${{ runner.temp }}/boundary-observations/**/*.jsonl.integrity
+          ${{ runner.temp }}/boundary-observations/**/*-stdout.bin
+          ${{ runner.temp }}/boundary-observations/**/*-stderr.bin
+          ${{ runner.temp }}/boundary-observations/**/preparation-environment.json
+        if-no-files-found: error
+        retention-days: 7

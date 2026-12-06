@@ -9,6 +9,7 @@ import {
   path,
   spawnSourcePluginWorker,
   waitForCondition,
+  waitForSourcePluginWaiter,
 } from "../../../../internal/ttsc/internal/source-build";
 
 /**
@@ -21,26 +22,23 @@ import {
  * infinitely old abandoned legacy lock and printed `reclaiming abandoned ...
  * Infinitym NaNs old`. The waiter must instead treat the free key as a routine
  * handoff: reacquire it, run the build itself, and publish the one usable
- * binary. Sequencing observes authored file barriers and invocation logs; it
- * does not force or independently witness every blocked-lock interleaving.
+ * binary.
  *
  * 1. Start a holder worker whose fake `go build` writes a barrier file, then
  *    blocks until released, then exits non-zero.
- * 2. After the barrier exists, start a waiter worker on the same cache key and
- *    release the holder once the waiter's fake-go invocation log shows it
- *    passed its pre-lock toolchain probes.
- * 3. Assert holder status1/build error, waiter status0/own build invocation, and
- *    the final waiter publication bytes.
+ * 2. Start a waiter for the same key. Release the holder after the waiter
+ *    publishes an observer record for the holder's live generation.
+ * 3. Require one failing build, one successful build and the waiter's bytes.
  * 4. Assert the waiter's stderr never reports reclaiming an abandoned lock and
  *    never contains the `Infinitym NaNs` malformation.
  *
  * @evidence contracts/testing.md#behavioral-verification A failed holder must exit 1 with its build error; the waiter must acquire after release, perform its own build and publish the literal stub binary without abandonment or malformed age diagnostics.
- * @evidence contracts/testing.md#independent-expectations File barriers establish holder build admission and waiter toolchain probing, not an independently witnessed blocked-lock interleaving. Authored nonzero fixture exit and invocation logs prescribe the worker outcomes/build contribution independently of elapsed timing.
+ * @evidence contracts/testing.md#independent-expectations The fixture prescribes exit 1 for the holder and literal binary bytes for the successful waiter. The unmodified protocol records both process identities and the observed held generation. Tool invocation logs expose exactly one build attempt per role.
  * @evidence contracts/testing.md#distinguishing-cases Holder status1/build-error, waiter publication/build log and negative abandonment/Infinitym/NaNs diagnostics retain the failure-side handoff. Holder never-published and orphan removal are not separately asserted; the publication twin owns different controls.
- * @evidence contracts/testing.md#execution-ownership TestExecutor discovers this generic async entry, starting two real Node workers invoking the built workspace builder and scripted Go admission tool. Result/status/signal and publication/log observations are actual; the script does not certify real Go semantics or packed installation.
+ * @evidence contracts/testing.md#execution-ownership runNativePluginBoundary invokes this named async export on Linux x64 (7.1) via runCandidateBoundaries, starting two real Node workers invoking the built workspace builder and scripted Go admission tool. Result/status/signal and publication/log observations are actual; the script does not certify real Go semantics or packed installation.
  * @evidence contracts/e2e.md#necessary-boundary Separate process liveness and concurrent lock visibility are necessary to distinguish released current from abandonment while a waiter retries; a single-process predicate cannot exercise this handoff.
  * @evidence contracts/e2e.md#shared-execution Holder and waiter share one module, worker script, fake tool and cache key. Their two process lifetimes are required conflicting roles; failed holder work requires one waiter build instead of a reusable publication.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private barriers/log/cache and child-local hooks distinguish roles; workers register immediately. Body, barrier-release and registered-worker failures aggregate rather than overwrite. Ordinary helper results/errors settle on direct close; a separate close deadline rejects unknown ownership without forced-success proof, so owned root is retained before preparation. Pre-lock log is not a blocked-lock acknowledgement or descendant closure.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A private cache and release barrier hold the exact generation until the waiter records its fence. Body, release and worker failures aggregate. Worker results settle on direct close. A separate unknown-close deadline leaves the owned inputs retained and establishes no descendant closure.
  * @evidence contracts/e2e.md#preserved-coverage Every original holder status/error, waiter status/bytes, invocation and negative diagnostic assertion remains here; no claim is made that the fake artifact proves contributor compilation or that fixture compilation verifies real Go code.
  */
 export const test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases =
@@ -54,8 +52,9 @@ export const test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releas
     writePluginSource(plugin);
     const fakeGo = createFakeGoBinary(root);
     const environment = fakeLocalGoEnvironment(root);
+    const cache = path.join(root, "cache");
     const script = createSourcePluginWorkerScript({
-      cacheDir: path.join(root, "cache"),
+      cacheDir: cache,
       pluginName: "lock-release-race",
       root,
       source: plugin,
@@ -63,10 +62,13 @@ export const test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releas
 
     const holderBarrier = path.join(root, "holder-building.txt");
     const holderRelease = path.join(root, "holder-release.txt");
+    const holderLog = path.join(root, "holder-go.log");
     const waiterLog = path.join(root, "waiter-go.log");
 
     const workers: Array<ReturnType<typeof spawnSourcePluginWorker>> = [];
     const failures: unknown[] = [];
+    let holderPid: number | undefined;
+    let waiterPid: number | undefined;
     try {
       const holder = spawnSourcePluginWorker({
         env: {
@@ -74,8 +76,12 @@ export const test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releas
           FAKE_GO_BUILD_BARRIER_FILE: holderBarrier,
           FAKE_GO_BUILD_EXIT_CODE: "1",
           FAKE_GO_BUILD_RELEASE_FILE: holderRelease,
+          FAKE_GO_INVOCATION_LOG: holderLog,
         },
         goBinary: fakeGo,
+        observePid: (pid) => {
+          holderPid = pid;
+        },
         script,
       });
       workers.push(holder);
@@ -88,16 +94,20 @@ export const test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releas
       const waiter = spawnSourcePluginWorker({
         env: { ...environment, FAKE_GO_INVOCATION_LOG: waiterLog },
         goBinary: fakeGo,
+        observePid: (pid) => {
+          waiterPid = pid;
+        },
         script,
       });
       workers.push(waiter);
       void waiter.catch(() => undefined);
-      await waitForCondition(
-        () =>
-          fs.existsSync(waiterLog) &&
-          fs.readFileSync(waiterLog, "utf8").includes("env -json"),
-        "the waiter to finish its pre-lock toolchain probes",
-      );
+      await waitForSourcePluginWaiter({
+        project: root,
+        cache,
+        holderPid,
+        waiterPid,
+      });
+      assert.match(fs.readFileSync(waiterLog, "utf8"), /^env -json/m);
       fs.writeFileSync(holderRelease, "release\n", "utf8");
 
       const [holderResult, waiterResult] = await Promise.all([holder, waiter]);
@@ -110,7 +120,14 @@ export const test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releas
       const binary = waiterResult.stdout.trim();
       assert.equal(fs.readFileSync(binary, "utf8"), "fake plugin binary\n");
       assert.match(waiterResult.stderr, /building source plugin/);
-      assert.match(fs.readFileSync(waiterLog, "utf8"), /^build /m);
+      assert.equal(
+        fs.readFileSync(holderLog, "utf8").match(/^build /gm)?.length,
+        1,
+      );
+      assert.equal(
+        fs.readFileSync(waiterLog, "utf8").match(/^build /gm)?.length,
+        1,
+      );
       assert.doesNotMatch(waiterResult.stderr, /reclaiming abandoned/);
       assert.doesNotMatch(waiterResult.stderr, /Infinitym|NaNs/);
     } catch (error) {

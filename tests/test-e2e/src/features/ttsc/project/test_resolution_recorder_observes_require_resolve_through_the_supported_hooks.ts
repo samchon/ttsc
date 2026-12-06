@@ -22,7 +22,7 @@ import { runSupportedResolutionRecorderProfile } from "../../../internal/ttsc/in
  * @evidence contracts/testing.md#behavioral-verification The supported profile runs the maintained recorder in an actual Node child and judges its resolution, completeness and private-slot outcomes.
  * @evidence contracts/testing.md#independent-expectations The child's own public-hook probe, the literal present bytes and the absent candidate establish the expectations independently of the recorder.
  * @evidence contracts/testing.md#distinguishing-cases A Node whose require.resolve consults the hook must yield complete hashes; one that does not must yield an incomplete observation, never a private wrapper.
- * @evidence contracts/testing.md#execution-ownership The scenarios batch runs this entry, which calls runSupportedResolutionRecorderProfile.
+ * @evidence contracts/testing.md#execution-ownership `case_compiler_protocol_boundaries` runs this export as `compiler.resolution-recorder` on the Linux arm64 cell; it calls runSupportedResolutionRecorderProfile.
  * @evidence contracts/e2e.md#necessary-boundary Public hook dispatch and the recorder must share one actual Node process; an isolated recorder unit cannot establish that connection.
  * @evidence contracts/e2e.md#shared-execution One child performs the probe and the observation; no compiler build or installation is added.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The profile allocates a fresh tracked root and retains it before using its physical spelling.

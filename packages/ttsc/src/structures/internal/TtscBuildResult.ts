@@ -113,6 +113,14 @@ export interface TtscBuildResult {
   workspaceOwner?: string;
 
   /**
+   * Each absolute path workspace ownership consulted, mapped to what it found:
+   * `sha256:<hex>` of the bytes read, the `file`, `directory` or `other` kind
+   * of a stat, `missing`, or `unavailable`. A watch observes these paths, since
+   * their changes can move a delegation without touching the Program.
+   */
+  workspaceInputs?: Readonly<Record<string, string>>;
+
+  /**
    * Actual spawn completion fact before null-status coercion. True requires a
    * present native exit status and no terminating signal; absence proves no
    * completion premise for generation-owned metadata.

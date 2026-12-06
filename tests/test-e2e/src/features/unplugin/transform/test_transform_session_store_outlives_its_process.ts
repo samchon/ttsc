@@ -2,6 +2,7 @@ import { TestProject, TestUnpluginRuntime } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { pathIsWithin } from "../../../../../../packages/unplugin/lib/core/transform/filesystem/pathIsWithin.mjs";
@@ -29,15 +30,24 @@ const { spawnSync } = E2eProcessTrace;
  * @evidence contracts/testing.md#behavioral-verification The actual Next adapter opens a store inherited by its child worker; two direct API calls in distinct processes report the same persisted store. Literal location, owner-mode, dead/live/foreign directory and publication/takeover/fencing assertions retain the three original entries' meanings.
  * @evidence contracts/testing.md#independent-expectations Actual child exit and ESRCH establish terminated owners independently of product liveness. Authored paths, publication fields, successor owner tokens and platform mode bits provide the original independent expectations; no compiled publication is inferred from a directory's existence.
  * @evidence contracts/testing.md#distinguishing-cases Keeps inherited versus freshly opened sessions, outside-project versus owned temp storage, persistent versus dead/live/foreign legacy directories, publication adoption/refusal/malformed data, dead-lock takeover, displaced release and unusable storage. Independent process, store and claim phases collect failures; unavailable child state explicitly blocks dependent PID assertions.
- * @evidence contracts/testing.md#execution-ownership This named E2E entry executes one Next process with one inherited worker and one later API process, then built claim APIs against actual files and a genuinely exited PID. Source units retain portable shared-identity/external-input comparisons; no native compiler runs here.
+ * @evidence contracts/testing.md#execution-ownership The unplugin.process-session receipt awaits this function. A Next process, its worker and a later API process exercise the real shared store. Source units own portable shared-identity and external-input comparisons.
  * @evidence contracts/e2e.md#necessary-boundary Real environment inheritance, process termination, cross-process persistence, OS permissions and liveness-driven locks require the actual process/filesystem boundary. Direct option units cannot establish those connections.
  * @evidence contracts/e2e.md#shared-execution The former Next two children, session two openers plus dead-PID child and claim dead-PID child become three actual children: Next, its worker and the fresh opener. Completed child PIDs are reused as independent dead-owner witnesses; the explicit Next/worker preparation and later fresh opener account for those three children.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Unique temporary roots own the persistent and sibling claim stores. Child environments clear inherited session capability and redirect TEMP/TMP/TMPDIR. Synchronous process completion precedes PID and filesystem checks; normal claims release locks while failure cleanup remains bounded by tracked root removal and runner exit, rather than claiming every failed claim timer is explicitly cancelled.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The opener owns a temporary root below the inherited physical system temp, outside the checkout. Its child environment clears inherited session capability and selects that root. Synchronous process completion precedes PID and filesystem checks. Normal claims release locks while tracked root removal handles failed claims without certifying cancellation of their timers.
  * @evidence contracts/e2e.md#preserved-coverage Original Next seven location/inheritance/cleanup/lifetime assertions, both API success checks and persistent/dead/live/foreign/mode assertions, and all claim publication/takeover/fencing/unusable assertions execute here. The first API call follows Next opening in the same fresh process; the second independently opens with its inherited capability cleared. Portable identity12 assertions retain their source-unit owner.
  */
 export async function test_transform_session_store_outlives_its_process(): Promise<void> {
+  const inherited = fs.realpathSync.native(
+    process.env.E2E_INHERITED_TMPDIR ?? os.tmpdir(),
+  );
+  const repository = fs.realpathSync.native(TestProject.WORKSPACE_ROOT);
+  assert.equal(
+    pathIsWithin(inherited, repository),
+    false,
+    `The session opener needs the inherited system temporary directory outside ${repository}`,
+  );
   const temporary = fs.realpathSync.native(
-    TestProject.tmpdir("ttsc-unplugin-session-root-"),
+    TestProject.tmpdir("ttsc-unplugin-session-root-", inherited),
   );
   const user = process.getuid?.();
   const root = path.join(

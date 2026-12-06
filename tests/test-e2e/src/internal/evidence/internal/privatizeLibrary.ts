@@ -1,44 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { suiteRoot } from "../../../../../utils/src/evidence/suiteRoot";
-
 /**
- * Replaces a fixture's linked plugin `lib` with a private copy it may damage.
+ * Copies the fixture's selected library so it owns the revoked loaders.
  *
- * `createProject` junctions the workspace build into every fixture so a case
- * always runs the code under test. That is right for every other case and
- * unusable for one that needs to break the toolchain mid-session: a delete
- * through the junction would land on the workspace itself.
- *
- * The link is removed with `unlink`/`rmdir` rather than a recursive remove.
- * Neither call can descend, so the target is unreachable from here by
- * construction rather than by trusting a flag — and if the path is somehow not
- * a link, this refuses to touch it at all.
+ * Revocation requires a fixture-owned package tree. Detach the library link
+ * before copying the exact bytes selected by this consumer.
  */
 export const privatizeLibrary = (directory: string): string => {
-  const linked: string = path.join(
-    directory,
-    "node_modules",
-    "@ttsc",
-    "evidence",
-    "lib",
+  const modules = path.join(directory, "node_modules");
+  const linked = path.join(modules, "@ttsc", "evidence", "lib");
+  if (fs.lstatSync(modules).isSymbolicLink())
+    throw new Error(`${modules} belongs to a borrowed package tree.`);
+  const relative = path.relative(
+    fs.realpathSync.native(directory),
+    fs.realpathSync.native(path.dirname(linked)),
   );
+  if (
+    relative === ".." ||
+    relative.startsWith(".." + path.sep) ||
+    path.isAbsolute(relative)
+  )
+    throw new Error(`${linked} belongs to a borrowed package tree.`);
   if (!fs.lstatSync(linked).isSymbolicLink())
     throw new Error(
       `${linked} must be the junction createProject created; refusing to remove a real directory.`,
     );
+  const source = fs.realpathSync.native(linked);
   try {
     fs.unlinkSync(linked);
   } catch {
     fs.rmdirSync(linked);
   }
-  fs.cpSync(
-    path.resolve(suiteRoot, "..", "..", "packages", "evidence", "lib"),
-    linked,
-    {
-      recursive: true,
-    },
-  );
+  fs.cpSync(source, linked, { recursive: true });
   return linked;
 };

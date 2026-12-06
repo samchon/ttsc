@@ -552,14 +552,18 @@ func (loader *typeScriptLoader) walk(base string) ([]string, string) {
   // declared base has no such report behind it, which is why
   // `resolvedBaseDirectory` does refuse.
   walked, _ := resolveLinkedDirectory(root, loader.inputs)
+  // pnpm junction targets may end in a separator. WalkDir joins each child
+  // without it, so match children against the directory's prefix once.
+  walkedPrefix := strings.TrimRight(walked, "/")
   found := []string{}
   problem := ""
   err := loader.inputs.WalkDir(walked, func(current string, entry fs.DirEntry, err error) error {
+    display := filepath.ToSlash(current)
     if walked != root {
-      if inside, ok := containedProjectPath(walked, filepath.ToSlash(current)); ok {
-        current = path.Join(root, inside)
-      } else if filepath.ToSlash(current) == walked {
-        current = root
+      if inside, ok := containedProjectPath(walkedPrefix, display); ok {
+        display = path.Join(root, inside)
+      } else if display == walked {
+        display = root
       }
     }
     if err != nil {
@@ -572,19 +576,19 @@ func (loader *typeScriptLoader) walk(base string) ([]string, string) {
       return nil
     }
     if entry.IsDir() {
-      if entry.Name() == "node_modules" && filepath.ToSlash(current) != root {
+      if entry.Name() == "node_modules" && display != root {
         return filepath.SkipDir
       }
       return nil
     }
-    relative, ok := relativeProjectPath(loader.root, filepath.ToSlash(current))
+    relative, ok := relativeProjectPath(loader.root, display)
     if !ok {
       // An install can sit above the project: a nested Program resolves its
       // dependencies out of an ancestor's `node_modules`. Name such a file
       // through the project the same way a rooted population above the
       // project is named, rather than dropping it and reporting the package
       // as empty.
-      relative = loader.projectPath(filepath.ToSlash(current))
+      relative = loader.projectPath(display)
     }
     if relative == "" || !isTypeScriptPath(relative) {
       return nil

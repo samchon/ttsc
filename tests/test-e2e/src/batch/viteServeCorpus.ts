@@ -1,4 +1,4 @@
-import { TestProject } from "@ttsc/testing";
+import { TestProject, TestUnpluginProject } from "@ttsc/testing";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -20,9 +20,17 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/e2e.md#preserved-coverage Original serve/HMR INITIAL/UPDATED/recovery expectations remain while a real compiler retains the authored fail body, banner and maps. SSR/source-attribution and missing-candidate/type-root native proof are campaign strengthening beyond the old generic protocol producer. The watch:null twin corrupts the prepared main with an actual type error so fresh native compilation cannot masquerade as startup-generation reuse. These connections remain unexecuted until actual validation. No additional server or restart is created; actual new source preparation and native compilation remain costs.
  */
 export async function viteServeCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace?: Pick<BatchWorkspace.Workspace, "root">,
 ): Promise<void> {
-  const root = path.join(workspace.root, "tools/vite-serve");
+  const root = workspace
+    ? path.join(workspace.root, "tools/vite-serve")
+    : prepareViteServeProject();
+  const retain = workspace
+    ? BatchWorkspace.retain
+    : (reason: string) => {
+        TestProject.retainTemporaryDirectory(path.dirname(root), reason);
+        TestProject.retainSharedPluginCache(reason);
+      };
   // This island requires the actual compiler's preamble, source maps and
   // resolution predicates. The generic protocol producer replaces the whole
   // source and cannot own those proofs or retain the authored throwing body.
@@ -83,9 +91,7 @@ export async function viteServeCorpus(
       errors.push(error);
     }
     if (errors.length) {
-      BatchWorkspace.retain(
-        "Vite serve input restoration failed after closure",
-      );
+      retain("Vite serve input restoration failed after closure");
       throw new AggregateError(errors, "Vite serve input restorations");
     }
   };
@@ -102,7 +108,7 @@ export async function viteServeCorpus(
       failures.push(error);
     }
     if (!closed) {
-      BatchWorkspace.retain(
+      retain(
         "Vite serve session did not acknowledge all actual owned client/server closure",
       );
       break;
@@ -116,4 +122,34 @@ export async function viteServeCorpus(
   }
   if (failures.length)
     throw new AggregateError(failures, "shared Vite development generations");
+}
+
+function prepareViteServeProject(): string {
+  TestUnpluginProject.ensureSharedCacheDir();
+  const base = fs.realpathSync.native(TestProject.tmpdir("ttsc-vite-serve-"));
+  const root = path.join(base, "project");
+  TestProject.copyDirectory(
+    path.resolve(import.meta.dirname, "../../fixtures/shared/tools/vite-serve"),
+    root,
+  );
+  const modules = path.join(root, "node_modules");
+  const types = path.join(modules, "types-only");
+  fs.mkdirSync(types, { recursive: true });
+  fs.mkdirSync(path.join(modules, "@types"));
+  fs.mkdirSync(path.join(modules, "@ttsc"));
+  fs.copyFileSync(
+    path.join(root, "external.d.ts"),
+    path.join(types, "index.d.ts"),
+  );
+  fs.symlinkSync(
+    path.join(root, "packages/linked-pkg"),
+    path.join(modules, "linked-pkg"),
+    "junction",
+  );
+  fs.symlinkSync(
+    path.join(TestProject.WORKSPACE_ROOT, "packages/banner"),
+    path.join(modules, "@ttsc/banner"),
+    "junction",
+  );
+  return root;
 }

@@ -7,12 +7,22 @@
       "files": [
         "src/features/**/test_*.ts",
         "src/features/**/case_*.ts",
-        "src/batch/positionalCompilerCorpus.ts",
+        "src/boundaries/**/test_*.ts",
+        "src/boundaries/**/case_*.ts",
         "src/batch/loaderCommandLifetimeCorpus.ts",
         "src/batch/deadCompilerClaimCorpus.ts",
         "src/batch/OwnedE2eEntry.ts",
-        "src/batch/mappedResolutionWitnessCorpus.ts",
-        "src/batch/viteBuildCorpus.ts"
+        "src/batch/runCandidateBoundaries.ts",
+        "src/batch/runtimeInstalledBoundary.ts",
+        "src/boundaries/utility/utilityBoundaries.ts",
+        "src/batch/watchBoundaries.ts",
+        "src/boundaries/unpluginBoundaries.ts",
+        "src/boundaries/runtimeBoundaries.ts",
+        "src/internal/ttsc/runNativePluginBoundary.ts",
+        "src/internal/ttsc/verifyGeneratedWorkspaceBinary.ts",
+        "src/internal/ttsc/verifyInstalledPublisherRefusal.ts",
+        "src/internal/installedSdkBoundaries.ts",
+        "src/internal/verifyInstalledCompilerOutputs.ts"
       ],
       "symbol": "function",
       "reference": {

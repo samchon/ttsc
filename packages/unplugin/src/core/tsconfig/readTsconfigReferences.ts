@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseJsonc } from "ttsc/tsconfig";
 
+import type { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSeparators";
 
 /**
@@ -43,22 +44,31 @@ import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSepa
  *   Reads/parses the source config once and visits its N references in order.
  *   Config bytes, native source lookup and accepted target/anchor spelling
  *   lengths drive work and temporary strings; no target existence scan occurs.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This single-source extraction coordinates no cross-call work. Selection
- *   entries own validated reuse and retain the returned reference list.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   An optional `TsconfigReadTransaction` shares the already decoded root config
+ *   with sibling readers in the same synchronous read. Cross-call reuse stays
+ *   with validated selection entries.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   Acquires no handle, timer or retained state of its own.
  */
-export function readTsconfigReferences(tsconfig: string): string[] {
+export function readTsconfigReferences(
+  tsconfig: string,
+  configs?: TsconfigReadTransaction,
+): string[] {
+  const resolvedConfig = path.resolve(tsconfig);
   let parsed: unknown;
-  try {
-    parsed = parseJsonc(fs.readFileSync(tsconfig, "utf8"));
-  } catch {
-    return [];
+  if (configs !== undefined) {
+    parsed = configs.read(resolvedConfig);
+  } else {
+    try {
+      parsed = parseJsonc(fs.readFileSync(resolvedConfig, "utf8"));
+    } catch {
+      return [];
+    }
   }
   const references = (parsed as { references?: unknown } | null)?.references;
   if (!Array.isArray(references)) return [];
-  const directory = path.dirname(path.resolve(tsconfig));
+  const directory = path.dirname(resolvedConfig);
   const output: string[] = [];
   for (const reference of references) {
     const target = (reference as { path?: unknown } | null)?.path;

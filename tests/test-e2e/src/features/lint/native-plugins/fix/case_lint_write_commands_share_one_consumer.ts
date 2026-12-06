@@ -1,5 +1,6 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,7 +46,7 @@ const FORMAT_NEVER_FILE = "format-never/semi.ts";
  * @evidence contracts/testing.md#behavioral-verification Real auto-discovered fix publishes six exact builtin, contributor and generic grammar outputs with an unfixed warning and no compiler error; real format then publishes exact semicolons without changing any fixed file. The same format result removes the independently authored semicolon in format-never, retains the typed evaluator raw format-only export and child success, and leaves all six fixed files unchanged. Both commands succeed, original fixture bytes remain immutable and the one temporary consumer is removed.
  * @evidence contracts/testing.md#independent-expectations Copied original authored output files independently specify const cascades, safe and unsafe equality, contributor capitalization and TS/TSX/MTS/CTS generic grammar. The checked-in missing-semicolon source and canonical expected file specify format publication; pre-format observations independently pin format noninterference. Separate checked-in format-never input/output specify removal, and literal format/semi false establishes the raw evaluator expectation; TestFormatBlockPropagatesPrettierOptionsToRule owns nonempty prefer-never normalization without evaluating another module.
  * @evidence contracts/testing.md#distinguishing-cases Retains reassigned let and unsafe equality negatives, two distinct exported contributor edits, generic unknown/any constraints, multiple parameters, existing commas, defaults, comments and non-arrow declarations. Fix leaves the format source unchanged, then a scoped format phase leaves all six fixed sources unchanged.
- * @evidence contracts/testing.md#execution-ownership The selected esbuild DAG calls this body with one upfront public-lint island; legacy direct selection can still supply its disposable consumer. One fix command covers all six sources and one format command shares that consumer, including the former typed format-only loader donor. Its existing cascade owns the additional source; no per-case launcher or explicit Program is prepared. Every named observation runs after both results; errors aggregate. TestFormatFixtureCorpus directly owns canonical formatting controls; source presence is not execution proof. Same-invocation raw loader bytes join its actual successful evaluator attempt and terminal before inspection.
+ * @evidence contracts/testing.md#execution-ownership utilityBoundaries invokes this body under utility/lint-write-commands on Linux x64 (7.1) via runCandidateBoundaries with one upfront public-lint island; standalone invocation can still supply a disposable consumer. One fix command covers all six sources and one format command shares that consumer, including the former typed format-only loader donor. Its existing cascade owns the additional source; no per-case launcher or explicit Program is prepared. Every named observation runs after both results; errors aggregate. TestFormatFixtureCorpus directly owns canonical formatting controls; source presence is not execution proof. Same-invocation raw loader bytes join its actual successful evaluator attempt and terminal before inspection.
  * @evidence contracts/e2e.md#necessary-boundary Package-marker discovery, launcher dispatch, contributor edit transport, actual publication and post-fix compiler reload require this consumer with workspace-linked lint/demo packages and workspace-built launcher. That linked layout is not packed publication or loaded-image certification. Unit-generated edits alone cannot prove these boundaries.
  * @evidence contracts/e2e.md#shared-execution Three former fix projects share one tsconfig, discovered config and fix invocation. Format shares the consumer and immutable builtin-plus-demo producer, while its different command policy requires the second actual invocation; no per-grammar or per-formatter producer is launched.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Both phases use one isolated writable island with actual workspace-linked producer paths. After-phase snapshots assert selected and untouched sources. Sync closure metadata is required before another command or restoration; unknown closure retains inputs and blocks shared reuse. Successful direct returns do not certify arbitrary descendant joins. Shared inputs restore after both commands and retain restoration failures; legacy disposable input cleanup remains separate.
@@ -55,6 +56,7 @@ export async function test_lint_write_commands_share_one_consumer(prepared?: {
   root: string;
   cache: string;
   retain(reason: string): void;
+  run?: (args: string[], env: NodeJS.ProcessEnv) => SpawnSyncReturns<string>;
 }): Promise<void> {
   const fixture = path.join(
     process.cwd(),
@@ -125,13 +127,17 @@ export async function test_lint_write_commands_share_one_consumer(prepared?: {
         : process.env.PATH,
       TTSC_CACHE_DIR: prepared?.cache ?? SHARED_PLUGIN_CACHE_DIR,
       TTSC_E2E_TRACE: traceRoot,
-      TTSC_GO_BINARY: fs.existsSync(localGo) ? path.join(localGo, "go") : "go",
+      ...(!prepared?.run && {
+        TTSC_GO_BINARY: fs.existsSync(localGo)
+          ? path.join(localGo, "go")
+          : "go",
+      }),
     };
-    const fix = TestProject.spawn(
-      TestProject.TTSC_BIN,
-      ["fix", "--cwd", root],
-      { cwd: root, env },
-    );
+    const run = (args: string[]) =>
+      prepared?.run
+        ? prepared.run(args, env)
+        : TestProject.spawn(TestProject.TTSC_BIN, args, { cwd: root, env });
+    const fix = run(["fix", "--cwd", root]);
     if (fix.error || fix.signal !== null || fix.status === null) {
       returned = false;
       retain("public lint fix has no actual process closure acknowledgement");
@@ -157,11 +163,7 @@ export async function test_lint_write_commands_share_one_consumer(prepared?: {
       traceRoot,
       [],
     ).lastWriterSequences;
-    const format = TestProject.spawn(
-      TestProject.TTSC_BIN,
-      ["format", "--cwd", root],
-      { cwd: root, env },
-    );
+    const format = run(["format", "--cwd", root]);
     if (format.error || format.signal !== null || format.status === null) {
       returned = false;
       retain(

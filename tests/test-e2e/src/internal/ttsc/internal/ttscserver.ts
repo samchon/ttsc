@@ -49,47 +49,23 @@ export class TtscserverClient {
     options: {
       args?: readonly string[];
       env?: NodeJS.ProcessEnv;
-      injectTtscserverBinary?: boolean;
+      environment?: NodeJS.ProcessEnv;
       useNode?: boolean;
       processCwd?: string;
     } = {},
   ) {
-    const tsgoBinary =
-      process.env.TTSC_TSGO_BINARY ??
-      resolveTsgo({
-        cwd,
-        resolveFrom: path.join(ttscPackageRoot(), "package.json"),
-      }).binary;
     const args = options.args ?? ["--stdio", "--cwd", cwd];
-    const childEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      TTSC_BINARY: ttscNativeBinary(),
-      TTSC_NODE_BINARY: process.execPath,
-      TTSC_TTSX_BINARY: path.join(
-        ttscPackageRoot(),
-        "lib",
-        "launcher",
-        "ttsx.js",
-      ),
-      TTSC_TSGO_BINARY: tsgoBinary,
-      PATH: prependGoToPath(),
-      ...options.env,
-    };
-    if (options.injectTtscserverBinary === false) {
-      delete childEnv.TTSCSERVER_BINARY;
-    } else {
-      childEnv.TTSCSERVER_BINARY = resolveTtscserverBinary() ?? undefined;
-    }
     this.child = spawn(
       options.useNode ? process.execPath : binary,
       [...(options.useNode ? [binary] : []), ...args],
       {
         stdio: ["pipe", "pipe", "pipe"],
         cwd: options.processCwd,
-        env: childEnv,
+        env: options.environment ?? workspaceServerEnvironment(cwd, options),
         windowsHide: true,
       },
     );
+    this.child.once("error", (error) => this.rejectPending(error));
     this.child.stderr.on("data", (chunk: Buffer) => {
       // Drain stderr so upstream tsgo logs do not block the pipe.
       this.stderr = (this.stderr + chunk.toString("utf8")).slice(-65536);
@@ -133,7 +109,6 @@ export class TtscserverClient {
     cwd: string,
     options: {
       env?: NodeJS.ProcessEnv;
-      injectTtscserverBinary?: boolean;
       tsconfig?: string;
       implicitCwd?: boolean;
     } = {},
@@ -152,9 +127,22 @@ export class TtscserverClient {
     return new TtscserverClient(launcher, cwd, {
       args,
       env: options.env,
-      injectTtscserverBinary: options.injectTtscserverBinary,
       useNode: true,
       processCwd: options.implicitCwd ? cwd : undefined,
+    });
+  }
+
+  /** Start a supplied SDK launcher without workspace executable overrides. */
+  static startInstalledLauncher(
+    launcher: string,
+    cwd: string,
+    environment: NodeJS.ProcessEnv,
+  ): TtscserverClient {
+    return new TtscserverClient(launcher, cwd, {
+      args: ["--stdio"],
+      environment,
+      processCwd: cwd,
+      useNode: true,
     });
   }
 
@@ -419,6 +407,34 @@ export class TtscserverClient {
     for (const cancel of this.notificationWaiters) cancel(error);
     this.notificationWaiters.clear();
   }
+}
+
+function workspaceServerEnvironment(
+  cwd: string,
+  options: { env?: NodeJS.ProcessEnv },
+): NodeJS.ProcessEnv {
+  const tsgoBinary =
+    process.env.TTSC_TSGO_BINARY ??
+    resolveTsgo({
+      cwd,
+      resolveFrom: path.join(ttscPackageRoot(), "package.json"),
+    }).binary;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    TTSC_BINARY: ttscNativeBinary(),
+    TTSC_NODE_BINARY: process.execPath,
+    TTSC_TTSX_BINARY: path.join(
+      ttscPackageRoot(),
+      "lib",
+      "launcher",
+      "ttsx.js",
+    ),
+    TTSC_TSGO_BINARY: tsgoBinary,
+    PATH: prependGoToPath(),
+    ...options.env,
+  };
+  env.TTSCSERVER_BINARY = resolveTtscserverBinary() ?? undefined;
+  return env;
 }
 
 /**

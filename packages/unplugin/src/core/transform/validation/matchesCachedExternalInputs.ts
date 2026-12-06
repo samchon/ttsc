@@ -31,15 +31,17 @@ import { TtscInputLocations } from "./TtscInputLocations";
  * @evidence contracts/portability.md#os-neutral-implementation Lexical resolution remains separate from derivation identity, and native predicate/content reads use the result's filesystem operations.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned signature DTO transfers to the generation owner; this pass retains no independent cache or native resource.
  * @evidence contracts/performance.md#efficient-algorithms
- *   Scans the recorded spelling population, including later entries after a
- *   mismatch. Exact notification proof can settle an input immediately. Each
- *   remaining input pays path/identity and initial native metadata work;
- *   a qualified signature skips replay and recapture. Formatting follows
- *   path/bigint text. Replay hashes selected bytes or collects predicate
- *   failures/listings, then recaptures metadata for earned signatures. An
- *   observed real path adds one resolution per distinct directory.
- *   Earned signature storage grows with successful observed spellings; legacy
- *   fallback also materializes the recorded hash key array.
+ *   Scans the recorded spelling population and returns immediately on the first
+ *   mismatch, skipping remaining metadata, realpath and content-hash IO because
+ *   callers discard earned signatures unless every input matches. Exact
+ *   notification proof can settle an input immediately. Each remaining input
+ *   pays path/identity and initial native metadata work; a qualified signature
+ *   skips replay and recapture. Formatting follows path/bigint text. Replay
+ *   hashes selected bytes or collects predicate failures/listings, then
+ *   recaptures metadata for earned signatures. An observed real path adds one
+ *   resolution per distinct directory. Earned signature storage grows with
+ *   successful observed spellings; legacy fallback also materializes the
+ *   recorded hash key array.
  * @evidence contracts/performance.md#reuse-equivalent-work The generation's unchanged separable signatures share prior content validation; changed metadata or clock ordering requires replay, read once per codec and physical file in this pass, and adopted signatures come only from a completely successful caller verdict.
  */
 export function matchesCachedExternalInputs(
@@ -57,7 +59,6 @@ export function matchesCachedExternalInputs(
   signatures: Record<string, string>;
 } {
   const signatures: Record<string, string> = {};
-  let matches = true;
   const state = envelopeDerivation(cached);
   const graphRealpaths = cached.externalInputRealpaths ?? {};
   const filesystem = resultFilesystem(cached.result);
@@ -97,11 +98,14 @@ export function matchesCachedExternalInputs(
         filesystem,
         state.identityContext,
       );
-      const after = inputMetadataSignature(file, filesystem);
       if (!observed) {
-        matches = false;
-      } else if (before?.separable === true && before.signature === after) {
-        signatures[spelling] = after;
+        return { matches: false, signatures: {} };
+      }
+      if (before?.separable === true) {
+        const after = inputMetadataSignature(file, filesystem);
+        if (before.signature === after) {
+          signatures[spelling] = after;
+        }
       }
       continue;
     }
@@ -143,21 +147,18 @@ export function matchesCachedExternalInputs(
         : hostInputStateHash(file, filesystem);
       if (shared !== undefined) sharedReads.set(shared, hash);
     }
-    const after = inputMetadataSignature(file, filesystem);
     if (
       !Object.prototype.hasOwnProperty.call(recordedHashes, identity) ||
       recordedHashes[identity] !== (hash ?? MISSING_INPUT_STATE)
     ) {
-      matches = false;
+      return { matches: false, signatures: {} };
     }
-    if (
-      hash !== null &&
-      after !== undefined &&
-      before?.signature === after &&
-      before.separable
-    ) {
-      signatures[spelling] = after;
+    if (hash !== null && before?.separable === true) {
+      const after = inputMetadataSignature(file, filesystem);
+      if (after !== undefined && before.signature === after) {
+        signatures[spelling] = after;
+      }
     }
   }
-  return { matches, signatures };
+  return { matches: true, signatures };
 }

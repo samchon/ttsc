@@ -212,8 +212,8 @@ func RunLSPCodeActionKinds([]string) int {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Real rule findings supply diagnostics; no source-pattern imitation, consumer exception or foreign server mutation replaces the engine.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains saved-state ownership, upstream parse diagnostics, optional project results and error codes under documentation-skill guidance; wire helpers state UTF-16 units and omission behavior.
 // @evidence contracts/portability.md#os-neutral-implementation File URLs are decoded to native paths and physical project identity filters the result. Path construction uses filepath operations; source coordinates use compiler line semantics rather than platform newline guesses.
-// @evidence contracts/performance.md#efficient-algorithms The owning command includes option/config/Program acquisition and one lint/project cycle before filtering findings. Each finding path can require physical-resolution and name-byte work; each primary/related endpoint uses the shared source-file line map, binary-searches its line and counts UTF-16 units from that line start to the endpoint, so long same-line prefixes can be rescanned. Related items/tags and JSON payload bytes add conversion/storage work; no globally linear diagnostic-byte bound or omitted engine/checker cost is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work The shared Program acquisition boundary permits the resident host to reuse its valid current Program under that owner's update/invalidation premises. The document loader obtains current rule policy through its config evaluator dependency cache; project-cycle reset belongs to the Program/request owner. This verb adds no response cache keyed only by URI, and equal document text alone does not validate project/rule results.
+// @evidence contracts/performance.md#efficient-algorithms The owning command includes option/config/Program acquisition, one project cycle, and a document-scoped file walk on the requested target (falling back to the full lint source set only when contributor file rules run alongside an active project rule so sibling live ProjectRuleResult.Report/Fail contributions reach project finalization) before filtering findings. Physical-path resolution is memoized per SourceFile; each primary/related endpoint uses the shared source-file line map, binary-searches its line and counts UTF-16 units from that line start to the endpoint, so long same-line prefixes can be rescanned. Related items/tags and JSON payload bytes add conversion/storage work; no globally linear diagnostic-byte bound or omitted engine/checker cost is claimed.
+// @evidence contracts/performance.md#reuse-equivalent-work The shared Program acquisition boundary permits the resident host to reuse its valid current Program under that owner's update/invalidation premises. The document loader obtains current rule policy through acquireRules and its dependency- and discovery-validated config cache; project-cycle reset belongs to the Program/request owner. This verb adds no response cache keyed only by URI, and equal document text alone does not validate project/rule results.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the acquisition-release callback when returned by the shared findings path; a one-shot callback drops the standalone checker while a resident host keeps its warm Program. Diagnostic arrays/range values and JSON buffers are response-local, with message string backing potentially shared with findings and the latest project-cycle memo retained by the Program. Config/Program caches retain separate state; this entry sets no finding/output-byte cap, cache eviction or caller deadline.
 func RunLSPDiagnostics(args []string) int {
   opts, ok := parseLSPCommandOptions("lsp-diagnostics", args)
@@ -239,7 +239,7 @@ func RunLSPDiagnostics(args []string) int {
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain no-document usage, disabled/parse-failed distinctions and exit codes under the documentation skill's absence and failure guidance.
 // @evidence contracts/portability.md#os-neutral-implementation Project anchors are native driver inputs while the published config identity is encoded as a file URL; native path construction remains with filepath and the project identity owner.
 // @evidence contracts/performance.md#efficient-algorithms The owning command parses options and loads rule policy/Program before evaluating one project cycle without a document lint pass. Finalization and each rule add their own sorting/evaluation work; each finding, related location and tag is converted and JSON-encoded. UTF-16 endpoints reuse line maps but scan their line prefixes, so repeated long-line endpoints can revisit bytes. Cost includes acquisition, rule/finding/position/output dimensions rather than only the final conversion loop.
-// @evidence contracts/performance.md#reuse-equivalent-work Program acquisition shares the resident host's current state when authorized; the one-shot publication does not introduce an independent stale project-result cache.
+// @evidence contracts/performance.md#reuse-equivalent-work acquireRules validates recorded config dependencies and auto-discovery topology before resident memo reuse, and Program acquisition shares the resident host's current state when authorized; the one-shot publication does not introduce an independent stale project-result cache.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the returned acquisition callback before handling later failures. One-shot close drops the standalone checker; resident Program ownership remains with its host. Publication arrays and JSON buffers are temporary, while findings/message backing and the latest project-cycle memo can remain reachable from the current Program; delegated config caches have separate historical retention. There is no finding/output-byte cap, independent project-history cache or caller deadline here.
 func RunLSPProjectDiagnostics(args []string) int {
   opts, ok := parseLSPCommandOptions("lsp-project-diagnostics", args)
@@ -260,7 +260,7 @@ func RunLSPProjectDiagnostics(args []string) int {
 // the command prints null and the host keeps the producer's last good answer
 // instead of clearing it with a broken evaluation.
 func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnostics, int) {
-  rules, err := loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
@@ -333,8 +333,8 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Actions are based on current rule findings rather than canned fixes. node_modules and physical project containment preserve the real edit boundary instead of relying on document spelling alone.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish range-limited suggestions from document-wide actions and describe excluded/error outcomes; helper comments explain fingerprint purpose under documentation-skill guidance.
 // @evidence contracts/portability.md#os-neutral-implementation URI decoding and native project containment use filepath and resolved physical anchors; commands retain the editor URI separately for returned edits. No filename is interpolated into shell text.
-// @evidence contracts/performance.md#efficient-algorithms Context/range JSON and native target guards are processed before the irrelevant/excluded early return. Otherwise owning config/Program acquisition and one lint cycle precede finding/filter passes, physical-path resolution and suggestion construction. Each immutable SourceFile content hash is shared within the response, but range endpoints still scan UTF-16 line prefixes and every emitted suggestion hashes its finding/edit payload and serializes URI/selection bytes. Work and temporary space include all source, finding, suggestion/edit and final JSON dimensions; no complete linear-byte or fixed-command bound is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work Within one response, suggestions from the same immutable SourceFile share its content hash and line map. Resident acquisition remains the owning Program reuse boundary; an action's hash does not authorize stale execution.
+// @evidence contracts/performance.md#efficient-algorithms Context/range JSON and native target guards are processed before the irrelevant/excluded early return. Otherwise owning config/Program acquisition, one project cycle, and a document-scoped file walk on the requested target (falling back to the full lint source set only when contributor file rules run alongside an active project rule so sibling live ProjectRuleResult.Report/Fail contributions reach project finalization) precede finding/filter passes, memoized per-SourceFile physical-path resolution and suggestion construction. Each immutable SourceFile content hash is shared within the response, but range endpoints still scan UTF-16 line prefixes and every emitted suggestion hashes its finding/edit payload and serializes URI/selection bytes. Work and temporary space include all source, finding, suggestion/edit and final JSON dimensions; no complete linear-byte or fixed-command bound is claimed.
+// @evidence contracts/performance.md#reuse-equivalent-work Within one response, suggestions from the same immutable SourceFile share its content hash and line map. Rule loading uses acquireRules for dependency- and discovery-validated resident memo reuse, and resident acquisition remains the owning Program reuse boundary; an action's hash does not authorize stale execution.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the returned acquisition callback; one-shot close drops the standalone checker while resident Program ownership stays with its host. Source-hash maps and action/serialized-selection buffers are response-local. Returned commands carry plain selection data, not AST or compiler lease pointers, although titles/messages can share string backing with findings. The current Program can retain its latest project-cycle memo, and delegated caches retain separate state; no suggestion/output-byte cap, independent response-history cache or caller deadline is introduced.
 func RunLSPCodeActions(args []string) int {
   opts, ok := parseLSPCommandOptions("lsp-code-actions", args)
@@ -558,7 +558,7 @@ func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Findin
     // tsgo already owns parse diagnostics in the upstream LSP process.
     return nil, prog, closeProgram, 0
   }
-  findings := prog.runLintCycle(engine)
+  findings := prog.runDocumentLintCycle(engine, target)
   return findings, prog, closeProgram, 0
 }
 
@@ -576,7 +576,7 @@ func loadLSPCommandRules(
   includeFormatDefaults bool,
 ) (RuleResolver, error) {
   if !includeFormatDefaults {
-    return loadRules(pluginsJSON, cwd, tsconfigPath)
+    return acquireRules(pluginsJSON, cwd, tsconfigPath)
   }
   rules, err := loadFormatRules(pluginsJSON, cwd, tsconfigPath)
   if err != nil {
@@ -600,11 +600,17 @@ func mustFilePathFromURI(uri string) string {
 func filterFindingsForPath(findings []*Finding, target string) []*Finding {
   target = canonicalProjectPath("", realProjectPath(target))
   out := make([]*Finding, 0, len(findings))
+  matched := make(map[*shimast.SourceFile]bool, 4)
   for _, finding := range findings {
     if finding == nil || finding.File == nil {
       continue
     }
-    if canonicalProjectPath("", realProjectPath(string(finding.File.FileName()))) == target {
+    ok, seen := matched[finding.File]
+    if !seen {
+      ok = canonicalProjectPath("", realProjectPath(string(finding.File.FileName()))) == target
+      matched[finding.File] = ok
+    }
+    if ok {
       out = append(out, finding)
     }
   }
@@ -1032,7 +1038,7 @@ func lspWorkspaceEditForSeededCommand(
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
   }
-  engine := NewEngineWithResolver(rules)
+  engine := newEngineWithResolver(rules, opts.command == commandFormatDocument)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
@@ -1161,7 +1167,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     fmt.Fprintln(os.Stderr, err)
     return nil, 2
   }
-  engine := NewEngineWithResolver(resolver)
+  engine := newEngineWithResolver(resolver, true)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     return nil, 2

@@ -1,0 +1,53 @@
+name: Prepare test dependency caches
+description: Locate Go caches and restore matching objects.
+inputs:
+  go-version:
+    description: Version reported by the Go setup action.
+    required: true
+outputs:
+  modules:
+    description: Go module cache directory.
+    value: ${{ steps.paths.outputs.modules }}
+  objects:
+    description: Go object cache directory.
+    value: ${{ steps.paths.outputs.objects }}
+  primary-key:
+    description: Primary object cache key.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  hit:
+    description: Whether the exact primary key was restored.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Locate Go caches
+      id: paths
+      shell: pwsh
+      run: |
+        $modules = go env GOMODCACHE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $objects = go env GOCACHE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $image = if ($env:ImageOS) { $env:ImageOS } else { 'default' }
+        "modules=$modules" >> $env:GITHUB_OUTPUT
+        "objects=$objects" >> $env:GITHUB_OUTPUT
+        "image=$image" >> $env:GITHUB_OUTPUT
+        "epoch=$([Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 604800))" >> $env:GITHUB_OUTPUT
+        "GOCACHE=$objects" >> $env:GITHUB_ENV
+    - name: Restore Go modules and objects
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ${{ steps.paths.outputs.modules }}
+          ${{ steps.paths.outputs.objects }}
+        # First-party test jobs own this snapshot. Shared build caches can seed it.
+        key: ttsc-go-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.paths.outputs.epoch }}
+        restore-keys: |
+          ttsc-go-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
+          ttsc-go-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-
+          ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.paths.outputs.epoch }}
+          ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
+          ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-
+          ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-
+          ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-

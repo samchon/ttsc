@@ -36,9 +36,9 @@ const childProcess = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
  * @evidence contracts/testing.md#behavioral-verification The workspace-built viewer rejects an occupied localhost port with one owned diagnostic, then a separate port-zero viewer stays alive while index, viewer script and graph JSON return correct statuses and content types.
  * @evidence contracts/testing.md#independent-expectations An actual occupying server and literal HTTP/status/content-type/diagnostic assertions independently require real binding behavior; script length checks asset delivery without asserting its complete contents.
  * @evidence contracts/testing.md#distinguishing-cases Port conflict contrasts successful ephemeral binding; three routes share one live viewer, and unhandled stack/error duplication must be absent.
- * @evidence contracts/testing.md#execution-ownership The selected Graph DAG calls this body on its upfront tools/graph-http island. Two workspace-built viewer processes use the selected actual native binary and HTTP/dump boundaries; this is not a packed graph SDK installation or source-unit route call.
+ * @evidence contracts/testing.md#execution-ownership test_e2e_graph_boundary invokes this scene under graph.transport (via runCandidateBoundaries) with its prepared project, installed launcher and native producer. Two actual viewer processes cross native dump and HTTP boundaries.
  * @evidence contracts/e2e.md#necessary-boundary Native dump loading, bundled assets and a real HTTP listening socket must assemble through the CLI; direct reducer or route calls cannot certify binding and process lifetime.
- * @evidence contracts/e2e.md#shared-execution Both launches borrow the shared installed-consumer project also used by empty-artifact discovery and resident lifetime checks, but explicitly select the workspace native binary rather than proving installation-anchored native resolution. Occupied and successful server states still require two viewer lifetimes; all three assets and readiness/alive assertions share the successful viewer.
+ * @evidence contracts/e2e.md#shared-execution Both launches borrow the same prepared project and select its supplied producer or the workspace default. Occupied and successful server states still require two viewer lifetimes. All three assets and readiness and survival checks share the successful viewer.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Original viewer config temporarily applies and restores after owned server/child cleanup; operation, socket-cleanup and config-reset failures are collected together. Ephemeral ports avoid conflicts; the occupying socket receives a close attempt even when initial listen setup fails, and the successful viewer is killed and its process/stdio close joined before reuse. An unjoined child retains its project and blocks dependent reuse; restoration failure also blocks reuse. Startup/exit deadlines remain sixty/ten seconds and HTTP responses own a ten-second deadline with error/abort rejection.
  * @evidence contracts/e2e.md#preserved-coverage Original status-one/error-count/stack exclusions, URL observation, three HTTP routes, asset length, arrays and live-child checks remain. This genuine native success also retains the removed canned-dump viewer readiness, alive-until-stop and joined-exit assertions; malformed dump schema/diagnostic/code controls remain at the actual generated viewer decoder owner.
  */
@@ -47,9 +47,13 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
     root: string;
     retainUnjoined(reason: string): void;
     preventReuse(reason: string): void;
+    launcher?: string;
+    binary?: string;
   }): Promise<void> => {
     const target = prepared ?? installedTargetBoundary();
     const root = target.root;
+    const launcher = prepared?.launcher ?? resolveGraphLauncher();
+    const binary = prepared?.binary ?? resolveTtscgraphBinary();
     const configFile = path.join(root, "tsconfig.json");
     const original = fs.readFileSync(configFile);
     const failures: unknown[] = [];
@@ -72,7 +76,7 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
         const result = TestProject.spawn(
           process.execPath,
           [
-            resolveGraphLauncher(),
+            launcher,
             "view",
             "--cwd",
             root,
@@ -83,7 +87,7 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
             String(address.port),
           ],
           {
-            env: { TTSC_GRAPH_BINARY: resolveTtscgraphBinary() },
+            env: { TTSC_GRAPH_BINARY: binary },
             timeout: 60_000,
           },
         );
@@ -133,7 +137,7 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
       const child = childProcess.spawn(
         process.execPath,
         [
-          resolveGraphLauncher(),
+          launcher,
           "view",
           "--cwd",
           root,
@@ -147,7 +151,7 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
           cwd: root,
           env: {
             ...process.env,
-            TTSC_GRAPH_BINARY: resolveTtscgraphBinary(),
+            TTSC_GRAPH_BINARY: binary,
           },
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,

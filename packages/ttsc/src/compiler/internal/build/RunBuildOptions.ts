@@ -28,6 +28,27 @@ export type RunBuildOptions = TtscBuildOptions & {
     configs: readonly string[],
     ownerConfig?: string,
   ) => TtscBuildResult;
+  /**
+   * Asynchronous counterpart to `checkWorkspaceProjects` used by watch cycles
+   * so delegated workspace projects can keep their own resident sessions
+   * without blocking the event loop.
+   */
+  checkWorkspaceProjectsAsync?: (
+    consumerConfig: string,
+    configs: readonly string[],
+    ownerConfig?: string,
+  ) => Promise<TtscBuildResult>;
+  /**
+   * Receives what workspace ownership consulted in this build's checks, keyed
+   * by absolute path; see TtscBuildResult.workspaceInputs. A watch observes
+   * these paths, since their changes can move a delegation.
+   */
+  onWorkspaceInputs?: (inputs: Readonly<Record<string, string>>) => void;
+  /**
+   * Requests another watch cycle because inputs this cycle published to the
+   * watcher had already changed from what the cycle read.
+   */
+  onStaleWatchInputs?: () => void;
   /** Persistent private-runtime emit documents; absence keeps ordinary builds. */
   runtimeCacheDir?: string;
   /** Current ownership of a system runtime build's run and store paths. */
@@ -174,6 +195,21 @@ export type RunBuildOptions = TtscBuildOptions & {
    * corresponding child environment channel.
    */
   watchWriteIfChanged?: boolean;
+
+  /**
+   * Session-private upstream `.tsbuildinfo` path for an emitting watch cycle's
+   * direct TypeScript-Go compile. Kept outside the project and removed on watch
+   * reset/disposal; ignored when the user already configured incremental
+   * options or private output isolation.
+   */
+  watchBuildInfoFile?: string;
+
+  /**
+   * Session-private upstream `.tsbuildinfo` path for the pre-emit type-check
+   * pass of an emitting watch cycle whose check plugins do not report
+   * TypeScript diagnostics.
+   */
+  watchCheckBuildInfoFile?: string;
 
   /**
    * Receives selected native-plugin source roots after the project resolves.

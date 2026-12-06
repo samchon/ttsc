@@ -37,6 +37,7 @@ import { literalGlobRoot } from "./literalGlobRoot";
 import { planCompilerDirectoryWatchEvent } from "./planCompilerDirectoryWatchEvent";
 import { projectInputActiveWatchDirectories } from "./projectInputActiveWatchDirectories";
 import { projectInputAvailableWatchDirectory } from "./projectInputAvailableWatchDirectory";
+import { projectInputCompilerOutputContains } from "./projectInputCompilerOutputContains";
 import { projectInputEventShouldNotify } from "./projectInputEventShouldNotify";
 import { projectInputMembershipInvalidatesProgram } from "./projectInputMembershipInvalidatesProgram";
 import { projectInputReloadEventShouldNotify } from "./projectInputReloadEventShouldNotify";
@@ -195,6 +196,17 @@ export class WatchTopology {
     Map<string, boolean>
   >();
   private reloadFiles = new Map<string, string>();
+
+  /**
+   * The file each named selection reload was reported for, by path key: its
+   * physical owner and bytes, or absence. A reload naming a directory records
+   * nothing, since it stands for its entries. A config that is also a project
+   * input is watched by both lanes, and one write reaches each; macOS delivers
+   * the recursive project-input notification later than the file's own, often
+   * after the reload it announced has started. A lane reporting the file the
+   * last reload already named adds nothing that reload does not read.
+   */
+  private announcedConfigStates = new Map<string, string>();
 
   /**
    * @param options What to watch.
@@ -1285,10 +1297,28 @@ export class WatchTopology {
         if (!this.files.has(this.pathKey(location))) return;
       }
     }
-    this.callbacks.onInputChange({
-      kind: this.classifyCompilerInput(location),
-      path: location,
-    });
+    const kind = this.classifyCompilerInput(location);
+    if (kind === "config") this.reportConfigChange(location);
+    else this.callbacks.onInputChange({ kind, path: location });
+  }
+
+  /**
+   * Report a selection reload named by `location` unless the last one reported
+   * for it named the same file (`announcedConfigStates`).
+   *
+   * The file is compared by physical owner and bytes, never by metadata alone:
+   * a replacement with the same bytes is a new owner that can move resolution,
+   * and a coarse timestamp can hide a second write. A reload that also moved
+   * the project-input population is reported regardless, and still records the
+   * file it named.
+   */
+  private reportConfigChange(location: string, always = false): void {
+    const key = this.pathKey(location);
+    const state = configAnnouncementState(location);
+    if (state === undefined) this.announcedConfigStates.delete(key);
+    else if (!always && this.announcedConfigStates.get(key) === state) return;
+    else this.announcedConfigStates.set(key, state);
+    this.callbacks.onInputChange({ kind: "config", path: location });
   }
 
   private rearmFileWatchers(
@@ -2140,15 +2170,18 @@ export class WatchTopology {
         notify,
       });
       if (notify) {
-        this.callbacks.onInputChange(
-          reload
-            ? { kind: "config", path: reconciledChange }
-            : {
-                ...(invalidate ? { invalidate: true } : {}),
-                kind: "project",
-                path: reconciledChange,
-              },
-        );
+        if (reload && reconciledChange !== undefined)
+          this.reportConfigChange(reconciledChange, membershipChanged);
+        else
+          this.callbacks.onInputChange(
+            reload
+              ? { kind: "config", path: reconciledChange }
+              : {
+                  ...(invalidate ? { invalidate: true } : {}),
+                  kind: "project",
+                  path: reconciledChange,
+                },
+          );
       }
       return true;
     } catch (error) {
@@ -2355,31 +2388,13 @@ export class WatchTopology {
     location: string,
     identities: ProjectInputPathIdentityContext,
   ): boolean {
-    const root = this.projectInputs.root;
-    let overlaps = this.projectInputCompilerOutputOverlaps.get(identities);
-    if (overlaps === undefined) {
-      overlaps = new Map();
-      this.projectInputCompilerOutputOverlaps.set(identities, overlaps);
-    }
-    return [...this.outputs.values()].some((output) => {
-      if (!identities.isWithin(output, location)) return false;
-      // An output directory that is the project itself, or holds it, is not a
-      // place where only build products live -- the sources are there too. A
-      // project emitting in place declares exactly that, and honouring it
-      // literally would classify every declared input as a product and leave
-      // the whole lane unwatched without anything failing to say so. Watching
-      // is the safe side here: a product that gets watched costs an extra
-      // rebuild, while an input that does not is never seen again.
-      if (root !== "" && identities.isWithin(output, root)) return false;
-      let overlapsCompilerInput = overlaps.get(output);
-      if (overlapsCompilerInput === undefined) {
-        overlapsCompilerInput = [...this.files.values()].some((input) =>
-          identities.isWithin(output, input),
-        );
-        overlaps.set(output, overlapsCompilerInput);
-      }
-      if (overlapsCompilerInput) return false;
-      return true;
+    return projectInputCompilerOutputContains({
+      compilerInputs: this.files,
+      directoryOverlaps: this.projectInputCompilerOutputOverlaps,
+      identities,
+      location,
+      outputs: this.outputs,
+      projectRoot: this.projectInputs.root,
     });
   }
 
@@ -3588,6 +3603,17 @@ function fingerprintProjectInputMatches(
     snapshots.set(key, { ...metadata, fingerprint });
   }
   return { fingerprints, snapshots };
+}
+
+/**
+ * A reload file's physical owner and bytes, or its absence. A directory has no
+ * comparable state: a reload naming one stands for any change of its entries.
+ */
+function configAnnouncementState(location: string): string | undefined {
+  const stats = readWatchFileStat(location);
+  if (stats === undefined) return "";
+  if (!stats.isFile()) return undefined;
+  return `${stats.dev}:${stats.ino}:${fingerprintProjectInputFile(location)}`;
 }
 
 function fingerprintProjectInputFile(location: string): string {

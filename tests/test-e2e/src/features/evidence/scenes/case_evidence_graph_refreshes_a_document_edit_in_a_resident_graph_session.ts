@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -52,8 +53,8 @@ const AFTER = "Coupon layering across issuers";
  *
  * @evidence contracts/testing.md#behavioral-verification Reads a real resident graph node at a fixed coupon-stacking anchor, changes only its heading and requires the same node to carry the new name.
  * @evidence contracts/testing.md#independent-expectations The authored BEFORE/AFTER headings and fixed ADDRESS independently distinguish stale projection from refreshed document content.
- * @evidence contracts/testing.md#distinguishing-cases Initial and renamed positive nodes must exist; stable anchor avoids confusing a broken citation with refresh, and no graph reload-count assertion is present.
- * @evidence contracts/testing.md#execution-ownership Called by test_e2e_evidence, which is discovered under src/features and selected by tests/test-e2e/evidence.config.json; this scenario is an exported case function selected by the same claim and loads the real graph package with its own resident native session.
+ * @evidence contracts/testing.md#distinguishing-cases Initial and renamed nodes share the anchor. Reading the source before and after verifies the document edit reaches Graph without changing the citation bytes.
+ * @evidence contracts/testing.md#execution-ownership test_e2e_evidence_boundary under evidence.consumer (via runCandidateBoundaries) invokes this scene. It loads the real Graph package with its own native session.
  * @evidence contracts/e2e.md#necessary-boundary Real native graph session, lint sidecar and document watcher/projection connect artifact edits outside Program inputs to graph responses.
  * @evidence contracts/e2e.md#shared-execution Runs in the experiment's single linked consumer and native cache. One resident session serves both graph requests; the compiler source population is unchanged between them.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The session is closed and its joined-close promise awaited before the experiment cleans the consumer; the process environment is restored in finally, and an unjoined session retains the project through EvidenceProcessOwnership instead of letting cleanup race it.
@@ -74,6 +75,8 @@ export async function case_evidence_graph_refreshes_a_document_edit_in_a_residen
     lintConfig: lintConfig!,
     files,
   });
+  const sourcePath = path.join(project.directory, "src", "Sale.ts");
+  const source = fs.readFileSync(sourcePath);
 
   // The plugin cache is the suite's, not the fixture's: a fresh node_modules
   // per case would otherwise pay the cold Go link every time.
@@ -123,6 +126,7 @@ export async function case_evidence_graph_refreshes_a_document_edit_in_a_residen
       throw new Error(
         `${ADDRESS}: the node is still named ${JSON.stringify(after.name)}; the session answered from the set it read at startup`,
       );
+    assert.deepEqual(fs.readFileSync(sourcePath), source);
   } catch (error) {
     failures.push(error);
   } finally {

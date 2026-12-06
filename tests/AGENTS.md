@@ -4,7 +4,7 @@
 
 ## Cases
 
-Export `test_<name>` from `src/features/**/test_<name>.ts`. An E2E entry, `test_e2e_*.ts`, keeps its scenarios in `<package>/scenes/case_*.ts` and its inputs in `fixtures/<package>/`. Add a compatible scenario to an existing batch.
+Export `test_<name>` from `src/features/**/test_<name>.ts`. An E2E case keeps its scenarios in `<package>/scenes/case_*.ts` and its inputs in `fixtures/<package>/`. Register it as a boundary in `runCandidateBoundaries` and plan its ID per cell in `migration/ci-coverage.json`.
 
 Reuse `utils` and the program's own `internal/`, never another program's.
 
@@ -16,4 +16,8 @@ Reuse `utils` and the program's own `internal/`, never another program's.
 pnpm --filter @ttsc/test-unplugin start --include=x,y
 ```
 
-Run `pnpm build` before an E2E run.
+Run `pnpm build` before an E2E run. An E2E run selects one compatibility cell:
+
+```powershell
+pnpm --filter @ttsc/test-e2e start --boundary-cell=win32-x64
+```

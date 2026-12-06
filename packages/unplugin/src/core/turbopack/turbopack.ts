@@ -1,7 +1,4 @@
-import type { HostWatchBridge } from "../bridge/HostWatchBridge";
 import { hostToolDirectory } from "../bridge/hostToolDirectory";
-import { openHostWatchBridge } from "../bridge/openHostWatchBridge";
-import { refreshProjectRecordFiles } from "../bridge/refreshProjectRecordFiles";
 import { registerProjectRecord } from "../bridge/registerProjectRecord";
 import { isTransformTarget } from "../isTransformTarget";
 import { resolveOptions } from "../options/resolveOptions";
@@ -16,6 +13,7 @@ import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegi
 import type { TtscTransformHooks } from "../transform/watch/TtscTransformHooks";
 import type { TtscTurbopackLoaderContext } from "./TtscTurbopackLoaderContext";
 import { createTurbopackLoaderBindings } from "./createTurbopackLoaderBindings";
+import { createTurbopackWatchState } from "./createTurbopackWatchState";
 import { failedModuleSource } from "./failedModuleSource";
 
 /**
@@ -31,19 +29,11 @@ const transformCache = createTtscTransformCache();
 shareTtscTransformCache(transformCache, readTtscTransformSession());
 
 /**
- * The worker's watch bridge during `next dev`, opened by its first watching
- * delivery, when it takes every record of the tool directory, and alive for the
- * worker's lifetime.
+ * Per-root watch bridges and per-tool-directory record refresh state for this
+ * worker's lifetime. Keyed by root so multi-root monorepo workers isolate each
+ * root's observer and persisted record refreshes.
  */
-let bridge: HostWatchBridge | undefined;
-
-/**
- * The tool directories whose record inventory this worker has attempted for a
- * one-shot build, for a loader wired by hand, without `withTtsc`.
- */
-const refreshed = new Map<string, string>();
-/** Last invocation admitted to the watching worker's record inventory. */
-let bridgeArgumentsIdentity: string | undefined;
+const watchState = createTurbopackWatchState();
 
 /**
  * Standalone webpack-loader entrypoint for Turbopack.
@@ -105,7 +95,8 @@ let bridgeArgumentsIdentity: string | undefined;
  *   boundary every hit qualifies current producer proofs before selecting output;
  *   native observer authority may avoid rereading proven unchanged populations.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   The worker owns its cache, bridge and refreshed-root identity map for its lifetime.
+ *   The worker owns its cache, per-root watch bridges and refreshed-root identity
+ *   maps for its lifetime.
  *   Turbopack exposes no loader teardown hook, so native live resources rely on
  *   worker lifetime rather than this function's explicit join/close. Persistent
  *   session storage has its own pruning owner; no count/byte cap or descendant
@@ -165,30 +156,13 @@ export function turbopack(
   // directory Next was started in, while a loader's records live below the
   // root Turbopack resolved, and a `turbopack.root` above the app, which is
   // how a monorepo is configured, makes those two different directories.
-  let bridgeStartedAt: number | undefined;
-  if (watching && addDependency !== undefined) {
-    if (bridge === undefined) {
-      bridge = openHostWatchBridge(projectRoot);
-    }
-    if (bridgeArgumentsIdentity !== compilerArguments) {
-      bridgeArgumentsIdentity = compilerArguments;
-      refreshProjectRecordFiles(
-        toolDirectory,
-        bridge,
-        undefined,
-        compilerArguments,
-      );
-    }
-    bridgeStartedAt = bridge.begin();
-  } else if (refreshed.get(toolDirectory) !== compilerArguments) {
-    refreshed.set(toolDirectory, compilerArguments);
-    refreshProjectRecordFiles(
-      toolDirectory,
-      undefined,
-      undefined,
-      compilerArguments,
-    );
-  }
+  const { bridge, startedAt: bridgeStartedAt } = watchState.prepare({
+    projectRoot,
+    toolDirectory,
+    compilerArguments,
+    watching,
+    canWatch: addDependency !== undefined,
+  });
   const hooks: TtscTransformHooks = {
     exactPath: true,
     watching,
@@ -220,7 +194,7 @@ export function turbopack(
     resolveOptions(loaderOptions),
     undefined,
     transformCache,
-    Object.keys(hooks).length === 0 ? undefined : hooks,
+    hooks,
   ).then(
     (result) =>
       result === undefined

@@ -5,7 +5,10 @@ import { pathToFileURL } from "node:url";
 
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
+import { readE2eTraceMeasurements } from "../internal/readE2eTraceMeasurements";
 import { BatchWorkspace } from "./BatchWorkspace";
+import type { RuntimeBoundaryWorkspace } from "./RuntimeBoundaryWorkspace";
+import { runtimeTraceDirectory } from "./runtimeTraceDirectory";
 
 /**
  * Verifies persistent runtime emits across independent Node processes over a
@@ -19,15 +22,16 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * @evidence contracts/testing.md#behavioral-verification Real installed ttsx processes print actual package values, cwd, filenames, entry/main identity, adjacent asset bytes and a caught source-mapped stack in CommonJS and ESM. Product trace events distinguish recorded or parked generations from reused ones, each served from one materialized bundle or an adopted parked build, and zero source-content reads for an unchanged proof once the adoption recorded its observations; a stale JavaScript sibling of a workspace source never runs. Warm execution has no native emit, lint check or transform command, including combined lint/evidence/banner execution; bypass still emits. Changing only model.ts produces TS2322 in unchanged consumer.ts and blocks execution; dependency, membership, package-export and native config changes are separately exercised. Concurrent cold publishers both execute the correct program.
  * @evidence contracts/testing.md#independent-expectations Authored enum literals 7/11, a zero offset whose stale sibling JavaScript would add 1000, adjacent asset text, actual filesystem source paths and the authored throw line determine expected behavior independently of stored documents or compiler output. Producer argv and trace outcomes are actual observations.
  * @evidence contracts/testing.md#distinguishing-cases Cold/warm/bypass, a warm run under other program arguments and unread environment variables, a banner project reused under an unread variable, the authored files' unchanged link count and stamps across runs, a plugin project proven without starting the compiler, dependency-only edits, type failure/repair with the unchanged dependency not compiled again after the failed run stopped its prebuild workers, corrupt storage and dynamic excluded roots contrast success reuse with required recompilation. Both linked packages export src and a non-imported root remains checked.
- * @evidence contracts/testing.md#execution-ownership The Runtime batch invokes this helper using its existing installed SDK and cache owner. Independent launcher lifetimes prove persistence and input transitions; linked banner and combined lint/evidence/banner compositions borrow the installed contributors, with no extra installation.
+ * @evidence contracts/testing.md#execution-ownership The Runtime batch and candidate runtime.source-cache invoke this helper using their existing installed SDK and cache owner. Independent launcher lifetimes prove persistence and input transitions. The linked banner and combined lint/evidence/banner compositions borrow prepared contributors.
  * @evidence contracts/e2e.md#necessary-boundary Cross-process persistence, native compiler invocation, source-linked package resolution and actual Node source identity cannot be established by a document-store unit.
  * @evidence contracts/e2e.md#shared-execution One upfront graph shares two workspace package owners and all identity/map assertions across the necessary state transitions. The installed banner contributor adds one linked-host composition, prepared by its native bypass run before the completed-result cold/warm pair and config edit. A separate ESM request supplies native module URL/main/resource evidence across cold/warm/bypass. Native source-selection probes remain real work even on a hit.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Child environments clear the harness compiler override so package discovery selects the installed consumer's compiler. Every ordinary synchronous launcher is joined and its PID checked before input mutation. Unresolved ownership retains the batch graph and stops transitions. The batch owns cleanup; package junctions remain within its authored graph. One precreated trace sink serves every run; reporting switches are not part of a cache identity.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Child environments clear harness compiler overrides for the installed consumer's compiler. Every ordinary launcher is joined and its PID checked before input mutation. Unresolved ownership retains the graph and stops transitions. Request-specific writers live outside the fixture when CI provides an observation root.
  * @evidence contracts/e2e.md#preserved-coverage Adds a real warm-generation neighbor to existing fresh runtime coverage without deleting or retargeting previous cases. All state assertions collect before the final verdict; CI owns the full Runtime batch.
  */
 export async function runtimePersistentCacheCorpus(
-  workspace: Pick<BatchWorkspace.Workspace, "root" | "cache" | "installedTtsx">,
+  workspace: RuntimeBoundaryWorkspace,
 ): Promise<void> {
+  const retain = workspace.retain ?? BatchWorkspace.retain;
   const root = path.join(workspace.root, "tools/runtime-persistent");
   const write = (name: string, text: string): void => {
     const file = path.join(root, name);
@@ -113,36 +117,21 @@ export async function runtimePersistentCacheCorpus(
       path.join(modules, "runtime-persistent-" + name),
       "junction",
     );
-  const trace = path.join(
-    process.env.TTSC_E2E_TRACE ?? workspace.cache,
-    "runtime-persistent-trace",
-  );
-  fs.mkdirSync(trace, { recursive: true });
   const cache = path.join(workspace.cache, "runtime-persistent-store");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     TTSC_CACHE_DIR: cache,
-    TTSC_E2E_TRACE: trace,
     TTSC_EXPLAIN_CACHE: "1",
     // The harness seeds its workspace compiler for in-process unplugin tests.
     // This experiment exercises the consumer's own installed compiler instead.
+    TTSC_BINARY: undefined,
     TTSC_TSGO_BINARY: undefined,
+    NODE_OPTIONS: undefined,
+    NODE_PATH: undefined,
   };
   for (const key of Object.keys(env))
     if (/^TTSX_RUNTIME_/i.test(key) || key === "TTSX_DISABLE_CACHE")
       delete env[key];
-  const events = (): any[] =>
-    fs
-      .readdirSync(trace)
-      .filter((name) => name.endsWith(".jsonl"))
-      .flatMap((name) =>
-        fs
-          .readFileSync(path.join(trace, name), "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line)),
-      );
   const failures: unknown[] = [];
   const check = (body: () => void): void => {
     try {
@@ -152,6 +141,33 @@ export async function runtimePersistentCacheCorpus(
     }
   };
   let unresolved = false;
+  let request = 0;
+  const nextTrace = (name: string): string =>
+    runtimeTraceDirectory(
+      workspace.cache,
+      `runtime-linked-${++request}-${name}`,
+    );
+  const observe = (trace: string, pid: number) => {
+    const observed = readE2eTraceMeasurements(trace, [pid]);
+    check(() => assert.deepEqual(observed.integrityProblems, []));
+    const records = observed.writerObservations.map(({ observation }) => ({
+      ...observation,
+      trace,
+      launcher: observation.writerPid === pid,
+    }));
+    console.log(
+      "TTSC_LINKED_RUNTIME_WORK " +
+        JSON.stringify({
+          request: path.basename(trace),
+          compilerEmits: emitting(records).length,
+          configQueries: queries(records, "--showConfig").length,
+          fileQueries: queries(records, "--listFilesOnly").length,
+          nativeChecks: queries(records, "check").length,
+          observedProcessStarts: observed.processStarts,
+        }),
+    );
+    return records;
+  };
   const run = (
     flags: string[] = [],
     expected = 8,
@@ -163,21 +179,21 @@ export async function runtimePersistentCacheCorpus(
   ): any[] => {
     if (unresolved)
       throw new Error("preceding cache actor ownership unresolved");
-    const before = new Set(events().map((event) => JSON.stringify(event)));
+    const trace = nextTrace(path.basename(entry));
     const cwd = fs.realpathSync.native(path.join(root, "test"));
     const result = E2eProcessTrace.spawnSync(
       process.execPath,
       [workspace.installedTtsx, ...flags, entry, ...(invocation.args ?? [])],
       {
         cwd,
-        env: { ...env, ...invocation.env },
+        env: { ...env, ...invocation.env, TTSC_E2E_TRACE: trace },
         encoding: "utf8",
         windowsHide: true,
       },
     );
     if (!isOrdinarilyClosedReadonlyLauncher(result)) {
       unresolved = true;
-      BatchWorkspace.retain("persistent cache actor closure unresolved");
+      retain("persistent cache actor closure unresolved");
       throw new Error("persistent cache actor closure unresolved", {
         cause: result.error,
       });
@@ -191,7 +207,7 @@ export async function runtimePersistentCacheCorpus(
       }
     }
     if (unresolved) {
-      BatchWorkspace.retain("persistent cache actor PID departure unresolved");
+      retain("persistent cache actor PID departure unresolved");
       throw new Error("persistent cache actor PID departure unresolved");
     }
     check(() =>
@@ -231,9 +247,7 @@ export async function runtimePersistentCacheCorpus(
         if (errorFile !== undefined)
           assert.ok(result.stderr.includes(errorFile), result.stderr);
       });
-    return events()
-      .filter((event) => !before.has(JSON.stringify(event)))
-      .map((event) => ({ ...event, launcher: event.writerPid === result.pid }));
+    return observe(trace, result.pid);
   };
   const outcomes = (
     records: any[],
@@ -431,13 +445,15 @@ export async function runtimePersistentCacheCorpus(
           stderr: string;
           error?: Error;
           pid?: number;
+          trace: string;
         }>((resolve) => {
+          const trace = nextTrace("concurrent-repair");
           const child = E2eProcessTrace.spawn(
             process.execPath,
             [workspace.installedTtsx, "src/main.ts"],
             {
               cwd: path.join(root, "test"),
-              env,
+              env: { ...env, TTSC_E2E_TRACE: trace },
               windowsHide: true,
               stdio: ["ignore", "pipe", "pipe"],
             },
@@ -455,7 +471,15 @@ export async function runtimePersistentCacheCorpus(
             error = value;
           });
           child.on("close", (code, signal) =>
-            resolve({ code, signal, stdout, stderr, error, pid: child.pid }),
+            resolve({
+              code,
+              signal,
+              stdout,
+              stderr,
+              error,
+              pid: child.pid,
+              trace,
+            }),
           );
         }),
     ),
@@ -468,7 +492,7 @@ export async function runtimePersistentCacheCorpus(
       result.pid === undefined
     ) {
       unresolved = true;
-      BatchWorkspace.retain("concurrent cache actor closure unresolved");
+      retain("concurrent cache actor closure unresolved");
       throw new Error("concurrent cache actor closure unresolved", {
         cause: result.error,
       });
@@ -480,13 +504,14 @@ export async function runtimePersistentCacheCorpus(
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") unresolved = true;
     }
     if (unresolved) {
-      BatchWorkspace.retain("concurrent cache actor PID departure unresolved");
+      retain("concurrent cache actor PID departure unresolved");
       throw new Error("concurrent cache actor PID departure unresolved");
     }
     check(() => {
       assert.equal(result.code, 0, result.stdout + result.stderr);
       assert.equal(JSON.parse(result.stdout.trim()).result, 12);
     });
+    observe(result.trace, result.pid);
   }
   run([], 12);
   // Add an excluded dynamic root after the stable generation exists. The
@@ -551,7 +576,7 @@ export async function runtimePersistentCacheCorpus(
       )
       .map((event) =>
         fs
-          .readFileSync(path.join(trace, event.data.source.path))
+          .readFileSync(path.join(event.trace, event.data.source.path))
           .toString("utf16le"),
       )
       .join("\n");
@@ -613,15 +638,11 @@ export async function runtimePersistentCacheCorpus(
       [],
     ),
   );
-  check(() =>
-    assert.equal(
-      checkedWarm.filter(
-        (event) =>
-          event.event === "process-attempt" && event.argv?.includes("check"),
-      ).length,
-      0,
-    ),
-  );
+  check(() => assert.equal(queries(checkedWarm, "check").length, 0));
+  check(() => {
+    assert.deepEqual(queries(checkedWarm, "--showConfig"), []);
+    assert.deepEqual(queries(checkedWarm, "--listFilesOnly"), []);
+  });
   check(() => assert.match(served(checkedWarm), /changed-native-transform/));
   write(
     "test/src/lint-sentinel.ts",

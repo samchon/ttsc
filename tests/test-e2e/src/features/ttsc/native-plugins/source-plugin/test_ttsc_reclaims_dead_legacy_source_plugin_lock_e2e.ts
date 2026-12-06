@@ -11,6 +11,7 @@ import {
 import {
   assert,
   fs,
+  inspectPluginBuildLock,
   path,
 } from "../../../../internal/ttsc/internal/source-build";
 
@@ -34,43 +35,58 @@ const child_process = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
  * @evidence contracts/testing.md#behavioral-verification The real ttsc noEmit launcher must discover the source plugin, reclaim its seeded dead legacy lock, build the missing binary and exit zero with both reclamation and build diagnostics.
  * @evidence contracts/testing.md#independent-expectations A successfully exited same-host child establishes the dead owner, explicit aged owner bytes establish legacy state, and independent CLI status plus named stderr messages distinguish successful recovery from merely accepting the configuration.
  * @evidence contracts/testing.md#distinguishing-cases The initially selected key is deliberately stripped of its binary and v3 history before an old legacy owner is created. This owns launcher/discovery-to-lock recovery, while direct fake-tool admission and pure owner policies have separate tests.
- * @evidence contracts/testing.md#execution-ownership This exported source-plugin entry copies the go-source-plugin consumer and invokes the real shipped CLI, native compiler and source-plugin builder; the seed is a first run of the same CLI.
+ * @evidence contracts/testing.md#execution-ownership The standalone entry copies the go-source-plugin consumer and seeds its own publication. The compact boundary lends its joined producer, exact published executable and original environment to the same CLI recovery path.
  * @evidence contracts/e2e.md#necessary-boundary Package plugin discovery and CLI execution must actually reach the abandoned-key recovery path; direct lock inspection or builder calls cannot detect a launcher that bypasses or miskeys that connection.
- * @evidence contracts/e2e.md#shared-execution One copied consumer, source module and explicit cache are reused. The seed run obtains the exact binary-key path the launcher uses, without re-deriving the key's inputs, then the binary is removed to require cold recovery; that extra seed build is explicit.
+ * @evidence contracts/e2e.md#shared-execution Both callers use the exact path returned by an earlier source build. The compact caller lends its published artifact, so only standalone execution adds a seed build.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private consumer/cache paths own the intentionally removed binary and lock histories; the ambient environment is not changed. The seed process exits synchronously before recording its PID, and the CLI spawn completes before assertions; no warm artifact may bypass the missing-binary premise.
- * @evidence contracts/e2e.md#preserved-coverage Exited-child success, zero CLI status and both named reclamation/build diagnostics remain unchanged. This entry does not independently inspect the rebuilt artifact contents, and the seed run's expense is not hidden by its contract.
+ * @evidence contracts/e2e.md#preserved-coverage The exited seed, zero CLI status and named diagnostics remain. The case additionally verifies the old owner is absent, the exact binary path is republished and lock inspection is released.
  */
-export const test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e = () => {
-  const root = ProjectFixtures.copy("go-source-plugin");
+export function test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e(prepared?: {
+  root: string;
+  binary: string;
+  env: NodeJS.ProcessEnv;
+}): void {
+  const root = prepared?.root ?? ProjectFixtures.copy("go-source-plugin");
   const cacheDir = path.join(root, "cache");
-  const env = { TTSC_CACHE_DIR: cacheDir, PATH: goPath() };
-  // The launcher's own build names the exact cache entry it keys this project
-  // to, so the seed never re-derives the key's inputs.
-  const seed = spawn(ttscBin, ["-p", "tsconfig.json", "--noEmit"], {
-    cwd: root,
-    env,
-  });
-  assert.equal(seed.status, 0, seed.stderr);
-  const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
-  const plugins = path.join(cacheDir, "plugins");
-  const entries = fs
-    .readdirSync(plugins, { withFileTypes: true })
-    .filter(
-      (entry) =>
-        entry.isDirectory() &&
-        fs.existsSync(path.join(plugins, entry.name, binaryName)),
-    );
-  assert.equal(entries.length, 1, "the seed run built one source plugin");
-  const binary = path.join(plugins, entries[0]!.name, binaryName);
-  const lockDir = `${path.dirname(binary)}.lock`;
-  fs.rmSync(binary, { force: true });
+  const env = prepared?.env ?? { TTSC_CACHE_DIR: cacheDir, PATH: goPath() };
+  const check = () => {
+    const result = spawn(ttscBin, ["-p", "tsconfig.json", "--noEmit"], {
+      cwd: root,
+      env,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
+  const binary =
+    prepared?.binary ??
+    (() => {
+      check();
+      const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
+      const plugins = path.join(cacheDir, "plugins");
+      const binaries = fs
+        .readdirSync(plugins, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(plugins, entry.name, binaryName))
+        .filter((candidate) => fs.existsSync(candidate));
+      assert.equal(binaries.length, 1, "the seed run built one source plugin");
+      return binaries[0]!;
+    })();
+  const lockDir = path.dirname(binary) + ".lock";
+  fs.unlinkSync(binary);
   fs.rmSync(lockDir, { force: true, recursive: true });
-  fs.rmSync(`${lockDir}.v3`, { force: true, recursive: true });
+  fs.rmSync(lockDir + ".v3", { force: true, recursive: true });
   fs.mkdirSync(lockDir, { recursive: true });
+  fs.mkdirSync(lockDir + ".legacy-candidate-" + "0".repeat(32));
   const exited = child_process.spawnSync(process.execPath, ["-e", ""], {
     windowsHide: true,
   });
+  assert.ifError(exited.error);
+  assert.equal(exited.signal, null);
   assert.equal(exited.status, 0);
+  assert.ok(Number.isSafeInteger(exited.pid) && exited.pid > 0);
+  assert.throws(() => process.kill(exited.pid, 0), { code: "ESRCH" });
   fs.writeFileSync(
     path.join(lockDir, "owner.json"),
     `${JSON.stringify({ hostname: os.hostname(), pid: exited.pid })}\n`,
@@ -79,12 +95,10 @@ export const test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e = () => {
   const old = new Date(Date.now() - 120_000);
   fs.utimesSync(lockDir, old, old);
 
-  const result = spawn(ttscBin, ["-p", "tsconfig.json", "--noEmit"], {
-    cwd: root,
-    env,
-  });
-
-  assert.equal(result.status, 0, result.stderr);
+  // The launcher must observe the legacy directory and establish its fence.
+  const result = check();
   assert.match(result.stderr, /reclaiming abandoned source plugin/);
   assert.match(result.stderr, /building source plugin "go-source-plugin"/);
-};
+  assert.ok(fs.statSync(binary).isFile());
+  assert.deepEqual(inspectPluginBuildLock(lockDir), { state: "released" });
+}

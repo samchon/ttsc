@@ -6,10 +6,12 @@ import { compilerInputTextHash } from "ttsc/internal/compiler-input";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/resetTtscTransformCache";
+import { selectCachedGenerationAction } from "../../../../../packages/unplugin/src/core/transform/cache/selectCachedGenerationAction";
 import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
 import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../../../../../packages/unplugin/src/core/transform/clock/TRANSFORM_CLOCK_REFERENCE_DIRECTORIES";
 import { selectExternalInputPaths } from "../../../../../packages/unplugin/src/core/transform/envelope/selectExternalInputPaths";
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
+import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
@@ -30,11 +32,12 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    dependency link, with one absent candidate below the link.
  * 2. Deliver through the actual coordinator and count external work.
  * 3. Repeat after the project tracker lost its authority.
- * 4. Deliver both modules concurrently.
+ * 4. Deliver both modules concurrently, then edit the external inode and check
+ *    that its same-size content with the original mtime evicts the generation.
  *
- * @evidence contracts/testing.md#behavioral-verification transformTtsc serves a ready generation through settling, admission and validation over a real hard link and a real directory link, counted through the cache filesystem seam.
- * @evidence contracts/testing.md#independent-expectations The bounds follow from the issue: no content read or real-path resolution of an unchanged input, and exactly one metadata probe per uncovered input per delivery or per drain round, so neither a repeated nor a skipped proof passes.
- * @evidence contracts/testing.md#distinguishing-cases A sequential delivery, a delivery after a project tracker gap and two concurrent deliveries of one drain round are separate rows.
+ * @evidence contracts/testing.md#behavioral-verification transformTtsc serves a ready generation through settling, admission and validation over a real hard link and a real directory link. The same cached generation's actual admission selector evicts that Promise after an outside write to the inode.
+ * @evidence contracts/testing.md#independent-expectations An unchanged input must cost zero reads or real-path resolutions and one metadata probe per uncovered input per delivery or drain round. After the outside write, the new same-size bytes and restored mtime require a content read and one capture decision despite a quiet tracker.
+ * @evidence contracts/testing.md#distinguishing-cases Sequential delivery, delivery after a project tracker gap, two concurrent deliveries of one drain round, and a silent same-size inode edit are separate cases.
  * @evidence contracts/testing.md#execution-ownership Unit test: the delivery coordinator runs in process over a ready cache owner with literal tracker records; no compiler, watcher or host runs.
  */
 export async function test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_layout(): Promise<void> {
@@ -42,12 +45,14 @@ export async function test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_
   const root = path.dirname(path.dirname(fixture.file));
   const second = path.join(root, "src", "second.ts");
   fs.writeFileSync(second, fixture.source);
-  const store = path.join(root, "store", "index.d.ts");
+  const store = path.join(
+    TestProject.tmpdir("ttsc-pnpm-layout-store-"),
+    "index.d.ts",
+  );
   const real = path.join(root, "node_modules", ".pnpm", "dep@1.0.0");
   const declaration = path.join(real, "node_modules", "dep", "index.d.ts");
   const linked = path.join(root, "node_modules", "dep");
   const candidate = path.join(linked, "stream.ts");
-  fs.mkdirSync(path.dirname(store), { recursive: true });
   fs.mkdirSync(path.dirname(declaration), { recursive: true });
   fs.writeFileSync(store, "export declare const value: 1;\n");
   fs.linkSync(store, declaration);
@@ -189,6 +194,41 @@ export async function test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_
     await measured("one drain round", () =>
       Promise.all([deliver(fixture.file), deliver(second)]),
     );
+
+    const original = fs.statSync(declaration);
+    fs.writeFileSync(store, "export declare const value: 2;\n");
+    fs.utimesSync(store, original.atime, original.mtime);
+    const edited = fs.statSync(declaration);
+    assert.equal(edited.size, original.size);
+    assert.equal(edited.mtimeMs, original.mtimeMs);
+    assert.equal(
+      fs.readFileSync(declaration, "utf8"),
+      "export declare const value: 2;\n",
+    );
+    const generation = cache.get(fixture.key);
+    assert.ok(generation);
+    work.reads = 0;
+    assert.equal(
+      selectCachedGenerationAction({
+        cache,
+        cached,
+        epoch: undefined,
+        file: fixture.file,
+        generation,
+        key: fixture.key,
+        source: fixture.source,
+        environment: {},
+        proof: TtscGenerationProof.create(
+          cached,
+          fixture.file,
+          undefined,
+          true,
+        ),
+      }),
+      "capture",
+    );
+    assert.equal(work.reads, 1, "read the changed external declaration once");
+    assert.equal(cache.has(fixture.key), false, "evict the stale generation");
   } finally {
     resetTtscTransformCache(cache);
     fixture.dispose();

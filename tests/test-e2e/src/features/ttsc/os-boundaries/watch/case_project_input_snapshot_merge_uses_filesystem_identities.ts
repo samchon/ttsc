@@ -20,7 +20,7 @@ import {
  * @evidence contracts/testing.md#behavioral-verification verifyProjectInputSnapshotMerge judges the installed operation's canonical snapshots, populations, exact paths and root refusal.
  * @evidence contracts/testing.md#independent-expectations Native realpath, links, fsutil and literal populations establish the expectations independently of the operation.
  * @evidence contracts/testing.md#distinguishing-cases Existing and missing entries, every available alias kind, reversed producers and case-distinct entries are separate rows.
- * @evidence contracts/testing.md#execution-ownership test_e2e_installation passes the operation its packed SDK publishes; the case starts no compiler or product host.
+ * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries via installedSdkBoundaries (packaging.snapshot-merge) passes the operation its packed SDK publishes; the case starts no compiler or product host.
  * @evidence contracts/e2e.md#necessary-boundary The packed SDK's own merge module must agree with native aliases; the source unit cannot establish what the installation publishes.
  * @evidence contracts/e2e.md#shared-execution One installation serves every installed-operation case of its entry, and one population serves both owners of the operation.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The shared population owns a fresh fixture root and removes it in finally.

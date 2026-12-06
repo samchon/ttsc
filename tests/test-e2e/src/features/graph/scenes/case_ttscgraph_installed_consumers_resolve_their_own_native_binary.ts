@@ -27,10 +27,10 @@ const RESOLVE_FAIL = /could not resolve the ttscgraph binary/u;
  * @evidence contracts/testing.md#behavioral-verification The installation's dump produces NativeTargetControl from an unrelated cwd, the missing installation returns status one with the resolution error, and an absolute override through the missing installation produces NativeOverrideControl. The installation's viewer and loadGraph reach a genuine invalid-config failure; the missing installation's viewer and loadGraph retain the owned resolution error.
  * @evidence contracts/testing.md#independent-expectations Literal declarations, status zero/one, nonempty failures and the distinct missing-binary diagnostic define expectations independently of resolver output or producer serialization.
  * @evidence contracts/testing.md#distinguishing-cases Installed versus missing platform package, absent versus absolute override, and valid dump versus real invalid-config failure retain each execution lane. Neither target project nor the launcher cwd holds a producer, so a resolver that still anchored at the target would fail the installed controls. Parser malformed-output negatives remain at the actual decoder and viewer owners.
- * @evidence contracts/testing.md#execution-ownership The selected Graph DAG invokes this combined body after the installation's cold dump. Two copies of the built @ttsc/graph with linked dependencies, one beside a real native copy, exercise real module resolution and native dispatch. This is not a packed SDK installation; test_e2e_installation owns the packed identity and direct resolver units retain the pure precedence decisions.
+ * @evidence contracts/testing.md#execution-ownership test_e2e_graph_native_lifetimes (graph.native-lifetimes) invokes this combined body after the installation's cold dump. Two copies of the built @ttsc/graph with linked dependencies, one beside a real native copy, exercise real module resolution and native dispatch. This is not a packed SDK installation; runCandidateBoundaries (packaging.native-identity and packaging.graph-producers) owns the packed identity and direct resolver units retain the pure precedence decisions.
  * @evidence contracts/e2e.md#necessary-boundary Each real facade must resolve its producer from its own installation and pass the selected project to native execution; direct resolver tests cannot establish those process connections.
  * @evidence contracts/e2e.md#shared-execution The installation dump and POSIX permission controls share one native copy and cold first dump. The override, viewer and loader paths retain only their required real invocations; the missing-installation twins start no native producer.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Case-owned projects contain distinct declarations and the two installations differ only in the platform package. Invalid config uses a separate file without mutating the valid config; each synchronous call supplies its direct command outcome, not arbitrary descendant termination or inherited-handle closure, and the original loader override absence/value is restored finally. Independent assertions collect before reporting.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Case-owned projects contain distinct declarations and the two installations differ only in the platform package. Invalid config uses a separate file without mutating the valid config. Both CLI and loadGraph use child-local compiler and Graph selection authority. Each synchronous call supplies its direct command outcome. Independent assertions collect before reporting.
  * @evidence contracts/e2e.md#preserved-coverage Original dump status, execution witness, missing/override controls and view/load non-resolution-failure distinctions remain; the missing control now removes the installation's platform package instead of the target's ttsc, because the producer moved to @ttsc/graph.
  */
 export async function case_ttscgraph_installed_consumers_resolve_their_own_native_binary(): Promise<void> {
@@ -117,36 +117,31 @@ export async function case_ttscgraph_installed_consumers_resolve_their_own_nativ
     ],
     [
       "installed loader",
-      () =>
-        withoutOverride(() => {
-          assert.throws(
-            () =>
-              target.installed.loadGraph({
-                cwd: target.root,
-                tsconfig: "invalid.json",
-              }),
-            (error: unknown) => {
-              assert.ok(error instanceof Error);
-              assert.notEqual(error.message, "");
-              assert.doesNotMatch(error.message, RESOLVE_FAIL);
-              return true;
-            },
-          );
-        }),
+      () => {
+        const result = target.installed.loadGraph({
+          cwd: target.elsewhere,
+          project: target.root,
+          tsconfig: "invalid.json",
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(
+          result.stderr,
+          /ttscgraph dump exited with 1:[\s\S]*invalid\.json/u,
+        );
+        assert.doesNotMatch(result.stderr, RESOLVE_FAIL);
+      },
     ],
     [
       "missing loader",
-      () =>
-        withoutOverride(() => {
-          assert.throws(
-            () =>
-              target.missing.loadGraph({
-                cwd: target.root,
-                tsconfig: "tsconfig.json",
-              }),
-            RESOLVE_FAIL,
-          );
-        }),
+      () => {
+        const result = target.missing.loadGraph({
+          cwd: target.elsewhere,
+          project: target.root,
+          tsconfig: "tsconfig.json",
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, RESOLVE_FAIL);
+      },
     ],
   ];
   for (const [name, run] of cases) {
@@ -159,15 +154,4 @@ export async function case_ttscgraph_installed_consumers_resolve_their_own_nativ
   }
   if (errors.length !== 0)
     throw new AggregateError(errors, "installed consumer assertions failed");
-}
-
-function withoutOverride(body: () => void): void {
-  const previous = process.env.TTSC_GRAPH_BINARY;
-  delete process.env.TTSC_GRAPH_BINARY;
-  try {
-    body();
-  } finally {
-    if (previous === undefined) delete process.env.TTSC_GRAPH_BINARY;
-    else process.env.TTSC_GRAPH_BINARY = previous;
-  }
 }

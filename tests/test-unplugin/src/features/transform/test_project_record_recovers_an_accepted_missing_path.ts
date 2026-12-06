@@ -29,7 +29,7 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  *
  * @evidence contracts/testing.md#behavioral-verification Actual notifyProjectRecord and refreshProjectRecordFile calls must hand over existing regular records with matching written digests after removal. Repeated callbacks, one input derivation, stable snapshot, corrupt-existing bytes, fallback repair and typed watching refusal distinguish persistence recovery from generation recapture and content proof.
  * @evidence contracts/testing.md#independent-expectations Exact fixture config bytes and the public handoff contract require a usable file before success. Literal registration counts, original snapshot identity, original corrupt bytes, independently hashed persisted bytes and the typed error distinguish unavailable paths from accepted records.
- * @evidence contracts/testing.md#distinguishing-cases Existing versus removed, same versus fresh generation, primary versus fallback, ordinary versus managed storage at the same path, both blocked versus repaired, success versus failed/one-shot, directory versus regular target and dangling versus resolved link retain separate assertions. Each scenario runs even after another fails; a failed prerequisite blocks only its scenario.
+ * @evidence contracts/testing.md#distinguishing-cases Existing versus removed, same versus fresh generation, blocked primary versus fallback versus restored first choice, ordinary versus managed storage at the same path, both blocked versus repaired, success versus failed/one-shot, directory versus regular target and dangling versus resolved link retain separate assertions. Each scenario runs even after another fails; a failed prerequisite blocks only its scenario.
  * @evidence contracts/testing.md#execution-ownership The named unit directly runs persistence, refresh and digest operations in process over a private fixture root. It starts no compiler, installed consumer or product host. The selected webpack batch separately owns actual native generation reuse and independent host opening.
  */
 export function test_project_record_recovers_an_accepted_missing_path(): void {
@@ -137,9 +137,12 @@ export function test_project_record_recovers_an_accepted_missing_path(): void {
     });
     run("removed primary and fallback recover independently", () => {
       const state = scenario("fallback");
+      const original = state.handed[0]!;
+      const primaryBytes = fs.readFileSync(state.record);
+      const primaryDirectory = path.dirname(state.record);
       fs.unlinkSync(state.record);
-      fs.rmdirSync(path.dirname(state.record));
-      fs.writeFileSync(path.dirname(state.record), "blocked primary");
+      fs.rmdirSync(primaryDirectory);
+      fs.writeFileSync(primaryDirectory, "blocked primary");
       const fallbackToolDirectory = path.join(root, ".ttsc", "fallback-target");
       assert.equal(state.deliver({ fallbackToolDirectory }), true);
       state.verify();
@@ -148,6 +151,15 @@ export function test_project_record_recovers_an_accepted_missing_path(): void {
       fs.unlinkSync(fallback);
       assert.equal(state.deliver({ fallbackToolDirectory }), true);
       state.verify();
+      fs.unlinkSync(primaryDirectory);
+      assert.equal(state.deliver({ fallbackToolDirectory }), true);
+      state.verify();
+      const restored = state.handed.at(-1)!;
+      assert.equal(restored.record, state.record);
+      assert.equal(restored.inputs(), original.inputs());
+      assert.equal(restored.digest, original.digest);
+      assert.deepEqual(fs.readFileSync(state.record), primaryBytes);
+      assert.deepEqual(fs.readFileSync(fallback), primaryBytes);
       assert.equal(state.reads(), 1);
     });
     run("managed storage belongs to the selected candidate", () => {

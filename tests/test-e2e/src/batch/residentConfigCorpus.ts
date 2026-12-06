@@ -8,6 +8,7 @@ import { SidecarEnvironment } from "../../../../packages/ttsc/lib/compiler/inter
 import { TtscCompiler } from "../../../../packages/ttsc/lib/index";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { BatchWorkspace } from "./BatchWorkspace";
+import type { NativeWatchWorkspace } from "./NativeWatchWorkspace";
 import {
   scriptConfigGraphResident,
   scriptConfigGraphTraceRoot,
@@ -29,15 +30,25 @@ import {
  * @evidence contracts/testing.md#behavioral-verification Actual public lsp-serve frames return code0 and exact old/new file membership while imported real/link modules append evaluation records. Independent helper edits must preserve the opposite value and counter; startup opt-out evaluates twice.
  * @evidence contracts/testing.md#independent-expectations Authored before/after/input paths and literal LF counter totals prescribe the result independently of resolver cache bookkeeping. Physical expected paths use the existing TestProject filesystem identity helper.
  * @evidence contracts/testing.md#distinguishing-cases Real package versus directory link, unchanged versus content-only real edit versus linked edit, settling and normal versus startup-disabled evaluation are distinct epochs. No membership change or simultaneous edit can mask the opposite helper.
- * @evidence contracts/testing.md#execution-ownership The existing selected esbuild nativeWatchCorpus calls this body after actual watcher join and original restoration. The same two OS children also serve the shared ScriptGraph failure/recovery pair before the original normal baseline; no new child is added for that graph. Two OS children replace no original OS daemon: the retained donors used three in-process io.Pipe lifetimes and remain selected until actual acceptance.
+ * @evidence contracts/testing.md#execution-ownership nativeWatchCorpus (under watch-resident-inputs on Linux arm64) enters after its watcher joins and the fixture is restored; utilityBoundaries (under utility/lint-config-transport on Linux x64 7.1) additionally supplies the ScriptGraph failure and recovery requests over the normal child.
  * @evidence contracts/e2e.md#necessary-boundary Real TypeScript loader to Node package evaluation, recorded dependency validity and raw project-input publication must agree. The maintained Go resident unit owns private loads, memo invalidation, project separation and opt-out policies, not this external transport.
- * @evidence contracts/e2e.md#shared-execution Same root, installation, producer and object cache serve one public prepare and both raw children. Normal nine (including the shared ScriptGraph failure/recovery pair) and opt-out two requests retain the original real/link seven and opt-out two assertions; expected helper evaluations remain four plus two. Public prepare adds real descriptor/admission work and possible builds; project-inputs loads configuration without a Program, while nested typed evaluators have real compiler work whose total remains unmeasured.
+ * @evidence contracts/e2e.md#shared-execution One project, producer and object cache serve preparation and both children. Each caller sends seven normal real/link requests and two opt-out requests. A caller with completed ScriptGraph CLI epochs sends two more requests over its normal child. The two startup environments require two child lifetimes.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Static inputs are copied into exclusively absent owned names; the linked physical package lives in a unique owned cache namespace outside the shared input root, matching the original external target. Its resolved cleanup path is checked against only that namespace, after removing the project link. Normal child EOF/close/code0 precedes opt-out changes; both joins precede restoration. Startup environment is child-local. Failed or unknown closure retains inputs and prevents cleanup rather than mutating an active reader.
  * @evidence contracts/e2e.md#preserved-coverage The two retained resident donors map their three unchanged queries, real/link helper-only refresh, old removal/new membership, one settled query and actual counters to this body; opted-out unchanged queries and counters map to its second child. TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged retains private loads and direct policy distinctions. Original topology/project-input docs/api behavior is unchanged. Donor deletion and total independent E2E acceptance remain pending.
  */
 export async function residentConfigCorpus(
-  workspace: BatchWorkspace.Workspace,
+  workspace: NativeWatchWorkspace,
+  options?: {
+    scriptGraph: Parameters<typeof scriptConfigGraphResident>[0];
+    nativeCompiler: string;
+    ttsx: string;
+    compiler: typeof TtscCompiler;
+  },
 ): Promise<void> {
+  const sharedGraph =
+    options?.scriptGraph ?? ("retain" in workspace ? undefined : workspace);
+  const retain =
+    "retain" in workspace ? workspace.retain : BatchWorkspace.retain;
   const root = path.join(workspace.root, "tools/native-watch");
   const owned = path.join(root, "tools/resident-config");
   const realPackage = path.join(root, "node_modules/resident-config-real");
@@ -102,13 +113,17 @@ export async function residentConfigCorpus(
     const env = SidecarEnvironment.merge(process.env, {
       TTSC_CACHE_DIR: workspace.cache,
       TTSC_GO_CACHE_DIR: TestProject.sharedGoBuildCache(),
-      TTSC_TSGO_BINARY: TestProject.TSGO_BINARY,
-      TTSC_TTSX_BINARY: TestProject.TTSX_BIN,
+      TTSC_TSGO_BINARY: options?.nativeCompiler ?? TestProject.TSGO_BINARY,
+      TTSC_TTSX_BINARY: options?.ttsx ?? TestProject.TTSX_BIN,
       TTSC_NODE_BINARY: process.execPath,
       TTSC_RESIDENT_CONTRIBUTOR: contributor,
-      TTSC_E2E_TRACE: scriptConfigGraphTraceRoot(workspace),
+      TTSC_E2E_TRACE:
+        sharedGraph === undefined
+          ? SidecarEnvironment.read(process.env, "TTSC_E2E_TRACE")
+          : scriptConfigGraphTraceRoot(sharedGraph),
     });
-    const binaries = new TtscCompiler({
+    const Compiler = options?.compiler ?? TtscCompiler;
+    const binaries = new Compiler({
       cwd: root,
       projectRoot: root,
       pluginConfigDir: root,
@@ -318,17 +333,19 @@ export async function residentConfigCorpus(
     };
     const normal = start(false);
     try {
-      try {
-        counter(realCounter, 0);
-        counter(linkedCounter, 0);
-        counter(optoutCounter, 0);
-        await scriptConfigGraphResident(workspace, lintConfig, normal.ask);
-        held();
-        counter(realCounter, 0);
-        counter(linkedCounter, 0);
-        counter(optoutCounter, 0);
-      } catch (error) {
-        failures.push(error);
+      if (sharedGraph !== undefined) {
+        try {
+          counter(realCounter, 0);
+          counter(linkedCounter, 0);
+          counter(optoutCounter, 0);
+          await scriptConfigGraphResident(sharedGraph, lintConfig, normal.ask);
+          held();
+          counter(realCounter, 0);
+          counter(linkedCounter, 0);
+          counter(optoutCounter, 0);
+        } catch (error) {
+          failures.push(error);
+        }
       }
       for (let request = 0; request < 3; request++) {
         const reply = await normal.ask();
@@ -407,10 +424,7 @@ export async function residentConfigCorpus(
   } catch (error) {
     failures.push(error);
   } finally {
-    if (!joined)
-      BatchWorkspace.retain(
-        "resident config child did not acknowledge closure",
-      );
+    if (!joined) retain("resident config child did not acknowledge closure");
     else
       for (const restore of [
         () => {
@@ -443,9 +457,7 @@ export async function residentConfigCorpus(
         try {
           restore();
         } catch (error) {
-          BatchWorkspace.retain(
-            "resident config authored restoration failed after closure",
-          );
+          retain("resident config authored restoration failed after closure");
           failures.push(error);
         }
   }

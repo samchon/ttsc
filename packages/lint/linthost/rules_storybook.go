@@ -429,6 +429,10 @@ func (storybookNoUninstalledAddons) Name() string { return "storybook/no-uninsta
 func (storybookNoUninstalledAddons) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
+
+// ReadsExternalState marks this rule dynamic for per-file AST caching because
+// it reads package.json from disk to determine installed Storybook addons.
+func (storybookNoUninstalledAddons) ReadsExternalState() bool { return true }
 func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
   opts := storybookNoUninstalledAddonsOptions{}
   _ = ctx.DecodeOptions(&opts)

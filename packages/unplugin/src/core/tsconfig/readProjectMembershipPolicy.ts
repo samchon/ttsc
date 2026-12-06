@@ -75,19 +75,21 @@ const DEFAULT_INCLUDE_SPEC = "**/*";
  *   quadratic on chains. Changed cycle contexts require evaluation; spec/path
  *   lengths and exclusion count drive anchoring and returned arrays.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Option queries share source, identity and edge observations in this read.
- *   Later calls use a fresh owner because unchanged metadata does not prove source
- *   equivalence; the selection-entry owner validates cross-call memoization.
+ *   Option queries share source, identity and edge observations in this read, or
+ *   across caller-supplied views sharing one `TsconfigReadTransaction`. Later
+ *   independent calls use a fresh owner because unchanged metadata does not
+ *   prove source equivalence; the selection-entry owner validates cross-call
+ *   memoization.
  */
 export function readProjectMembershipPolicy(
   tsconfig: string,
+  configs: TsconfigReadTransaction = new TsconfigReadTransaction(),
 ): ITtscProjectMembershipPolicy {
   const resolved = path.resolve(tsconfig);
   // Every config the chain touches, so a caller memoizing this policy can tell
   // when it has gone stale. Each query retains its selection semantics and
   // records its inputs while graph observations share this read's transaction.
   const sources = new Set<string>();
-  const configs = new TsconfigReadTransaction();
   const files = findDeclaredFileSpecs(resolved, "files", sources, configs);
   const include = findDeclaredFileSpecs(resolved, "include", sources, configs);
   const configDir = path.dirname(resolved);

@@ -119,8 +119,7 @@ const FORMAT_DISK = "const onDisk = 999;\n";
  *    their URI-specific diagnostics. These nine protocol messages add real
  *    document-check work; Program inclusion alone is not publication.
  */
-async function runEditorCorpus() {
-  const workspace = await BatchWorkspace.open();
+async function runEditorCorpus(workspace: test_e2e_lsp_batch.Workspace) {
   const project = { tmpdir: workspace.lspEditorRoot };
   const configPath = path.join(workspace.lspEditorRoot, "tsconfig.json");
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
@@ -1560,11 +1559,13 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Only the temporary source is intentionally saved by the harness; dirty edits remain buffer-only until save and command nonmutation is checked against saved bytes. Successful supported shutdown/direct close precedes cleanup, with a separate SHUTDOWN_TIMEOUT shutdown bound. Startup/body/shutdown failure retains the tracked consumer and already-owned snapshot/cache, preserving retention errors. An independently unmatched notification waiter must reject when that same child actually closes, releasing its owned listener on both body failure and normal close. Timeout does not force termination or certify arbitrary descendant closure. Promise.allSettled joins both owners before error propagation. Each body alone owns its shutdown and restoration; failed or unknown closure retains shared inputs. The authored await document is copied before startup, opened and closed in the same editor, never saved, and each Node child receives only its own source with a fresh log and microtask queue.
  * @evidence contracts/e2e.md#preserved-coverage Keeps every capability, range, severity, message, dirty/saved predicate, action target and exact WorkspaceEdit/disk assertion. Upfront disjoint alias islands preserve boolean/string and number/string native rejection plus a valid numeric twin; actual source wrapper units own leaf/JSONC/package-preset configuration derivation. This shared checker session does not claim it replays each original wrapper profile. Upfront LF/CR/CRLF saved documents retain buffer-only param/returns, exact edit and resolution, unchanged disk and outside-block negatives. The same upstream retains inferred legacy number, greet symbol, legacy references (declaration and read) and non-plugin completion after capability registration. Explicit configuration competes with discovered no-console-only JSON after the shared base is moved outside discovery names; positive no-var and negative no-console distinguish the handoff. Necessary internal checker updates are not old per-project launcher recipes, and their total is not asserted to be one. Retains the complete ordinary editor body and original config/dependency/source/descriptor selection terminal assertions. Saved code-action/workspace-command eligibility and live-buffer formatting are distinct supported inputs: replacing the saved control only after the original command completes preserves both without bypassing dirty/generation or suggestion validation. Three actual sidecar executions replace the donor two plus the existing one; the donor private build/root retire. This saved edit and extra formatting request are real watcher/checker work, not zero Program cost. Actual extra LSP launcher sessions number eight, including two initialized argument-authority sessions and one initialized empty-project control; native/descendant totals remain unmeasured. The new sessions require final B plugin/upstream contexts, logical alias diagnostic URI and project-relative Node evaluation while preserving original argv and private-manifest consumption. TestAwaitThenableAwaitExpressionOffersExactSuggestion owns finding/suggestion cardinality, automatic-fix zero with unchanged source and exact token/trivia edits; this body owns actual suggestion-to-runtime ordering. No Await donor is removed before actual carrier acceptance.
  */
-export async function test_e2e_lsp_batch(): Promise<void> {
-  const workspace = await BatchWorkspace.open();
+export async function test_e2e_lsp_batch(
+  prepared?: test_e2e_lsp_batch.Workspace & { retain(reason: string): void },
+): Promise<void> {
+  const workspace = prepared ?? (await BatchWorkspace.open());
   const outcomes = await Promise.allSettled([
-    runEditorCorpus(),
-    lspSelectionCorpus(workspace),
+    runEditorCorpus(workspace),
+    lspSelectionCorpus(workspace, prepared?.retain),
   ]);
   const failures = outcomes
     .filter(
@@ -1577,6 +1578,13 @@ export async function test_e2e_lsp_batch(): Promise<void> {
       failures,
       "ordinary editor and terminal selection boundaries",
     );
+}
+
+export namespace test_e2e_lsp_batch {
+  export type Workspace = Pick<
+    BatchWorkspace.Workspace,
+    "allocatedRoot" | "root" | "lspEditorRoot" | "cache"
+  >;
 }
 
 /** Separate supported-shutdown policy; positive replies have no deadline. */

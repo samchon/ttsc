@@ -22,7 +22,7 @@ var errNoLintConfigFile = errors.New("@ttsc/lint: no lint.config.* or ttsc-lint.
 // with no lint.config.* still formats on save. Any other load error (a broken
 // or malformed config) is propagated unchanged.
 func loadFormatRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
-  rules, err := loadRules(pluginsJSON, cwd, tsconfigPath)
+  rules, err := acquireRules(pluginsJSON, cwd, tsconfigPath)
   if err != nil {
     if errors.Is(err, errNoLintConfigFile) {
       return RuleConfig{}, nil

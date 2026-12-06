@@ -23,7 +23,7 @@ import path from "node:path";
  * @evidence contracts/testing.md#behavioral-verification The installed context's keys for two missing spellings are compared with the volume's real alias behavior, and with an actually case-sensitive Windows directory.
  * @evidence contracts/testing.md#independent-expectations Native existence of the marker alias and fsutil's own success establish each expectation; nothing is read from the operation's own case answer.
  * @evidence contracts/testing.md#distinguishing-cases Ordinary empty-directory inheritance on every platform contrasts with the Windows sensitive empty directory.
- * @evidence contracts/testing.md#execution-ownership test_e2e_installation passes the operation its packed SDK publishes; the case runs fsutil only on Windows and starts no compiler or product host.
+ * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries via installedSdkBoundaries (packaging.directory-case) passes the operation its packed SDK publishes; the case runs fsutil only on Windows and starts no compiler or product host.
  * @evidence contracts/e2e.md#necessary-boundary The packed SDK's public path-identity export must agree with native case behavior; the source unit cannot establish what the installation publishes.
  * @evidence contracts/e2e.md#shared-execution One installation serves every installed-operation case of its entry.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The case owns a fresh tracked root; fresh contexts keep one directory's answer from deciding another's.

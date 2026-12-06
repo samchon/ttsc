@@ -330,13 +330,15 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
   checkObservationsJSON := ""
   workspaceProjects := false
   known := LintFlagAllowList
-  if name == "check" {
+  if name == "check" || name == "check-serve" {
     known = make(map[string]bool, len(LintFlagAllowList)+2)
     for key, value := range LintFlagAllowList {
       known[key] = value
     }
     fs.BoolVar(&workspaceProjects, "workspace-projects", false, "return sibling workspace projects for separate checks")
     known["workspace-projects"] = false
+  }
+  if name == "check" {
     fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
     known["check-observations-json"] = true
   }
@@ -378,9 +380,11 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
     tsgoArgsCwd:           decodeTsgoArgsCwd(*tsgoArgsRaw, tsgoArgs),
     projectIdentity:       projectIdentity,
     checkObservationsJSON: checkObservationsJSON,
-    workspaceProjects:     workspaceProjects && checkObservationsJSON != "",
-    stdout:                stdout,
-    stderr:                stderr,
+    // A one-shot check reports delegated projects in its observation file; a
+    // resident check-serve reports them in each response.
+    workspaceProjects: workspaceProjects && (checkObservationsJSON != "" || name == "check-serve"),
+    stdout:            stdout,
+    stderr:            stderr,
   }, nil
 }
 
@@ -512,10 +516,14 @@ func runProject(opts *subcommandOpts) (code int) {
   }
 
   var workspace *workspaceProjects
+  var consulted *consultedWorkspaceInputs
   if opts.workspaceProjects {
-    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, prog.inputReader)
+    consulted = newConsultedWorkspaceInputs(prog.inputReader)
+    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
   }
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, workspace)
+  // Ownership consults files lazily while the cycle selects sources.
+  prog.workspaceInputs = consulted.snapshot()
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2
@@ -569,10 +577,12 @@ func runProject(opts *subcommandOpts) (code int) {
 var residentRules *residentRuleCache
 
 type residentRuleCache struct {
-  mu       sync.Mutex
-  key      string
-  resolver RuleResolver
-  configs  *residentRuleConfigSnapshot
+  mu             sync.Mutex
+  key            string
+  resolver       RuleResolver
+  configs        *residentRuleConfigSnapshot
+  generation     uint64
+  nextGeneration uint64
   // loads counts the resolver loads this memo did not avoid.
   //
   // It exists because a reuse is otherwise unobservable: a RuleResolver holds
@@ -592,8 +602,10 @@ type residentRuleConfigState struct {
 }
 
 type residentRuleConfigSnapshot struct {
-  dependencies []configDependencyFingerprint
-  files        map[string][sha256.Size]byte
+  dependencies   []configDependencyFingerprint
+  files          map[string][sha256.Size]byte
+  autoDiscovered bool
+  discoveredPath string
 }
 
 // acquireRules returns the loaded rule configuration, reusing the daemon's memo
@@ -610,15 +622,26 @@ func acquireRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   if cache == nil {
     return loadRules(pluginsJSON, cwd, tsconfigPath)
   }
-  key := strings.Join([]string{pluginsJSON, cwd, tsconfigPath}, "\x00")
+  resolver, _, err := cache.acquire(pluginsJSON, cwd, tsconfigPath)
+  return resolver, err
+}
+
+// acquire returns the cached RuleResolver and its monotonic generation while
+// its complete config state and discovery topology are unchanged, or reloads
+// and records fresh proof otherwise. A generation of 0 means the resolver was
+// not cached (no proof).
+func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, uint64, error) {
+  key := strings.Join([]string{pluginsJSON, cwd, tsconfigPath, explicitPluginConfigDir(cwd)}, "\x00")
   cache.mu.Lock()
   defer cache.mu.Unlock()
   if cache.resolver != nil &&
     cache.key == key &&
-    ruleConfigsUnchanged(cache.configs) {
-    return cache.resolver, nil
+    ruleConfigsUnchanged(cache.configs) &&
+    ruleConfigDiscoveryUnchanged(cache.configs, cwd, tsconfigPath) {
+    return cache.resolver, cache.generation, nil
   }
   cache.loads++
+  autoDiscovered, beforeDiscovered, discoveryOK := inspectAutoDiscoveredConfig(pluginsJSON, cwd, tsconfigPath)
   // Noted before the load, because the load is what the recorded state has to
   // describe. Evaluating a configuration stands up a JavaScript runtime and
   // takes seconds, which is ample room for an author's next save to land, and
@@ -630,14 +653,73 @@ func acquireRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
     // A failed load clears the memo rather than leaving the previous answer
     // reachable: the next request has to see the same failure, not a rule set
     // from before the edit that broke it.
+    cache.key = ""
     cache.resolver = nil
     cache.configs = nil
-    return nil, err
+    cache.generation = 0
+    return nil, 0, err
+  }
+  snapshot := hashRuleConfigs(resolver, started)
+  if snapshot != nil && autoDiscovered {
+    afterDiscovered, discoverErr := findLintConfigFile(cwd, tsconfigPath)
+    if !discoveryOK || discoverErr != nil || afterDiscovered == "" || afterDiscovered != beforeDiscovered {
+      snapshot = nil
+    } else {
+      snapshot.autoDiscovered = true
+      snapshot.discoveredPath = beforeDiscovered
+    }
+  }
+  if snapshot == nil {
+    cache.key = ""
+    cache.resolver = nil
+    cache.configs = nil
+    cache.generation = 0
+    return resolver, 0, nil
   }
   cache.key = key
   cache.resolver = resolver
-  cache.configs = hashRuleConfigs(resolver, started)
-  return resolver, nil
+  cache.configs = snapshot
+  cache.nextGeneration++
+  cache.generation = cache.nextGeneration
+  return resolver, cache.generation, nil
+}
+
+// inspectAutoDiscoveredConfig checks whether loadRules will use upward
+// config-file discovery (as opposed to an explicit configFile path or an absent
+// lint plugin entry) and captures the discovered path before evaluation.
+func inspectAutoDiscoveredConfig(pluginsJSON, cwd, tsconfigPath string) (autoDiscovered bool, discovered string, ok bool) {
+  entries, err := ParsePlugins(pluginsJSON)
+  if err != nil {
+    return false, "", false
+  }
+  entry, err := FindLintEntry(entries)
+  if err != nil || entry == nil {
+    return false, "", true
+  }
+  if entry.Config != nil {
+    if _, explicit := entry.Config["configFile"]; explicit {
+      return false, "", true
+    }
+  }
+  path, err := findLintConfigFile(cwd, tsconfigPath)
+  if err != nil || path == "" {
+    return true, "", false
+  }
+  return true, path, true
+}
+
+// ruleConfigDiscoveryUnchanged verifies that an auto-discovered config still
+// resolves to the same path: creating a nearer package lint.config.* or an
+// ambiguous sibling config must invalidate the resident memo.
+func ruleConfigDiscoveryUnchanged(configs *residentRuleConfigSnapshot, cwd, tsconfigPath string) bool {
+  if configs == nil {
+    return false
+  }
+  if !configs.autoDiscovered {
+    return true
+  }
+  discovered, err := findLintConfigFile(cwd, tsconfigPath)
+  return err == nil && discovered == configs.discoveredPath
 }
 
 // hashRuleConfigs records the complete state the resolver was built from. JSON
@@ -831,6 +913,10 @@ func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspac
     prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
   }
   timing.lint = time.Since(lintStarted)
+  return astDiags, findingsToLintDiagnostics(findings), timing, nil
+}
+
+func findingsToLintDiagnostics(findings []*Finding) []*shimdw.LintDiagnostic {
   nativeDiags := make([]*shimdw.LintDiagnostic, 0, len(findings))
   for _, finding := range findings {
     category := shimdw.LintCategoryError
@@ -846,7 +932,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspac
       fmt.Sprintf("[%s] %s", finding.Rule, finding.Message),
     ))
   }
-  return astDiags, nativeDiags, timing, nil
+  return nativeDiags
 }
 
 func printLintDiagnosticsTiming(w io.Writer, enabled bool, timing lintDiagnosticsTiming) {

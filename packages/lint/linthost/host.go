@@ -51,8 +51,11 @@ type program struct {
   configInputs     []configDependencyFingerprint
   workspaceConfigs []string
   workspaceOwner   string
-  tsProgram        *shimcompiler.Program
-  parsed           *tsoptions.ParsedCommandLine
+  // workspaceInputs maps each path workspace ownership consulted to its
+  // observation; see consultedWorkspaceInputs.
+  workspaceInputs map[string]string
+  tsProgram       *shimcompiler.Program
+  parsed          *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
   // processes those hosts share on the TypeScript 7.1 target; close releases it.
   hosts        *shimcompiler.ProjectHosts
@@ -71,6 +74,12 @@ type program struct {
   // lazily under the same single-threaded assumption projectCycle already
   // makes, and read-only to its callers.
   projectRoots map[string]struct{}
+  // physicalPaths memoizes realProjectPath for imported source paths across
+  // resident cycles while the Program stays alive; cleared on close.
+  physicalPaths map[string]string
+  // fileCache optionally supplies per-file AST lint caching for resident
+  // check-serve cycles; nil in one-shot and LSP invocations.
+  fileCache *residentFileLintCache
 }
 
 type loadProgramOptions struct {
@@ -416,6 +425,53 @@ func (p *program) runLintCycle(engine *Engine) []*Finding {
   return p.runCycleOver(engine, p.userSourceFiles())
 }
 
+// runDocumentLintCycle evaluates project rules over the full lint source set
+// while running file rules only on the SourceFile(s) whose physical identity
+// matches target, except when contributor file rules run alongside an active
+// project rule (in which case file rules walk the full lint source set so
+// sibling ProjectRuleResult.Report/Fail calls reach project finalization).
+func (p *program) runDocumentLintCycle(engine *Engine, target string) []*Finding {
+  if p == nil || engine == nil {
+    return nil
+  }
+  files := p.userSourceFiles()
+  if p.projectCycle == nil {
+    p.projectCycle = engine.evaluateProject(p.identity, files, p.checker, p.projectInputReaders()...)
+  }
+  walkFiles := files
+  if !engine.hasContributorFileRules || !p.projectCycle.hasActiveReporters() {
+    walkFiles = p.matchingSourceFiles(files, target)
+  }
+  var fileFindings []*Finding
+  if len(walkFiles) > 0 {
+    fileFindings = p.runFileRules(engine, walkFiles)
+  }
+  return append(p.projectCycle.finalize(), fileFindings...)
+}
+
+// matchingSourceFiles selects every non-bundled file in files whose physical
+// identity equals target's physical identity, preserving symlink/junction
+// aliases while reusing the Program's physicalPaths memo only for its own
+// SourceFiles.
+func (p *program) matchingSourceFiles(files []*shimast.SourceFile, target string) []*shimast.SourceFile {
+  want := canonicalProjectPath("", realProjectPath(absoluteProjectPath(p.cwd, target)))
+  var matched []*shimast.SourceFile
+  for _, file := range files {
+    if file == nil {
+      continue
+    }
+    name := string(file.FileName())
+    if bundled.IsBundled(name) {
+      continue
+    }
+    physical := p.resolvePhysicalPath(absoluteProjectPath(p.cwd, name))
+    if canonicalProjectPath("", physical) == want {
+      matched = append(matched, file)
+    }
+  }
+  return matched
+}
+
 // runWriteScopedCycle walks the project's own sources alone. It serves the
 // commands that edit files and report nothing: `format` and the LSP document
 // fix and format verbs.
@@ -480,7 +536,7 @@ func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*F
   }
   serial := engine.serial || (p.tsProgram != nil && p.tsProgram.SingleThreaded()) || (borrow == nil && engine.needsTypeChecker)
   return engine.runFiles(files, func(file *shimast.SourceFile) []*Finding {
-    return engine.runFile(file, p.checker, borrow, p.projectCycle.results, p.cwd)
+    return engine.runFileWithCache(file, p.checker, borrow, p.projectCycle.results, p.cwd, p.fileCache)
   }, serial)
 }
 
@@ -493,27 +549,82 @@ func (p *program) close() {
     return
   }
   p.checker = nil
+  p.physicalPaths = nil
+  p.fileCache = nil
   _ = p.hosts.Close()
   p.hosts = nil
 }
 
-// sourceFileByPath returns the resident Program's source file whose name matches
-// absPath (slash-normalized), or nil when the Program has no such file. Mirrors
-// how driver.Program.SourceFile resolves a path over SourceFiles().
+func (p *program) resolvePhysicalPath(absolute string) string {
+  if p.physicalPaths == nil {
+    p.physicalPaths = make(map[string]string)
+  }
+  if resolved, ok := p.physicalPaths[absolute]; ok {
+    return resolved
+  }
+  resolved := realProjectPath(absolute)
+  p.physicalPaths[absolute] = resolved
+  return resolved
+}
+
+// sourceFileByPath looks up an absolute path in the Program's source index.
+// The compiler owns separator normalization and the filesystem case policy.
 func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
   if p == nil || p.tsProgram == nil {
     return nil
   }
-  normalized := filepath.ToSlash(absPath)
-  for _, file := range p.tsProgram.SourceFiles() {
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(absPath)
+  if !ok {
+    return nil
+  }
+  return p.tsProgram.GetSourceFileByPath(shimcompiler.ProgramPathKey(p.tsProgram, name))
+}
+
+// changedSourcePaths resolves and deduplicates source notifications before any
+// update changes the Program. Unknown paths require a reload unless the caller
+// identified them as external rule inputs.
+func (p *program) changedSourcePaths(paths []string, external map[string]struct{}) ([]string, bool) {
+  changed := make([]string, 0, len(paths))
+  seen := make(map[string]struct{}, len(paths))
+  for _, path := range paths {
+    file := p.sourceFileByPath(path)
     if file == nil {
-      continue
+      if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; declared {
+        continue
+      }
+      return nil, false
     }
-    if filepath.ToSlash(string(file.FileName())) == normalized {
-      return file
+    name := string(file.FileName())
+    if _, repeated := seen[name]; !repeated {
+      seen[name] = struct{}{}
+      changed = append(changed, name)
     }
   }
-  return nil
+  return changed, true
+}
+
+// applyChangedSources moves the resident Program to the current contents of
+// the changed sources, one update per distinct source. It reports false, having
+// changed nothing, when a path is neither a source nor a declared external
+// input, which requires a reload. A source dropped by an earlier update in the
+// same call is no longer selected and is skipped. The counts separate in-place
+// updates from full reconstructions that tsgo chose.
+func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
+  changed, ok := p.changedSourcePaths(paths, external)
+  if !ok {
+    return 0, 0, false
+  }
+  for _, path := range changed {
+    if p.sourceFileByPath(path) == nil {
+      continue
+    }
+    if p.applyChange(path) {
+      updates++
+    } else {
+      loads++
+    }
+  }
+  return updates, loads, true
 }
 
 // applyChange incrementally updates the resident Program for one changed file:
@@ -552,6 +663,12 @@ func (p *program) applyChange(absPath string) bool {
     p.inputObserver = nil
     p.configInputs = nil
     p.tsProgram = newProg
+    if !reused {
+      p.physicalPaths = nil
+    } else if p.physicalPaths != nil {
+      delete(p.physicalPaths, absoluteProjectPath(p.cwd, absPath))
+      delete(p.physicalPaths, absoluteProjectPath(p.cwd, string(name)))
+    }
     if p.checker != nil {
       p.checker, _ = shimchecker.NewChecker(newProg, nil)
     }
@@ -647,7 +764,7 @@ func (p *program) workspaceLintSourceFiles(workspace *workspaceProjects) []*shim
     if !isLintSourceFileName(name) {
       continue
     }
-    physical := realProjectPath(absolute)
+    physical := p.resolvePhysicalPath(absolute)
     if _, ok := roots[filepath.ToSlash(physical)]; ok ||
       (isImportedLintSourceFile(f) && !workspace.skipConsumerLint(physical, caseSensitive)) {
       out = append(out, f)
@@ -726,7 +843,7 @@ func (p *program) projectSourceFileNames() map[string]struct{} {
       }
       absolute := absoluteProjectPath(p.cwd, string(fileName))
       out[canonicalProjectPath(p.cwd, absolute)] = struct{}{}
-      out[canonicalProjectPath(p.cwd, realProjectPath(absolute))] = struct{}{}
+      out[canonicalProjectPath(p.cwd, p.resolvePhysicalPath(absolute))] = struct{}{}
     }
   }
   p.projectRoots = out
@@ -756,7 +873,7 @@ func (p *program) selectedByProject(
   if _, ok := roots[canonicalProjectPath(p.cwd, fileName)]; ok {
     return true
   }
-  resolved := realProjectPath(absoluteProjectPath(p.cwd, fileName))
+  resolved := p.resolvePhysicalPath(absoluteProjectPath(p.cwd, fileName))
   _, ok := roots[canonicalProjectPath(p.cwd, resolved)]
   return ok
 }

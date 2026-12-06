@@ -25,7 +25,7 @@ import path from "node:path";
  * @evidence contracts/testing.md#behavioral-verification The installed retirement must move the held record intact, remove current, yield once on Windows and never elsewhere, and refuse both settled negatives without waiting.
  * @evidence contracts/testing.md#independent-expectations A real open descriptor, literal owner bytes and each platform's rename semantics establish the expectations; exact directory listings expose leftovers.
  * @evidence contracts/testing.md#distinguishing-cases An open-file retirement contrasts with a missing source and an occupied destination; a throwing yield detects any retry of either negative.
- * @evidence contracts/testing.md#execution-ownership test_e2e_installation passes the operation its packed SDK publishes; this case starts no child or product host.
+ * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries via installedSdkBoundaries (packaging.lock-retirement) passes the operation its packed SDK publishes; this case starts no child or product host.
  * @evidence contracts/e2e.md#necessary-boundary The packed SDK's own retirement module must agree with the native rename refusal; the source unit cannot establish what the installation publishes.
  * @evidence contracts/e2e.md#shared-execution One installation serves every installed-operation case of its entry.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The case owns a fresh tracked root and closes its descriptor on success or failure.
