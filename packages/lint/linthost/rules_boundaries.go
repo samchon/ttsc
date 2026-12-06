@@ -33,6 +33,13 @@ func (boundariesNoPrivate) Visits() []shimast.Kind    { return []shimast.Kind{sh
 func (boundariesNoUnknown) Visits() []shimast.Kind    { return []shimast.Kind{shimast.KindSourceFile} }
 func (boundariesDependencies) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
+// These four rules resolve relative import specifiers via os.Stat on disk, so
+// their findings depend on external filesystem state beyond the SourceFile AST.
+func (boundariesElementTypes) ReadsExternalState() bool { return true }
+func (boundariesEntryPoint) ReadsExternalState() bool   { return true }
+func (boundariesNoPrivate) ReadsExternalState() bool    { return true }
+func (boundariesNoUnknown) ReadsExternalState() bool    { return true }
+
 func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
   opts := decodeBoundariesOptions(ctx)
   if len(opts.Elements) == 0 {

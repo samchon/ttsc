@@ -886,6 +886,27 @@ func isBuiltInFileRule(name string, rule Rule) bool {
   return implementation.PkgPath() == reflect.TypeFor[Engine]().PkgPath()
 }
 
+// externalStateRule marks built-in AST rules that read state outside the
+// SourceFile AST (such as disk manifests, sibling file existence, or the clock)
+// and therefore cannot reuse per-file pure-AST lint cache entries across cycles.
+type externalStateRule interface {
+  ReadsExternalState() bool
+}
+
+func ruleReadsExternalState(r Rule) bool {
+  if er, ok := r.(externalStateRule); ok {
+    return er.ReadsExternalState()
+  }
+  return false
+}
+
+// isDynamicFileRule reports whether a file rule's findings can change without
+// the SourceFile AST changing (type-aware rules, third-party contributor rules,
+// or built-in rules that inspect external filesystem/clock state).
+func isDynamicFileRule(name string, rule Rule) bool {
+  return ruleNeedsTypeChecker(rule) || !isBuiltInFileRule(name, rule) || ruleReadsExternalState(rule)
+}
+
 // Engine binds a rule configuration to a Program and walks the AST once
 // per source file, dispatching each visited node to its interested rules.
 //
@@ -910,6 +931,7 @@ type Engine struct {
   config                     RuleResolver
   rules                      [][]Rule
   enabled                    map[string]Severity
+  dynamicRules               map[string]bool
   unknown                    []string
   unknownDirectives          map[string]struct{}
   unknownDirectiveMu         sync.Mutex
@@ -1030,6 +1052,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     patterns:          patternCacheForResolver(config),
     rules:             make([][]Rule, int(shimast.KindCount)),
     enabled:           make(map[string]Severity),
+    dynamicRules:      make(map[string]bool),
     unknownDirectives: make(map[string]struct{}),
   }
   projectRuleNames := allProjectRuleNames()
@@ -1113,6 +1136,9 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
       }
     }
     eng.enabled[name] = displaySeverities.Severity(name)
+    if isDynamicFileRule(name, rule) {
+      eng.dynamicRules[name] = true
+    }
     // Dedup kinds per rule so a contributor that accidentally lists the
     // same Kind twice in `Visits()` doesn't end up firing twice per node.
     seen := make(map[shimast.Kind]struct{})
@@ -1181,6 +1207,17 @@ func (e *Engine) UnknownRules() []string {
   }
   sort.Strings(out)
   return out
+}
+
+// resetUnknownDirectives clears per-cycle directive warnings before a resident
+// check-serve session reuses this immutable Engine across requests.
+func (e *Engine) resetUnknownDirectives() {
+  if e == nil {
+    return
+  }
+  e.unknownDirectiveMu.Lock()
+  clear(e.unknownDirectives)
+  e.unknownDirectiveMu.Unlock()
 }
 
 // collectUnknownDirectiveRules walks every directive's rule list and
@@ -1389,7 +1426,6 @@ func (b boundRule) check(node *shimast.Node, collect func(*Finding)) {
 // construction out of recursion.
 type lintFileWalker struct {
   byKind  [][]boundRule
-  collect func(*Finding)
   childCB func(*shimast.Node) bool
 }
 
@@ -1401,7 +1437,7 @@ func (w *lintFileWalker) walk(node *shimast.Node) {
   }
   if k := int(node.Kind); k >= 0 && k < len(w.byKind) {
     for _, bound := range w.byKind[k] {
-      bound.check(node, w.collect)
+      bound.check(node, bound.ctx.collect)
     }
   }
   node.ForEachChild(w.childCB)
@@ -1415,31 +1451,42 @@ func (w *lintFileWalker) visitChild(child *shimast.Node) bool {
   return false
 }
 
-// runFile is the per-file driver. The visitor is allocated once per file
-// to reuse its child callback; it dispatches each parent before its children.
-func (e *Engine) runFile(
-  file *shimast.SourceFile,
-  checker *shimchecker.Checker,
-  borrow borrowFileChecker,
-  results publicrule.ProjectResultReader,
-  currentDirectory string,
-) []*Finding {
-  var collected []*Finding
-  collect := func(f *Finding) { collected = append(collected, f) }
-  resolved := e.config.ResolveRules(string(file.FileName()))
-  if resolved.Ignored {
-    return collected
-  }
-  fileRules := resolved.Rules
-  if !hasEnabledFileRules(fileRules) {
-    return collected
-  }
-  if borrow != nil {
-    var release func()
-    checker, release = borrow(file)
-    defer release()
+// walkBoundFileRules dispatches SourceFile-level rules and walks the file's
+// statement list using the prepared kind-indexed bindings.
+func walkBoundFileRules(file *shimast.SourceFile, byKind [][]boundRule) {
+  w := &lintFileWalker{byKind: byKind}
+  w.childCB = w.visitChild
+
+  // SourceFile dispatches into its statement list directly; we walk
+  // statements explicitly so the file node itself can be inspected by
+  // rules (e.g., `ban-ts-comment` scans the file's comment tokens once
+  // per SourceFile).
+  if k := int(shimast.KindSourceFile); k >= 0 && k < len(byKind) {
+    for _, bound := range byKind[k] {
+      bound.check(file.AsNode(), bound.ctx.collect)
+    }
   }
 
+  statements := file.Statements
+  if statements != nil {
+    for _, stmt := range statements.Nodes {
+      w.walk(stmt)
+    }
+  }
+}
+
+// bindFileRules builds one Context per active rule for `file` and populates the
+// kind-indexed dispatch table. When dynamicOnly is true, pure-AST built-in
+// rules are skipped because their findings are already served from cache.
+func (e *Engine) bindFileRules(
+  file *shimast.SourceFile,
+  resolved ResolvedRuleConfig,
+  results publicrule.ProjectResultReader,
+  currentDirectory string,
+  dynamicOnly bool,
+  collectAST func(*Finding),
+  collectDynamic func(*Finding),
+) (byKind [][]boundRule, dynamicContexts []*Context, bound int, hasDynamicRules bool) {
   // Bind each active rule to one Context per file. Its source, checker,
   // resolved policy, options and metadata remain invariant during that walk,
   // so each kind bucket can reuse the binding. Quarantine is the shared
@@ -1449,8 +1496,8 @@ func (e *Engine) runFile(
   // declaration_rules.go): value-level rules can never fire on a `.d.ts`,
   // so dispatching to them is pure overhead on declaration-heavy trees.
   declarationFile := file.IsDeclarationFile
-  bound := 0
-  byKind := make([][]boundRule, len(e.rules))
+  fileRules := resolved.Rules
+  byKind = make([][]boundRule, len(e.rules))
   ctxByRule := make(map[string]*Context, len(e.enabled))
   // One memo per file, shared by every rule's Context below, so
   // file-invariant tables (security bindings, declared JSX names) are
@@ -1465,6 +1512,10 @@ func (e *Engine) runFile(
         continue
       }
       name := rule.Name()
+      dynamic := e.dynamicRules[name]
+      if dynamicOnly && !dynamic {
+        continue
+      }
       ctx, built := ctxByRule[name]
       if !built {
         if severity := fileRules.Severity(name); severity != SeverityOff {
@@ -1475,9 +1526,13 @@ func (e *Engine) runFile(
             // options, their file-agnostic RuleOptions method remains active.
             options = e.config.RuleOptions(name)
           }
+          collect := collectAST
+          if dynamic {
+            hasDynamicRules = true
+            collect = collectDynamic
+          }
           ctx = &Context{
             File:             file,
-            Checker:          checker,
             CurrentDirectory: currentDirectory,
             Severity:         severity,
             Options:          options,
@@ -1488,6 +1543,9 @@ func (e *Engine) runFile(
             projectResults:   results,
             fileMemo:         memo,
             patterns:         e.patterns,
+          }
+          if dynamic {
+            dynamicContexts = append(dynamicContexts, ctx)
           }
         }
         // A nil entry memoizes "off for this file" so a rule registered
@@ -1501,42 +1559,208 @@ func (e *Engine) runFile(
       bound++
     }
   }
+  return byKind, dynamicContexts, bound, hasDynamicRules
+}
 
-  // Bind the child callback once and reuse it for the whole walk.
-  //
+// attachFileChecker assigns the checker to dynamic rule contexts, borrowing
+// an exclusive per-file checker lease only when a bound rule actually needs a
+// type checker.
+func attachFileChecker(
+  file *shimast.SourceFile,
+  checker *shimchecker.Checker,
+  borrow borrowFileChecker,
+  dynamicContexts []*Context,
+) func() {
+  if len(dynamicContexts) == 0 {
+    return nil
+  }
+  needsChecker := false
+  for _, ctx := range dynamicContexts {
+    if ruleNeedsTypeChecker(ctx.rule) {
+      needsChecker = true
+      break
+    }
+  }
+  var release func()
+  if borrow != nil && needsChecker {
+    checker, release = borrow(file)
+  }
+  for _, ctx := range dynamicContexts {
+    ctx.Checker = checker
+  }
+  return release
+}
+
+// runFile is the per-file driver. The visitor is allocated once per file
+// to reuse its child callback; it dispatches each parent before its children.
+func (e *Engine) runFile(
+  file *shimast.SourceFile,
+  checker *shimchecker.Checker,
+  borrow borrowFileChecker,
+  results publicrule.ProjectResultReader,
+  currentDirectory string,
+) []*Finding {
+  return e.runFileWithCache(file, checker, borrow, results, currentDirectory, nil)
+}
+
+// runFileWithCache runs per-file lint rules, reusing cached pure-AST findings
+// and parsed inline directives from cache when the exact *ast.SourceFile was
+// already checked under this (Engine, currentDirectory) generation.
+func (e *Engine) runFileWithCache(
+  file *shimast.SourceFile,
+  checker *shimchecker.Checker,
+  borrow borrowFileChecker,
+  results publicrule.ProjectResultReader,
+  currentDirectory string,
+  cache *residentFileLintCache,
+) []*Finding {
+  if cache != nil {
+    if entry, ok := cache.lookup(file); ok {
+      cache.hits.Add(1)
+      if entry.ignored {
+        return nil
+      }
+      e.collectUnknownDirectiveRules(entry.directives)
+      if !entry.hasDynamicRules {
+        if len(entry.astFindings) == 0 {
+          return nil
+        }
+        return append([]*Finding(nil), entry.astFindings...)
+      }
+      dynamicFindings := e.runDynamicRulesOnly(file, checker, borrow, results, currentDirectory)
+      filteredDynamic := filterInlineDisabledFindingsWithDirectives(file, dynamicFindings, entry.directives)
+      if len(entry.astFindings) == 0 {
+        return filteredDynamic
+      }
+      if len(filteredDynamic) == 0 {
+        return append([]*Finding(nil), entry.astFindings...)
+      }
+      merged := make([]*Finding, 0, len(entry.astFindings)+len(filteredDynamic))
+      merged = append(merged, entry.astFindings...)
+      merged = append(merged, filteredDynamic...)
+      return merged
+    }
+    cache.misses.Add(1)
+  }
+
+  resolved := e.config.ResolveRules(string(file.FileName()))
+  if resolved.Ignored || !hasEnabledFileRules(resolved.Rules) {
+    if cache != nil {
+      cache.store(file, cachedFileLint{ignored: true})
+    }
+    return nil
+  }
+
+  var collected []*Finding
+  var astCollected []*Finding
+  var dynamicCollected []*Finding
+  hadEngineFailure := false
+  collectAST := func(f *Finding) {
+    if f != nil && f.engineFailure {
+      hadEngineFailure = true
+    }
+    if cache != nil {
+      astCollected = append(astCollected, f)
+    } else {
+      collected = append(collected, f)
+    }
+  }
+  collectDynamic := func(f *Finding) {
+    if f != nil && f.engineFailure {
+      hadEngineFailure = true
+    }
+    if cache != nil {
+      dynamicCollected = append(dynamicCollected, f)
+    } else {
+      collected = append(collected, f)
+    }
+  }
+
+  byKind, dynamicContexts, bound, hasDynamicRules := e.bindFileRules(
+    file,
+    resolved,
+    results,
+    currentDirectory,
+    false,
+    collectAST,
+    collectDynamic,
+  )
   // With no bound rules at all (every active rule was filtered out, e.g.
   // a declaration file where nothing opted in) the walk cannot produce a
   // finding, so it is skipped entirely; inline directives are still
   // parsed below so unknown-directive warnings stay file-complete.
   if bound != 0 {
-    w := &lintFileWalker{byKind: byKind, collect: collect}
-    w.childCB = w.visitChild
-
-    // SourceFile dispatches into its statement list directly; we walk
-    // statements explicitly so the file node itself can be inspected by
-    // rules (e.g., `ban-ts-comment` scans the file's comment tokens once
-    // per SourceFile).
-    if k := int(shimast.KindSourceFile); k >= 0 && k < len(byKind) {
-      for _, bound := range byKind[k] {
-        bound.check(file.AsNode(), collect)
-      }
+    if release := attachFileChecker(file, checker, borrow, dynamicContexts); release != nil {
+      defer release()
     }
-
-    statements := file.Statements
-    if statements != nil {
-      for _, stmt := range statements.Nodes {
-        w.walk(stmt)
-      }
-    }
+    walkBoundFileRules(file, byKind)
   }
   directives := parseLintInlineDirectives(file)
   e.collectUnknownDirectiveRules(directives)
-  // Apply inline-disable filtering even for files with no statement
-  // list. A SourceFile-level rule that fires on a `// ttsc-lint-disable`
-  // comment must still honor the directive; early-returning before
-  // the filter would silently leak those findings into the diagnostic
-  // stream.
-  return filterInlineDisabledFindingsWithDirectives(file, collected, directives)
+  if cache == nil {
+    // Apply inline-disable filtering even for files with no statement
+    // list. A SourceFile-level rule that fires on a `// ttsc-lint-disable`
+    // comment must still honor the directive; early-returning before
+    // the filter would silently leak those findings into the diagnostic
+    // stream.
+    return filterInlineDisabledFindingsWithDirectives(file, collected, directives)
+  }
+  filteredAST := filterInlineDisabledFindingsWithDirectives(file, astCollected, directives)
+  if !hadEngineFailure {
+    cache.store(file, cachedFileLint{
+      directives:      directives,
+      astFindings:     append([]*Finding(nil), filteredAST...),
+      hasDynamicRules: hasDynamicRules,
+    })
+  }
+  if !hasDynamicRules {
+    return filteredAST
+  }
+  filteredDynamic := filterInlineDisabledFindingsWithDirectives(file, dynamicCollected, directives)
+  if len(filteredAST) == 0 {
+    return filteredDynamic
+  }
+  if len(filteredDynamic) == 0 {
+    return filteredAST
+  }
+  merged := make([]*Finding, 0, len(filteredAST)+len(filteredDynamic))
+  merged = append(merged, filteredAST...)
+  merged = append(merged, filteredDynamic...)
+  return merged
+}
+
+// runDynamicRulesOnly executes only type-aware, external-state and contributor
+// file rules for a file whose pure-AST findings and directives were served from
+// cache.
+func (e *Engine) runDynamicRulesOnly(
+  file *shimast.SourceFile,
+  checker *shimchecker.Checker,
+  borrow borrowFileChecker,
+  results publicrule.ProjectResultReader,
+  currentDirectory string,
+) []*Finding {
+  resolved := e.config.ResolveRules(string(file.FileName()))
+  if resolved.Ignored || !hasEnabledFileRules(resolved.Rules) {
+    return nil
+  }
+  var collected []*Finding
+  collect := func(f *Finding) { collected = append(collected, f) }
+  byKind, dynamicContexts, bound, _ := e.bindFileRules(
+    file,
+    resolved,
+    results,
+    currentDirectory,
+    true,
+    nil,
+    collect,
+  )
+  if bound != 0 {
+    if release := attachFileChecker(file, checker, borrow, dynamicContexts); release != nil {
+      defer release()
+    }
+    walkBoundFileRules(file, byKind)
+  }
+  return collected
 }
 
 func hasEnabledFileRules(rules RuleConfig) bool {

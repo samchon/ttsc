@@ -54,13 +54,21 @@ type serveCheckResponse struct {
   TypeScriptDiagnosticsReported bool `json:"typeScriptDiagnosticsReported,omitempty"`
 }
 
-// residentCheckState owns the one warm Program in a check-serve process.
-// Engines, project cycles, diagnostics writers, and output buffers remain
-// request-scoped so no rule or reporter state leaks between watch cycles.
+// residentCheckState owns the one warm Program, validated rule/engine memo and
+// bounded per-file AST lint cache in a check-serve process. Project cycles,
+// diagnostics writers, and output buffers remain request-scoped so no rule or
+// reporter state leaks between watch cycles.
 type residentCheckState struct {
-  program        *program
-  programLoads   int
-  programUpdates int
+  program          *program
+  programLoads     int
+  programUpdates   int
+  rules            residentRuleCache
+  engine           *Engine
+  engineGeneration uint64
+  engineSerial     bool
+  engineCwd        string
+  engineBuilds     int
+  fileCache        residentFileLintCache
 }
 
 func (s *residentCheckState) close() {
@@ -68,6 +76,46 @@ func (s *residentCheckState) close() {
     s.program.close()
     s.program = nil
   }
+  s.fileCache.clear()
+}
+
+func (s *residentCheckState) resetEngine() {
+  s.engine = nil
+  s.engineGeneration = 0
+  s.fileCache.clear()
+}
+
+func (s *residentCheckState) acquireEngine(opts *subcommandOpts) (*Engine, error) {
+  rules, generation, err := s.rules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  if err != nil {
+    s.resetEngine()
+    return nil, err
+  }
+  if s.engine != nil &&
+    generation != 0 &&
+    s.engineGeneration == generation &&
+    s.engineSerial == opts.singleThreaded &&
+    s.engineCwd == opts.cwd {
+    s.engine.resetUnknownDirectives()
+    return s.engine, nil
+  }
+  engine := NewEngineWithResolver(rules)
+  if err := engine.ConfigError(); err != nil {
+    s.resetEngine()
+    return nil, err
+  }
+  engine.SetSerial(opts.singleThreaded)
+  engine.SetCurrentDirectory(opts.cwd)
+  s.engineBuilds++
+  if generation != 0 {
+    s.engine = engine
+    s.engineGeneration = generation
+    s.engineSerial = opts.singleThreaded
+    s.engineCwd = opts.cwd
+  } else {
+    s.resetEngine()
+  }
+  return engine, nil
 }
 
 // apply translates a compatible filesystem transition into incremental Program
@@ -134,13 +182,13 @@ func residentCheckPath(location string) (string, bool) {
 // failures appear in each response.
 //
 // @evidence contracts/common.md#principled-implementation The line protocol separates fixed compiler options from filesystem transitions, resets rule state per cycle and rebuilds when an unknown non-external path changes program topology.
-// @evidence contracts/common.md#clear-and-simple-design The loop owns protocol lifetime and one state object owns the warm Program. Each processed request creates fresh engines and output buffers; the Program can retain its latest project-cycle memo until update, the next diagnostic run or close.
+// @evidence contracts/common.md#clear-and-simple-design The loop owns protocol lifetime and one state object owns the warm Program, validated rule/engine memo and bounded per-file AST cache. Project cycles and output buffers remain request-scoped; the Program can retain its latest project-cycle memo until update, the next diagnostic run or close.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source.
 // @evidence contracts/common.md#meaningful-documentation Native prose states serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Diagnostics still traverse selected sources and rules. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading revalidates recorded executable dependencies under its cache premises. New engines and cleared project-cycle memos avoid replaying prior request results; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close its standalone checker and drop that reference; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure built-in AST walks and directive parsing via exact SourceFile pointer caching while type-aware, external-state, contributor and project rules still evaluate current state. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes. Invalidation, incompatible transition, config error, recovered request panic and loop exit close its standalone checker and clear the file cache; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   var startup bytes.Buffer
   base, err := parseSubcommandFlagsWithIO(
@@ -230,18 +278,11 @@ func (s *residentCheckState) run(
     s.program.workspaceOwner, s.program.workspaceConfigs, s.program.workspaceInputs = "", nil, nil
   }
 
-  rules, err := loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  engine, err := s.acquireEngine(&opts)
   if err != nil {
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, false)
   }
-  engine := NewEngineWithResolver(rules)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(&stderr, err)
-    return s.response(2, stdout, stderr, false)
-  }
-  engine.SetSerial(opts.singleThreaded)
-  engine.SetCurrentDirectory(opts.cwd)
 
   if s.program == nil || (engine.needsStandalone && s.program.checker == nil) {
     if s.program != nil {
@@ -294,11 +335,15 @@ func (s *residentCheckState) run(
     consulted = newConsultedWorkspaceInputs(nil)
     workspace = discoverWorkspaceProjects(s.program.identity.LogicalConfigPath, consulted)
   }
+  s.fileCache.prepare(engine, opts.cwd)
+  s.program.fileCache = &s.fileCache
   astDiags, lintDiags, timing, err := collectScopedDiagnostics(
     s.program,
     engine,
     workspace,
   )
+  s.program.fileCache = nil
+  s.fileCache.prune(s.program.tsProgram.SourceFiles())
   s.program.workspaceInputs = consulted.snapshot()
   if err != nil {
     fmt.Fprintln(&stderr, err)
