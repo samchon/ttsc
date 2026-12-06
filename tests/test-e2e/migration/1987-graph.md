@@ -4,7 +4,7 @@ The legacy Graph batch shares a consumer with other domains. The candidate `grap
 
 ## Active legacy entry
 
-The old owner is `src/features/test_e2e_graph_batch.ts` unless shown otherwise. Corpus filenames refer to `src/batch`. Every legacy registration stays reachable through rehearsal.
+The old owner is `src/features/test_e2e_graph_batch.ts` unless shown otherwise. Corpus filenames refer to `src/batch`. Every legacy registration runs through the retained `graph` batch.
 
 | Source | Observable distinction | Replacement or retained legacy owner |
 | --- | --- | --- |

@@ -36,7 +36,7 @@ const EVIDENCE_SKIP =
  * @evidence contracts/e2e.md#necessary-boundary The packed package must resolve native optional dependencies and start the actual platform binaries and Node hosts. Source units cannot establish the selected tarball bytes, process dispatch or native loader behavior.
  * @evidence contracts/e2e.md#shared-execution Four tarballs and one root install prepare SDK inputs for the selected domain operations. The dual-target lane installs one separate TypeScript alias leaf to exercise project-local selection. The domain owners prepare distinct artifacts when their dependency graph differs.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Paths resolve inside a fresh owned consumer. Each callback owns its mutable fixture and child lifetimes. Cleanup failures are preserved with case failures. A callback may retain a root with unknown process retirement and fail the verdict.
- * @evidence contracts/e2e.md#preserved-coverage The rehearsal leaves the legacy entry and its cases callable. The packaging migration inventory records the candidate owners and assertions that still need old-path execution.
+ * @evidence contracts/e2e.md#preserved-coverage The migration records name each assertion's candidate owner. Legacy entries without another owner run last as retained boundaries.
  */
 export async function runCandidateBoundaries(cell: string): Promise<void> {
   const coverage = JSON.parse(

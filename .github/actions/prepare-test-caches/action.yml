@@ -1,9 +1,6 @@
 name: Prepare test dependency caches
-description: Locate Go caches and restore matching objects outside cold rehearsals.
+description: Locate Go caches and restore matching objects.
 inputs:
-  cold:
-    description: Isolate Go and pnpm dependency directories without restoring caches.
-    required: true
   go-version:
     description: Version reported by the Go setup action.
     required: true
@@ -17,9 +14,6 @@ outputs:
   primary-key:
     description: Primary object cache key.
     value: ${{ steps.restore.outputs.cache-primary-key }}
-  matched-key:
-    description: Restored object cache key.
-    value: ${{ steps.restore.outputs.cache-matched-key }}
   hit:
     description: Whether the exact primary key was restored.
     value: ${{ steps.restore.outputs.cache-hit }}
@@ -29,15 +23,7 @@ runs:
     - name: Locate Go caches
       id: paths
       shell: pwsh
-      env:
-        TTSC_COLD_PROFILE: ${{ inputs.cold }}
       run: |
-        if ($env:TTSC_COLD_PROFILE -eq 'true') {
-          $env:GOMODCACHE = Join-Path $env:RUNNER_TEMP 'ttsc-cold-modules'
-          $env:GOCACHE = Join-Path $env:RUNNER_TEMP 'ttsc-cold-objects'
-          "GOMODCACHE=$env:GOMODCACHE" >> $env:GITHUB_ENV
-          'npm_config_store_dir=' + (Join-Path $env:RUNNER_TEMP 'ttsc-cold-pnpm') >> $env:GITHUB_ENV
-        }
         $modules = go env GOMODCACHE
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $objects = go env GOCACHE
@@ -50,7 +36,6 @@ runs:
         "GOCACHE=$objects" >> $env:GITHUB_ENV
     - name: Restore Go modules and objects
       id: restore
-      if: ${{ inputs.cold != 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: |

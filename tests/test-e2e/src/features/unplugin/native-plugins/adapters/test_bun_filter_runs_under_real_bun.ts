@@ -50,8 +50,8 @@ const { execFile } = E2eProcessTrace;
  *   module separate a stateful `g` match, a skipped module that crashes
  *   the loader and a filter that selects everything.
  * @evidence contracts/testing.md#execution-ownership
- *   The test-e2e runner discovers test_bun_filter_runs_under_real_bun through
- *   test_e2e_scenarios_batch. The actual Bun child owns the runtime registration
+ *   The unplugin.bun-filter boundary runs test_bun_filter_runs_under_real_bun
+ *   on the Linux x64 (7.1) cell. The actual Bun child owns the runtime registration
  *   and the build. Portable selection, ordering and lock assertions execute at
  *   tests/test-unplugin/src/features/adapters/test_bun_filter_leaves_unselected_modules_to_bun.
  * @evidence contracts/e2e.md#necessary-boundary

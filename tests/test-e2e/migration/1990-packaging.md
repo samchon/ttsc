@@ -41,7 +41,7 @@ Each cell packs the SDK, Graph client and their two native packages once. One ro
 | Published unplugin ESM/CJS and declarations | `packaging.unplugin-declarations` |
 | Explicit unsupported Evidence backend | `evidence.backend` planned skip on the 7.1 consumer cell |
 
-The installed candidate runs compiler and Graph selection once with both target leaves. The 7.1 leaf supplies the installed runtime, LSP, native unplugin envelope, Vite alias and utility checks. Graph transport uses the verified 7.1 producer. Workspace adapter checks build on 7.0. Further 7.1 workspace-wide behavior remains covered by the legacy lane during rehearsal and has no owner after cutover, as [accepted](1991-cutover.md#retained-legacy-owners). The direct 7.1 Go population and the second-SDK build proof remain independently scheduled.
+The installed candidate runs compiler and Graph selection once with both target leaves. The 7.1 leaf supplies the installed runtime, LSP, native unplugin envelope, Vite alias and utility checks. Graph transport uses the verified 7.1 producer. Workspace adapter checks build on 7.0. Further 7.1 workspace-wide behavior has had no owner since the cutover, as [accepted](1991-cutover.md#retained-legacy-owners). The direct 7.1 Go population and the second-SDK build proof remain independently scheduled.
 
 The declaration case extracts one additional archive in each SDK cell. Both Node module forms and all four type checks use its files and the existing installed `ttsc` peer. NodeNext and Bundler use the cell's selected native compiler. The legacy compiler repeats NodeNext and verifies the Node10 deep options import.
 

@@ -4,7 +4,7 @@ Baseline `d808a31b9` registers `test_e2e_metro_batch` in the ten-entry E2E runne
 
 ## Active registrations
 
-Line numbers refer to the baseline [`test_e2e_metro_batch.ts`](../src/features/test_e2e_metro_batch.ts). All rows remain registered in the legacy rehearsal. The boundaries below identify which claims can move and which independent observations require a surviving callable.
+Line numbers refer to the baseline [`test_e2e_metro_batch.ts`](../src/features/test_e2e_metro_batch.ts). All rows still run through the retained `metro` batch. The boundaries below identify which claims can move and which independent observations require a surviving callable.
 
 ### Entry, preparation and native plugin lifecycle
 

@@ -55,7 +55,7 @@ Esbuild's [nativeWatchCorpus](../src/batch/nativeWatchCorpus.ts) runs one public
 
 [Resident config corpus](../src/batch/residentConfigCorpus.ts) preserves helper-only and link-only changed cache inputs, unchanged controls, old/new file sets, counter totals, opt-out and real EOF/exit. The selected legacy esbuild batch also runs two `scriptConfigGraphResident` replies requiring its earlier CLI epochs. This ordered foreign-fixture pair remains in legacy CI until the utility/compiler transfer preserves both requests. The focused watch preparation does not supply those epochs.
 
-The candidate and fallback watch entries preserve the following observations. The old entries continue to run during rehearsal.
+The candidate and fallback watch entries preserve the following observations. The old entries run under their boundary or retained owners.
 
 | Legacy owner | Executable owner or remaining observation |
 | --- | --- |

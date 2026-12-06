@@ -6,9 +6,6 @@ defaults:
   run:
     shell: pwsh
 
-env:
-  TTSC_REHEARSAL_CACHE: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- ttsc-cold-rehearsal -->') && 'cold' || 'normal' }}
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -30,11 +27,9 @@ jobs:
         with:
           version: 10.6.4
       - uses: actions/setup-node@v7
-        id: node
         with:
           node-version: 24.x
-          cache: ${{ env.TTSC_REHEARSAL_CACHE == 'normal' && 'pnpm' || '' }}
-          package-manager-cache: ${{ env.TTSC_REHEARSAL_CACHE == 'normal' }}
+          cache: pnpm
       - uses: actions/setup-go@v7
         id: go
         with:
@@ -44,7 +39,6 @@ jobs:
         id: go-objects
         uses: ./.github/actions/prepare-test-caches
         with:
-          cold: ${{ env.TTSC_REHEARSAL_CACHE == 'cold' }}
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       - name: Prepare native and JavaScript artifacts
@@ -142,9 +136,6 @@ jobs:
         env:
           TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
-          TTSC_CI_GO_CACHE_MATCH: ${{ steps.go-objects.outputs.matched-key }}
-          TTSC_CI_PNPM_CACHE_HIT: ${{ steps.node.outputs.cache-hit }}
-          TTSC_CI_CACHE_MODE: ${{ env.TTSC_REHEARSAL_CACHE }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
 
   boundaries:
@@ -163,11 +154,9 @@ jobs:
         with:
           version: 10.6.4
       - uses: actions/setup-node@v7
-        id: node
         with:
           node-version: 24.x
-          cache: ${{ env.TTSC_REHEARSAL_CACHE == 'normal' && 'pnpm' || '' }}
-          package-manager-cache: ${{ env.TTSC_REHEARSAL_CACHE == 'normal' }}
+          cache: pnpm
       - uses: actions/setup-go@v7
         id: go
         with:
@@ -177,7 +166,6 @@ jobs:
         id: go-objects
         uses: ./.github/actions/prepare-test-caches
         with:
-          cold: ${{ env.TTSC_REHEARSAL_CACHE == 'cold' }}
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
         shell: pwsh
@@ -209,9 +197,6 @@ jobs:
         env:
           TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
-          TTSC_CI_GO_CACHE_MATCH: ${{ steps.go-objects.outputs.matched-key }}
-          TTSC_CI_PNPM_CACHE_HIT: ${{ steps.node.outputs.cache-hit }}
-          TTSC_CI_CACHE_MODE: ${{ env.TTSC_REHEARSAL_CACHE }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
           TTSC_TEST_REQUIRE_GO_DELEGATION: ${{ matrix.cell == 'linux-x64-typescript-7.1' && '1' || '' }}
       - name: Save Completed Native Go Caches

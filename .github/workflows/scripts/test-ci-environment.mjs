@@ -42,22 +42,6 @@ if (process.argv[2] === "node") {
   console.log(
     `Test runtime Node request: ${nodeRequest} resolved to ${version}`,
   );
-} else if (process.argv[2] === "legacy-typescript") {
-  const { version } = read(
-    "tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json",
-  );
-  const file = new URL("pnpm-workspace.yaml", repository);
-  const before = fs.readFileSync(file, "utf8");
-  const after = before.replace(
-    /^(catalogs:\s+typescript:\s+typescript: ).*$/m,
-    (_, prefix) => prefix + version,
-  );
-  if (after === before)
-    throw new Error(
-      "pnpm-workspace.yaml has no typescript catalog entry to replace",
-    );
-  fs.writeFileSync(file, after);
-  console.info("TypeScript catalog: " + version);
 } else if (process.argv[2] === "profile") {
   const require = createRequire(
     new URL("tests/test-e2e/package.json", repository),
@@ -91,11 +75,6 @@ if (process.argv[2] === "node") {
       version: compiler.version,
       gitHead: compiler.gitHead ?? null,
     },
-    cache: {
-      mode: process.env.TTSC_CI_CACHE_MODE,
-      goMatch: process.env.TTSC_CI_GO_CACHE_MATCH || null,
-      pnpmHit: process.env.TTSC_CI_PNPM_CACHE_HIT === "true",
-    },
   };
   if (!path.isAbsolute(traceRoot ?? ""))
     throw new Error("Test observation directory must be absolute");
@@ -106,5 +85,5 @@ if (process.argv[2] === "node") {
   );
   console.log(`TTSC_CI_PROFILE ${JSON.stringify(profile)}`);
 } else {
-  throw new Error("Expected node, legacy-typescript, or profile");
+  throw new Error("Expected node or profile");
 }

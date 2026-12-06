@@ -1,6 +1,6 @@
-# CI rehearsal and cutover
+# CI cutover
 
-The `test` workflow runs the replacement while the `e2e` workflow preserves the ten legacy batches. The Windows job shares one host build between units and boundaries.
+The `test` workflow replaces the ten legacy batches of the removed `e2e` workflow. The Windows job shares one host build between units and boundaries.
 
 | Runtime cell | Node          | Installed compiler |
 | ------------ | ------------- | ------------------ |
@@ -36,48 +36,20 @@ Each retained entry runs on one cell, where the legacy matrix ran it on all four
 
 The 55 other fallback callbacks run under boundary owners. 26 keep their legacy IDs, and 29 run inside the compiler, watch, unplugin, native, runtime and utility boundaries that call them. The Evidence and LSP batches run through `evidence.backend` and `compiler.lsp.contributors`. `legacy-unregistered.txt` lists the case modules that no legacy entry ran at baseline. Those modules and the helpers only they import carry no executed assertion.
 
-## Comparison
+## Timing
 
-1. Collect matching first-attempt `build`, `e2e` and `test` runs per PR head.
-2. Include at least five successful heads with the final coverage and equivalent runner and cache data.
-3. Collect one additional successful cold dependency-cache pair.
-4. Run the comparison and attach the report and excluded runs to the draft PR.
+Head `731117ee7` ran both populations to success on their first attempts: [build](https://github.com/samchon/ttsc/actions/runs/47618954193), [legacy E2E](https://github.com/samchon/ttsc/actions/runs/47618954205) and [test](https://github.com/samchon/ttsc/actions/runs/47618954170). From the first workflow creation, the legacy verdict took 6,153 seconds and the candidate verdict 2,965 seconds, a 51.8% reduction. Runner time fell from 409 to 216 minutes.
 
-To run the cold pair, add the line `<!-- ttsc-cold-rehearsal -->` to the same-repository draft PR body before its next push. Both workflows bypass pnpm and Go dependency restores and use fresh directories. Remove the marker after both runs start so the next push uses normal caching. Common `build` and downstream workflows keep their normal caches.
+| Cell | Legacy runner | Candidate setup | Candidate test | Candidate runner |
+| --- | --- | --- | --- | --- |
+| Windows x64 | 6,151 s | 1,655 s | 1,261 s | 2,922 s |
+| Linux arm64 | 3,486 s | 174 s | 1,575 s | 1,754 s |
+| macOS arm64 | 4,756 s | 353 s | 714 s | 1,077 s |
+| Linux x64 (7.1) | 4,220 s | 649 s | 2,293 s | 2,947 s |
 
-Download each run's artifacts into the directory named by its run ID. Preserve the individual artifact directories so each cell profile stays next to its receipts.
+The Windows test job and the 7.1 boundaries end within a minute of each other, so shortening only one of them does not move the verdict. The 7.1 cell spends 9 minutes on the host build and 27 minutes on its retained entries.
 
-```powershell
-gh run download $testRunId --pattern 'boundary-observations-*-1' --dir (Join-Path $observationRoot $testRunId)
-gh run download $testRunId --pattern 'unit-observations-*-1' --dir (Join-Path $observationRoot $testRunId)
-gh run download $e2eRunId --pattern 'e2e-observations-*-1' --dir (Join-Path $observationRoot $e2eRunId)
-```
-
-Pass the build, legacy and test run ID arrays in corresponding head order.
-
-```powershell
-& .github/workflows/scripts/compare-test-ci.ps1 `
-  -BuildRun $buildRunIds -LegacyRun $e2eRunIds -TestRun $testRunIds `
-  -ObservationRoot $observationRoot
-```
-
-First-party wall time starts at the first of the three workflow creations. The legacy projection combines `build`, the unit verdicts and `e2e`. Windows legacy unit time ends at the last shared unit or cache save step. The replacement runs under `build` and the whole `test` workflow, including the new receipt checks. Both projections include scheduling alongside both populations. Verify actual scheduling after cutover.
-
-The report records cell setup, test and runner durations. The whole-PR summary reports the median and range among normal pairs with complete Actions projections. Record external check timestamps from the PR separately. Keep cold times separate from normal medians. Publish failed, cancelled, missing and retried samples with their run IDs and recorded statuses.
-
-The baseline Windows unit job spent 6 minutes 19 seconds compressing a Go cache before another job won the reservation. Unit jobs now publish the first-party Windows x64, Darwin arm64 and Linux x64 caches. The Linux arm64 boundary publishes its cache. Legacy E2E jobs only restore. The first-party keys can fall back to the shared build snapshots. Use the reported Go cache-save durations to attribute setup time. Record any remaining cache contention with each pair.
-
-The report checks the packed SDK's compiler version and compares the selected 7.1 leaf's version and gitHead with the legacy nightly. It checks the second Go SDK for the Windows and 7.1 delegation lanes. It requires the recorded IDs for every legacy batch and fallback callback. Review batch and nested fallback durations separately. The process summary reads nested traces, counts one observed start per writer and invocation, and lists incomplete writers. Attribute native phases using domain ownership counters and report unobserved work as unknown.
-
-Each timing pair also requires successful unit reports for all three unit hosts. Their checkout, Actions run and attempt must match the boundary receipts. The reports must cite the current unit ledger's digest.
-
-Use the Windows durations from baseline run `47176785190` to rank migration work. Exclude that run from the paired comparison because it lacks fallback receipts.
-
-The four legacy artifacts from run `47197195260` pass the comparison's input reader. Each carries ten batch outcomes and 225 fallback receipts with the planned skips. The same head's build and candidate failed, so the report excludes it from timing.
-
-Run `47285259147` recorded ten batch outcomes and 225 fallback receipts on every cell. It exposed a missing legacy disposition for the high-descriptor test. The ledger's `legacy.skips` now requires the non-Darwin skip and permits the Darwin skip only through the existing kernel-cap observation. Only the comparison's legacy reader applies these per-cell skip rules; the legacy workflow itself does not, so a legacy run counts as evidence only after that reader accepts it. Linux-only watcher callbacks and the Windows cross-volume callback now emit their platform skips. Case-sensitivity setup and unavailable Node loader observation also report their existing capability limits. Earlier receipts that reported an unsupported host as a return fail the updated ledger.
-
-The successful runs `47325771604`, `47325771657` and `47325771645` share one head. The comparison excludes them because the Windows legacy runner used image version `20261129.326.1` and the candidate used `20261123.321.1`.
+The next head's `test` run passed; its legacy run was cancelled when the repository owner stopped the paired sampling on 2026-12-06 and directed the cutover instead of five normal pairs and a cold pair. The comparison script left with the legacy workflow; the commit before the cutover keeps it and its sampling procedure.
 
 ## Regression controls
 
@@ -99,11 +71,10 @@ Two local runner controls exposed existing false verdicts. A selected empty or n
 - Give each portable assertion an executed unit owner in its package's runner.
 - Require operation counts and failure/recovery controls for the cache, format, compiler and watch contracts where identical output can hide repeated work.
 - Prove that cache, watch and installed-target regressions fail the candidate.
-- Require five matched successful normal pairs and one separate cold pair.
-- Require at least a 50% reduction in median first-party PR elapsed time.
+- Measure the first-party PR elapsed time against the legacy workflow on a matched head.
 - Recheck master rulesets and branch protection for `e2e` check contexts.
 - Remove the old workflow and its owned callers, setup and unused fixtures.
-- Remove the cold marker evaluation after the rehearsal.
+- Remove the cold marker evaluation with the comparison.
 - Preserve the `experimental/nestia` E2E command and typia compatibility.
 - Record the removal commit and verify an ordinary PR run after cutover.
 

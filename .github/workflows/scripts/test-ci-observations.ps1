@@ -21,14 +21,6 @@ function Read-TestCiProfile([string]$Folder, [hashtable]$Identity) {
   return Read-TestCiJson (Join-Path $Folder 'ci-profile.json') $Identity
 }
 
-function Assert-TestCiUnitTransfers([string]$Folder, [hashtable]$Identity) {
-  $file = Join-Path $Folder 'test-unit-transfers.json'
-  $report = Read-TestCiJson $file $Identity
-  if ($report.failures -isnot [array] -or $report.failures.Count -ne 0) {
-    throw "Missing or unsuccessful unit verdict in $file"
-  }
-}
-
 function Assert-TestCiCaseOutcomes($Expected, $Observed) {
   $outstanding = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
   foreach ($case in $Expected) {
