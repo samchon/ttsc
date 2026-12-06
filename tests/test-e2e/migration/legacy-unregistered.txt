@@ -46,7 +46,6 @@ features/metro/scenes/case_metro_transformer_records_implicit_dependency_guards_
 features/metro/scenes/case_metro_transformer_records_linked_inputs_in_the_worker_snapshot.ts
 features/metro/scenes/case_metro_transformer_records_volatile_declarations_in_the_worker_snapshot.ts
 features/metro/scenes/case_metro_transformer_workers_share_one_compile_per_session.ts
-features/ttsc/scenes/case_watch_topology_reports_deleted_config_and_recreation.ts
 features/wasm/scenes/case_wasm_build_stamps_release_metadata.ts
 
 # The baseline installation entry ran these through computed import URLs,

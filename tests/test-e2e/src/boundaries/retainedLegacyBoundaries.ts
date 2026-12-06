@@ -116,13 +116,6 @@ import { test_ttsx_standard_decorators_in_orphans_do_not_cache_imported_values }
 import { test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered } from "../features/ttsc/ttsx-runtime/test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered";
 import { test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache } from "../features/ttsc/ttsx-runtime/test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache";
 import { test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry } from "../features/ttsc/ttsx-runtime/test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry";
-import { test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs } from "../features/ttsc/watch/test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs";
-import { test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project } from "../features/ttsc/watch/test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project";
-import { test_watch_topology_preserves_authoritative_inputs_and_json_outputs } from "../features/ttsc/watch/test_watch_topology_preserves_authoritative_inputs_and_json_outputs";
-import { test_watch_topology_preserves_case_sensitive_project_inputs } from "../features/ttsc/watch/test_watch_topology_preserves_case_sensitive_project_inputs";
-import { test_watch_topology_reports_deleted_config_and_recreation } from "../features/ttsc/watch/test_watch_topology_reports_deleted_config_and_recreation";
-import { test_watch_topology_tracks_external_inputs_across_project_references } from "../features/ttsc/watch/test_watch_topology_tracks_external_inputs_across_project_references";
-import { test_watch_topology_watches_reload_symlink_targets } from "../features/ttsc/watch/test_watch_topology_watches_reload_symlink_targets";
 import { test_bun_adapter_forwards_bundler_build_start } from "../features/unplugin/native-plugins/adapters/test_bun_adapter_forwards_bundler_build_start";
 import { test_bun_content_mapper_permissions_and_dependencies } from "../features/unplugin/native-plugins/adapters/test_bun_content_mapper_permissions_and_dependencies";
 import { test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order } from "../features/unplugin/native-plugins/adapters/test_bun_register_explicit_options_are_not_shadowed_in_same_runtime_order";
@@ -720,34 +713,6 @@ const SCENARIOS: Record<
     [
       "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry",
       test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry,
-    ],
-    [
-      "test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs",
-      test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs,
-    ],
-    [
-      "test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project",
-      test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project,
-    ],
-    [
-      "test_watch_topology_preserves_authoritative_inputs_and_json_outputs",
-      test_watch_topology_preserves_authoritative_inputs_and_json_outputs,
-    ],
-    [
-      "test_watch_topology_preserves_case_sensitive_project_inputs",
-      test_watch_topology_preserves_case_sensitive_project_inputs,
-    ],
-    [
-      "test_watch_topology_reports_deleted_config_and_recreation",
-      test_watch_topology_reports_deleted_config_and_recreation,
-    ],
-    [
-      "test_watch_topology_tracks_external_inputs_across_project_references",
-      test_watch_topology_tracks_external_inputs_across_project_references,
-    ],
-    [
-      "test_watch_topology_watches_reload_symlink_targets",
-      test_watch_topology_watches_reload_symlink_targets,
     ],
     [
       "test_bun_adapter_forwards_bundler_build_start",

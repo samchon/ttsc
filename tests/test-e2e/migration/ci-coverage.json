@@ -874,27 +874,6 @@
           "id": "test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry"
         },
         {
-          "id": "test_watch_topology_keeps_case_sensitive_inputs_outside_case_distinct_outputs"
-        },
-        {
-          "id": "test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project"
-        },
-        {
-          "id": "test_watch_topology_preserves_authoritative_inputs_and_json_outputs"
-        },
-        {
-          "id": "test_watch_topology_preserves_case_sensitive_project_inputs"
-        },
-        {
-          "id": "test_watch_topology_reports_deleted_config_and_recreation"
-        },
-        {
-          "id": "test_watch_topology_tracks_external_inputs_across_project_references"
-        },
-        {
-          "id": "test_watch_topology_watches_reload_symlink_targets"
-        },
-        {
           "id": "test_bun_adapter_forwards_bundler_build_start"
         },
         {

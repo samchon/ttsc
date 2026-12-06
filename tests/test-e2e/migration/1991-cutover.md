@@ -28,13 +28,21 @@ The domain records keep some legacy registrations as the only executed owner of 
 | Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
 | Linux arm64 | The `runtime`, `metro` and `graph` batches |
 | macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 170 fallback callbacks without another owner |
+| Linux x64 (7.1) | The `bun` batch and the 163 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
 Each retained entry runs on one cell, where the legacy matrix ran it on all four. The legacy Linux x64 job also switched the whole workspace to the 7.1 nightly; the candidate 7.1 cell keeps the workspace on 7.0 and installs 7.1 through the packed SDK. After cutover, a retained entry's branches for the other platforms, and its runs against the 7.1 workspace, have no executed owner. The exception is `test_bun_content_mapper_permissions_and_dependencies`: TypeScript 7.0 has no content mappers, so it runs last on its cell, after the shared workspace reopens on the pinned nightly. On 2026-12-06 the repository owner accepted this loss instead of a four-cell retained matrix.
 
 The 55 other fallback callbacks run under boundary owners. 26 keep their legacy IDs, and 29 run inside the compiler, watch, unplugin, native, runtime and utility boundaries that call them. The Evidence and LSP batches run through `evidence.backend` and `compiler.lsp.contributors`. `legacy-unregistered.txt` lists the case modules that no legacy entry ran at baseline. Those modules and the helpers only they import carry no executed assertion.
+
+## Retiring retained entries
+
+A retained entry leaves the list when units own each decision it makes and a boundary owns the real connection it needs. The entry is then a duplicate, and it is removed with its own scenes and fixtures.
+
+| Entries | Decisions | Connection |
+| --- | --- | --- |
+| Seven `ttsc/watch` topology layouts | Their same-named `test-ttsc` watch units | `watch-compiler-topology` |
 
 ## Timing
 
