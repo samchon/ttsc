@@ -609,10 +609,12 @@ export namespace BuildExecution {
       buildOptions.forceEmitProvenance === true &&
       (execution.nativePlugins.length > 0 ||
         (buildOptions.emit === true &&
-          SidecarEnvironment.read(
-            buildOptions.env,
-            PRIVATE_CONFIG_OVERLAY_ENV,
-          ) !== undefined &&
+          Boolean(
+            SidecarEnvironment.read(
+              buildOptions.env,
+              PRIVATE_CONFIG_OVERLAY_ENV,
+            ),
+          ) &&
           !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions))) &&
       isProjectCompiler(execution.projectRoot, execution.tsgo, buildOptions.env)
     ) {

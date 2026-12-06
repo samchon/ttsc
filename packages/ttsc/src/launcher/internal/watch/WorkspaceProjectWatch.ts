@@ -367,31 +367,33 @@ export class WorkspaceProjectWatch {
       await this.publish(unit, record.captured);
       if (this.closed || this.units.get(config) !== unit || unit.dirty) return;
     }
-    if (
+    const programFilesChanged =
+      result.programFiles !== undefined &&
+      !sameStringList(result.programFiles, unit.programFiles);
+    const resultChanged =
       unit.result === undefined ||
       result.status !== unit.result.status ||
       result.stdout !== unit.result.stdout ||
       result.stderr !== unit.result.stderr ||
-      record.delegated.join("\n") !== unit.delegated.join("\n")
-    ) {
+      record.delegated.join("\n") !== unit.delegated.join("\n");
+    if (resultChanged) {
       Object.assign(unit, record, {
         captured: undefined,
         programFiles: result.programFiles,
         result,
       });
-      this.callbacks.onChange();
-    } else if (
-      result.programFiles !== undefined &&
-      !sameStringList(result.programFiles, unit.programFiles)
-    ) {
+    } else if (programFilesChanged) {
       unit.programFiles = result.programFiles;
-      if (
-        unit.topology !== undefined &&
-        unit.topology.membershipRevision === revision
-      ) {
-        await unit.topology.refresh(true, unit.programFiles, revision);
-      }
     }
+    if (
+      programFilesChanged &&
+      unit.topology !== undefined &&
+      unit.topology.membershipRevision === revision
+    ) {
+      await unit.topology.refresh(true, result.programFiles, revision);
+      if (this.closed) return;
+    }
+    if (resultChanged) this.callbacks.onChange();
   }
 
   /** One delegated check's options, recording what it reports. */

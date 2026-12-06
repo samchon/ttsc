@@ -70,7 +70,7 @@ export function createWorkspaceProjectChecks(
  *
  * @evidence contracts/common.md#principled-implementation Uses the same physical-path claiming, breadth-first delegation queue and config-header formatting as the synchronous lane.
  * @evidence contracts/common.md#clear-and-simple-design Shares queue initialization, enqueuing and result aggregation helpers with `createWorkspaceProjectChecks`.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Every reached config is claimed once before checking; thrown checks produce status 2 and a `ttsc: <config>: <message>` stderr line.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Every reached config is claimed once before checking; thrown checks produce status 2 and a `ttsc: <config>: <message>` stderr line, while `shouldStop` cleanly halts queued checks and suppresses shutdown error formatting when the watch is closing.
  * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared queue contract.
  * @evidence contracts/portability.md#os-neutral-implementation Native `fs.realpathSync.native` and `path.dirname` anchor consumer claiming identically to the sync lane.
  * @evidence contracts/performance.md#efficient-algorithms Visits each reached physical config once without blocking the event loop between async delegated checks.

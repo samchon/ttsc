@@ -35,15 +35,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
  *    reloads instead of replaying a stale passing result; verify refused
  *    initial topology registration queues `{ reload: true }` instead of `{}`;
- *    verify `verify()` refreshes `programFiles` when membership grows quietly;
- *    verify sync-check to async-check handoff queues `{ reload: true }` so a
- *    stale resident session is never reused; verify concurrent `close()`
- *    mid-`checksAsync` and mid-`settle` spawns zero post-close sessions or
- *    topologies and appends zero shutdown stderr for remaining siblings.
+ *    verify `verify()` refreshes `programFiles` both when membership grows
+ *    quietly and when `status`/`stdout` also change (without firing `onChange`
+ *    if `close()` lands during the topology refresh); verify sync-check to
+ *    async-check handoff queues `{ reload: true }` so a stale resident session
+ *    is never reused; verify concurrent `close()` mid-`checksAsync` and
+ *    mid-`settle` spawns zero post-close sessions or topologies and appends
+ *    zero shutdown stderr for remaining siblings.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production `ProjectPluginEntries.resolvePluginEntries` on real temporary monorepo manifests and drives production `WorkspaceProjectWatch.checksAsync`, `checks`, `settle` and `close` with recording sessions and topologies.
  * @evidence contracts/testing.md#independent-expectations Authored per-package plugin specifiers, option isolation invariants, exact `{ reload: true }` payloads, error statuses, refreshed `programFiles` lists and zero post-close resource counts come directly from the monorepo isolation and watch contracts.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, silent `programFiles` growth during `verify()`, sync-to-async resident reload handoff, and concurrent `close()` races mid-`checksAsync` and mid-`settle`.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, silent `programFiles` growth and simultaneous result+`programFiles` updates during `verify()` (including mid-refresh `close()`), sync-to-async resident reload handoff, and concurrent `close()` races mid-`checksAsync` and mid-`settle`.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary monorepo and no real compiler subprocess or worker thread.
  */
 export async function test_workspace_project_watch_monorepo_isolation_and_error_recovery(): Promise<void> {
@@ -601,6 +603,166 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       "verify() must not run after close() mid-settle",
     );
     assert.equal(settleCreatedSessions, 2);
+  }
+
+  // 6. verify() changing BOTH result (status/stdout) AND programFiles must
+  //    refresh unit.topology AND fire onChange(), unless close() lands during refresh.
+  {
+    let bothChanges = 0;
+    let bothTopology: MonorepoRecordingTopology | undefined;
+    const bothWatch = new WorkspaceProjectWatch(
+      {},
+      {
+        onChange: () => {
+          ++bothChanges;
+        },
+        onError: (location, error) => {
+          throw new Error(`unexpected verify-both error on ${location}`, {
+            cause: error,
+          });
+        },
+        onFailure: (error) => {
+          throw new Error("unexpected verify-both failure", { cause: error });
+        },
+      },
+      {
+        check: () => {
+          throw new Error("sync check unused");
+        },
+        checkAsync: async () => {
+          throw new Error("one-shot checkAsync unused");
+        },
+        createSession: () =>
+          new MonorepoRecordingSession((_config, _options, change) =>
+            change.reload === true
+              ? {
+                  diagnostics: [],
+                  programFiles: [pkgB.indexTs, addedInB],
+                  status: 2,
+                  stderr: "pkg-b error after added file\n",
+                  stdout: "pkg-b changed\n",
+                }
+              : {
+                  diagnostics: [],
+                  programFiles: [pkgB.indexTs],
+                  status: 0,
+                  stderr: "",
+                  stdout: "pkg-b initial\n",
+                },
+          ),
+        createTopology: (_options, callbacks) => {
+          bothTopology = new MonorepoRecordingTopology(callbacks, false);
+          return bothTopology;
+        },
+      },
+    );
+
+    const initialBoth = await bothWatch.checksAsync()(pkgA.tsconfig, [
+      pkgB.tsconfig,
+    ]);
+    assert.equal(initialBoth.status, 0);
+    await bothWatch.settle();
+    assert.deepEqual(
+      bothTopology!.refreshes.at(-1),
+      {
+        notify: true,
+        programFiles: [pkgB.indexTs, addedInB],
+        revision: 0,
+      },
+      "verify() must refresh topology even when status/stdout also changed",
+    );
+    assert.equal(
+      bothChanges,
+      1,
+      "verify() must still fire onChange() when both result and programFiles changed",
+    );
+    const replayedBoth = await bothWatch.checksAsync()(pkgA.tsconfig, [
+      pkgB.tsconfig,
+    ]);
+    assert.equal(replayedBoth.status, 2);
+    assert.ok(replayedBoth.stdout.includes("pkg-b changed"));
+    assert.ok(replayedBoth.stderr.includes("pkg-b error after added file"));
+    await bothWatch.close();
+  }
+
+  // Closing while verify()'s topology.refresh(true, ...) is awaiting must suppress onChange().
+  {
+    let closeRaceChanges = 0;
+    let verifyRefreshStarted!: () => void;
+    let releaseVerifyRefresh!: () => void;
+    const verifyRefreshStartedPromise = new Promise<void>((resolve) => {
+      verifyRefreshStarted = resolve;
+    });
+    const verifyRefreshGate = new Promise<void>((resolve) => {
+      releaseVerifyRefresh = resolve;
+    });
+    const verifyCloseWatch = new WorkspaceProjectWatch(
+      {},
+      {
+        onChange: () => {
+          ++closeRaceChanges;
+        },
+        onError: (location, error) => {
+          throw new Error(`unexpected verify-close error on ${location}`, {
+            cause: error,
+          });
+        },
+        onFailure: (error) => {
+          throw new Error("unexpected verify-close failure", { cause: error });
+        },
+      },
+      {
+        check: () => {
+          throw new Error("sync check unused");
+        },
+        checkAsync: async () => {
+          throw new Error("one-shot checkAsync unused");
+        },
+        createSession: () =>
+          new MonorepoRecordingSession((_config, _options, change) =>
+            change.reload === true
+              ? {
+                  diagnostics: [],
+                  programFiles: [pkgB.indexTs, addedInB],
+                  status: 2,
+                  stderr: "err\n",
+                  stdout: "changed\n",
+                }
+              : {
+                  diagnostics: [],
+                  programFiles: [pkgB.indexTs],
+                  status: 0,
+                  stderr: "",
+                  stdout: "initial\n",
+                },
+          ),
+        createTopology: () => ({
+          membershipRevision: 0,
+          async refresh(notify: boolean): Promise<void> {
+            if (notify) {
+              verifyRefreshStarted();
+              await verifyRefreshGate;
+            }
+          },
+          async setExtraInputs(): Promise<void> {},
+          async setProjectInputs(): Promise<void> {},
+          async whenIdle(): Promise<void> {},
+          async close(): Promise<void> {},
+        }),
+      },
+    );
+
+    await verifyCloseWatch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig]);
+    const settlingClose = verifyCloseWatch.settle();
+    await verifyRefreshStartedPromise;
+    await verifyCloseWatch.close();
+    releaseVerifyRefresh();
+    await settlingClose;
+    assert.equal(
+      closeRaceChanges,
+      0,
+      "verify() must not fire onChange() after close() completes during topology.refresh()",
+    );
   }
 }
 
