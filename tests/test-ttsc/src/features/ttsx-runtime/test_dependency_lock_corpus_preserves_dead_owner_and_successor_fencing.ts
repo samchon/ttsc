@@ -18,10 +18,10 @@ import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/lau
  * delayed finalizer must leave live B untouched before B releases normally.
  *
  * 1. Let a seed worker exit while it holds a lock generation.
- * 2. Admit contender A over the abandoned fence, then contender B only after
- *    A retires.
- * 3. Require A's delayed finalizer to leave B's live lease intact and B to
- *    release normally.
+ * 2. Admit contender A over the abandoned fence, then contender B only after A
+ *    retires.
+ * 3. Require A's delayed finalizer to leave B's live lease intact and B to release
+ *    normally.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquire/inspect/reclaim/releaseDependencyBuildLock operations run in the exited seed, live A/B workers and parent. Retains exact seed/ready/active/successor fences, A true/true versus B false/false and absent B lease, parent A reclaim true, delayed A release false, normal B release true/released state, stale seed reclaim and A release false, and seed/A/B retired tombstones.
  * @evidence contracts/testing.md#independent-expectations Native seed status0/signalnull/positivePID/ESRCH-only observation establishes absence separately from inspection. Authored gates preserve the original interleaving; real acquired leases and literal boolean/record/tombstone expectations establish fence authority without a copied implementation. PID reuse can fail preparation and is not process-incarnation proof.

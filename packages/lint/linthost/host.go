@@ -54,8 +54,8 @@ type program struct {
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.
   workspaceInputs map[string]string
-  tsProgram        *shimcompiler.Program
-  parsed           *tsoptions.ParsedCommandLine
+  tsProgram       *shimcompiler.Program
+  parsed          *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
   // processes those hosts share on the TypeScript 7.1 target; close releases it.
   hosts        *shimcompiler.ProjectHosts

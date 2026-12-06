@@ -133,11 +133,7 @@ export async function test_test_run_root_reclaims_only_abandoned_runs(): Promise
         .readdirSync(parent)
         .filter((name) => name.startsWith("ttsc-run-"))
         .sort(),
-      [
-        "ttsc-run-live",
-        path.basename(owned),
-        "ttsc-run-unowned",
-      ].sort(),
+      ["ttsc-run-live", path.basename(owned), "ttsc-run-unowned"].sort(),
     );
   } finally {
     live.kill();

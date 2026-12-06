@@ -28,10 +28,10 @@ func (p *savedDiagnosticProducer) Diagnostics(LSPDocumentVersion) LSPDiagnostics
 // TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics verifies the editor proxy
 // suppresses a disk-based plugin finding while the editor buffer differs.
 //
-// 1. Open matching disk bytes and read the first diagnostic publication.
-// 2. Append an unsaved line and require empty diagnostics with no new producer call.
-// 3. Save that version and require the unchanged finding to return once: the
-//    next edit's publication must be the following frame.
+//  1. Open matching disk bytes and read the first diagnostic publication.
+//  2. Append an unsaved line and require empty diagnostics with no new producer call.
+//  3. Save that version and require the unchanged finding to return once: the
+//     next edit's publication must be the following frame.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual proxy didOpen, didChange and didSave handlers publish frames through an owned pipe. Versioned output and the explicitly supplied producer's invocation count distinguish dirty suppression from rerunning a plugin on unchanged disk.
 // @evidence contracts/testing.md#independent-expectations The producer's authored message, code and three-character range are expected wire values; an unrelated append leaves its finding intact. The unsaved phase must publish an empty array to withdraw the prior finding.

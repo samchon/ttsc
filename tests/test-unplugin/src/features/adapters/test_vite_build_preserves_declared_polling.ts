@@ -9,8 +9,8 @@ import { createViteBuildLifecycle } from "../../../../../packages/unplugin/src/c
  *
  * 1. Configure a build whose server and Rollup options declare polling that the
  *    build watcher overrides, and require no polling.
- * 2. Start the build watcher without its own setting, and require inherited
- *    Rollup polling unless the Chokidar environment refuses it.
+ * 2. Start the build watcher without its own setting, and require inherited Rollup
+ *    polling unless the Chokidar environment refuses it.
  * 3. Require an explicit build setting, a watcherless build and
  *    environment-specific watchers to decide polling in turn.
  *

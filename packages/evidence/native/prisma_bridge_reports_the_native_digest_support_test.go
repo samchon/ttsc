@@ -28,7 +28,7 @@ func prismaBridgeRoot(t *testing.T, files map[string]string) string {
   // The root is absolute, as every production caller passes it.
   root := t.TempDir()
   for link, target := range map[string]string{
-    filepath.Join(root, "node_modules", "@ttsc", "evidence"):              evidence,
+    filepath.Join(root, "node_modules", "@ttsc", "evidence"):             evidence,
     filepath.Join(root, "node_modules", "@prisma", "prisma-schema-wasm"): parser,
   } {
     if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {

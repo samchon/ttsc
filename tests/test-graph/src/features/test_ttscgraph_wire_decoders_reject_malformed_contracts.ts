@@ -14,9 +14,9 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  * authored empty dump is a schema control, not a native-produced snapshot or a
  * certificate of producer, build freshness or artifact identity.
  *
- * 1. Load the prepared decoder modules and accept an authored dump at the
- *    client's schema version and a serve-one envelope in the dump, protocol and
- *    viewer decoders.
+ * 1. Load the prepared decoder modules and accept an authored dump at the client's
+ *    schema version and a serve-one envelope in the dump, protocol and viewer
+ *    decoders.
  * 2. Reject independent syntax, schema, body and envelope variants with their
  *    owned diagnostics, preserving each scenario's failure identity.
  * 3. Map each dump rejection to viewer code one and its owned diagnostic.

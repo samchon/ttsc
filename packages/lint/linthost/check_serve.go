@@ -348,7 +348,7 @@ func (s *residentCheckState) response(
       ProgramUpdates: s.programUpdates,
       Reused:         reused,
     },
-    ProgramFiles: s.programFiles(),
+    ProgramFiles:     s.programFiles(),
     WorkspaceOwner:   s.workspaceOwner(),
     WorkspaceConfigs: s.workspaceConfigs(),
     WorkspaceInputs:  s.workspaceInputs(),

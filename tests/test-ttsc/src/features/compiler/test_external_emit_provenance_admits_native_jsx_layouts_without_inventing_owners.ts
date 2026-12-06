@@ -10,11 +10,10 @@ import { externalEmitProvenanceProfiles } from "../../../../utils/src/externalEm
  * Verifies external provenance admission against literal native JSX layouts.
  *
  * The authored adapter and its private declarations execute with explicit
- * supplied showConfig operations and a fixture-owned writer. Those
- * operations are protocol inputs, not a native compiler or canonicalization
- * oracle. The fixture deliberately returns status 7, so association cannot be
- * mistaken for build success. Actual selected-producer emission remains
- * E2E-owned.
+ * supplied showConfig operations and a fixture-owned writer. Those operations
+ * are protocol inputs, not a native compiler or canonicalization oracle. The
+ * fixture deliberately returns status 7, so association cannot be mistaken for
+ * build success. Actual selected-producer emission remains E2E-owned.
  *
  * 1. Exercise five canonical shown JSX strings for TSX and JSX sources.
  * 2. Keep malformed shown numeric/string values, missing inputs and ambiguous

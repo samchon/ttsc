@@ -382,9 +382,9 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
     checkObservationsJSON: checkObservationsJSON,
     // A one-shot check reports delegated projects in its observation file; a
     // resident check-serve reports them in each response.
-    workspaceProjects:     workspaceProjects && (checkObservationsJSON != "" || name == "check-serve"),
-    stdout:                stdout,
-    stderr:                stderr,
+    workspaceProjects: workspaceProjects && (checkObservationsJSON != "" || name == "check-serve"),
+    stdout:            stdout,
+    stderr:            stderr,
   }, nil
 }
 

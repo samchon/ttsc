@@ -93,7 +93,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
         t.Fatalf("check status %d, report: %v\n%s", status, err, stderr.String())
       }
       var result struct {
-        WorkspaceConfigs []string `json:"workspaceConfigs"`
+        WorkspaceConfigs []string          `json:"workspaceConfigs"`
         WorkspaceOwner   string            `json:"workspaceOwner"`
         WorkspaceInputs  map[string]string `json:"workspaceInputs"`
       }
