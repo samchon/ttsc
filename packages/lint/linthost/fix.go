@@ -14,6 +14,7 @@ import (
   "sort"
   "strings"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
 )
 
@@ -31,7 +32,7 @@ const maxFixPasses = 10
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes applying fixes, remaining diagnostics and no JavaScript emission; cascade comments explain ownership and the convergence cap.
 // @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes source bytes through os.WriteFile. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
 // @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run with a fresh Program loaded after each modifying pass, followed by final compiler/lint diagnostics. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and all Program reload costs. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes, while reloading Programs after writes so subsequent findings use updated source positions. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
+// @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes, reloading Programs after writes so subsequent findings use updated source positions, and reuses the final converged pass's findings instead of repeating an identical file walk on the unmodified Program. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
 func RunFix(args []string) int {
   opts, err := parseSubcommandFlags("fix", args)
@@ -91,6 +92,7 @@ func runFix(opts *subcommandOpts) int {
   // users don't have to chain two invocations. The engine emits both
   // kinds of findings in one pass — no filtering needed here.
   cascadeConverged := false
+  var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
     // Fix reads the whole lint scope because it prints diagnostics once the
     // cascade settles, and writes only the project's own files: an imported
@@ -106,6 +108,7 @@ func runFix(opts *subcommandOpts) int {
     }
     if fixed == 0 {
       cascadeConverged = true
+      finalFindings = findings
       break
     }
     totalFixes += fixed
@@ -126,10 +129,20 @@ func runFix(opts *subcommandOpts) int {
       maxFixPasses)
   }
 
-  astDiags, lintDiags, err := collectDiagnostics(prog, engine)
-  if err != nil {
-    fmt.Fprintln(os.Stderr, err)
-    return 2
+  var astDiags []*shimast.Diagnostic
+  var lintDiags []*shimdw.LintDiagnostic
+  if cascadeConverged {
+    // The final pass wrote zero edits, so prog and engine state are unchanged
+    // and finalFindings already hold the complete lint diagnostics.
+    astDiags = prog.programDiagnostics()
+    lintDiags = findingsToLintDiagnostics(finalFindings)
+  } else {
+    var err error
+    astDiags, lintDiags, err = collectDiagnostics(prog, engine)
+    if err != nil {
+      fmt.Fprintln(os.Stderr, err)
+      return 2
+    }
   }
   warnUnknownRules(os.Stderr, engine.UnknownRules())
   errCount := shimdw.FormatMixedDiagnostics(os.Stderr, astDiags, lintDiags, opts.cwd)
