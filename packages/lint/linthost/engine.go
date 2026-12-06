@@ -932,6 +932,7 @@ type Engine struct {
   rules                      [][]Rule
   enabled                    map[string]Severity
   dynamicRules               map[string]bool
+  checkerRules               map[string]bool
   unknown                    []string
   unknownDirectives          map[string]struct{}
   unknownDirectiveMu         sync.Mutex
@@ -1054,6 +1055,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     rules:             make([][]Rule, int(shimast.KindCount)),
     enabled:           make(map[string]Severity),
     dynamicRules:      make(map[string]bool),
+    checkerRules:      make(map[string]bool),
     unknownDirectives: make(map[string]struct{}),
   }
   projectRuleNames := allProjectRuleNames()
@@ -1134,6 +1136,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     if ruleNeedsTypeChecker(rule) {
       eng.needsTypeChecker = true
       eng.needsFileChecker = true
+      eng.checkerRules[name] = true
       if !isBuiltInFileRule(name, rule) {
         eng.needsStandalone = true
         eng.needsStandaloneFileChecker = true
@@ -1490,7 +1493,7 @@ func (e *Engine) bindFileRules(
   dynamicOnly bool,
   collectAST func(*Finding),
   collectDynamic func(*Finding),
-) (byKind [][]boundRule, dynamicContexts []*Context, bound int, hasDynamicRules bool) {
+) (byKind [][]boundRule, dynamicContexts []*Context, bound int, hasDynamicRules bool, needsChecker bool) {
   // Bind each active rule to one Context per file. Its source, checker,
   // resolved policy, options and metadata remain invariant during that walk,
   // so each kind bucket can reuse the binding. Quarantine is the shared
@@ -1550,6 +1553,9 @@ func (e *Engine) bindFileRules(
           }
           if dynamic {
             dynamicContexts = append(dynamicContexts, ctx)
+            if e.checkerRules[name] {
+              needsChecker = true
+            }
           }
         }
         // A nil entry memoizes "off for this file" so a rule registered
@@ -1563,7 +1569,7 @@ func (e *Engine) bindFileRules(
       bound++
     }
   }
-  return byKind, dynamicContexts, bound, hasDynamicRules
+  return byKind, dynamicContexts, bound, hasDynamicRules, needsChecker
 }
 
 // attachFileChecker assigns the checker to dynamic rule contexts, borrowing
@@ -1574,16 +1580,10 @@ func attachFileChecker(
   checker *shimchecker.Checker,
   borrow borrowFileChecker,
   dynamicContexts []*Context,
+  needsChecker bool,
 ) func() {
   if len(dynamicContexts) == 0 {
     return nil
-  }
-  needsChecker := false
-  for _, ctx := range dynamicContexts {
-    if ruleNeedsTypeChecker(ctx.rule) {
-      needsChecker = true
-      break
-    }
   }
   var release func()
   if borrow != nil && needsChecker {
@@ -1680,7 +1680,7 @@ func (e *Engine) runFileWithCache(
     }
   }
 
-  byKind, dynamicContexts, bound, hasDynamicRules := e.bindFileRules(
+  byKind, dynamicContexts, bound, hasDynamicRules, needsChecker := e.bindFileRules(
     file,
     resolved,
     results,
@@ -1694,7 +1694,7 @@ func (e *Engine) runFileWithCache(
   // finding, so it is skipped entirely; inline directives are still
   // parsed below so unknown-directive warnings stay file-complete.
   if bound != 0 {
-    if release := attachFileChecker(file, checker, borrow, dynamicContexts); release != nil {
+    if release := attachFileChecker(file, checker, borrow, dynamicContexts, needsChecker); release != nil {
       defer release()
     }
     walkBoundFileRules(file, byKind)
@@ -1749,7 +1749,7 @@ func (e *Engine) runDynamicRulesOnly(
   }
   var collected []*Finding
   collect := func(f *Finding) { collected = append(collected, f) }
-  byKind, dynamicContexts, bound, _ := e.bindFileRules(
+  byKind, dynamicContexts, bound, _, needsChecker := e.bindFileRules(
     file,
     resolved,
     results,
@@ -1759,7 +1759,7 @@ func (e *Engine) runDynamicRulesOnly(
     collect,
   )
   if bound != 0 {
-    if release := attachFileChecker(file, checker, borrow, dynamicContexts); release != nil {
+    if release := attachFileChecker(file, checker, borrow, dynamicContexts, needsChecker); release != nil {
       defer release()
     }
     walkBoundFileRules(file, byKind)
