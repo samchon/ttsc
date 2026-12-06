@@ -701,15 +701,13 @@ function runWatch(
           onChange: () => trigger(),
           onError: (location, error) => {
             process.stderr.write(
-              `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}
-`,
+              `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
             );
           },
           onFailure: (error) => {
             if (closed) return;
             lastStatus = lastStatus === 0 ? 2 : lastStatus;
-            process.stderr.write(`${formatError(error)}
-`);
+            process.stderr.write(`${formatError(error)}\n`);
             void finish();
           },
         })
