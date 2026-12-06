@@ -15,29 +15,18 @@ import { test_e2e_webpack_batch } from "../features/test_e2e_webpack_batch";
 import { test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries } from "../features/ttsc/compiler/test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries";
 import { test_consumer_compiler_preserves_external_emit_provenance_process_control } from "../features/ttsc/compiler/test_consumer_compiler_preserves_external_emit_provenance_process_control";
 import { test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source } from "../features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source";
-import { test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists";
-import { test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform";
 import { test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched";
 import { test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache";
 import { test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end";
 import { test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance";
 import { test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch } from "../features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch";
 import { test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project";
-import { test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source";
-import { test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache";
 import { test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir";
 import { test_native_transformer_project_go_sidecar_handles_project_build } from "../features/ttsc/native-plugins/driver/test_native_transformer_project_go_sidecar_handles_project_build";
-import { test_ttscservice_answers_a_file_named_through_a_linked_project_root } from "../features/ttsc/native-plugins/service-incremental/test_ttscservice_answers_a_file_named_through_a_linked_project_root";
-import { test_transform_apis_resolve_relative_node_binary_from_project_root } from "../features/ttsc/native-plugins/service/test_transform_apis_resolve_relative_node_binary_from_project_root";
-import { test_ttscservice_rejects_when_the_project_does_not_compile } from "../features/ttsc/native-plugins/service/test_ttscservice_rejects_when_the_project_does_not_compile";
-import { test_ttscservice_transforms_a_file_through_the_resident_host } from "../features/ttsc/native-plugins/service/test_ttscservice_transforms_a_file_through_the_resident_host";
-import { test_package_artifact_gc_preserves_active_native_builds } from "../features/ttsc/native-plugins/source-plugin/test_package_artifact_gc_preserves_active_native_builds";
 import { test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel";
 import { test_ttsc_lint_descriptor_tracks_external_discovery_candidates } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_descriptor_tracks_external_discovery_candidates";
 import { test_ttsc_transform_host_failure_reports_its_own_program_once } from "../features/ttsc/native-plugins/utility/test_ttsc_transform_host_failure_reports_its_own_program_once";
 import { test_resolution_recorder_observes_require_resolve_through_the_supported_hooks } from "../features/ttsc/project/test_resolution_recorder_observes_require_resolve_through_the_supported_hooks";
-import { test_ttscserver_initializes_and_shuts_down } from "../features/ttsc/ttscserver/test_ttscserver_initializes_and_shuts_down";
-import { test_ttscserver_launcher_resolves_platform_binary_without_env_override } from "../features/ttsc/ttscserver/test_ttscserver_launcher_resolves_platform_binary_without_env_override";
 import { test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts";
 import { test_ttsx_forks_a_child_whose_entry_path_is_javascript } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_forks_a_child_whose_entry_path_is_javascript";
 import { test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require";
@@ -281,14 +270,6 @@ const SCENARIOS: Record<
       test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source,
     ],
     [
-      "test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists",
-      test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists,
-    ],
-    [
-      "test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform",
-      test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform,
-    ],
-    [
       "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
       test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched,
     ],
@@ -313,40 +294,12 @@ const SCENARIOS: Record<
       test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project,
     ],
     [
-      "test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source",
-      test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source,
-    ],
-    [
       "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir",
       test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir,
     ],
     [
-      "test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache",
-      test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache,
-    ],
-    [
       "test_native_transformer_project_go_sidecar_handles_project_build",
       test_native_transformer_project_go_sidecar_handles_project_build,
-    ],
-    [
-      "test_transform_apis_resolve_relative_node_binary_from_project_root",
-      test_transform_apis_resolve_relative_node_binary_from_project_root,
-    ],
-    [
-      "test_ttscservice_rejects_when_the_project_does_not_compile",
-      test_ttscservice_rejects_when_the_project_does_not_compile,
-    ],
-    [
-      "test_ttscservice_transforms_a_file_through_the_resident_host",
-      test_ttscservice_transforms_a_file_through_the_resident_host,
-    ],
-    [
-      "test_ttscservice_answers_a_file_named_through_a_linked_project_root",
-      test_ttscservice_answers_a_file_named_through_a_linked_project_root,
-    ],
-    [
-      "test_package_artifact_gc_preserves_active_native_builds",
-      test_package_artifact_gc_preserves_active_native_builds,
     ],
     [
       "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel",
@@ -363,14 +316,6 @@ const SCENARIOS: Record<
     [
       "test_resolution_recorder_observes_require_resolve_through_the_supported_hooks",
       test_resolution_recorder_observes_require_resolve_through_the_supported_hooks,
-    ],
-    [
-      "test_ttscserver_initializes_and_shuts_down",
-      test_ttscserver_initializes_and_shuts_down,
-    ],
-    [
-      "test_ttscserver_launcher_resolves_platform_binary_without_env_override",
-      test_ttscserver_launcher_resolves_platform_binary_without_env_override,
     ],
     [
       "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts",

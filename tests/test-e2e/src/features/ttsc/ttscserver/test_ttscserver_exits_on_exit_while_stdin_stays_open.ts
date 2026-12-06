@@ -13,8 +13,8 @@ import {
  * `tsc --lsp --stdio` does. ttscserver waited for the editor to close stdin as
  * well, and a read blocked on a Windows pipe is not interrupted by closing it,
  * so after `exit` the process kept running until the editor closed the pipe or
- * killed it (samchon/ttsc#1575). `test_ttscserver_initializes_and_shuts_down`
- * closes stdin after `exit`, so it could not see this.
+ * killed it (samchon/ttsc#1575). A session that closes stdin after `exit`
+ * cannot see this.
  *
  * 1. Spawn ttscserver and complete `initialize`.
  * 2. Send `shutdown` and `exit`, and leave stdin open.

@@ -50,7 +50,6 @@ export class TtscserverClient {
       args?: readonly string[];
       env?: NodeJS.ProcessEnv;
       environment?: NodeJS.ProcessEnv;
-      injectTtscserverBinary?: boolean;
       useNode?: boolean;
       processCwd?: string;
     } = {},
@@ -110,7 +109,6 @@ export class TtscserverClient {
     cwd: string,
     options: {
       env?: NodeJS.ProcessEnv;
-      injectTtscserverBinary?: boolean;
       tsconfig?: string;
       implicitCwd?: boolean;
     } = {},
@@ -129,7 +127,6 @@ export class TtscserverClient {
     return new TtscserverClient(launcher, cwd, {
       args,
       env: options.env,
-      injectTtscserverBinary: options.injectTtscserverBinary,
       useNode: true,
       processCwd: options.implicitCwd ? cwd : undefined,
     });
@@ -414,7 +411,7 @@ export class TtscserverClient {
 
 function workspaceServerEnvironment(
   cwd: string,
-  options: { env?: NodeJS.ProcessEnv; injectTtscserverBinary?: boolean },
+  options: { env?: NodeJS.ProcessEnv },
 ): NodeJS.ProcessEnv {
   const tsgoBinary =
     process.env.TTSC_TSGO_BINARY ??
@@ -436,8 +433,7 @@ function workspaceServerEnvironment(
     PATH: prependGoToPath(),
     ...options.env,
   };
-  if (options.injectTtscserverBinary === false) delete env.TTSCSERVER_BINARY;
-  else env.TTSCSERVER_BINARY = resolveTtscserverBinary() ?? undefined;
+  env.TTSCSERVER_BINARY = resolveTtscserverBinary() ?? undefined;
   return env;
 }
 

@@ -571,12 +571,6 @@
           "id": "test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source"
         },
         {
-          "id": "test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists"
-        },
-        {
-          "id": "test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform"
-        },
-        {
           "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
         },
         {
@@ -595,31 +589,10 @@
           "id": "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project"
         },
         {
-          "id": "test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source"
-        },
-        {
           "id": "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir"
         },
         {
-          "id": "test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache"
-        },
-        {
           "id": "test_native_transformer_project_go_sidecar_handles_project_build"
-        },
-        {
-          "id": "test_transform_apis_resolve_relative_node_binary_from_project_root"
-        },
-        {
-          "id": "test_ttscservice_rejects_when_the_project_does_not_compile"
-        },
-        {
-          "id": "test_ttscservice_transforms_a_file_through_the_resident_host"
-        },
-        {
-          "id": "test_ttscservice_answers_a_file_named_through_a_linked_project_root"
-        },
-        {
-          "id": "test_package_artifact_gc_preserves_active_native_builds"
         },
         {
           "id": "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel"
@@ -632,12 +605,6 @@
         },
         {
           "id": "test_resolution_recorder_observes_require_resolve_through_the_supported_hooks"
-        },
-        {
-          "id": "test_ttscserver_initializes_and_shuts_down"
-        },
-        {
-          "id": "test_ttscserver_launcher_resolves_platform_binary_without_env_override"
         },
         {
           "id": "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts"

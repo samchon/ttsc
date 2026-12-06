@@ -56,6 +56,7 @@
       "TestCheckServeUpdatesEachChangedSourceOnce",
       "TestCommandBuildGatesEmitAfterMixedDiagnostics",
       "TestCommandCheckCorpusReportsEachConfiguredViolation",
+      "TestCommandCheckFailsWithoutADiscoveredConfig",
       "TestCommandFixAppliesNativeAutofixes",
       "TestCommandFormatConvergesOnCommaSeparatedDeclarations",
       "TestCommandFormatRechecksProjectStateForCustomRules",
@@ -111,7 +112,8 @@
       "TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics",
       "TestLSPFormattingUsesTheCurrentBuffer",
       "TestLSPInitializeMergesPluginCapabilities"
-    ]
+    ],
+    "ttsc/test/utility": ["TestUtilityServeExitsWhenProjectDoesNotCompile"]
   },
   "typescript": [
     "tests/test-evidence/src/features/test_evidence_config_preserves_public_rule_types.ts",
@@ -144,6 +146,8 @@
     "tests/test-ttsc/src/features/compiler/test_external_emit_provenance_observes_a_host_that_cannot_report_writes.ts",
     "tests/test-ttsc/src/features/compiler/test_external_emit_provenance_separates_settings_from_rediscovered_roots.ts",
     "tests/test-ttsc/src/features/compiler/test_native_check_arguments_gate_threading_without_name_shortcuts.ts",
+    "tests/test-ttsc/src/features/compiler/test_resident_transform_requests_preserves_fifo_and_terminal_slots.ts",
+    "tests/test-ttsc/src/features/project/test_plugin_discovery_identifies_transforms_by_resolved_path.ts",
     "tests/test-ttsc/src/features/project/test_plugin_discovery_scans_each_direct_dependency_once.ts",
     "tests/test-ttsc/src/features/source-plugin/test_compiler_source_joins_the_overlays_only_when_declared.ts",
     "tests/test-ttsc/src/features/source-plugin/test_computecachekey_separates_keys_by_injected_env.ts",

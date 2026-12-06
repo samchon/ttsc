@@ -28,7 +28,7 @@ The domain records keep some legacy registrations as the only executed owner of 
 | Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
 | Linux arm64 | The `runtime`, `metro` and `graph` batches |
 | macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 133 fallback callbacks without another owner |
+| Linux x64 (7.1) | The `bun` batch and the 122 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -51,6 +51,11 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | Five source-plugin cache commands (concurrent cold builds, default placement, `prepare`, a failed Go build beside TS2322, a dead legacy lock) | The `source-plugin` key, lock and placement units | `native-plugin-default-cache-transitions` |
 | A relative `--cache-dir` from another directory | `test_build_options_anchor_a_relative_cache_dir_at_the_project_directory` | None needed |
 | Package-discovered `@ttsc/lint` with JSON config, and its annotated rule population | `test_plugin_discovery_scans_each_direct_dependency_once` and `TestCommandCheckCorpusReportsEachConfiguredViolation` | `utility/lint-transport` |
+| A package-discovered `@ttsc/lint` without a config, lint option changes over one plugin build, and the `format` subcommand | `TestCommandCheckFailsWithoutADiscoveredConfig`, the `source-plugin` key units (plugin options are not a key input) and `TestFormatFixtureCorpus` | `utility/lint-transport` and `utility/lint-write-commands` |
+| Four `TtscService` and transform API cases (resident delivery, a linked project root, failed startup, a project-relative `TTSC_NODE_BINARY`) | `TestUtilityServeExitsWhenProjectDoesNotCompile` and `test_resident_transform_requests_preserves_fifo_and_terminal_slots` | `compiler.resident-service` |
+| Two empty-root `ttscserver` handshakes, direct and through the launcher without `TTSCSERVER_BINARY` | `TestLSPInitializeMergesPluginCapabilities` | `compiler.lsp.transport`, whose installed launcher resolves the platform server without `TTSCSERVER_BINARY` and exits with code 0 |
+| Two package-discovered descriptors with the same relative `transform` spelling | `test_plugin_discovery_identifies_transforms_by_resolved_path` | `utility/lint-transport` discovers and loads an installed package plugin |
+| Package artifact collection beside a live Go build lease | `test_go_cache_pruning_respects_object_budgets_and_ownership`, which already ran the same lease and collection | None needed |
 | A typed lint config loaded without a ttsx on PATH | None | `utility/lint-config-transport`, whose installed command now names no ttsx and drops every PATH directory holding one |
 
 The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.

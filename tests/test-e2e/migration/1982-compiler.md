@@ -128,14 +128,12 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 The packed launcher passed the normal editor session, exit with the input pipe open and immediate EOF on Windows with TypeScript 7.0.2 and the pinned 7.1 nightly. The original direct native open-pipe and EOF cases also passed. Hosted receipts for the expanded packed transport are pending.
 
 - `test_ttscserver_exits_on_exit_while_stdin_stays_open` and `test_ttscserver_exits_on_stdin_close` run in the Linux arm64 protocol registry and through the packed launcher.
-- `test_ttscserver_initializes_and_shuts_down` retains the direct native empty-root handshake. `test_ttscserver_launcher_resolves_platform_binary_without_env_override` retains the empty-root launcher; `case_lsp_transport` independently checks installed platform-package resolution from its authored project.
+- `compiler.lsp.transport` (`case_lsp_transport`) owns the retired empty-root handshake and launcher cases. Its installed launcher runs without `TTSCSERVER_BINARY`, so default resolution selects the native server. It requires initialize capabilities and a clean exit with code 0.
 - `test_ttscserver_session_reports_its_own_failure_before_its_shutdowns` keeps the actual termination and ordered aggregate in the Linux arm64 protocol registry.
 
 `compiler.resident-service` uses the original public one-shot and resident body with only the service project, outside inputs and banner producer. It retains missing and linked input, stale update refusal, actual child close and post-close rejection. The same files and Go cache serve both public entry points.
 
-- `test_ttscservice_transforms_a_file_through_the_resident_host` retains its exact `join` to `RESIDENT_EDIT` update and nested alias fixture. The candidate checks independent `SERVICE_BEFORE` and `SERVICE_AFTER` values, repeated and concurrent delivery and disposal.
-- `test_ttscservice_answers_a_file_named_through_a_linked_project_root` retains construction through a linked root and its `LINKED_EDIT` output. The candidate addresses an input through an alias in the running fixture.
-- `test_ttscservice_rejects_when_the_project_does_not_compile` retains failure at the first request to an invalid project. The candidate rejects an invalid update to an existing process.
+The retired resident-host, linked-root, failed-startup and relative-runtime cases are duplicates. The candidate constructs the service through a linked project root, delivers before and after an accepted update, and resolves a relative `TTSC_NODE_BINARY` from the project for both entry points. Failed startup belongs to `TestUtilityServeExitsWhenProjectDoesNotCompile` and to `test_resident_transform_requests_preserves_fifo_and_terminal_slots`, which rejects pending requests when the host ends.
 
 The Linux arm64 protocol registry requires separately recorded snapshot forwarding, resident process lifecycle and request bounds, spawn broker behavior, editor EOF, exit while stdin is open, session error ordering and default VSIX installation callbacks. The VSIX callback runs on a POSIX host.
 
