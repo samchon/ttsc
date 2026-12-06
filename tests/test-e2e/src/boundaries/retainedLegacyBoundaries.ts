@@ -16,30 +16,21 @@ import { test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries }
 import { test_consumer_compiler_preserves_external_emit_provenance_process_control } from "../features/ttsc/compiler/test_consumer_compiler_preserves_external_emit_provenance_process_control";
 import { test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source } from "../features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source";
 import { test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists";
-import { test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed";
 import { test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform";
-import { test_plugin_corpus_package_ttsc_plugin_auto_discovers_ttsc_lint_config_files } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_package_ttsc_plugin_auto_discovers_ttsc_lint_config_files";
-import { test_plugin_corpus_prepare_builds_source_plugins_without_emitting_project_output } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_prepare_builds_source_plugins_without_emitting_project_output";
-import { test_plugin_corpus_prepare_loads_typescript_lint_config_without_path_ttsx } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_prepare_loads_typescript_lint_config_without_path_ttsx";
-import { test_plugin_corpus_relative_cache_dir_resolves_from_cwd_option } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_relative_cache_dir_resolves_from_cwd_option";
 import { test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched";
 import { test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache";
 import { test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end";
 import { test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance";
 import { test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch } from "../features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch";
-import { test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stderr } from "../features/ttsc/native-plugins/corpus-source/test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stderr";
-import { test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache } from "../features/ttsc/native-plugins/corpus-source/test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache";
 import { test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project";
 import { test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_format_subcommand_rewrites_source";
 import { test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache";
-import { test_plugin_corpus_ttsc_lint_surfaces_rule_violations_through_the_normal_failure_path } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_surfaces_rule_violations_through_the_normal_failure_path";
 import { test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir";
 import { test_native_transformer_project_go_sidecar_handles_project_build } from "../features/ttsc/native-plugins/driver/test_native_transformer_project_go_sidecar_handles_project_build";
 import { test_ttscservice_answers_a_file_named_through_a_linked_project_root } from "../features/ttsc/native-plugins/service-incremental/test_ttscservice_answers_a_file_named_through_a_linked_project_root";
 import { test_transform_apis_resolve_relative_node_binary_from_project_root } from "../features/ttsc/native-plugins/service/test_transform_apis_resolve_relative_node_binary_from_project_root";
 import { test_ttscservice_rejects_when_the_project_does_not_compile } from "../features/ttsc/native-plugins/service/test_ttscservice_rejects_when_the_project_does_not_compile";
 import { test_ttscservice_transforms_a_file_through_the_resident_host } from "../features/ttsc/native-plugins/service/test_ttscservice_transforms_a_file_through_the_resident_host";
-import { test_buildsourceplugin_reclaims_dead_legacy_plugin_lock } from "../features/ttsc/native-plugins/source-plugin/test_buildsourceplugin_reclaims_dead_legacy_plugin_lock";
 import { test_package_artifact_gc_preserves_active_native_builds } from "../features/ttsc/native-plugins/source-plugin/test_package_artifact_gc_preserves_active_native_builds";
 import { test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel";
 import { test_ttsc_lint_descriptor_tracks_external_discovery_candidates } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_descriptor_tracks_external_discovery_candidates";
@@ -294,28 +285,8 @@ const SCENARIOS: Record<
       test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists,
     ],
     [
-      "test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed",
-      test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed,
-    ],
-    [
       "test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform",
       test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform,
-    ],
-    [
-      "test_plugin_corpus_package_ttsc_plugin_auto_discovers_ttsc_lint_config_files",
-      test_plugin_corpus_package_ttsc_plugin_auto_discovers_ttsc_lint_config_files,
-    ],
-    [
-      "test_plugin_corpus_prepare_builds_source_plugins_without_emitting_project_output",
-      test_plugin_corpus_prepare_builds_source_plugins_without_emitting_project_output,
-    ],
-    [
-      "test_plugin_corpus_prepare_loads_typescript_lint_config_without_path_ttsx",
-      test_plugin_corpus_prepare_loads_typescript_lint_config_without_path_ttsx,
-    ],
-    [
-      "test_plugin_corpus_relative_cache_dir_resolves_from_cwd_option",
-      test_plugin_corpus_relative_cache_dir_resolves_from_cwd_option,
     ],
     [
       "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
@@ -338,14 +309,6 @@ const SCENARIOS: Record<
       test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch,
     ],
     [
-      "test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stderr",
-      test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stderr,
-    ],
-    [
-      "test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache",
-      test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache,
-    ],
-    [
       "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project",
       test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project,
     ],
@@ -360,10 +323,6 @@ const SCENARIOS: Record<
     [
       "test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache",
       test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache,
-    ],
-    [
-      "test_plugin_corpus_ttsc_lint_surfaces_rule_violations_through_the_normal_failure_path",
-      test_plugin_corpus_ttsc_lint_surfaces_rule_violations_through_the_normal_failure_path,
     ],
     [
       "test_native_transformer_project_go_sidecar_handles_project_build",
@@ -384,10 +343,6 @@ const SCENARIOS: Record<
     [
       "test_ttscservice_answers_a_file_named_through_a_linked_project_root",
       test_ttscservice_answers_a_file_named_through_a_linked_project_root,
-    ],
-    [
-      "test_buildsourceplugin_reclaims_dead_legacy_plugin_lock",
-      test_buildsourceplugin_reclaims_dead_legacy_plugin_lock,
     ],
     [
       "test_package_artifact_gc_preserves_active_native_builds",

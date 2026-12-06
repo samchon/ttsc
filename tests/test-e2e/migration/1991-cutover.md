@@ -28,7 +28,7 @@ The domain records keep some legacy registrations as the only executed owner of 
 | Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
 | Linux arm64 | The `runtime`, `metro` and `graph` batches |
 | macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 142 fallback callbacks without another owner |
+| Linux x64 (7.1) | The `bun` batch and the 133 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -48,6 +48,12 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | The Turbopack record signal before its baseline | The watch-bridge and cached-delivery units | `metro.worker-session-records` |
 | Six resident check-watch sequences | The resident planning and watch-change units | `watch-resident-inputs` |
 | Five `@ttsc/lint` check and fix commands | The `linthost` Go command and rule units | `utility/lint-transport` and `utility/lint-write-commands` |
+| Five source-plugin cache commands (concurrent cold builds, default placement, `prepare`, a failed Go build beside TS2322, a dead legacy lock) | The `source-plugin` key, lock and placement units | `native-plugin-default-cache-transitions` |
+| A relative `--cache-dir` from another directory | `test_build_options_anchor_a_relative_cache_dir_at_the_project_directory` | None needed |
+| Package-discovered `@ttsc/lint` with JSON config, and its annotated rule population | `test_plugin_discovery_scans_each_direct_dependency_once` and `TestCommandCheckCorpusReportsEachConfiguredViolation` | `utility/lint-transport` |
+| A typed lint config loaded without a ttsx on PATH | None | `utility/lint-config-transport`, whose installed command now names no ttsx and drops every PATH directory holding one |
+
+The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.
 
 ## Timing
 

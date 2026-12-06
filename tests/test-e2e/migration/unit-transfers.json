@@ -55,6 +55,7 @@
       "TestCheckServeReusesProgramAndMatchesColdCycles",
       "TestCheckServeUpdatesEachChangedSourceOnce",
       "TestCommandBuildGatesEmitAfterMixedDiagnostics",
+      "TestCommandCheckCorpusReportsEachConfiguredViolation",
       "TestCommandFixAppliesNativeAutofixes",
       "TestCommandFormatConvergesOnCommaSeparatedDeclarations",
       "TestCommandFormatRechecksProjectStateForCustomRules",
@@ -80,9 +81,7 @@
       "TestResidentRegexCacheRetiresReloadedConfigurations",
       "TestResolveConfigFilePathUsesTsconfigDirectory"
     ],
-    "ttsc/cmd/ttsc": [
-      "TestBuildPreservesEmitAndDiagnosticModes"
-    ],
+    "ttsc/cmd/ttsc": ["TestBuildPreservesEmitAndDiagnosticModes"],
     "ttsc/cmd/ttscgraph": [
       "TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations",
       "TestServeAbsentCandidatesShareTheirMissingDirectory",
@@ -140,10 +139,12 @@
     "tests/test-metro/src/features/cache/test_snapshot_compacts_plugin_trees_and_linked_inputs.ts",
     "tests/test-metro/src/features/cache/test_snapshot_reader_keeps_inputs_across_concurrent_compaction.ts",
     "tests/test-metro/src/features/cache/test_snapshot_reader_rejects_a_pass_interleaved_with_compaction.ts",
+    "tests/test-ttsc/src/features/compiler/test_build_options_anchor_a_relative_cache_dir_at_the_project_directory.ts",
     "tests/test-ttsc/src/features/compiler/test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners.ts",
     "tests/test-ttsc/src/features/compiler/test_external_emit_provenance_observes_a_host_that_cannot_report_writes.ts",
     "tests/test-ttsc/src/features/compiler/test_external_emit_provenance_separates_settings_from_rediscovered_roots.ts",
     "tests/test-ttsc/src/features/compiler/test_native_check_arguments_gate_threading_without_name_shortcuts.ts",
+    "tests/test-ttsc/src/features/project/test_plugin_discovery_scans_each_direct_dependency_once.ts",
     "tests/test-ttsc/src/features/source-plugin/test_compiler_source_joins_the_overlays_only_when_declared.ts",
     "tests/test-ttsc/src/features/source-plugin/test_computecachekey_separates_keys_by_injected_env.ts",
     "tests/test-ttsc/src/features/source-plugin/test_go_build_cache_coordination_collects_by_status_and_heartbeat_age.ts",

@@ -31,6 +31,7 @@ import { PendingResidentCheckWatchChanges } from "./PendingResidentCheckWatchCha
 import type { TtscBuildMode } from "./TtscBuildMode";
 import { createWorkspaceProjectChecks } from "./createWorkspaceProjectChecks";
 import { getCompilerVersionText } from "./getCompilerVersionText";
+import { normalizeTtscBuildOptions } from "./normalizeTtscBuildOptions";
 import { parseTtscBuildArgs } from "./parseTtscBuildArgs";
 import { prepareTtscBuildMode } from "./prepareTtscBuildMode";
 import { resolveCacheDir } from "./resolveCacheDir";
@@ -147,7 +148,7 @@ function runCompatibleBuild(
 ): number {
   const checkOnly = mode !== "build";
   const options = prepareTtscBuildMode(
-    normalizeBuildOptions(parseTtscBuildArgs(argv)),
+    normalizeTtscBuildOptions(parseTtscBuildArgs(argv)),
     mode,
   );
   if (options.watch) return runWatch(options, checkOnly);
@@ -159,17 +160,6 @@ function runCompatibleBuild(
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   return result.status;
-}
-
-function normalizeBuildOptions(
-  options: ReturnType<typeof parseTtscBuildArgs>,
-): ReturnType<typeof parseTtscBuildArgs> {
-  const cwd = path.resolve(options.cwd ?? process.cwd());
-  return {
-    ...options,
-    cacheDir: resolveCacheDir(cwd, options.cacheDir),
-    cwd,
-  };
 }
 
 function runPrepare(argv: readonly string[]): number {

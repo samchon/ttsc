@@ -574,22 +574,7 @@
           "id": "test_plugin_corpus_auto_discovered_ttsc_lint_fails_when_no_config_file_exists"
         },
         {
-          "id": "test_plugin_corpus_concurrent_ttsc_invocations_on_a_cold_cache_both_succeed"
-        },
-        {
           "id": "test_plugin_corpus_package_relative_auto_plugins_do_not_collide_by_raw_transform"
-        },
-        {
-          "id": "test_plugin_corpus_package_ttsc_plugin_auto_discovers_ttsc_lint_config_files"
-        },
-        {
-          "id": "test_plugin_corpus_prepare_builds_source_plugins_without_emitting_project_output"
-        },
-        {
-          "id": "test_plugin_corpus_prepare_loads_typescript_lint_config_without_path_ttsx"
-        },
-        {
-          "id": "test_plugin_corpus_relative_cache_dir_resolves_from_cwd_option"
         },
         {
           "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
@@ -607,12 +592,6 @@
           "id": "test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch"
         },
         {
-          "id": "test_plugin_corpus_source_plugin_build_failure_reports_go_compiler_stderr"
-        },
-        {
-          "id": "test_plugin_corpus_source_plugin_default_cache_is_workspace_local_content_cache"
-        },
-        {
           "id": "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project"
         },
         {
@@ -623,9 +602,6 @@
         },
         {
           "id": "test_plugin_corpus_ttsc_lint_option_changes_reuse_the_source_plugin_binary_cache"
-        },
-        {
-          "id": "test_plugin_corpus_ttsc_lint_surfaces_rule_violations_through_the_normal_failure_path"
         },
         {
           "id": "test_native_transformer_project_go_sidecar_handles_project_build"
@@ -641,9 +617,6 @@
         },
         {
           "id": "test_ttscservice_answers_a_file_named_through_a_linked_project_root"
-        },
-        {
-          "id": "test_buildsourceplugin_reclaims_dead_legacy_plugin_lock"
         },
         {
           "id": "test_package_artifact_gc_preserves_active_native_builds"
