@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import util from "node:util";
 
 import { TestExecutor } from "../../utils/src/TestExecutor";
 import { assertScenarioOwnership } from "./batch/assertScenarioOwnership";
@@ -28,7 +29,14 @@ const boundary = process.argv.find((argument) =>
 if (boundary !== undefined) {
   const { runCandidateBoundaries } =
     await import("./batch/runCandidateBoundaries");
-  await runCandidateBoundaries(boundary.slice(boundaryOption.length));
+  try {
+    await runCandidateBoundaries(boundary.slice(boundaryOption.length));
+  } catch (error) {
+    // Node prints an uncaught error two levels deep, which hides each case's
+    // own assertion below the cell and coverage aggregates.
+    console.error(util.inspect(error, { depth: Infinity }));
+    process.exitCode = 1;
+  }
 } else {
   const entries = batches.map((name) =>
     path.join(import.meta.dirname, "features", `test_e2e_${name}_batch.ts`),
