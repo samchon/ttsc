@@ -52,7 +52,9 @@ type Workspace = Pick<
  * 3. Join the unchanged CJS counter and raw directory digest to actual Go disk
  *    admission, then require A-B-A transient output with unstable proof and
  *    three actual not-current outcomes. Raw non-UTF-8 names remain conditional
- *    on their actual native byte preservation.
+ *    on their actual native byte preservation. The installed command names no
+ *    ttsx, and its PATH holds none, so the typed evaluation runs the ttsx
+ *    installed beside the launcher.
  * 4. Compile config-less and configured wrappers against the same discovered
  *    inputs. External wrappers share one upfront namespace with no eligible
  *    ancestor lint config; cwd fallback and local wrapper precedence remain
@@ -205,10 +207,12 @@ export function nativeLintConfigCorpus(
           ...(installed && {
             TTSC_BINARY: undefined,
             TTSC_TSGO_BINARY: installed.nativeCompiler,
-            TTSC_TTSX_BINARY: installed.ttsx,
+            // The typed config evaluator must find the ttsx shipped beside
+            // the installed launcher, not one the package manager put on PATH.
+            TTSC_TTSX_BINARY: undefined,
             TTSC_GO_CACHE_DIR: TestProject.sharedGoBuildCache(),
           }),
-          PATH: lintGoPath(),
+          PATH: installed ? withoutTtsx(lintGoPath()) : lintGoPath(),
           TTSC_E2E_TRACE: traceRoot,
           TTSC_LINT_TEST_CACHE_COUNTER: counter,
         },
@@ -1201,4 +1205,21 @@ function assertConfigEvaluationCounter(
   );
   assert.equal(matching.length, nativePids.length + descriptorPids.length);
   return records.length;
+}
+
+/**
+ * Drop each PATH directory that holds a `ttsx` executable, as an installation
+ * whose package manager links none would leave it.
+ */
+function withoutTtsx(value: string | undefined): string {
+  return (value ?? "")
+    .split(path.delimiter)
+    .filter(
+      (directory) =>
+        directory !== "" &&
+        !["ttsx", "ttsx.cmd", "ttsx.CMD", "ttsx.exe"].some((name) =>
+          fs.existsSync(path.join(directory, name)),
+        ),
+    )
+    .join(path.delimiter);
 }
