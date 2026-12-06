@@ -186,9 +186,7 @@ func TestNoAwaitInLoopMatchesExecutionPositionsAndImplicitAwaits(t *testing.T) {
 
   root := seedLintProject(t, noAwaitInLoopCompleteSource)
   seedLintRules(t, root, map[string]string{"no-await-in-loop": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" {
     t.Fatalf("command result mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

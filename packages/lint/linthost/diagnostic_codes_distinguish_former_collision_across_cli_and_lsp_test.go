@@ -42,12 +42,10 @@ stopped();
     t.Fatalf("former collision remains at TS%d", alertCode)
   }
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" {
     t.Fatalf("check result mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -59,13 +57,11 @@ stopped();
   }
 
   uri := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
-  code, stdout, stderr = captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-diagnostics",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--uri", uri,
-    })
+  code, stdout, stderr = runCommand(t, []string{
+    "lsp-diagnostics",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--uri", uri,
   })
   if code != 0 || stderr != "" {
     t.Fatalf("lsp-diagnostics mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

@@ -165,12 +165,10 @@ func seedFormatApplicabilityProject(t *testing.T, files []formatApplicabilityFil
 func assertFormatApplicability(t *testing.T, root string, files []formatApplicabilityFile) {
   t.Helper()
   for pass := 1; pass <= 2; pass++ {
-    code, stdout, stderr := captureCommandOutput(t, func() int {
-      return run([]string{
-        "format",
-        "--cwd", root,
-        "--plugins-json", lintManifest(t),
-      })
+    code, stdout, stderr := runCommand(t, []string{
+      "format",
+      "--cwd", root,
+      "--plugins-json", lintManifest(t),
     })
     if code != 0 || stdout != "" || stderr != "" {
       t.Fatalf("format pass %d mismatch: code=%d stdout=%q stderr=%q", pass, code, stdout, stderr)

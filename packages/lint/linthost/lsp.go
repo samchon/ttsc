@@ -153,6 +153,14 @@ type lspCommandOptions struct {
   tsconfig           string
   uri                string
   projectIdentity    publicrule.ProjectIdentity
+  stderr             io.Writer
+}
+
+func (o *lspCommandOptions) stderrWriter() io.Writer {
+  if o != nil && o.stderr != nil {
+    return o.stderr
+  }
+  return os.Stderr
 }
 
 // lspCommandIDs is the workspace/executeCommand ids owned by @ttsc/lint, shared
@@ -182,8 +190,12 @@ func lspCodeActionKinds() []string {
 // @evidenceExclude contracts/performance.md#efficient-algorithms The verb emits a fixed registry rather than choosing a project processing strategy.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The fixed command list requires no reusable compilation or request coordination.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns stdout; this verb acquires no handle or retained project state.
-func RunLSPCommandIDs([]string) int {
-  return writeJSON(lspCommandIDs())
+func RunLSPCommandIDs(args []string) int {
+  return runLSPCommandIDsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runLSPCommandIDsWithIO(_ []string, stdout, stderr io.Writer) int {
+  return writeJSONWithIO(stdout, stderr, lspCommandIDs())
 }
 
 // RunLSPCodeActionKinds prints the CodeActionKind values @ttsc/lint may return.
@@ -198,8 +210,12 @@ func RunLSPCommandIDs([]string) int {
 // @evidenceExclude contracts/performance.md#efficient-algorithms This fixed registry publication chooses no project processing algorithm.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work It coordinates no compiler work or cache consumers.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It retains no project or historical state and acquires no owned stream handle.
-func RunLSPCodeActionKinds([]string) int {
-  return writeJSON(lspCodeActionKinds())
+func RunLSPCodeActionKinds(args []string) int {
+  return runLSPCodeActionKindsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runLSPCodeActionKindsWithIO(_ []string, stdout, stderr io.Writer) int {
+  return writeJSONWithIO(stdout, stderr, lspCodeActionKinds())
 }
 
 // RunLSPDiagnostics prints lint diagnostics for one file URI as LSP JSON.
@@ -216,7 +232,11 @@ func RunLSPCodeActionKinds([]string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work The shared Program acquisition boundary permits the resident host to reuse its valid current Program under that owner's update/invalidation premises. The document loader obtains current rule policy through acquireRules and its dependency- and discovery-validated config cache; project-cycle reset belongs to the Program/request owner. This verb adds no response cache keyed only by URI, and equal document text alone does not validate project/rule results.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the acquisition-release callback when returned by the shared findings path; a one-shot callback drops the standalone checker while a resident host keeps its warm Program. Diagnostic arrays/range values and JSON buffers are response-local, with message string backing potentially shared with findings and the latest project-cycle memo retained by the Program. Config/Program caches retain separate state; this entry sets no finding/output-byte cap, cache eviction or caller deadline.
 func RunLSPDiagnostics(args []string) int {
-  opts, ok := parseLSPCommandOptions("lsp-diagnostics", args)
+  return runLSPDiagnosticsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runLSPDiagnosticsWithIO(args []string, stdout, stderr io.Writer) int {
+  opts, ok := parseLSPCommandOptionsWithIO("lsp-diagnostics", args, stderr)
   if !ok {
     return 2
   }
@@ -224,7 +244,7 @@ func RunLSPDiagnostics(args []string) int {
   if code != 0 {
     return code
   }
-  return writeJSON(result)
+  return writeJSONWithIO(stdout, stderr, result)
 }
 
 // RunLSPProjectDiagnostics prints the current project-rule publication without
@@ -242,7 +262,11 @@ func RunLSPDiagnostics(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work acquireRules validates recorded config dependencies and auto-discovery topology before resident memo reuse, and Program acquisition shares the resident host's current state when authorized; the one-shot publication does not introduce an independent stale project-result cache.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the returned acquisition callback before handling later failures. One-shot close drops the standalone checker; resident Program ownership remains with its host. Publication arrays and JSON buffers are temporary, while findings/message backing and the latest project-cycle memo can remain reachable from the current Program; delegated config caches have separate historical retention. There is no finding/output-byte cap, independent project-history cache or caller deadline here.
 func RunLSPProjectDiagnostics(args []string) int {
-  opts, ok := parseLSPCommandOptions("lsp-project-diagnostics", args)
+  return runLSPProjectDiagnosticsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runLSPProjectDiagnosticsWithIO(args []string, stdout, stderr io.Writer) int {
+  opts, ok := parseLSPCommandOptionsWithIO("lsp-project-diagnostics", args, stderr)
   if !ok {
     return 2
   }
@@ -250,7 +274,7 @@ func RunLSPProjectDiagnostics(args []string) int {
   if code != 0 {
     return code
   }
-  return writeJSON(result)
+  return writeJSONWithIO(stdout, stderr, result)
 }
 
 // computeLSPProjectDiagnostics evaluates only project rules and returns an
@@ -260,14 +284,15 @@ func RunLSPProjectDiagnostics(args []string) int {
 // the command prints null and the host keeps the producer's last good answer
 // instead of clearing it with a broken evaluation.
 func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnostics, int) {
+  stderr := opts.stderrWriter()
   rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine.SetCurrentDirectory(opts.cwd)
@@ -276,7 +301,7 @@ func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnosti
     defer closeProgram()
   }
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: %v\n", err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
   }
   if prog == nil {
@@ -337,7 +362,11 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
 // @evidence contracts/performance.md#reuse-equivalent-work Within one response, suggestions from the same immutable SourceFile share its content hash and line map. Rule loading uses acquireRules for dependency- and discovery-validated resident memo reuse, and resident acquisition remains the owning Program reuse boundary; an action's hash does not authorize stale execution.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the returned acquisition callback; one-shot close drops the standalone checker while resident Program ownership stays with its host. Source-hash maps and action/serialized-selection buffers are response-local. Returned commands carry plain selection data, not AST or compiler lease pointers, although titles/messages can share string backing with findings. The current Program can retain its latest project-cycle memo, and delegated caches retain separate state; no suggestion/output-byte cap, independent response-history cache or caller deadline is introduced.
 func RunLSPCodeActions(args []string) int {
-  opts, ok := parseLSPCommandOptions("lsp-code-actions", args)
+  return runLSPCodeActionsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runLSPCodeActionsWithIO(args []string, stdout, stderr io.Writer) int {
+  opts, ok := parseLSPCommandOptionsWithIO("lsp-code-actions", args, stderr)
   if !ok {
     return 2
   }
@@ -345,7 +374,7 @@ func RunLSPCodeActions(args []string) int {
   if code != 0 {
     return code
   }
-  return writeJSON(actions)
+  return writeJSONWithIO(stdout, stderr, actions)
 }
 
 // computeLSPCodeActions builds the code actions for one file URI/range. Split
@@ -433,19 +462,32 @@ func computeLSPCodeActions(opts *lspCommandOptions) ([]lspCodeAction, int) {
 // @evidence contracts/performance.md#reuse-equivalent-work All edits in a pass share one rule/Program generation. Changed text requires another parse/check; a prior finding cannot be reused solely because its URI matches. Existing rule/descriptor acquisition caches retain their own validated-input boundaries.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary creation paths clean up on setup failure and defer removal after transfer. Per-pass close drops standalone checkers; ordinary Program references and selection/edit buffers become reclaimable when released. Suggestion acquisition defers its returned callback, preserving resident ownership where applicable. Copied project, uncapped stdin, original/transformed strings, endpoint/output buffers and shared publisher/cache state retain their respective owners; removal errors are best effort and caches have separate historical policies. The command adds no byte or evaluator-runtime bound or caller cancellation deadline.
 func RunLSPExecuteCommand(args []string) int {
-  opts, ok := parseLSPCommandOptions("lsp-execute-command", args)
+  return runLSPExecuteCommandWithIO(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func runLSPExecuteCommandWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+  if stdin == nil {
+    stdin = strings.NewReader("")
+  }
+  if stdout == nil {
+    stdout = io.Discard
+  }
+  if stderr == nil {
+    stderr = io.Discard
+  }
+  opts, ok := parseLSPCommandOptionsWithIO("lsp-execute-command", args, stderr)
   if !ok {
     return 2
   }
   if opts.command != commandLintFixAll &&
     opts.command != commandLintApplySuggestion &&
     opts.command != commandFormatDocument {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint lsp-execute-command: unknown command %q\n", opts.command)
+    fmt.Fprintf(stderr, "@ttsc/lint lsp-execute-command: unknown command %q\n", opts.command)
     return 2
   }
   uri, err := firstURIArgument(opts.argumentsJSON)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   opts.uri = uri
@@ -454,7 +496,7 @@ func RunLSPExecuteCommand(args []string) int {
     if code != 0 {
       return code
     }
-    return writeJSON(edit)
+    return writeJSONWithIO(stdout, stderr, edit)
   }
   // --content-stdin supplies the live document buffer for formatting. AST/source
   // rule sets use a single-file parse; checker-dependent contributors use a
@@ -463,27 +505,34 @@ func RunLSPExecuteCommand(args []string) int {
   // scope (lint-class fixes can require a type checker), so it falls back to
   // the disk-based path below.
   if opts.contentStdin && opts.command == commandFormatDocument {
-    content, err := io.ReadAll(os.Stdin)
+    content, err := io.ReadAll(stdin)
     if err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint lsp-execute-command: read --content-stdin: %v\n", err)
+      fmt.Fprintf(stderr, "@ttsc/lint lsp-execute-command: read --content-stdin: %v\n", err)
       return 2
     }
     edit, code := lspFormatBuffer(string(content), opts)
     if code != 0 {
       return code
     }
-    return writeJSON(edit)
+    return writeJSONWithIO(stdout, stderr, edit)
   }
   edit, code := lspWorkspaceEditForCommand(opts)
   if code != 0 {
     return code
   }
-  return writeJSON(edit)
+  return writeJSONWithIO(stdout, stderr, edit)
 }
 
 func parseLSPCommandOptions(name string, args []string) (*lspCommandOptions, bool) {
+  return parseLSPCommandOptionsWithIO(name, args, os.Stderr)
+}
+
+func parseLSPCommandOptionsWithIO(name string, args []string, stderr io.Writer) (*lspCommandOptions, bool) {
+  if stderr == nil {
+    stderr = io.Discard
+  }
   fs := flag.NewFlagSet(name, flag.ContinueOnError)
-  fs.SetOutput(os.Stderr)
+  fs.SetOutput(stderr)
   cwd := fs.String("cwd", "", "")
   tsconfig := fs.String("tsconfig", "tsconfig.json", "")
   pluginsJSON := fs.String("plugins-json", "", "")
@@ -499,12 +548,12 @@ func parseLSPCommandOptions(name string, args []string) (*lspCommandOptions, boo
   }
   resolvedCwd, err := resolveCwd(*cwd)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, false
   }
   projectIdentity, err := decodeProjectIdentity(*projectContextJSON)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, false
   }
   return &lspCommandOptions{
@@ -519,17 +568,19 @@ func parseLSPCommandOptions(name string, args []string) (*lspCommandOptions, boo
     tsconfig:           *tsconfig,
     uri:                *uri,
     projectIdentity:    projectIdentity,
+    stderr:             stderr,
   }, true
 }
 
 func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Finding, *program, func(), int) {
+  stderr := opts.stderrWriter()
   if opts.uri == "" {
-    fmt.Fprintln(os.Stderr, "@ttsc/lint: lsp command requires --uri")
+    fmt.Fprintln(stderr, "@ttsc/lint: lsp command requires --uri")
     return nil, nil, nil, 2
   }
   target, err := filePathFromURI(opts.uri)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, nil, nil, 2
   }
   rules, err := loadLSPCommandRules(
@@ -540,18 +591,18 @@ func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Findin
     includeFormatDefaults,
   )
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, nil, nil, 2
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, nil, nil, 2
   }
   engine.SetCurrentDirectory(opts.cwd)
   prog, parseDiags, closeProgram, err := acquireProgram(opts, engine.needsStandalone)
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: %v\n", err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, nil, nil, 2
   }
   if len(parseDiags) > 0 {
@@ -859,15 +910,16 @@ func lspSuggestionFingerprint(finding *Finding, suggestion Suggestion) string {
 }
 
 func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
+  stderr := opts.stderrWriter()
   target, err := filePathFromURI(opts.uri)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   physicalCwd := realProjectPath(opts.cwd)
   physicalTarget := realProjectPath(target)
   if _, ok := projectRelativePath(physicalCwd, physicalTarget); !ok {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
+    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
     return nil, 2
   }
   if lspProjectTargetHasSegment(opts, "node_modules") {
@@ -875,7 +927,7 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
   }
   selection, err := suggestionSelectionArgument(opts.argumentsJSON)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   current, err := os.ReadFile(physicalTarget)
@@ -946,9 +998,10 @@ func suggestionSelectionArgument(raw string) (lspSuggestionSelection, error) {
 }
 
 func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
+  stderr := opts.stderrWriter()
   target, err := filePathFromURI(opts.uri)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   if lspProjectTargetHasSegment(opts, "node_modules") {
@@ -964,12 +1017,12 @@ func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int
   physicalCwd := realProjectPath(opts.cwd)
   physicalTarget := realProjectPath(target)
   if _, ok := projectRelativePath(physicalCwd, physicalTarget); !ok {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
+    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
     return nil, 2
   }
   original, err := os.ReadFile(target)
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: read %s: %v\n", target, err)
+    fmt.Fprintf(stderr, "@ttsc/lint: read %s: %v\n", target, err)
     return nil, 2
   }
   return lspWorkspaceEditForSeededCommand(opts, target, string(original), nil)
@@ -989,6 +1042,7 @@ func lspWorkspaceEditForSeededCommand(
   original string,
   sourceOverlay *string,
 ) (*lspWorkspaceEdit, int) {
+  stderr := opts.stderrWriter()
   // These private transitions observe the existing operations, including
   // cleanup. They do not add a deadline or replace the command's response.
   observation := newLintTraceInvocation()
@@ -1004,7 +1058,7 @@ func lspWorkspaceEditForSeededCommand(
     "tempRoot": tempRoot, "target": tempTarget, "tsconfig": tempTsconfig, "error": fmt.Sprint(err),
   })
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   defer func() {
@@ -1015,11 +1069,11 @@ func lspWorkspaceEditForSeededCommand(
 
   if sourceOverlay != nil {
     if err := os.MkdirAll(filepath.Dir(tempTarget), 0o755); err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: create dirty-buffer directory: %v\n", err)
+      fmt.Fprintf(stderr, "@ttsc/lint: create dirty-buffer directory: %v\n", err)
       return nil, 2
     }
     if err := os.WriteFile(tempTarget, []byte(*sourceOverlay), 0o600); err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: seed dirty buffer %s: %v\n", target, err)
+      fmt.Fprintf(stderr, "@ttsc/lint: seed dirty buffer %s: %v\n", target, err)
       return nil, 2
     }
   }
@@ -1035,12 +1089,12 @@ func lspWorkspaceEditForSeededCommand(
   )
   observation.record("lsp-command-rules-returned", map[string]any{"error": fmt.Sprint(err)})
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine := newEngineWithResolver(rules, opts.command == commandFormatDocument)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   // The seeded command's Program opens in the temporary workspace.
@@ -1060,7 +1114,7 @@ func lspWorkspaceEditForSeededCommand(
     })
     observation.record("lsp-command-program-returned", map[string]any{"pass": pass, "parseDiagnostics": len(parseDiags), "error": fmt.Sprint(err)})
     if err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: %v\n", err)
+      fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
       return nil, 2
     }
     if len(parseDiags) > 0 {
@@ -1075,7 +1129,7 @@ func lspWorkspaceEditForSeededCommand(
     targetFile := prog.findSourceFile(tempTarget)
     if targetFile == nil {
       prog.close()
-      fmt.Fprintf(os.Stderr,
+      fmt.Fprintf(stderr,
         "@ttsc/lint: LSP %s: target source file %s is not in the program\n",
         opts.command, tempTarget)
       return nil, 2
@@ -1104,7 +1158,7 @@ func lspWorkspaceEditForSeededCommand(
     fixed, err := applyFindingFixes(tempRoot, findings)
     observation.record("lsp-command-fixes-returned", map[string]any{"pass": pass, "fixed": fixed, "error": fmt.Sprint(err)})
     if err != nil {
-      fmt.Fprintln(os.Stderr, err)
+      fmt.Fprintln(stderr, err)
       return nil, 3
     }
     if fixed == 0 {
@@ -1113,14 +1167,14 @@ func lspWorkspaceEditForSeededCommand(
     }
   }
   if !converged {
-    fmt.Fprintf(os.Stderr,
+    fmt.Fprintf(stderr,
       "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",
       opts.command, maxPasses)
     return nil, 2
   }
   next, err := os.ReadFile(tempTarget)
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: read cascaded %s: %v\n", tempTarget, err)
+    fmt.Fprintf(stderr, "@ttsc/lint: read cascaded %s: %v\n", tempTarget, err)
     return nil, 2
   }
   return workspaceEditForFullDocument(opts.uri, original, string(next)), 0
@@ -1139,9 +1193,10 @@ func lspWorkspaceEditForSeededCommand(
 // Returns the same WorkspaceEdit shape as the disk path, or (nil, 0) on a
 // no-op (no fixable findings, or text unchanged after convergence).
 func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
+  stderr := opts.stderrWriter()
   target, err := filePathFromURI(opts.uri)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   // Guard rails mirror lspWorkspaceEditForCommand: skip targets outside the
@@ -1149,7 +1204,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
   physicalCwd := realProjectPath(opts.cwd)
   physicalTarget := realProjectPath(target)
   if _, ok := projectRelativePath(physicalCwd, physicalTarget); !ok {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
+    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
     return nil, 2
   }
   if lspProjectTargetHasSegment(opts, "node_modules") {
@@ -1164,12 +1219,12 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     true,
   )
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine := newEngineWithResolver(resolver, true)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine.SetCurrentDirectory(opts.cwd)
@@ -1197,7 +1252,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
   // `target`, which filePathFromURI made absolute.
   parseName, ok := shimtspath.TryRootedFilePathFromAbsolute(target)
   if !ok {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
+    fmt.Fprintf(stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
     return nil, 2
   }
   for pass := 0; pass < maxFormatPasses; pass++ {
@@ -1216,7 +1271,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     text = next
   }
   if !converged {
-    fmt.Fprintf(os.Stderr,
+    fmt.Fprintf(stderr,
       "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",
       opts.command, maxFormatPasses)
     return nil, 2
@@ -1690,14 +1745,20 @@ func sourceFileLSPPosition(file *shimast.SourceFile, offset int) lspPosition {
   return lspPosition{Line: line, Character: int(character)}
 }
 
-func writeJSON(value any) int {
+func writeJSONWithIO(stdout, stderr io.Writer, value any) int {
+  if stdout == nil {
+    stdout = io.Discard
+  }
+  if stderr == nil {
+    stderr = io.Discard
+  }
   data, err := json.Marshal(value)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
-  if _, err := fmt.Fprintln(os.Stdout, string(data)); err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: write JSON output: %v\n", err)
+  if _, err := fmt.Fprintln(stdout, string(data)); err != nil {
+    fmt.Fprintf(stderr, "@ttsc/lint: write JSON output: %v\n", err)
     return 3
   }
   return 0

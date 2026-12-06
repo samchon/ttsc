@@ -15,9 +15,7 @@ func assertMigratedNoUnusedExpressionRendering(t *testing.T, mainSource, jsxSour
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"noEmit":true,"rootDir":"src","jsx":"preserve"},"include":["src"]}`)
   writeFile(t, filepath.Join(root, "package.json"), `{"private":true,"dependencies":{"@ttsc/lint":"*"}}`)
   seedLintRules(t, root, map[string]string{"no-unused-expressions": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr, "")
   pattern := regexp.MustCompile(`(?m)(main\.ts|default-jsx\.tsx):(\d+):\d+\s+-\s+(error|warning)\s+TS\d+:\s*\[([@\w/-]+)\]`)
   actual := map[string][]ruleExpectation{

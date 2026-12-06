@@ -3,6 +3,7 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "io"
   "os"
   "sort"
   "sync"
@@ -30,42 +31,52 @@ const maxFormatPasses = 10
 // @evidence contracts/performance.md#reuse-equivalent-work One resolved format policy and Engine serve the cascade, with Programs refreshed after modifying passes to avoid stale source positions. The configured/default options remain the invocation's policy snapshot; config evaluation and resolver metadata have their own validity premises. No cross-command sharing of effectful source writes is inferred from matching options.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program reloads close the previous standalone checker and the deferred final close drops the current checker on normal/error returns after acquisition. Ordinary Program/finding/edit/output references become reclaimable when no longer held; Engine/resolver state lasts for the invocation and shared cache/registry state has separate owners. No source-byte cap, caller cancellation deadline or rollback of earlier file writes is established here.
 func RunFormat(args []string) int {
-  opts, err := parseSubcommandFlags("format", args)
+  return runFormatWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runFormatWithIO(args []string, stdout, stderr io.Writer) int {
+  if stdout == nil {
+    stdout = io.Discard
+  }
+  if stderr == nil {
+    stderr = io.Discard
+  }
+  opts, err := parseSubcommandFlagsWithIO("format", args, stdout, stderr)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   if opts.emit {
-    fmt.Fprintln(os.Stderr, "@ttsc/lint format: --emit is not supported")
+    fmt.Fprintln(stderr, "@ttsc/lint format: --emit is not supported")
     return 2
   }
   opts.noEmit = true
-  return runFormat(opts)
+  return runFormat(opts, stdout, stderr)
 }
 
 // runFormat is the internal implementation of RunFormat. It drives the
 // cascade loop and applies format-rule edits until convergence.
-func runFormat(opts *subcommandOpts) int {
+func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
   rules, err := loadFormatRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   resolver, err := newFormatCommandResolver(rules, opts.cwd, "")
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   engine := newEngineWithResolver(resolver, true)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return 2
   }
   engine.SetSerial(opts.singleThreaded)
   engine.SetCurrentDirectory(opts.cwd)
   needsRuleChecker := engine.needsStandalone
 
-  prog, code := loadFixProgram(opts, needsRuleChecker)
+  prog, code := loadFixProgram(opts, needsRuleChecker, stderr)
   if code != 0 {
     return code
   }
@@ -83,7 +94,7 @@ func runFormat(opts *subcommandOpts) int {
     findings := prog.runWriteScopedCycle(engine)
     fixed, err := applyFindingFixes(opts.cwd, filterFormatFindings(findings))
     if err != nil {
-      fmt.Fprintln(os.Stderr, err)
+      fmt.Fprintln(stderr, err)
       return 3
     }
     if fixed == 0 {
@@ -91,7 +102,7 @@ func runFormat(opts *subcommandOpts) int {
       break
     }
     totalFixes += fixed
-    prog, code = reloadFixProgram(prog, opts, needsRuleChecker)
+    prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr)
     if code != 0 {
       return code
     }
@@ -103,14 +114,14 @@ func runFormat(opts *subcommandOpts) int {
     // and a non-zero exit code so a CI gate like
     // `ttsc format && echo done` does not silently accept the
     // non-idempotent state.
-    fmt.Fprintf(os.Stderr,
+    fmt.Fprintf(stderr,
       "@ttsc/lint: format cascade did not converge after %d passes; rerun or check for a non-idempotent format rule\n",
       maxFormatPasses)
     return 2
   }
 
   if opts.verbose && totalFixes > 0 {
-    fmt.Fprintf(os.Stdout, "@ttsc/lint: formatted=%d edits\n", totalFixes)
+    fmt.Fprintf(stdout, "@ttsc/lint: formatted=%d edits\n", totalFixes)
   }
   return 0
 }

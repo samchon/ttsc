@@ -37,12 +37,10 @@ JSON.stringify(asNumber());
 `)
   seedLintRules(t, root, map[string]string{"typescript/no-unsafe-return": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/no-unsafe-return]") {
     t.Fatalf("no-unsafe-return diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

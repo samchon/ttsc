@@ -28,12 +28,10 @@ func TestCommandCheckReportsImportedSiblingWorkspaceSource(t *testing.T) {
   )
   seedLintRules(t, consumer, map[string]string{"no-var": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", consumer,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", consumer,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" {
     t.Fatalf("check mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

@@ -24,9 +24,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns the shared check-command conflict path; build has its own front-door variant and ordinary forwarded options are checked separately.
 // @evidence contracts/testing.md#execution-ownership TestCommandRejectsConflictingEmitFlags is a selected Go unit entry calling command dispatch or its owning helper in-process; output capture observes the owned stdout/stderr route without building a native artifact, installing a consumer or spawning a product process.
 func TestCommandRejectsConflictingEmitFlags(t *testing.T) {
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--emit", "--noEmit"})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--emit", "--noEmit"})
   if code != 2 || stdout != "" || !strings.Contains(stderr, "mutually exclusive") {
     t.Fatalf("flag conflict mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

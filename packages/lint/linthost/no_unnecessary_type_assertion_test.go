@@ -33,12 +33,10 @@ JSON.stringify(value);
     "typescript/no-unnecessary-type-assertion": "error",
   })
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/no-unnecessary-type-assertion]") {
     t.Fatalf("no-unnecessary-type-assertion diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

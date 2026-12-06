@@ -33,11 +33,9 @@ func runNoFloatingPromisesProjectCase(
       "typescript/no-floating-promises": setting,
     },
   })
-  return captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  return runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
 }

@@ -28,12 +28,10 @@ func assertNoFallthroughCommandMarkersForFile(t *testing.T, fileName, source str
 
   root := seedLintProjectFile(t, fileName, source)
   seedLintRules(t, root, map[string]string{"no-fallthrough": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
 
   expectedCode := 0

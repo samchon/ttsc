@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "io"
   "strings"
   "testing"
 
@@ -43,7 +44,7 @@ func TestProjectHintPublicationFiltersMalformedAndRecoversPanic(t *testing.T) {
     },
   }
   snapshot := publicrule.ProjectRuleResult{Status: publicrule.ProjectRulePassed, State: "ready"}
-  hints := ruleHints(malformed.name, malformed, projectCycleResult{}, snapshot)
+  hints := ruleHints(io.Discard, malformed.name, malformed, projectCycleResult{}, snapshot)
   if len(hints) != 1 || hints[0] != valid {
     t.Fatalf("malformed hints should be dropped without disturbing valid items: %#v", hints)
   }
@@ -55,8 +56,8 @@ func TestProjectHintPublicationFiltersMalformedAndRecoversPanic(t *testing.T) {
     },
   }
   var recovered []publicrule.Hint
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    recovered = ruleHints(panicking.name, panicking, projectCycleResult{}, snapshot)
+  code, stdout, stderr := captureCommandOutput(t, func(_, stderr io.Writer) int {
+    recovered = ruleHints(stderr, panicking.name, panicking, projectCycleResult{}, snapshot)
     return 0
   })
   if code != 0 || stdout != "" || len(recovered) != 0 ||

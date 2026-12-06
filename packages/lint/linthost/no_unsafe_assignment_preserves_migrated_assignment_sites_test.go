@@ -24,7 +24,7 @@ func TestNoUnsafeAssignmentPreservesMigratedAssignmentSites(t *testing.T) {
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true,"rootDir":"src"},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(root, "package.json"), `{"devDependencies":{"@ttsc/lint":"*"}}`)
   seedLintRules(t, root, map[string]string{"typescript/no-unsafe-assignment": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int { return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)}) })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   var lines []int
   for _, match := range noUnsafeAssignmentRenderedDiagnostic.FindAllStringSubmatch(noUnsafeAssignmentANSI.ReplaceAllString(stderr, ""), -1) {
     line, err := strconv.Atoi(match[1])

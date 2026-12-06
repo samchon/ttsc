@@ -25,12 +25,10 @@ import (
 func TestCommandCheckWarnsUnknownRules(t *testing.T) {
   root := seedLintProject(t, "export const value = 1;\n")
   seedLintRules(t, root, map[string]string{"never-existed": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || !strings.Contains(stderr, "ignoring unknown rule") {
     t.Fatalf("unknown-rule warning mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

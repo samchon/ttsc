@@ -40,12 +40,10 @@ JSON.stringify(new Chainable());
 `)
   seedLintRules(t, root, map[string]string{"typescript/prefer-return-this-type": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/prefer-return-this-type]") {
     t.Fatalf("prefer-return-this-type diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

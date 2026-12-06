@@ -23,9 +23,7 @@ func assertMigratedTypedRuleCase(
   writeFile(t, filepath.Join(root, "tsconfig.json"), config)
   writeFile(t, filepath.Join(root, "package.json"), packageConfig)
   seedLintConfig(t, root, map[string]any{"rules": map[string]any{rule: setting}})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr, "")
   pattern := regexp.MustCompile(`(?m)main\.ts:(\d+):\d+\s+-\s+(error|warning)\s+TS\d+:\s*\[([@\w/-]+)\]`)
   actual := []ruleExpectation{}

@@ -27,12 +27,10 @@ import (
 func TestCommandCheckRelatesFilesToTheProjectDirectory(t *testing.T) {
   root := seedLintProjectFile(t, "Bad_Dir/good-file.ts", "export const value = 1;\n")
   seedLintRules(t, root, map[string]string{"unicorn/filename-case": "error"})
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, _, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || !strings.Contains(stderr, "Directory name `Bad_Dir`") {
     t.Fatalf("the project directory was not the one the Program opened: code=%d stderr=%q", code, stderr)

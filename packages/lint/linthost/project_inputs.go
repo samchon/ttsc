@@ -3,6 +3,7 @@ package linthost
 import (
   "errors"
   "fmt"
+  "io"
   "net/url"
   "os"
   slashpath "path"
@@ -56,7 +57,11 @@ type ProjectInputSnapshot struct {
 // @evidence contracts/performance.md#reuse-equivalent-work acquireRules shares a dependency-validated resolver memo when installed by the resident host and delegates executable evaluation cache premises otherwise. Project-input providers receive current resolved policy each query; this entry adds no independent topology-response cache or Program cache. Equivalent caller reuse must include rule/config/declared-input validity, not only matching project-root spelling.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Input contexts/options, copied declaration records, deduplication maps, normalized arrays and JSON buffers are temporary for the query; the published snapshot transfers plain path/pattern data rather than a Program/watcher lease. Provider-owned data and config/resident memo state have separate lifetimes. The operation creates no watcher or child task directly, but delegated evaluation owns its resources; no dependency/byte cap, cache eviction or caller deadline is introduced.
 func RunProjectInputs(args []string) int {
-  opts, ok := parseLSPCommandOptions("project-inputs", args)
+  return runProjectInputsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runProjectInputsWithIO(args []string, stdout, stderr io.Writer) int {
+  opts, ok := parseLSPCommandOptionsWithIO("project-inputs", args, stderr)
   if !ok {
     return 2
   }
@@ -64,16 +69,17 @@ func RunProjectInputs(args []string) int {
   if code != 0 {
     return code
   }
-  return writeJSON(snapshot)
+  return writeJSONWithIO(stdout, stderr, snapshot)
 }
 
 // computeProjectInputs builds the dependency snapshot for one project. Split
 // from RunProjectInputs so the resident daemon can answer the same verb without
 // a process per question, the same split hints and graph-nodes take.
 func computeProjectInputs(opts *lspCommandOptions) (ProjectInputSnapshot, int) {
+  stderr := opts.stderrWriter()
   resolver, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return ProjectInputSnapshot{}, 2
   }
   identity := normalizeProjectIdentity(
@@ -83,12 +89,12 @@ func computeProjectInputs(opts *lspCommandOptions) (ProjectInputSnapshot, int) {
   )
   snapshot, err := collectProjectInputs(resolver, identity)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return ProjectInputSnapshot{}, 2
   }
   arguments, err := prepareCompilerArguments(opts.cwd, cachedvfs.From(osvfs.FS()), nil, "")
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return ProjectInputSnapshot{}, 2
   }
   // Argument observations precede graph-nodes. Even a currently missing or

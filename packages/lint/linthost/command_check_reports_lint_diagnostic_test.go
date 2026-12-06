@@ -27,12 +27,10 @@ import (
 func TestCommandCheckReportsLintDiagnostic(t *testing.T) {
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[no-var]") {
     t.Fatalf("check diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

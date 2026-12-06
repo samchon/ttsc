@@ -40,17 +40,15 @@ func TestCommandCheckAppliesForwardedTsgoFlag(t *testing.T) {
 `)
   writeFile(t, filepath.Join(root, "src", "main.ts"),
     "export const len = (x: string | null): number => x.length;\n")
-  baseline, baselineOut, baselineErr := captureCommandOutput(t, func() int { return run([]string{"check", "--cwd", root}) })
+  baseline, baselineOut, baselineErr := runCommand(t, []string{"check", "--cwd", root})
   if baseline != 0 || baselineOut != "" || baselineErr != "" {
     t.Fatalf("authored strict:false baseline should be clean: %d / %q / %q", baseline, baselineOut, baselineErr)
   }
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--tsgo-args", `["--strict"]`,
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--tsgo-args", `["--strict"]`,
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "possibly") {
     t.Fatalf("forwarded --strict not applied: code=%d stdout=%q stderr=%q", code, stdout, stderr)

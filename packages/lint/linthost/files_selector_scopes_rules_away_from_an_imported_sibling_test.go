@@ -31,12 +31,10 @@ func TestFilesSelectorScopesRulesAwayFromAnImportedSibling(t *testing.T) {
   )
   seedLintRules(t, consumer, map[string]string{"no-var": "error"})
 
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", consumer,
-      "--plugins-json", lintManifest(t),
-    })
+  code, _, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", consumer,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 ||
     !diagnosticOutputContains(stderr, "main.ts") ||
@@ -51,12 +49,10 @@ func TestFilesSelectorScopesRulesAwayFromAnImportedSibling(t *testing.T) {
     "files": []any{"src/**/*.ts"},
     "rules": map[string]any{"no-var": "error"},
   })
-  code, _, stderr = captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", consumer,
-      "--plugins-json", lintManifest(t),
-    })
+  code, _, stderr = runCommand(t, []string{
+    "check",
+    "--cwd", consumer,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || !diagnosticOutputContains(stderr, "main.ts") {
     t.Fatalf("scoped config stopped reporting the consumer: code=%d stderr=%q", code, stderr)

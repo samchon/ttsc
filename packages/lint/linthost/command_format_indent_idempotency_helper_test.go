@@ -39,10 +39,8 @@ func assertFormatResultWithFormat(t *testing.T, src, want string, format map[str
   t.Helper()
   root := seedLintProject(t, src)
   seedLintConfig(t, root, map[string]any{"format": format})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "format", "--cwd", root, "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "format", "--cwd", root, "--plugins-json", lintManifest(t),
   })
   if code != 0 {
     t.Fatalf("format failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)

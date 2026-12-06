@@ -23,17 +23,15 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual graph-nodes command dispatch for a valid project with an unrelated jsdoc rule returns success, no stderr and a decoded nonnil empty GraphNode array rather than null or fabricated artifacts.
 // @evidence contracts/testing.md#independent-expectations Without a configured graph publisher the public response is an empty JSON array and status zero; a literal unrelated syntax rule does not imply artifacts. Decoding distinguishes the published empty-array contract from null independently of serialization spelling.
 // @evidence contracts/testing.md#distinguishing-cases The project and lint configuration are valid, so success cannot be explained by accepting invalid configuration; nonnil emptiness rejects both null and invented nodes. This entry verifies the observable response, not whether a Program allocation occurred internally.
-// @evidence contracts/testing.md#execution-ownership The command front door, real config loader and JSON serialization execute in-process over an authored temporary project; captureCommandOutput inspects actual streams and status. No installed consumer, native artifact producer or child process is used.
+// @evidence contracts/testing.md#execution-ownership The command front door, real config loader and JSON serialization execute in-process over an authored temporary project; runCommand inspects isolated in-memory streams and status. No installed consumer, native artifact producer or child process is used.
 func TestGraphNodesPublishesNothingWithoutAPublisher(t *testing.T) {
   root := seedLintProject(t, "/** Public value. */\nexport const value = 1;\n")
   seedLintRules(t, root, map[string]string{"jsdoc/check-tag-names": "warn"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "graph-nodes",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "graph-nodes",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stderr != "" {
     t.Fatalf("graph-nodes mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

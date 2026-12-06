@@ -26,13 +26,11 @@ func TestLSPHintsSkipsTheProgramWhenNothingPublishes(t *testing.T) {
   root := seedLintProject(t, "export const value = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-hints",
-      "--cwd", root,
-      "--tsconfig", filepath.Join(root, "no-such-tsconfig.json"),
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-hints",
+    "--cwd", root,
+    "--tsconfig", filepath.Join(root, "no-such-tsconfig.json"),
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 {
     t.Fatalf("lsp-hints exit: want 0, got %d (stderr %q)", code, stderr)

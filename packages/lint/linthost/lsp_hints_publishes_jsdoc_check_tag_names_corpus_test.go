@@ -26,12 +26,10 @@ func TestLSPHintsPublishesJSDocCheckTagNamesCorpus(t *testing.T) {
   root := seedLintProject(t, "/** Public value. */\nexport const value = 1;\n")
   seedLintRules(t, root, map[string]string{"jsdoc/check-tag-names": "warn"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-hints",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-hints",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stderr != "" {
     t.Fatalf("lsp-hints mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

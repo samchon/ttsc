@@ -32,7 +32,7 @@ func TestCommandCheckPreservesCompilerArgumentCwd(t *testing.T) {
   t.Setenv(tsgoArgsEnv, `["@args.rsp"]`)
   t.Setenv(tsgoArgsCwdEnv, a)
   args := []string{"check", "--cwd", b, "--plugins-json", lintManifest(t)}
-  code, stdout, stderr := captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr := runCommand(t, args)
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[no-var]") || !strings.Contains(stderr, "main.ts") {
     t.Fatalf("selected B rule did not run: %d / %q / %q", code, stdout, stderr)
   }

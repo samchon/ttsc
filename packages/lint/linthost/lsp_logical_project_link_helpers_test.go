@@ -115,13 +115,11 @@ func runLSPApplySuggestionForTest(t *testing.T, root string, arguments []json.Ra
   if err != nil {
     t.Fatal(err)
   }
-  return captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-execute-command",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--command", commandLintApplySuggestion,
-      "--arguments-json", string(raw),
-    })
+  return runCommand(t, []string{
+    "lsp-execute-command",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--command", commandLintApplySuggestion,
+    "--arguments-json", string(raw),
   })
 }

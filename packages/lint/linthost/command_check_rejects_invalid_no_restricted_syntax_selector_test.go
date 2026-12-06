@@ -31,9 +31,7 @@ func TestCommandCheckRejectsInvalidNoRestrictedSyntaxSelector(t *testing.T) {
       "no-restricted-syntax": []any{"error", "CallExpression["},
     },
   })
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" || !strings.Contains(stderr, `invalid options for rule "no-restricted-syntax"`) ||
     !strings.Contains(stderr, "invalid selector") || strings.Contains(stderr, "[no-restricted-syntax]") {
     t.Fatalf("invalid command path mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

@@ -22,13 +22,11 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-process Go unit: calls run with the format subcommand against a temp-dir project; no child process, built binary or installed consumer.
 func TestCommandFormatRejectsEmitFlag(t *testing.T) {
   root := seedLintProject(t, "const value = 1;\nJSON.stringify(value);\n")
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "format",
-      "--emit",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "format",
+    "--emit",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 {
     t.Fatalf("expected exit code 2, got code=%d stdout=%q stderr=%q", code, stdout, stderr)

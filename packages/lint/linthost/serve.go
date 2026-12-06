@@ -253,7 +253,20 @@ type serveLSPResponse struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Fixed session options define Program keys, and caller-reported compatible changed sources use compiler updates; unknown non-external topology changes drop entries and checker-bearing entries satisfy checker-free requests. Acquisition clears the previous project-cycle memo before each reused evaluation. Rule-config memo reuse separately validates recorded config files, dependency fingerprints and auto-discovery topology. Omitted changes or incorrect external classifications are not independently discovered by this protocol, and effectful verb results have no address-only cache.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; upgrades/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
 func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
-  base, ok := parseLSPCommandOptions("lsp-serve", args)
+  return runLSPServeWithIO(in, out, os.Stderr, args)
+}
+
+func runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  if in == nil {
+    in = strings.NewReader("")
+  }
+  if out == nil {
+    out = io.Discard
+  }
+  if errOut == nil {
+    errOut = io.Discard
+  }
+  base, ok := parseLSPCommandOptionsWithIO("lsp-serve", args, errOut)
   if !ok {
     return 2
   }
@@ -273,13 +286,13 @@ func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
     raw, err := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
       if err := handleServeLSPLine(line, base, encoder); err != nil {
-        fmt.Fprintf(os.Stderr, "@ttsc/lint lsp-serve: write error: %v\n", err)
+        fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: write error: %v\n", err)
         return 2
       }
     }
     if err != nil {
       if err != io.EOF {
-        fmt.Fprintf(os.Stderr, "@ttsc/lint lsp-serve: read error: %v\n", err)
+        fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: read error: %v\n", err)
         return 2
       }
       return 0
@@ -292,9 +305,10 @@ func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
 // the daemon and every document with it — the resident analog of the one-shot
 // process's isolation.
 func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Encoder) (writeErr error) {
+  stderr := base.stderrWriter()
   defer func() {
     if recovered := recover(); recovered != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint lsp-serve: request panicked: %v\n", recovered)
+      fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: request panicked: %v\n", recovered)
       writeErr = encoder.Encode(serveLSPResponse{Code: 2})
     }
   }()
@@ -362,7 +376,7 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // A bare invalidate carries no verb; acknowledge it.
     return encoder.Encode(serveLSPResponse{Code: 0})
   default:
-    fmt.Fprintf(os.Stderr, "@ttsc/lint lsp-serve: unknown verb %q\n", req.Verb)
+    fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: unknown verb %q\n", req.Verb)
     return encoder.Encode(serveLSPResponse{Code: 2})
   }
 }

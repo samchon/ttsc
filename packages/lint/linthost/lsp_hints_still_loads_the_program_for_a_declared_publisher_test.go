@@ -25,13 +25,11 @@ func TestLSPHintsStillLoadsTheProgramForADeclaredPublisher(t *testing.T) {
   root := seedLintProject(t, "/** Public value. */\nexport const value = 1;\n")
   seedLintRules(t, root, map[string]string{"jsdoc/check-tag-names": "warn"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-hints",
-      "--cwd", root,
-      "--tsconfig", filepath.Join(root, "no-such-tsconfig.json"),
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "lsp-hints",
+    "--cwd", root,
+    "--tsconfig", filepath.Join(root, "no-such-tsconfig.json"),
+    "--plugins-json", lintManifest(t),
   })
   if stderr == "" {
     t.Fatalf("a declared publisher never reached the Program loader: stdout=%q", stdout)

@@ -28,9 +28,7 @@ class DistinctBase extends NS.Base<number> {}
 `)
   const rule = "typescript/no-unnecessary-type-arguments"
   seedLintRules(t, root, map[string]string{rule: "error"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" {
     t.Fatalf("heritage diagnostics: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

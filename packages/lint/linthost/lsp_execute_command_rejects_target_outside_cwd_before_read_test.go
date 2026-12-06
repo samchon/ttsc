@@ -43,14 +43,12 @@ func TestLSPExecuteCommandRejectsTargetOutsideCwdBeforeRead(t *testing.T) {
     t.Fatal(err)
   }
 
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "lsp-execute-command",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--command", commandLintFixAll,
-      "--arguments-json", string(argsJSON),
-    })
+  code, _, stderr := runCommand(t, []string{
+    "lsp-execute-command",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--command", commandLintFixAll,
+    "--arguments-json", string(argsJSON),
   })
   if code == 0 {
     t.Fatal("outside-cwd command unexpectedly succeeded")

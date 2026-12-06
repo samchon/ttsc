@@ -38,12 +38,10 @@ JSON.stringify(fn);
 `)
   seedLintRules(t, root, map[string]string{"typescript/unbound-method": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/unbound-method]") {
     t.Fatalf("unbound-method diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

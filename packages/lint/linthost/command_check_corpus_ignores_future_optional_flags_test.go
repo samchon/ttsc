@@ -22,12 +22,12 @@ func TestCommandCheckCorpusIgnoresFutureOptionalFlags(t *testing.T) {
     "--plugins-json", lintManifest(t),
     "--future-optional-flag", "ignored-value",
   }
-  code, stdout, stderr := captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr := runCommand(t, args)
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("original future-flag corpus failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   writeFile(t, filepath.Join(root, "src", "main.ts"), "export const value: string = 1;\n")
-  code, stdout, stderr = captureCommandOutput(t, func() int { return run(args) })
+  code, stdout, stderr = runCommand(t, args)
   if code != 2 || stdout != "" || !strings.Contains(stderr, "TS2322") {
     t.Fatalf("future flags bypassed type checking: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

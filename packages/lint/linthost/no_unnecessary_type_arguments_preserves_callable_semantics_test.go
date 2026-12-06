@@ -80,9 +80,7 @@ const value = new Specialized();
       root := seedLintProject(t, test.source)
       writeFile(t, filepath.Join(root, "src", "origin.ts"), "export declare function make<T = string>(): T;\nexport class Box<T = string> {}\n")
       seedLintRules(t, root, map[string]string{rule: "error"})
-      code, stdout, stderr := captureCommandOutput(t, func() int {
-        return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-      })
+      code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
       if len(test.lines) == 0 {
         if code != 0 || stdout != "" || stderr != "" {
           t.Fatalf("instantiation must retain its specialization: code=%d stdout=%q stderr=%q", code, stdout, stderr)

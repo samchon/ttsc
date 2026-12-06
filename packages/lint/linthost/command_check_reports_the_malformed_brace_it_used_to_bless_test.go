@@ -22,9 +22,7 @@ func TestCommandCheckReportsTheMalformedBraceItUsedToBless(t *testing.T) {
   seedLintConfig(t, root, map[string]any{
     "format": map[string]any{"severity": "error"},
   })
-  code, _, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, _, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code == 0 || !strings.Contains(stderr, "format/indent") {
     t.Fatalf("check must report the stranded brace: code=%d stderr=%q", code, stderr)
   }

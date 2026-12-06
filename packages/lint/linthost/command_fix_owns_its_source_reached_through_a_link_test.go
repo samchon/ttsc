@@ -21,7 +21,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The in-process fix command follows src as a directory link and rewrites its owned backing main.ts, finishing without diagnostics.
 // @evidence contracts/testing.md#independent-expectations The independently authored let result preserves the initializer and JSON.stringify call; exact exit/stdout/stderr require a successful fix cycle.
 // @evidence contracts/testing.md#distinguishing-cases A real symlink-selected source must remain writable, with ordinary and imported-sibling ownership covered by command siblings. The test skips when native link creation fails; it does not require a particular Program path spelling or cover junctions and short names.
-// @evidence contracts/testing.md#execution-ownership TestCommandFixOwnsItsSourceReachedThroughALink calls run inside captureCommandOutput over a temporary project; os.Symlink is the native filesystem boundary, with no child host or install.
+// @evidence contracts/testing.md#execution-ownership TestCommandFixOwnsItsSourceReachedThroughALink calls runWithIO through runCommand over a temporary project; os.Symlink is the native filesystem boundary, with no child host or install.
 func TestCommandFixOwnsItsSourceReachedThroughALink(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
@@ -45,12 +45,10 @@ func TestCommandFixOwnsItsSourceReachedThroughALink(t *testing.T) {
   }
   seedLintRules(t, root, map[string]string{"no-var": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "fix",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "fix",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("fix mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

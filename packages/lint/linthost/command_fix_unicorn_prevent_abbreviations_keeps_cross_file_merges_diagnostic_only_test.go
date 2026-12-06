@@ -33,9 +33,7 @@ func TestCommandFixUnicornPreventAbbreviationsKeepsCrossFileMergesDiagnosticOnly
 `)
   seedLintRules(t, root, map[string]string{unicornPreventAbbreviationsRuleName: "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" || !strings.Contains(stderr, "["+unicornPreventAbbreviationsRuleName+"]") {
     t.Fatalf("cross-file fix mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

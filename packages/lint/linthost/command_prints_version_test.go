@@ -27,9 +27,7 @@ func TestCommandPrintsVersion(t *testing.T) {
   t.Cleanup(func() { Version = previous })
   for _, command := range []string{"version", "--version", "-v"} {
     t.Run(command, func(t *testing.T) {
-      code, stdout, stderr := captureCommandOutput(t, func() int {
-        return run([]string{command})
-      })
+      code, stdout, stderr := runCommand(t, []string{command})
       if code != 0 || stderr != "" || stdout != "@ttsc/lint unit-version\n" {
         t.Fatalf("version mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
       }

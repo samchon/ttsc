@@ -33,9 +33,7 @@ console.log(computed, defaulted);
 `)
   seedLintRules(t, root, map[string]string{"prefer-const": "error"})
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" || strings.Count(stderr, "[prefer-const]") != 2 {
     t.Fatalf("prefer-const destructuring-read diagnostics mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

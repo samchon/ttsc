@@ -53,9 +53,7 @@ keepParameter(0);
 
   defaultRoot := seedLintProject(t, source)
   seedLintRules(t, defaultRoot, map[string]string{"prefer-const": "error"})
-  defaultCode, defaultStdout, defaultStderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", defaultRoot, "--plugins-json", lintManifest(t)})
-  })
+  defaultCode, defaultStdout, defaultStderr := runCommand(t, []string{"check", "--cwd", defaultRoot, "--plugins-json", lintManifest(t)})
   if defaultCode != 2 || defaultStdout != "" || strings.Count(defaultStderr, "[prefer-const]") != 5 {
     t.Fatalf("prefer-const destructuring any mismatch: code=%d stdout=%q stderr=%q", defaultCode, defaultStdout, defaultStderr)
   }
@@ -66,9 +64,7 @@ keepParameter(0);
       "prefer-const": []any{"error", map[string]any{"destructuring": "all"}},
     },
   })
-  allCode, allStdout, allStderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", allRoot, "--plugins-json", lintManifest(t)})
-  })
+  allCode, allStdout, allStderr := runCommand(t, []string{"check", "--cwd", allRoot, "--plugins-json", lintManifest(t)})
   if allCode != 2 || allStdout != "" || strings.Count(allStderr, "[prefer-const]") != 2 {
     t.Fatalf("prefer-const destructuring all mismatch: code=%d stdout=%q stderr=%q", allCode, allStdout, allStderr)
   }

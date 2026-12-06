@@ -18,7 +18,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The in-process check command reads a real JSON rule tuple, reports unsafe once, leaves safe clean and returns status 2 with empty stdout.
 // @evidence contracts/testing.md#independent-expectations The fixture policy forbids only unsafe in pkg/* and supplies the literal custom message. The fixture supplies no pkg/private declaration, so status two is not asserted to arise solely from lint; the configured rule text is the option-transport oracle.
 // @evidence contracts/testing.md#distinguishing-cases The configured unsafe message must occur once and no safe-import diagnostic text may occur. These checks distinguish option loss and whole-module rejection without certifying the total compiler/lint diagnostic population.
-// @evidence contracts/testing.md#execution-ownership seedLintProject and seedLintConfig materialize the authored fixture. captureCommandOutput directly calls run(check, --cwd, --plugins-json) in the Go process; this Test owns status, streams and configured unsafe/safe diagnostics.
+// @evidence contracts/testing.md#execution-ownership seedLintProject and seedLintConfig materialize the authored fixture. runCommand directly calls runWithIO(check, --cwd, --plugins-json) with isolated in-memory buffers in the Go process; this Test owns status, streams and configured unsafe/safe diagnostics.
 func TestCommandCheckNoRestrictedImportsUsesRealConfigOptions(t *testing.T) {
   root := seedLintProject(t, `import { unsafe, safe } from "pkg/private";
 JSON.stringify([unsafe, safe]);
@@ -39,12 +39,10 @@ JSON.stringify([unsafe, safe]);
       },
     },
   })
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   const message = "[no-restricted-imports] 'unsafe' import from 'pkg/private' is restricted from being used by a pattern. Import from the public module."
   if code != 2 || stdout != "" || strings.Count(stderr, message) != 1 || strings.Contains(stderr, "'safe' import") {

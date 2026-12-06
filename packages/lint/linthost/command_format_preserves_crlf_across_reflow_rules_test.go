@@ -34,12 +34,10 @@ func TestCommandFormatPreservesCRLFAcrossReflowRules(t *testing.T) {
   seedLintConfig(t, root, map[string]any{
     "format": map[string]any{"endOfLine": "crlf", "printWidth": 50},
   })
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "format",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "format",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("format command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

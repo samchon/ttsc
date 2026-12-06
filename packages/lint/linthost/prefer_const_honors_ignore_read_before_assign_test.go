@@ -34,9 +34,7 @@ console.log(assignedLater, read());
 
   defaultRoot := seedLintProject(t, source)
   seedLintRules(t, defaultRoot, map[string]string{"prefer-const": "error"})
-  defaultCode, defaultStdout, defaultStderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", defaultRoot, "--plugins-json", lintManifest(t)})
-  })
+  defaultCode, defaultStdout, defaultStderr := runCommand(t, []string{"check", "--cwd", defaultRoot, "--plugins-json", lintManifest(t)})
   if defaultCode != 2 || defaultStdout != "" || strings.Count(defaultStderr, "[prefer-const]") != 2 {
     t.Fatalf("prefer-const default read-before diagnostics mismatch: code=%d stdout=%q stderr=%q", defaultCode, defaultStdout, defaultStderr)
   }
@@ -47,9 +45,7 @@ console.log(assignedLater, read());
       "prefer-const": []any{"error", map[string]any{"ignoreReadBeforeAssign": true}},
     },
   })
-  ignoredCode, ignoredStdout, ignoredStderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", ignoredRoot, "--plugins-json", lintManifest(t)})
-  })
+  ignoredCode, ignoredStdout, ignoredStderr := runCommand(t, []string{"check", "--cwd", ignoredRoot, "--plugins-json", lintManifest(t)})
   if ignoredCode != 2 || ignoredStdout != "" || strings.Count(ignoredStderr, "[prefer-const]") != 1 {
     t.Fatalf("prefer-const ignored read-before diagnostics mismatch: code=%d stdout=%q stderr=%q", ignoredCode, ignoredStdout, ignoredStderr)
   }

@@ -18,9 +18,7 @@ func TestCommandFixUnicornPreventAbbreviationsReparsesAndIsIdempotent(t *testing
   root := seedLintProject(t, "const idx = 0;\nconsole.log({ idx });\n")
   seedLintRules(t, root, map[string]string{unicornPreventAbbreviationsRuleName: "error"})
   for pass := 1; pass <= 2; pass++ {
-    code, stdout, stderr := captureCommandOutput(t, func() int {
-      return run([]string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)})
-    })
+    code, stdout, stderr := runCommand(t, []string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)})
     if code != 0 || stdout != "" || stderr != "" {
       t.Fatalf("fix pass %d mismatch: code=%d stdout=%q stderr=%q", pass, code, stdout, stderr)
     }

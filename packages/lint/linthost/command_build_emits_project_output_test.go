@@ -29,15 +29,13 @@ import (
 func TestCommandBuildEmitsProjectOutput(t *testing.T) {
   root := seedLintProject(t, "export const value = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "off"})
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "build",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-      "--emit",
-      "--outDir", "custom",
-      "--quiet",
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "build",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+    "--emit",
+    "--outDir", "custom",
+    "--quiet",
   })
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("build mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

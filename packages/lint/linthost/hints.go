@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "io"
   "os"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
@@ -30,7 +31,11 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work acquireRules validates recorded config dependencies before resident memo reuse, while acquireProgram applies its host's current Program policy. Project-cycle invalidation remains with the request/Program owner; this command adds no independent corpus-response cache. Caller reuse must establish unchanged project and rule/config inputs and valid passed published state, not merely an unchanged document or quiet watcher.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers its acquisition callback; one-shot close drops standalone checker state while a resident host retains its warm Program. Hint records and JSON buffers are temporary here, with nested backing potentially retained by publisher state. The current project cycle and config/Program caches can outlive this response under their separate owners; this entry sets no hint/payload-byte cap, cache eviction or caller deadline.
 func RunLSPHints(args []string) int {
-  opts, ok := parseLSPCommandOptions("lsp-hints", args)
+  return runLSPHintsWithIO(args, os.Stdout, os.Stderr)
+}
+
+func runLSPHintsWithIO(args []string, stdout, stderr io.Writer) int {
+  opts, ok := parseLSPCommandOptionsWithIO("lsp-hints", args, stderr)
   if !ok {
     return 2
   }
@@ -38,21 +43,22 @@ func RunLSPHints(args []string) int {
   if code != 0 {
     return code
   }
-  return writeJSON(hints)
+  return writeJSONWithIO(stdout, stderr, hints)
 }
 
 // computeLSPHints builds the corpus for one project. Split from RunLSPHints so
 // the resident lsp-serve loop reuses it over a warm Program, the same split
 // computeLSPDiagnostics and computeLSPCodeActions already take.
 func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
+  stderr := opts.stderrWriter()
   rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(stderr, err)
     return nil, 2
   }
   engine.SetCurrentDirectory(opts.cwd)
@@ -70,7 +76,7 @@ func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
     defer closeProgram()
   }
   if err != nil {
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: %v\n", err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
   }
   if prog == nil || len(parseDiags) > 0 {
@@ -81,7 +87,7 @@ func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
     // null, which a caller decoding an array would read as a broken plugin too.
     return []publicrule.Hint{}, 0
   }
-  return collectProjectHints(prog.runProjectCycle(engine)), 0
+  return collectProjectHints(stderr, prog.runProjectCycle(engine)), 0
 }
 
 // hasHintPublisher reports whether any declared project rule can publish a
@@ -135,7 +141,7 @@ func (e *Engine) hasHintPublisher() (publishes bool, needsChecker bool) {
 // rule writes by hand against ProjectRulePassed. A rule that failed produced a
 // corpus describing a Program it just rejected, and offering that would complete
 // against facts the rule itself disowns.
-func collectProjectHints(cycle *projectCycle) []publicrule.Hint {
+func collectProjectHints(stderr io.Writer, cycle *projectCycle) []publicrule.Hint {
   if cycle == nil || cycle.results == nil {
     return nil
   }
@@ -157,7 +163,7 @@ func collectProjectHints(cycle *projectCycle) []publicrule.Hint {
     if snapshot.Status != publicrule.ProjectRulePassed || snapshot.State == nil {
       continue
     }
-    hints = append(hints, ruleHints(name, provider, result, snapshot)...)
+    hints = append(hints, ruleHints(stderr, name, provider, result, snapshot)...)
   }
   return hints
 }
@@ -171,15 +177,19 @@ func collectProjectHints(cycle *projectCycle) []publicrule.Hint {
 // where a crash is not a failed build but a language server that stopped
 // answering.
 func ruleHints(
+  stderr io.Writer,
   name string,
   provider publicrule.HintRule,
   result projectCycleResult,
   snapshot publicrule.ProjectRuleResult,
 ) (hints []publicrule.Hint) {
+  if stderr == nil {
+    stderr = os.Stderr
+  }
   defer func() {
     if recovered := recover(); recovered != nil {
       fmt.Fprintf(
-        os.Stderr,
+        stderr,
         "@ttsc/lint: project rule %q panicked while publishing hints: %v; dropping its corpus\n",
         name,
         recovered,

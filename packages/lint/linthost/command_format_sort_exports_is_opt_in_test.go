@@ -32,9 +32,7 @@ func TestCommandFormatSortExportsIsOptIn(t *testing.T) {
   } {
     t.Run(step.name, func(t *testing.T) {
       seedLintConfig(t, root, map[string]any{"format": step.config})
-      code, _, stderr := captureCommandOutput(t, func() int {
-        return run([]string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
-      })
+      code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t)})
       if code != 0 {
         t.Fatalf("format failed: code=%d, stderr=%q", code, stderr)
       }

@@ -23,9 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns the empty-command boundary; unsupported nonempty command and successful version entry are complementary cases.
 // @evidence contracts/testing.md#execution-ownership TestCommandRequiresArgument is a selected Go unit entry calling command dispatch or its owning helper in-process; output capture observes the owned stdout/stderr route without building a native artifact, installing a consumer or spawning a product process.
 func TestCommandRequiresArgument(t *testing.T) {
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run(nil)
-  })
+  code, stdout, stderr := runCommand(t, nil)
   if code != 2 || stdout != "" || !strings.Contains(stderr, "command required") {
     t.Fatalf("empty command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

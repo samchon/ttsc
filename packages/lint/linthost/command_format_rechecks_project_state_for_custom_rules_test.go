@@ -27,7 +27,7 @@ func TestCommandFormatRechecksProjectStateForCustomRules(t *testing.T) {
   format := func(want string, wantChecks uint64) {
     t.Helper()
     before := dirtyBufferFormatProjectCalls.Load()
-    code, stdout, stderr := captureCommandOutput(t, func() int { return run(args) })
+    code, stdout, stderr := runCommand(t, args)
     if code != 0 || stdout != "" || stderr != "" {
       t.Fatalf("format: code=%d stdout=%q stderr=%q", code, stdout, stderr)
     }

@@ -33,12 +33,10 @@ getPromise().catch((err) => {
     "typescript/use-unknown-in-catch-callback-variable": "error",
   })
 
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{
-      "check",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
+  code, stdout, stderr := runCommand(t, []string{
+    "check",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
   })
   if code != 2 || stdout != "" || !strings.Contains(stderr, "[typescript/use-unknown-in-catch-callback-variable]") {
     t.Fatalf("use-unknown-in-catch-callback-variable diagnostic mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)

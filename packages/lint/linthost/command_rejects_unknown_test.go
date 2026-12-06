@@ -23,9 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns an unrecognized nonempty command; absent command and accepted version routes are separate cases.
 // @evidence contracts/testing.md#execution-ownership TestCommandRejectsUnknown is a selected Go unit entry calling command dispatch or its owning helper in-process; output capture observes the owned stdout/stderr route without building a native artifact, installing a consumer or spawning a product process.
 func TestCommandRejectsUnknown(t *testing.T) {
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"wat"})
-  })
+  code, stdout, stderr := runCommand(t, []string{"wat"})
   if code != 2 || stdout != "" || !strings.Contains(stderr, "unknown command") {
     t.Fatalf("unknown command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }

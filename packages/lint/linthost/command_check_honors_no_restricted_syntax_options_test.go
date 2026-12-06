@@ -43,16 +43,12 @@ void safe;
       },
     },
   })
-  code, stdout, stderr := captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 2 || stdout != "" || strings.Count(stderr, "[no-restricted-syntax] Do not evaluate source text.") != 1 {
     t.Fatalf("valid command path mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   writeFile(t, filepath.Join(root, "src", "main.ts"), "const safe = JSON.stringify(1);\nvoid safe;\n")
-  code, stdout, stderr = captureCommandOutput(t, func() int {
-    return run([]string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  })
+  code, stdout, stderr = runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 0 || stdout != "" || stderr != "" {
     t.Fatalf("adjacent JSON/void control mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
