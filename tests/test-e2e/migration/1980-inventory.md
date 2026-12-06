@@ -20,4 +20,4 @@ pnpm --filter @ttsc/test-e2e start --ownership-inventory
 - Rank batch time and nested fallback time separately.
 - Attribute native work where the domain's traces expose the operation.
 
-The matched comparison and cutover procedure lives in [1991-cutover.md](1991-cutover.md). An unobserved or unresolved assertion stays in its legacy owner during rehearsal. A source disposition, a passing cell or a timing total alone cannot justify removing that owner's coverage.
+The matched comparison and cutover procedure lives in [1991-cutover.md](1991-cutover.md). An unobserved or unresolved assertion stays in its legacy owner during rehearsal, and that owner runs as a [retained boundary](1991-cutover.md#retained-legacy-owners). A source disposition, a passing cell or a timing total alone cannot justify removing that owner's coverage.

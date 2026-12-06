@@ -19,6 +19,21 @@ Run `47325771645` completed all candidate jobs. The macOS TypeScript unit step t
 
 Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify. `test_boundary_coverage_ledger_lists_every_named_boundary_id` fails when a migration record cites a boundary ID that no cell plans, so a callback cannot leave together with its ID while a record still names it.
 
+## Retained legacy owners
+
+The domain records keep some legacy registrations as the only executed owner of a distinction. [`retainedLegacyBoundaries`](../src/boundaries/retainedLegacyBoundaries.ts) runs each of them under its legacy ID, after the other boundaries of its cell. The records' "retain", "keep" and "remains in rehearsal" rows refer to these receipts.
+
+| Cell | Retained entries |
+| --- | --- |
+| Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
+| Linux arm64 | The `runtime`, `metro` and `graph` batches |
+| macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
+| Linux x64 (7.1) | The `bun` batch and the 170 fallback callbacks without another owner |
+
+Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
+
+The 54 other fallback callbacks run under boundary owners. 26 keep their legacy IDs, and 28 run inside the watch, unplugin and native registries. The Evidence and LSP batches run through `evidence.backend` and `compiler.lsp.contributors`. `legacy-unregistered.txt` lists the case modules that no legacy entry ran at baseline. Those modules and the helpers only they import carry no executed assertion.
+
 ## Comparison
 
 1. Collect matching first-attempt `build`, `e2e` and `test` runs per PR head.

@@ -1,9 +1,5 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-
 import { CaseReceipts } from "../../../utils/src/CaseReceipts";
-import { TestProject } from "../../../utils/src/TestProject";
+import { withScenarioTemporaryParent } from "../internal/withScenarioTemporaryParent";
 import { test_e2e_compiler_stub } from "./test_e2e_compiler_stub";
 import { test_e2e_evidence } from "./test_e2e_evidence";
 import { test_e2e_installation } from "./test_e2e_installation";
@@ -265,25 +261,6 @@ import { test_transform_session_store_outlives_its_process } from "./unplugin/tr
  * @evidence contracts/e2e.md#preserved-coverage Restores execution of every scenario #1603 left without a consumer.
  */
 export async function test_e2e_scenarios_batch(): Promise<void> {
-  // Physical, as the suite's own parent is: macOS names its temporary directory
-  // through /var, a link to /private/var, and the scenarios compare the paths
-  // they allocate with the physical ones processes report.
-  const inherited = fs.realpathSync.native(
-    process.env.E2E_INHERITED_TMPDIR ?? os.tmpdir(),
-  );
-  const relative = path.relative(TestProject.WORKSPACE_ROOT, inherited);
-  if (
-    !path.isAbsolute(relative) &&
-    relative !== ".." &&
-    !relative.startsWith(".." + path.sep)
-  )
-    throw new Error(
-      `The scenarios need a temporary parent outside the checkout: ${inherited}`,
-    );
-  const parent = TestProject.tmpdir("ttsc-e2e-scenarios-", inherited);
-  const names = ["TEMP", "TMP", "TMPDIR"] as const;
-  const previous = names.map((name) => process.env[name]);
-  for (const name of names) process.env[name] = parent;
   const skip = "Legacy callback returned false";
   const trace = CaseReceipts.trace("legacy:scenarios");
   const receipts = new CaseReceipts({
@@ -293,23 +270,18 @@ export async function test_e2e_scenarios_batch(): Promise<void> {
       const { id, elapsedMs, status } = receipt;
       const label = status === "skipped" ? " (skipped)" : "";
       process.stdout.write(
-        `scenario ${id}: ${Math.round(elapsedMs)} ms${label}\n`,
+        `scenario ${id}: ${Math.round(elapsedMs)} ms${label}
+`,
       );
     },
   });
-  try {
+  await withScenarioTemporaryParent(async () => {
     for (const [name, run] of SCENARIOS) {
       await receipts.run(name, async () =>
         (await run()) === false ? { skip } : undefined,
       );
     }
-  } finally {
-    names.forEach((name, index) => {
-      const value = previous[index];
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    });
-  }
+  });
   receipts.verify();
 }
 

@@ -595,6 +595,13 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         });
       }
     }
+    // Last, as in the legacy order: the bundler and Bun bodies follow the
+    // other shared-workspace consumers of their cell.
+    await group(async () => {
+      const { retainedLegacyBoundaries } =
+        await import("../boundaries/retainedLegacyBoundaries");
+      await retainedLegacyBoundaries(selected, run);
+    });
   } catch (error) {
     failures.push(error);
   } finally {
