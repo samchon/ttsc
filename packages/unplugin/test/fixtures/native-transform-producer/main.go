@@ -750,14 +750,11 @@ type cachePluginDescriptor struct {
 }
 
 type cacheGraphSection struct {
-	Edges              map[string][]string       `json:"edges"`
-	Globals            []string                  `json:"globals"`
-	Configs            []string                  `json:"configs"`
-	Candidates         map[string][]string       `json:"candidates,omitempty"`
-	InputHashes        map[string]*string        `json:"inputHashes,omitempty"`
-	InputRealpaths     map[string]*string        `json:"inputRealpaths,omitempty"`
-	InputProofFailures map[string]string         `json:"inputProofFailures,omitempty"`
-	InputObservations  map[string]map[string]any `json:"inputObservations,omitempty"`
+	Edges          map[string][]string `json:"edges"`
+	Globals        []string            `json:"globals"`
+	Configs        []string            `json:"configs"`
+	InputHashes    map[string]*string  `json:"inputHashes,omitempty"`
+	InputRealpaths map[string]*string  `json:"inputRealpaths,omitempty"`
 }
 
 type cacheTransformResult struct {
@@ -919,14 +916,6 @@ func cacheTransform(args []string) int {
 
 	ts := map[string]string{}
 	observedInputs := map[string]string{}
-	if nonInput := cacheStringValue(cfg, "nonInputRaceFile"); nonInput != "" {
-		target := nonInput
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(root, filepath.FromSlash(nonInput))
-		}
-		os.MkdirAll(filepath.Dir(target), 0o755)
-		os.WriteFile(target, []byte(fmt.Sprintf("run-%d\n", time.Now().UnixNano())), 0o644)
-	}
 	srcDir := filepath.Join(root, "src")
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
@@ -942,16 +931,6 @@ func cacheTransform(args []string) int {
 	}
 	for _, name := range names {
 		file := filepath.Join(srcDir, name)
-		raceFile := cacheStringValue(cfg, "snapshotRaceFile")
-		raceMarker := cacheStringValue(cfg, "snapshotRaceMarker")
-		raced := false
-		if raceFile != "" && cacheSamePath(file, raceFile) && raceMarker != "" {
-			if _, statErr := os.Stat(raceMarker); os.IsNotExist(statErr) {
-				os.WriteFile(raceMarker, []byte("1"), 0o644)
-				os.WriteFile(file, []byte(cacheStringValue(cfg, "snapshotRaceDuring")), 0o644)
-				raced = true
-			}
-		}
 		data, err := os.ReadFile(file)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -960,75 +939,6 @@ func cacheTransform(args []string) int {
 		input := "src/" + name
 		observedInputs[input] = string(data)
 		ts[input] = strings.ReplaceAll(string(data), "PROBE", "PROBED")
-		if raced && raceFile != "" && cacheSamePath(file, raceFile) && cacheStringValue(cfg, "snapshotRaceOriginal") != "" {
-			if err := os.WriteFile(raceFile, []byte(cacheStringValue(cfg, "snapshotRaceOriginal")), 0o644); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
-			}
-		}
-	}
-	for j := 0; j < int(cacheNumberValue(cfg, "externalSourceOutputs")); j++ {
-		input := fmt.Sprintf("node_modules/external-source/mod%d.ts", j)
-		file := filepath.Join(root, filepath.FromSlash(input))
-		data, readErr := os.ReadFile(file)
-		if readErr != nil {
-			fmt.Fprintln(os.Stderr, readErr)
-			return 2
-		}
-		observedInputs[input] = string(data)
-		if j == 0 && cacheBoolValue(cfg, "externalSourceChangesAfterRead") {
-			marker := cacheStringValue(cfg, "snapshotRaceMarker")
-			if _, statErr := os.Stat(marker); os.IsNotExist(statErr) {
-				os.WriteFile(marker, []byte("1"), 0o644)
-				os.WriteFile(file, []byte("export const external = \"PROBE-AFTER\";\n"), 0o644)
-			}
-		}
-		ts[input] = strings.ReplaceAll(string(data), "PROBE", "PROBED")
-	}
-	externalRaceFile := cacheStringValue(cfg, "externalRaceFile")
-	externalRaceOriginal := cacheStringValue(cfg, "externalRaceOriginal")
-	externalRaceText := ""
-	if externalRaceFile != "" {
-		externalRaced := false
-		raceMarker := cacheStringValue(cfg, "snapshotRaceMarker")
-		if raceMarker != "" {
-			if _, statErr := os.Stat(raceMarker); os.IsNotExist(statErr) {
-				os.WriteFile(raceMarker, []byte("1"), 0o644)
-				os.WriteFile(externalRaceFile, []byte(cacheStringValue(cfg, "snapshotRaceDuring")), 0o644)
-				externalRaced = true
-			}
-		}
-		data, readErr := os.ReadFile(externalRaceFile)
-		if readErr != nil {
-			fmt.Fprintln(os.Stderr, readErr)
-			return 2
-		}
-		externalRaceText = string(data)
-		observedInputs[externalRaceFile] = externalRaceText
-		for key, value := range ts {
-			ts[key] = value + "// " + strings.TrimSpace(externalRaceText) + "\n"
-		}
-		if externalRaced && externalRaceOriginal != "" {
-			if writeErr := os.WriteFile(externalRaceFile, []byte(externalRaceOriginal), 0o644); writeErr != nil {
-				fmt.Fprintln(os.Stderr, writeErr)
-				return 2
-			}
-		}
-	}
-	if cacheBoolValue(cfg, "emitExternal") {
-		ts["node_modules/dep/types.d.css.ts"] = "export {};\n"
-	}
-
-	if marker := cacheStringValue(cfg, "failOnMarker"); marker != "" {
-		for _, text := range observedInputs {
-			if !strings.Contains(text, marker) {
-				continue
-			}
-			os.WriteFile(cacheStringValue(cfg, "failReadStamp"), []byte("1"), 0o644)
-			time.Sleep(time.Duration(cacheNumberValue(cfg, "failDelayMs")) * time.Millisecond)
-			fmt.Fprintln(os.Stderr, "cache-probe: a source is marked failing")
-			return 1
-		}
 	}
 
 	result := cacheTransformResult{TypeScript: ts}
@@ -1038,38 +948,22 @@ func cacheTransform(args []string) int {
 			externals = append(externals, fmt.Sprintf("node_modules/dep%d/index.d.ts", j))
 		}
 		edges := map[string][]string{}
-		for i, name := range names {
+		for _, name := range names {
 			targets := []string{}
-			independentGraphLeaf := cacheStringValue(cfg, "independentGraphLeaf")
-			if independentGraphLeaf != "" {
-				if "src/"+name != independentGraphLeaf {
-					targets = append(targets, externals...)
+			for _, other := range names {
+				if other != name {
+					targets = append(targets, "src/"+other)
 				}
-			} else if cacheBoolValue(cfg, "partitionGraph") {
-				targets = append(targets, externals[i%len(externals)])
-			} else {
-				for _, other := range names {
-					if other != name {
-						targets = append(targets, "src/"+other)
-					}
-				}
-				targets = append(targets, externals...)
 			}
+			targets = append(targets, externals...)
 			edges["src/"+name] = targets
 		}
-		if !cacheBoolValue(cfg, "omitExternalSourceGraphNode") {
-			for j := 0; j < int(cacheNumberValue(cfg, "externalSourceOutputs")); j++ {
-				edges[fmt.Sprintf("node_modules/external-source/mod%d.ts", j)] = []string{}
-			}
-		}
 		result.Graph = &cacheGraphSection{
-			Edges:              edges,
-			Globals:            []string{},
-			Configs:            []string{"tsconfig.json"},
-			InputHashes:        map[string]*string{},
-			InputRealpaths:     map[string]*string{},
-			InputProofFailures: map[string]string{},
-			InputObservations:  map[string]map[string]any{},
+			Edges:          edges,
+			Globals:        []string{},
+			Configs:        []string{"tsconfig.json"},
+			InputHashes:    map[string]*string{},
+			InputRealpaths: map[string]*string{},
 		}
 		for input, observed := range observedInputs {
 			cacheAddGraphInputProof(result.Graph, root, input, observed)
@@ -1077,87 +971,6 @@ func cacheTransform(args []string) int {
 		cacheAddGraphInputProof(result.Graph, root, "tsconfig.json", "")
 		for _, input := range externals {
 			cacheAddGraphInputProof(result.Graph, root, input, "")
-		}
-		if cacheBoolValue(cfg, "unhashedGraphInput") {
-			result.Graph.InputHashes["node_modules/dep0/index.d.ts"] = nil
-		}
-		outside := cacheStringValue(cfg, "outOfProjectCandidate")
-		if probes := int(cacheNumberValue(cfg, "graphCandidates")); probes > 0 || outside != "" {
-			result.Graph.Candidates = map[string][]string{}
-			for _, name := range names {
-				spellings := make([]string, 0, probes+1)
-				for j := 0; j < probes; j++ {
-					spellings = append(spellings, fmt.Sprintf("node_modules/dep%d/index.ts", j))
-				}
-				if outside != "" {
-					spellings = append(spellings, outside)
-				}
-				result.Graph.Candidates["src/"+name] = spellings
-			}
-		}
-		if cacheBoolValue(cfg, "candidateProofFailure") {
-			result.Graph.InputProofFailures["node_modules/dep0/index.ts"] = "file-exists-changed"
-		}
-		if cacheBoolValue(cfg, "richCandidateProof") {
-			candidate := "node_modules/dep0/index.ts"
-			result.Graph.InputObservations[candidate] = map[string]any{"fileExists": true}
-			result.Graph.InputProofFailures[candidate] = "content-unavailable"
-			missingCandidate := "node_modules/dep1/index.ts"
-			result.Graph.InputObservations[missingCandidate] = map[string]any{"fileExists": false}
-		}
-		if cacheBoolValue(cfg, "contradictoryRichCandidateProof") {
-			candidate := "node_modules/dep0/index.ts"
-			file := filepath.Join(root, filepath.FromSlash(candidate))
-			data, _ := os.ReadFile(file)
-			digest := sha256.Sum256(data)
-			observedHash := fmt.Sprintf("%x", digest[:])
-			realpath, _ := filepath.EvalSymlinks(file)
-			absolute, _ := filepath.Abs(realpath)
-			result.Graph.InputObservations[candidate] = map[string]any{"fileExists": true, "stat": "file", "readFile": map[string]any{"ok": true, "hash": observedHash}, "realpath": map[string]any{"ok": true, "path": absolute}}
-			cacheAddGraphInputProof(result.Graph, root, candidate, "")
-			contradictoryHash := strings.Repeat("0", 64)
-			result.Graph.InputHashes[candidate] = &contradictoryHash
-		}
-		if cacheBoolValue(cfg, "unprojectableContradictoryRichCandidateProof") {
-			candidate := "node_modules/dep0/index.ts"
-			result.Graph.InputObservations[candidate] = map[string]any{"fileExists": true}
-			cacheAddGraphInputProof(result.Graph, root, candidate, "")
-		}
-		unprovenInputs := int(cacheNumberValue(cfg, "unprovenGraphInputs"))
-		if cacheBoolValue(cfg, "unprovenGraphInput") && unprovenInputs == 0 {
-			unprovenInputs = 1
-		}
-		for j := 0; j < unprovenInputs; j++ {
-			input := fmt.Sprintf("node_modules/dep%d/index.d.ts", j)
-			delete(result.Graph.InputHashes, input)
-			delete(result.Graph.InputRealpaths, input)
-			result.Graph.InputProofFailures[input] = "content-unavailable"
-		}
-		if cacheBoolValue(cfg, "aliasedGlobal") {
-			alias := "node_modules/global0/alias.d.ts"
-			result.Graph.Globals = append(result.Graph.Globals, alias)
-			cacheAddGraphInputProof(result.Graph, root, alias, "")
-		}
-		if cacheBoolValue(cfg, "lexicalCandidateProofFailureAlias") {
-			target := "node_modules/candidate-target/index.ts"
-			alias := "node_modules/candidate-alias/index.ts"
-			if result.Graph.Candidates == nil {
-				result.Graph.Candidates = map[string][]string{}
-			}
-			for _, name := range names {
-				result.Graph.Candidates["src/"+name] = append(result.Graph.Candidates["src/"+name], target, alias)
-			}
-			cacheAddGraphInputProof(result.Graph, root, target, "")
-			result.Graph.InputProofFailures[alias] = "content-unavailable"
-		}
-		for j := 0; j < int(cacheNumberValue(cfg, "graphGlobals")); j++ {
-			global := fmt.Sprintf("node_modules/global%d/index.d.ts", j)
-			result.Graph.Globals = append(result.Graph.Globals, global)
-			cacheAddGraphInputProof(result.Graph, root, global, "")
-		}
-		if externalRaceFile != "" {
-			result.Graph.Edges["src/mod0.ts"] = append(result.Graph.Edges["src/mod0.ts"], externalRaceFile)
-			cacheAddGraphInputProof(result.Graph, root, externalRaceFile, externalRaceText)
 		}
 	}
 
@@ -1203,20 +1016,6 @@ func cacheFirstConfig(input string) map[string]any {
 		return nil
 	}
 	return plugins[0].Config
-}
-
-// samePath compares two spellings of one file: the compiler names the
-// project physically, after every link, while the test names it as it
-// made it, through the macOS temporary directory's link among others.
-func cacheSamePath(left, right string) bool {
-	physical := func(file string) string {
-		resolved, err := filepath.EvalSymlinks(file)
-		if err != nil {
-			return filepath.Clean(file)
-		}
-		return resolved
-	}
-	return physical(left) == physical(right)
 }
 
 func cacheStringValue(config map[string]any, key string) string {
