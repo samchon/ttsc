@@ -29,17 +29,16 @@ type Boundary = () => void | false | Promise<void | false>;
  *
  * Each registration is awaited with its original case name. Builds use the
  * supplied platform toolchain and the existing shared Go object cache where
- * their cold or changed plugin-cache assertions permit it. Candidate and legacy
- * runs use separate process lifetimes and fixture roots.
+ * their cold or changed plugin-cache assertions permit it.
  *
  * @evidence contracts/testing.md#behavioral-verification The registered callbacks execute the actual native builder, descriptor runtime, Go toolchain and lock owners. The receipt observer awaits each case and any thrown result keeps its case name and original cause.
  * @evidence contracts/testing.md#independent-expectations Each reused scenario already checks its authored output, invocation ledger, path identity, process status or failure diagnostic. The dispatcher adds no expectations derived from actual product output.
  * @evidence contracts/testing.md#distinguishing-cases Native cache selection, warm proof, artifact transport, toolchain delegation, Node and Bun descriptor delivery and process coordination each have a named callback. Direct package tests own portable key and cache policy.
- * @evidence contracts/testing.md#execution-ownership The candidate boundary runner calls this function with its per-case receipt observer. The legacy workspace still invokes its existing registrations or the same extracted SDK helper.
+ * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries calls this function with its per-case receipt observer on the linux-x64-typescript-7.1 cell.
  * @evidence contracts/e2e.md#necessary-boundary The original callbacks observe published bytes, cross-process lock settlement and real selected SDK or descriptor execution. Direct calls to policy functions do not observe those results.
  * @evidence contracts/e2e.md#shared-execution The platform SDK and shared Go objects are borrowed once per run by compatible consumers. Private source, build and artifact-cache cells retain their cold, mutation and failure inputs. No callback requires the shared Metro, Graph or bundler workspace.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each callback keeps its own process, cache, mutation and fixture cleanup ownership. The dispatcher awaits each observed settlement before calling another. It propagates independent case failures in one aggregate.
- * @evidence contracts/e2e.md#preserved-coverage The native migration records capture the original executable assertions and their direct or retained production owners. All legacy registrations remain available for comparison.
+ * @evidence contracts/e2e.md#preserved-coverage The native migration records capture the original executable assertions and their direct package-unit or named boundary owners across the four CI cells.
  */
 export async function runNativePluginBoundary(
   observe: (name: string, operation: Boundary) => Promise<void> = async (

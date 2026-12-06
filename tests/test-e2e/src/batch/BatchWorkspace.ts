@@ -28,7 +28,8 @@ import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
  * select that physical file and the independent pack producer bytes; locator
  * assertions do not certify subsequent CLI execution or override lanes. The
  * graph producer ships in `@ttsc/graph`'s own platform package, which this
- * consumer does not install; test_e2e_installation owns its packed identity.
+ * consumer does not install; runCandidateBoundaries (packaging.native-identity
+ * and packaging.graph-producers) owns its packed identity.
  */
 export namespace BatchWorkspace {
   export interface Workspace {

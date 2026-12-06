@@ -10,8 +10,9 @@ import { case_evidence_backend_claims_activate_after_generation } from "./eviden
 /**
  * Verifies the backend graph's real generated-workspace activation boundary.
  *
- * This entry restores one deleted ordinary benchmark feature test. The legacy
- * Evidence consumer wrapper, `test_e2e_evidence`, runs as a retained boundary.
+ * This entry restores one deleted ordinary benchmark feature test. The Evidence
+ * consumer cases run under the `evidence.consumer` boundary
+ * (`test_e2e_evidence_boundary`).
  *
  * The scenario builds the evidence benchmark with typia's transform, whose
  * native code compiles against the TypeScript 7.0 compiler target only. On a
@@ -26,7 +27,7 @@ import { case_evidence_backend_claims_activate_after_generation } from "./eviden
  * @evidence contracts/testing.md#behavioral-verification The scenario judges actual generation and compiler gates, named obligations and generated package-accessor coverage; this entry only supplies discovery.
  * @evidence contracts/testing.md#independent-expectations The scenario owns independently derived instruction, heading and generated-accessor expectations.
  * @evidence contracts/testing.md#distinguishing-cases Disabled owner success, all enabled claim populations and installed package accessor completeness remain distinct scenario assertions.
- * @evidence contracts/testing.md#execution-ownership The evidence.backend boundary awaits this batch, which awaits the backend scenario; the retained test_e2e_evidence boundary calls the Evidence consumer cases.
+ * @evidence contracts/testing.md#execution-ownership The evidence.backend boundary awaits this batch, which awaits the backend scenario; evidence.consumer (test_e2e_evidence_boundary) calls the Evidence consumer cases.
  * @evidence contracts/e2e.md#necessary-boundary The scenario crosses actual materialization, pnpm workspace links, Prisma/SDK generation and compiler diagnostic transport; this entry adds no extra process.
  * @evidence contracts/e2e.md#shared-execution The caller's compiler archive owner supplies the exact SDK/platform bytes to the generated installation. The shared batch workspace supplies that owner. The candidate runs Prisma generation once per authored schema state; backend-only packages still pack normally.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The awaited scenario owns its generated inputs and unknown-reader retention; this entry starts no parallel reader or mutation.

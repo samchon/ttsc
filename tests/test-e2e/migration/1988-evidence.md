@@ -39,7 +39,7 @@ The legacy Evidence consumer entry is retired: `evidence.consumer`, `evidence.ba
 
 ## Fixed consumer rows
 
-`case_evidence_consumer_batch_accepts_complete_graphs` invokes `ConsumerBatch` for the rows below. Its default compiler family uses a resident native session plus positive and negative CLI controls. Composed JSX and README `noUnusedLocals` require their own actual compiler options. `evidence.consumer` covers the typed positive check, real rendered findings, and the exact HTTP query. Keep the old family-specific assembly, registration/digest/context receipts and any status or diagnostic that the named direct owner does not demonstrate.
+The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ran the rows below across its default resident native session plus composed JSX and README `noUnusedLocals` compiler-option families. Every row is now covered by `evidence.consumer` (`test_e2e_evidence_boundary`) or the named direct owner in the table below, preserving the typed positive check, real rendered findings, composed JSX and `noUnusedLocals` compiler options, and exact HTTP query.
 
 | Row in `consumerCases.ts` | Assertion and direct owner or retained connection |
 | --- | --- |

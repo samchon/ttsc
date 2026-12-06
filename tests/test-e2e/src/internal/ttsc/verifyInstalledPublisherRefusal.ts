@@ -19,7 +19,7 @@ import { E2eProcessTrace } from "../../../../utils/src/E2eProcessTrace";
  * @evidence contracts/e2e.md#necessary-boundary Only the installed CLI, target-selected Go build and actual cache helper can establish that the injected compiler tags survive into the publisher request and prevent publication.
  * @evidence contracts/e2e.md#shared-execution The precise 7.1 leaf and installed SDK are borrowed from the existing target verification. This adds a cold plugin build only because a binary cache hit bypasses publisher recording. Go objects remain eligible for normal reuse.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A fresh plugin cache and publisher directory separate this attempt from the ordinary target owners. The case changes no configuration or installed executable and joins the CLI before checking recorded directories.
- * @evidence contracts/e2e.md#preserved-coverage Preserves the legacy 7.1 publisher refusal and confirms the deliberately unsupported request does not publish an unsealed executable. The ordinary 7.1 trace budget remains in the legacy run.
+ * @evidence contracts/e2e.md#preserved-coverage Preserves the 7.1 publisher refusal under packaging.publisher-refusal-7.1 and confirms the deliberately unsupported request does not publish an unsealed executable. The ordinary 7.1 target checks run under packaging.typescript-targets.
  */
 export function verifyInstalledPublisherRefusal(input: {
   project: string;
