@@ -1,103 +1,216 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
-import { dependencyCacheRoot } from "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot";
+import { fileURLToPath } from "node:url";
 
 /**
  * Verifies the private dependency cache root is re-acquired when the cached
- * directory loses traversal permission or disappears.
+ * directory or its `ttsx-dep` parent loses traversal permission or disappears.
  *
  * A manifest-less process caches its private dependency directory across calls.
- * If another tool revokes traversal permission (`chmod 0o600` on POSIX,
- * producing `EACCES`) or removes that directory mid-run, reusing the stale path
- * would fail later emit writes instead of claiming a fresh traversable root.
+ * If another tool revokes traversal permission on the `ttsx-dep` parent (`chmod
+ * 0o600` on POSIX, causing `lstatSync` to throw `EACCES`) or on the cached
+ * directory itself (`accessSync` `EACCES`), or removes the directory mid-run,
+ * reusing the stale path would fail later emit writes instead of claiming a
+ * fresh traversable root under the current temp target.
  *
- * 1. Acquire a private dependency cache root for a temporary project and confirm a
- *    second call reuses the same directory while it remains traversable.
- * 2. Revoke traversal with `chmod 0o600`; when the OS enforces traversal refusal
- *    (POSIX non-root), assert `dependencyCacheRoot.privateRoot` allocates a
- *    distinct traversable directory.
- * 3. Remove the active cached directory and assert `privateRoot` re-acquires a
- *    fresh existing traversable directory on every platform.
+ * 1. Start a fresh Node process whose `TMPDIR`/`TEMP`/`TMP` points to a private
+ *    link `ambient -> primary`, acquire `first = privateRoot(project)` under
+ *    `primary/ttsx-dep`, and confirm a second call reuses `first`.
+ * 2. On non-root POSIX, revoke traversal (`0o600`) on `path.dirname(first)`
+ *    (`primary/ttsx-dep`) so `lstatSync(first)` throws `EACCES`, retarget
+ *    `ambient -> alternate`, and assert `privateRoot(project)` recovers inside
+ *    `alternate/ttsx-dep`; also revoke traversal (`0o600`) on the active cached
+ *    root itself and assert `privateRoot(project)` allocates a fresh root.
+ * 3. On every platform, retarget `ambient -> alternate` and remove the active
+ *    cached root, asserting `privateRoot(project)` re-acquires a fresh
+ *    traversable directory under `alternate/ttsx-dep`.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls production `dependencyCacheRoot.privateRoot` against a temporary project directory, exercises reuse, POSIX `0o600` permission revocation and directory disappearance, and verifies returned paths and access permissions on disk.
- * @evidence contracts/testing.md#independent-expectations Reuse equality, distinct newly acquired directory paths, directory existence and `W_OK | X_OK` traversability come from the private-root contract independently of internal module state.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts healthy cached reuse, POSIX `EACCES` traversal revocation (guarded by actual `accessSync` enforcement so Windows/root stay honest) and cross-platform directory removal.
- * @evidence contracts/testing.md#execution-ownership Runs in-process under test-ttsc with no compiler subprocess or global replacement; restores chmod permissions and removes every allocated directory in finally.
+ * @evidence contracts/testing.md#behavioral-verification Spawns one isolated Node process loading production `dependencyCacheRoot.privateRoot` via the unit loader with a private link-backed temp environment, exercising reuse, POSIX parent-directory `0o600` (`lstatSync` `EACCES`) recovery onto an alternate temp root, cached-directory `0o600` (`accessSync` `EACCES`) recovery, and cross-platform removal re-acquisition.
+ * @evidence contracts/testing.md#independent-expectations Reuse equality, exact `primary/ttsx-dep` and `alternate/ttsx-dep` parent directories, distinct newly acquired directory paths, directory existence and `W_OK | X_OK` traversability come from the private-root contract independently of internal module state.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts healthy cached reuse, POSIX parent `EACCES` on `lstatSync` with temp retargeting to `alternate/ttsx-dep`, POSIX self `EACCES` on `accessSync` (both guarded by actual OS enforcement so Windows/root stay honest), and cross-platform removal re-acquisition onto `alternate/ttsx-dep`.
+ * @evidence contracts/testing.md#execution-ownership Runs in a child Node process under test-ttsc with isolated `HOME`/`TMPDIR`/`TEMP`/`TMP` and no `process.env` mutation in the parent, no compiler subprocess or global replacement; restores `0o700` permissions and removes the private temp tree in `finally`.
  */
 export function test_dependency_cache_reacquires_when_cached_root_loses_traversal(): void {
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-dep-traversal-")),
   );
+  const home = path.join(root, "home");
+  const primary = path.join(root, "primary");
+  const alternate = path.join(root, "alternate");
+  const ambient = path.join(root, "ambient");
   const project = path.join(root, "project");
-  fs.mkdirSync(project, { recursive: true });
-  const allocated: string[] = [];
-  let chmodTarget: string | undefined;
+  const chmodTargets = [
+    path.join(primary, "ttsx-dep"),
+    path.join(alternate, "ttsx-dep"),
+  ];
   try {
-    const first = dependencyCacheRoot.privateRoot(project);
-    allocated.push(first);
-    assert.equal(fs.lstatSync(first).isDirectory(), true);
-    fs.accessSync(first, fs.constants.W_OK | fs.constants.X_OK);
+    fs.mkdirSync(home, { recursive: true });
+    fs.mkdirSync(primary, { recursive: true });
+    fs.mkdirSync(alternate, { recursive: true });
+    fs.mkdirSync(project, { recursive: true });
+    fs.symlinkSync(
+      primary,
+      ambient,
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
-    // While traversable, the cached private root is reused.
-    assert.equal(dependencyCacheRoot.privateRoot(project), first);
+    const modulePath = fileURLToPath(
+      new URL(
+        "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot.ts",
+        import.meta.url,
+      ),
+    );
+    const loader = new URL(
+      "../../../../../config/register-unit-loader.mjs",
+      import.meta.url,
+    ).href;
+    const script = `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { dependencyCacheRoot } = require(${JSON.stringify(modulePath)});
 
-    let active = first;
-    // POSIX non-root: revoking execute bit (0o600) causes EACCES on traversal.
-    if (process.platform !== "win32") {
-      fs.chmodSync(first, 0o600);
-      chmodTarget = first;
-      let traversalRevoked = false;
+const project = ${JSON.stringify(project)};
+const primary = ${JSON.stringify(primary)};
+const alternate = ${JSON.stringify(alternate)};
+const ambient = ${JSON.stringify(ambient)};
+const linkType = process.platform === "win32" ? "junction" : "dir";
+const retargetAmbient = (target) => {
+  fs.rmSync(ambient, { force: true });
+  fs.symlinkSync(target, ambient, linkType);
+};
+
+const chmodded = [];
+try {
+  const first = dependencyCacheRoot.privateRoot(project);
+  assert.equal(path.dirname(first), path.join(primary, "ttsx-dep"));
+  assert.equal(fs.lstatSync(first).isDirectory(), true);
+  fs.accessSync(first, fs.constants.W_OK | fs.constants.X_OK);
+
+  // While traversable, the cached private root is reused.
+  assert.equal(dependencyCacheRoot.privateRoot(project), first);
+
+  let active = first;
+  if (process.platform !== "win32") {
+    // 1. Revoke traversal on primary/ttsx-dep (path.dirname(first)) so
+    //    lstatSync(first) throws EACCES, exercising refusesDefaultPath(error),
+    //    and retarget ambient -> alternate so recovery lands in alternate/ttsx-dep.
+    const firstParent = path.dirname(first);
+    fs.chmodSync(firstParent, 0o600);
+    chmodded.push(firstParent);
+    let parentTraversalRevoked = false;
+    try {
+      fs.lstatSync(first);
+    } catch (error) {
+      parentTraversalRevoked =
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "EACCES" || error.code === "EPERM");
+    }
+    if (parentTraversalRevoked) {
+      retargetAmbient(alternate);
+      const recovered = dependencyCacheRoot.privateRoot(project);
+      assert.notEqual(
+        recovered,
+        first,
+        "cached root under non-traversable parent must not be reused",
+      );
+      assert.equal(
+        path.dirname(recovered),
+        path.join(alternate, "ttsx-dep"),
+        "recovery must allocate inside alternate/ttsx-dep",
+      );
+      assert.equal(fs.lstatSync(recovered).isDirectory(), true);
+      fs.accessSync(recovered, fs.constants.W_OK | fs.constants.X_OK);
+      active = recovered;
+
+      // 2. Also revoke traversal on the active cached directory itself so
+      //    lstatSync succeeds and accessSync(W_OK | X_OK) throws EACCES.
+      fs.chmodSync(active, 0o600);
+      chmodded.push(active);
+      let selfTraversalRevoked = false;
       try {
-        fs.accessSync(first, fs.constants.W_OK | fs.constants.X_OK);
+        fs.accessSync(active, fs.constants.W_OK | fs.constants.X_OK);
       } catch (error) {
-        traversalRevoked =
+        selfTraversalRevoked =
           error instanceof Error &&
           "code" in error &&
           (error.code === "EACCES" || error.code === "EPERM");
       }
-      if (traversalRevoked) {
-        const second = dependencyCacheRoot.privateRoot(project);
-        allocated.push(second);
+      if (selfTraversalRevoked) {
+        const third = dependencyCacheRoot.privateRoot(project);
         assert.notEqual(
-          second,
-          first,
-          "cached root that lost traversal must not be reused",
+          third,
+          active,
+          "cached root that lost self traversal must not be reused",
         );
-        assert.equal(fs.lstatSync(second).isDirectory(), true);
-        fs.accessSync(second, fs.constants.W_OK | fs.constants.X_OK);
-        active = second;
+        assert.equal(path.dirname(third), path.join(alternate, "ttsx-dep"));
+        assert.equal(fs.lstatSync(third).isDirectory(), true);
+        fs.accessSync(third, fs.constants.W_OK | fs.constants.X_OK);
+        active = third;
       }
-      fs.chmodSync(first, 0o700);
-      chmodTarget = undefined;
     }
+  }
 
-    // Cross-platform check: removing the cached root forces fresh re-acquisition.
-    fs.rmSync(active, { recursive: true, force: true });
-    const reacquired = dependencyCacheRoot.privateRoot(project);
-    allocated.push(reacquired);
-    assert.notEqual(
-      reacquired,
-      active,
-      "removed cached root must be re-acquired",
+  // 3. Cross-platform check: retarget ambient -> alternate and remove active root.
+  retargetAmbient(alternate);
+  fs.rmSync(active, { recursive: true, force: true });
+  const reacquired = dependencyCacheRoot.privateRoot(project);
+  assert.notEqual(
+    reacquired,
+    active,
+    "removed cached root must be re-acquired",
+  );
+  assert.equal(
+    path.dirname(reacquired),
+    path.join(alternate, "ttsx-dep"),
+    "re-acquired root must land under alternate/ttsx-dep",
+  );
+  assert.equal(fs.lstatSync(reacquired).isDirectory(), true);
+  fs.accessSync(reacquired, fs.constants.W_OK | fs.constants.X_OK);
+} finally {
+  for (const target of chmodded.reverse()) {
+    try {
+      fs.chmodSync(target, 0o700);
+    } catch {}
+  }
+}
+`;
+    const run = childProcess.spawnSync(
+      process.execPath,
+      ["--import", loader, "-e", script],
+      {
+        cwd: project,
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          LOCALAPPDATA: path.join(home, "AppData", "Local"),
+          XDG_CACHE_HOME: path.join(home, "xdg"),
+          TMPDIR: ambient,
+          TEMP: ambient,
+          TMP: ambient,
+          TTSX_RUNTIME_MANIFEST: undefined,
+        },
+        encoding: "utf8",
+        timeout: 60_000,
+        windowsHide: true,
+      },
     );
-    assert.equal(fs.lstatSync(reacquired).isDirectory(), true);
-    fs.accessSync(reacquired, fs.constants.W_OK | fs.constants.X_OK);
+    assert.equal(run.error, undefined, run.error?.message);
+    assert.equal(run.signal, null, run.stderr);
+    assert.equal(run.status, 0, run.stderr || run.stdout);
   } finally {
-    if (chmodTarget !== undefined) {
-      try {
-        fs.chmodSync(chmodTarget, 0o700);
-      } catch {
-        // Best-effort permission restoration before cleanup.
-      }
-    }
-    for (const dir of allocated) {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // Best-effort cleanup of process-owned temp directories.
+    if (process.platform !== "win32") {
+      for (const target of chmodTargets) {
+        try {
+          fs.chmodSync(target, 0o700);
+        } catch {
+          // Best-effort permission restoration before cleanup.
+        }
       }
     }
     fs.rmSync(root, { recursive: true, force: true });

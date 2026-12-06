@@ -28,11 +28,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    single emitting compiler pass.
  * 4. Fix `src/a.ts`, then reload with `outDir` moved to `dist2/` and close the
  *    session, asserting clean recovery and fresh emission into `dist2/`.
+ * 5. Run a `--noEmit --listEmittedFiles` watch session and assert zero `TSFILE:`
+ *    or `.tsbuildinfo` leaks; run a `quiet: false` emitting watch session and
+ *    assert `emit.tsbuildinfo` is stripped from both `emittedFiles` and verbose
+ *    stdout while real `.js` outputs stay reported.
  *
- * @evidence contracts/testing.md#behavioral-verification Drives production `ResidentCheckWatchSession` over a real temporary TypeScript project with the installed `tsgo` binary across initial emit, incremental edit, type error, recovery, reload and close cycles.
- * @evidence contracts/testing.md#independent-expectations Expected output paths, emitted JavaScript literals, mtime preservation on untouched outputs, TS2322 diagnostic failure, non-empty `programFiles` and absence of project-local `.tsbuildinfo` files are derived from the compiler contract.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts initial full emit, incremental single-file edit, error cycle with `--noEmitOnError` and `programFiles`, error-to-passing recovery and `reload: true` after `tsconfig.json` `outDir` change.
- * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary workspace, uses `plugins: false` to avoid Go plugin builds, and closes the session in `finally`.
+ * @evidence contracts/testing.md#behavioral-verification Drives production `ResidentCheckWatchSession` over a real temporary TypeScript project with the installed `tsgo` binary across initial emit, incremental edit, type error, recovery, reload, `--noEmit --listEmittedFiles`, `quiet: false` verbose emit and close cycles.
+ * @evidence contracts/testing.md#independent-expectations Expected output paths, emitted JavaScript literals, mtime preservation on untouched outputs, TS2322 diagnostic failure, non-empty `programFiles`, zero leaked `TSFILE:` / `.tsbuildinfo` listings and absence of project-local `.tsbuildinfo` files are derived from the compiler contract.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts initial full emit, incremental single-file edit, error cycle with `--noEmitOnError` and `programFiles`, error-to-passing recovery, `reload: true` after `tsconfig.json` `outDir` change, `--noEmit --listEmittedFiles` suppression, and `quiet: false` private build-info filtering.
+ * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary workspace, uses `plugins: false` to avoid Go plugin builds, and closes every session in `finally`.
  */
 export async function test_resident_check_watch_session_emitting_incremental_and_reset(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -163,6 +167,67 @@ export async function test_resident_check_watch_session_emitting_incremental_and
     assert.equal(collectTsBuildInfoFiles(root).length, 0);
   } finally {
     await session.close();
+  }
+
+  // 6. --noEmit --listEmittedFiles watch must never leak session-private check.tsbuildinfo.
+  const noEmitListedSession = new ResidentCheckWatchSession();
+  try {
+    const noEmitListed = await noEmitListedSession.run(
+      {
+        ...baseOptions,
+        emit: false,
+        passthrough: ["--listEmittedFiles"],
+      },
+      {},
+    );
+    assert.equal(
+      noEmitListed.status,
+      0,
+      noEmitListed.stderr || noEmitListed.stdout,
+    );
+    assert.ok(
+      !noEmitListed.stdout.includes("TSFILE:"),
+      `--noEmit --listEmittedFiles must not leak TSFILE lines, got:\n${noEmitListed.stdout}`,
+    );
+    assert.ok(
+      !noEmitListed.stdout.includes(".tsbuildinfo"),
+      `--noEmit --listEmittedFiles must not leak private build info, got:\n${noEmitListed.stdout}`,
+    );
+    assert.equal(collectTsBuildInfoFiles(root).length, 0);
+  } finally {
+    await noEmitListedSession.close();
+  }
+
+  // 7. quiet: false emitting watch strips private emit.tsbuildinfo from both emittedFiles and verbose stdout.
+  const verboseSession = new ResidentCheckWatchSession();
+  try {
+    const verbose1 = await verboseSession.run(
+      { ...baseOptions, quiet: false },
+      {},
+    );
+    assert.equal(verbose1.status, 0, verbose1.stderr || verbose1.stdout);
+    assert.ok(
+      !verbose1.stdout.includes("TSFILE:"),
+      `quiet: false watch must strip raw TSFILE lines, got:\n${verbose1.stdout}`,
+    );
+    assert.ok(
+      !verbose1.stdout.includes(".tsbuildinfo"),
+      `quiet: false watch must not advertise private emit.tsbuildinfo, got:\n${verbose1.stdout}`,
+    );
+    assert.ok(
+      verbose1.emittedFiles?.some(
+        (file) => path.resolve(file) === path.join(dist2Dir, "a.js"),
+      ),
+      `expected dist2/a.js in emittedFiles, got ${JSON.stringify(verbose1.emittedFiles)}`,
+    );
+    assert.ok(
+      !(verbose1.emittedFiles ?? []).some((file) =>
+        file.endsWith(".tsbuildinfo"),
+      ),
+      `private emit.tsbuildinfo must be stripped from emittedFiles, got ${JSON.stringify(verbose1.emittedFiles)}`,
+    );
+  } finally {
+    await verboseSession.close();
   }
 }
 

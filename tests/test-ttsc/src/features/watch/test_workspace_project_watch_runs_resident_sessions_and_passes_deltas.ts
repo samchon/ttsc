@@ -13,7 +13,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies delegated workspace watch projects run through resident sessions,
  * receive exact coalesced change deltas, pass program files back to topology
- * refresh, invalidate on registration-window verification, and close sessions
+ * refresh, reload on registration-window verification, and close sessions
  * alongside topologies on eviction and shutdown.
  *
  * Running delegated workspace projects through cold synchronous one-shot builds
@@ -22,7 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * replay and cleanup invariants.
  *
  * 1. Run an initial async cycle delegating A -> B and settle; require one session
- *    per project, `{}` on initial check and `{ invalidate: true }` on
+ *    per project, `{}` on initial check and `{ reload: true }` on
  *    registration-window verify.
  * 2. Replay an unchanged cycle with zero session runs.
  * 3. Emit a compiler source change on A and require A's session to receive the
@@ -33,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Drives WorkspaceProjectWatch.checksAsync, settle and close with recording session and topology factories and asserts exact change payloads, programFiles handoffs and close outcomes.
  * @evidence contracts/testing.md#independent-expectations Literal change objects, programFiles lists, delegation outputs and close counts are authored independently of the production class.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts initial check, verify invalidation, unchanged replay, incremental source change, full topology reload, dropped-unit eviction and terminal shutdown error aggregation.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts initial check, verify reload, unchanged replay, incremental source change, full topology reload, dropped-unit eviction and terminal shutdown error aggregation.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a temporary consumer tsconfig directory and no real compiler subprocess or worker thread.
  */
 export async function test_workspace_project_watch_runs_resident_sessions_and_passes_deltas(): Promise<void> {
@@ -98,16 +98,10 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}]);
 
   await watch.settle();
-  // Registration-window verify must invalidate so edits before registration
-  // are re-read from disk instead of hitting a stale resident Program.
-  assert.deepEqual(sessionsByConfig.get(a)!.changes, [
-    {},
-    { invalidate: true },
-  ]);
-  assert.deepEqual(sessionsByConfig.get(b)!.changes, [
-    {},
-    { invalidate: true },
-  ]);
+  // Registration-window verify must reload so config, plugin or source edits
+  // before registration are re-resolved and re-read from disk.
+  assert.deepEqual(sessionsByConfig.get(a)!.changes, [{}, { reload: true }]);
+  assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}, { reload: true }]);
 
   // Unchanged second cycle replays both without touching either session.
   assert.equal((await cycle()).stdout, expected);

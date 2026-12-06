@@ -83,7 +83,10 @@ export class ResidentCheckWatchSession {
   private closed = false;
   private generation = 0;
 
-  /** Private directory of the upstream incremental check state, once made. */
+  /**
+   * Private directory of the upstream incremental state (`check.tsbuildinfo`
+   * and `emit.tsbuildinfo`), once made.
+   */
   private buildInfo: { directory: string; ownership: fs.Stats } | undefined;
 
   /**
@@ -92,21 +95,23 @@ export class ResidentCheckWatchSession {
    * stable until reload; callers must not run overlapping cycles.
    *
    * The first cycle, and any cycle after `change.reload`, resolves the project
-   * and plugins. Compatible check entries may then start resident processes,
-   * and transform hosts of an analysis cycle run their one-shot `check` after
-   * them; emitting entries reuse selection but rebuild their Program each
-   * cycle. A resident process that fails is retired and its entry falls back to
-   * the one-shot check for that cycle. Plugin and project watch handoffs
-   * complete before checks begin; reused topology is republished through the
-   * same completion boundary.
+   * and plugins. Compatible check entries then stay resident across both
+   * analysis and emitting cycles; analysis-cycle transform hosts run their
+   * resident or one-shot `check` after them, direct `tsgo` emits run
+   * incrementally through private `emit.tsbuildinfo`, and emitting transform
+   * hosts reuse selection while loading a fresh native Program each cycle. A
+   * resident process that fails is retired and its entry falls back to the
+   * one-shot check for that cycle. Plugin and project watch handoffs complete
+   * before checks begin; reused topology is republished through the same
+   * completion boundary.
    *
-   * @evidence contracts/common.md#principled-implementation Compatible no-emit selection uses the same diagnostic/failure policy as one-shot execution, including the shared analysis transform phase after resident checks; emitting selection retains its plugins but runs a fresh build, and reload, missing binaries and changed normalized dependency topology cold-resolve the next execution.
+   * @evidence contracts/common.md#principled-implementation Analysis and emitting cycles share one-shot diagnostic/failure policy: check-stage sidecars stay resident on both lanes, direct `tsgo` checks and emits use private upstream build info, only emitting transform hosts load a fresh native Program, and reload, missing binaries and changed normalized dependency topology cold-resolve the next execution.
    * @evidence contracts/common.md#clear-and-simple-design The cycle separates setup/reuse, topology refresh, ordered checks and final diagnostics/timing, delegating each phase to its owning shared operation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed resident transport retires that process and uses the established real check command; the fallback neither drops forwarded compiler options nor converts a nonzero check into success.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs document serialization, stable startup inputs, reload and failed-sidecar behavior instead of claiming arbitrary option changes are handled automatically.
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
-   * @evidence contracts/performance.md#efficient-algorithms Warm cycles avoid project/plugin re-resolution until a missing binary or changed subscribed topology resets selection. Emitting cycles still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capability-supported check sidecars survive only stable invocation cycles; change requests update resident check Programs, while emitting cycles reuse selection and reload a fresh native Program. Reload/topology transitions reset selection, and effectful configured entries remain separately scheduled.
+   * @evidence contracts/performance.md#efficient-algorithms Warm cycles avoid project/plugin re-resolution until a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
+   * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capability-supported check sidecars survive stable analysis and emitting cycles; change requests update resident check Programs, direct `tsgo` checks and emits carry private incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`), and only emitting transform hosts reuse selection while loading a fresh native Program. Reload/topology transitions reset selection, and effectful configured entries remain separately scheduled.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The session retains active sidecars and per-entry pending changes; transport failure retires its process and awaits actual close before fallback. Reset clears active state but not unknown retiring ownership or its rejection. Unconsumed path sets have no finite bound while an earlier entry repeatedly fails; child close does not certify descendants.
    */
   public async run(

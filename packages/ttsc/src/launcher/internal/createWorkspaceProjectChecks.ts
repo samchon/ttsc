@@ -78,25 +78,41 @@ export function createWorkspaceProjectChecks(
  * @evidence contracts/performance.md#bound-retention-and-release-resources Retains only the cycle-local visited set, queue and merged result.
  */
 export namespace createWorkspaceProjectChecks {
+  /**
+   * Create an asynchronous delegated project check hook sharing the same
+   * cycle-claiming queue, breadth-first delegation order and error formatting
+   * as {@link createWorkspaceProjectChecks}.
+   *
+   * @param check Runs one delegated config and enqueues configs it reaches.
+   * @param shouldStop Optional shutdown predicate checked before and after each
+   *   delegated config so closing a watch stops remaining queued configs
+   *   cleanly without starting new work or appending shutdown stderr.
+   * @returns An asynchronous delegated check hook for one watch cycle.
+   */
   export function async(
     check: (
       config: string,
       enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
     ) => Promise<TtscBuildResult>,
+    shouldStop?: () => boolean,
   ): NonNullable<RunBuildOptions["checkWorkspaceProjectsAsync"]> {
     const visited = new Set<string>();
     return async (consumer, configs, owner) => {
+      if (shouldStop?.()) return emptyWorkspaceResult();
       const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
       const enqueue = createWorkspaceEnqueuer(visited, queue);
       const result = emptyWorkspaceResult();
       for (const config of queue) {
+        if (shouldStop?.()) break;
         let checked: TtscBuildResult;
         try {
           checked = await check(config, enqueue);
         } catch (error) {
+          if (shouldStop?.()) break;
           appendWorkspaceError(result, config, error);
           continue;
         }
+        if (shouldStop?.()) break;
         appendWorkspaceChecked(result, config, checked);
       }
       return result;

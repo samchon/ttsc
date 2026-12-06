@@ -607,6 +607,13 @@ export namespace BuildExecution {
     }
     if (
       buildOptions.forceEmitProvenance === true &&
+      (execution.nativePlugins.length > 0 ||
+        (buildOptions.emit === true &&
+          SidecarEnvironment.read(
+            buildOptions.env,
+            PRIVATE_CONFIG_OVERLAY_ENV,
+          ) !== undefined &&
+          !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions))) &&
       isProjectCompiler(execution.projectRoot, execution.tsgo, buildOptions.env)
     ) {
       return appendBuildOutput(
@@ -1208,12 +1215,13 @@ export namespace BuildExecution {
    * the root project's membership without a second compiler run (#1865); the
    * list stays visible when the user's own options enable `listFiles`. When the
    * session supplies a private build-info file and the effective options choose
-   * no incremental state of their own (`incremental`, `composite` or
-   * `tsBuildInfoFile`), the run keeps upstream incremental state there, so a
-   * later cycle re-checks only what the compiler finds affected (#1866). A
-   * plugin-free project is still compiled by the installed `tsc` alone, and the
-   * file lives outside the project and its cache. Unreadable effective options
-   * leave the run non-incremental rather than guessing.
+   * no incremental state or emitted-file listing of their own (`incremental`,
+   * `composite`, `tsBuildInfoFile` or `listEmittedFiles`), the run keeps
+   * upstream incremental state there, so a later cycle re-checks only what the
+   * compiler finds affected (#1866). A plugin-free project is still compiled by
+   * the installed `tsc` alone, and the file lives outside the project and its
+   * cache. Unreadable effective options leave the run non-incremental rather
+   * than guessing.
    *
    * @evidence contracts/common.md#principled-implementation Membership is the upstream compiler's own `--listFiles` answer for this run, and incremental state is the upstream `--incremental` program; the user's explicit incremental choices are forwarded untouched.
    * @evidence contracts/common.md#clear-and-simple-design runTsgo owns the process and list separation; this operation only selects the cycle's flags from the effective options.
@@ -1240,7 +1248,6 @@ export namespace BuildExecution {
       options,
       effective,
       buildInfoFile,
-      false,
     );
     return runTsgo(
       execution,
@@ -1362,16 +1369,25 @@ export namespace BuildExecution {
             options,
             userOptions,
             options.watchBuildInfoFile,
-            true,
           )
         : [];
+    const readGuard = CompilerProjectSelection.readGuard(
+      execution.compilerSelection,
+      options.passthrough,
+    );
+    const hasTrailingReadGuard = (commandArgs: readonly string[]): boolean =>
+      readGuard.length !== 0 &&
+      commandArgs.length >= readGuard.length &&
+      readGuard.every(
+        (token, index) =>
+          commandArgs[commandArgs.length - readGuard.length + index] === token,
+      );
     const userListedFiles = userOptions?.("listFiles") === true;
     const run = (
       commandArgs: readonly string[],
     ): { result: TtscBuildResult; completedNormally: boolean } => {
       CompilerProjectSelection.assertCurrent(execution.compilerSelection);
-      const effectiveArgs = [
-        ...commandArgs,
+      const extraArgs = [
         ...(traced !== undefined
           ? ["--traceResolution", "true"]
           : listsProgram
@@ -1379,6 +1395,14 @@ export namespace BuildExecution {
             : []),
         ...incrementalArgs,
       ];
+      const effectiveArgs =
+        extraArgs.length !== 0 && hasTrailingReadGuard(commandArgs)
+          ? [
+              ...commandArgs.slice(0, -readGuard.length),
+              ...extraArgs,
+              ...readGuard,
+            ]
+          : [...commandArgs, ...extraArgs];
       const res = spawnNative(execution.tsgo.binary, effectiveArgs, {
         cwd: execution.compilerSelection.compilerArgsCwd,
         additionalProjectRoots: [

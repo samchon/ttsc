@@ -12,18 +12,20 @@ import { WatchIncrementalArgs } from "../../../../../packages/ttsc/src/compiler/
  * compiler options and private output isolation retain full precedence.
  *
  * 1. Check that clean options select `--incremental true --tsBuildInfoFile` for
- *    both check and emit watches, while unreadable or missing inputs decline.
- * 2. Check that user `incremental`, `composite`, `tsBuildInfoFile`, private output
- *    isolation and (for emit only) `listEmittedFiles` suppress injection.
+ *    both check and emit build-info paths, while unreadable or missing inputs
+ *    decline.
+ * 2. Check that user `incremental`, `composite`, `tsBuildInfoFile`,
+ *    `listEmittedFiles` and private output isolation suppress injection.
  * 3. Check that `filterEmittedFiles` removes only the exact resolved private
  *    build-info file while preserving emitted JS and user build-info files.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls WatchIncrementalArgs.select and WatchIncrementalArgs.filterEmittedFiles directly over authored option maps and emitted file lists, asserting exact argv tuples and filtered outputs.
  * @evidence contracts/testing.md#independent-expectations Expected argv tuples and retained output paths are authored literals derived from the compiler option contract independently of the implementation.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts clean defaults, absent state path, null effective reader, explicit incremental/composite/tsBuildInfoFile, isolateOutputsTo/privateOutputDestinations, emit versus check listEmittedFiles, and private versus user build-info paths.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts clean defaults, absent state path, null effective reader, explicit incremental/composite/tsBuildInfoFile/listEmittedFiles, isolateOutputsTo/privateOutputDestinations, and private versus user build-info paths.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner executes this named export directly with no subprocess or filesystem mutation.
  */
 export function test_watch_incremental_args_select_private_state_and_filter_emits(): void {
+  const checkBuildInfo = path.resolve("tmp-state", "check.tsbuildinfo");
   const buildInfo = path.resolve("tmp-state", "emit.tsbuildinfo");
   const reader =
     (values: Record<string, unknown>) =>
@@ -31,64 +33,46 @@ export function test_watch_incremental_args_select_private_state_and_filter_emit
       values[name];
 
   assert.deepEqual(
-    WatchIncrementalArgs.select({}, reader({}), buildInfo, false),
-    ["--incremental", "true", "--tsBuildInfoFile", buildInfo],
+    WatchIncrementalArgs.select({}, reader({}), checkBuildInfo),
+    ["--incremental", "true", "--tsBuildInfoFile", checkBuildInfo],
   );
+  assert.deepEqual(WatchIncrementalArgs.select({}, reader({}), buildInfo), [
+    "--incremental",
+    "true",
+    "--tsBuildInfoFile",
+    buildInfo,
+  ]);
   assert.deepEqual(
-    WatchIncrementalArgs.select({}, reader({}), buildInfo, true),
-    ["--incremental", "true", "--tsBuildInfoFile", buildInfo],
-  );
-  assert.deepEqual(
-    WatchIncrementalArgs.select(
-      {},
-      reader({ composite: false }),
-      buildInfo,
-      true,
-    ),
+    WatchIncrementalArgs.select({}, reader({ composite: false }), buildInfo),
     ["--incremental", "true", "--tsBuildInfoFile", buildInfo],
   );
 
   // Missing path or unreadable effective options decline injection.
-  assert.deepEqual(
-    WatchIncrementalArgs.select({}, reader({}), undefined, true),
-    [],
-  );
-  assert.deepEqual(WatchIncrementalArgs.select({}, null, buildInfo, true), []);
+  assert.deepEqual(WatchIncrementalArgs.select({}, reader({}), undefined), []);
+  assert.deepEqual(WatchIncrementalArgs.select({}, null, buildInfo), []);
 
   // User incremental options keep precedence.
   assert.deepEqual(
-    WatchIncrementalArgs.select(
-      {},
-      reader({ incremental: false }),
-      buildInfo,
-      true,
-    ),
+    WatchIncrementalArgs.select({}, reader({ incremental: false }), buildInfo),
     [],
   );
   assert.deepEqual(
     WatchIncrementalArgs.select(
       {},
       reader({ incremental: true }),
-      buildInfo,
-      false,
+      checkBuildInfo,
     ),
     [],
   );
   assert.deepEqual(
-    WatchIncrementalArgs.select(
-      {},
-      reader({ composite: true }),
-      buildInfo,
-      true,
-    ),
+    WatchIncrementalArgs.select({}, reader({ composite: true }), buildInfo),
     [],
   );
   assert.deepEqual(
     WatchIncrementalArgs.select(
       {},
       reader({ tsBuildInfoFile: "custom.tsbuildinfo" }),
-      buildInfo,
-      false,
+      checkBuildInfo,
     ),
     [],
   );
@@ -99,7 +83,6 @@ export function test_watch_incremental_args_select_private_state_and_filter_emit
       { isolateOutputsTo: path.resolve("private-out") },
       reader({}),
       buildInfo,
-      true,
     ),
     [],
   );
@@ -113,19 +96,17 @@ export function test_watch_incremental_args_select_private_state_and_filter_emit
         },
       },
       reader({}),
-      buildInfo,
-      false,
+      checkBuildInfo,
     ),
     [],
   );
 
-  // Explicit listEmittedFiles suppresses incremental injection for emit only.
+  // Explicit listEmittedFiles suppresses incremental injection for both check and emit.
   assert.deepEqual(
     WatchIncrementalArgs.select(
       {},
       reader({ listEmittedFiles: true }),
       buildInfo,
-      true,
     ),
     [],
   );
@@ -133,10 +114,9 @@ export function test_watch_incremental_args_select_private_state_and_filter_emit
     WatchIncrementalArgs.select(
       {},
       reader({ listEmittedFiles: true }),
-      buildInfo,
-      false,
+      checkBuildInfo,
     ),
-    ["--incremental", "true", "--tsBuildInfoFile", buildInfo],
+    [],
   );
 
   // Filtering strips only the exact injected private build-info file.

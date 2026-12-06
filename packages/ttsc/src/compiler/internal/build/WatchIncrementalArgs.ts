@@ -11,8 +11,9 @@ import type { RunBuildOptions } from "./RunBuildOptions";
  * directory outside the project so concurrent watches never share state and the
  * project tree stays untouched (#1866). User-declared `incremental`,
  * `composite`, `tsBuildInfoFile`, or private output isolation always retain
- * precedence. Emitting watches also leave explicit user `listEmittedFiles`
- * non-incremental so the printed file list matches a full emit.
+ * precedence. Explicit user `listEmittedFiles` also stays non-incremental in
+ * both check and emit watches so printed `TSFILE:` output matches a full run
+ * and never leaks session-private build-info paths.
  *
  * @evidence contracts/common.md#principled-implementation Effective compiler options and output isolation gates decide whether private upstream incremental flags apply, preserving user-authored options verbatim.
  * @evidence contracts/common.md#clear-and-simple-design One shared namespace owns incremental argument selection and private build-info output filtering for both check and emit watch lanes.
@@ -27,9 +28,10 @@ export namespace WatchIncrementalArgs {
   /**
    * Select `--incremental true --tsBuildInfoFile <file>` when the session
    * supplied a private build-info file and neither the user's effective options
-   * nor private output isolation claims incremental state.
+   * nor private output isolation claims incremental state or emitted-file
+   * listing.
    *
-   * @evidence contracts/common.md#principled-implementation User-configured incremental, composite, build-info, private isolation and (for emit) listEmittedFiles options suppress internal injection; unreadable effective options conservatively decline injection.
+   * @evidence contracts/common.md#principled-implementation User-configured incremental, composite, build-info, listEmittedFiles and private isolation options suppress internal injection; unreadable effective options conservatively decline injection.
    * @evidence contracts/common.md#clear-and-simple-design One pure predicate serves both `runWatchTypeCheck` and `runTsgoBuild`.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable options return no flags instead of guessing; no user option is overwritten.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the exact suppression gates.
@@ -45,7 +47,6 @@ export namespace WatchIncrementalArgs {
     >,
     effective: ((name: string, aliases?: readonly string[]) => unknown) | null,
     buildInfoFile: string | undefined,
-    emit: boolean,
   ): string[] {
     if (buildInfoFile === undefined || effective === null) return [];
     if (
@@ -56,10 +57,10 @@ export namespace WatchIncrementalArgs {
     if (
       effective("incremental") !== undefined ||
       effective("composite") === true ||
-      effective("tsBuildInfoFile") !== undefined
+      effective("tsBuildInfoFile") !== undefined ||
+      effective("listEmittedFiles") === true
     )
       return [];
-    if (emit && effective("listEmittedFiles") === true) return [];
     return ["--incremental", "true", "--tsBuildInfoFile", buildInfoFile];
   }
 

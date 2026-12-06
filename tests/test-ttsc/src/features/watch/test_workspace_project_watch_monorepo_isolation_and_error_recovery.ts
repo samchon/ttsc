@@ -35,11 +35,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
  *    reloads instead of replaying a stale passing result; verify refused
  *    initial topology registration queues `{ reload: true }` instead of `{}`;
- *    verify `verify()` refreshes `programFiles` when membership grows quietly.
+ *    verify `verify()` refreshes `programFiles` when membership grows quietly;
+ *    verify sync-check to async-check handoff queues `{ reload: true }` so a
+ *    stale resident session is never reused; verify concurrent `close()`
+ *    mid-`checksAsync` and mid-`settle` spawns zero post-close sessions or
+ *    topologies and appends zero shutdown stderr for remaining siblings.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production `ProjectPluginEntries.resolvePluginEntries` on real temporary monorepo manifests and drives production `WorkspaceProjectWatch.checksAsync`, `checks`, `settle` and `close` with recording sessions and topologies.
- * @evidence contracts/testing.md#independent-expectations Authored per-package plugin specifiers, option isolation invariants, exact `{ reload: true }` payloads, error statuses and refreshed `programFiles` lists come directly from the monorepo isolation and watch contracts.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, and silent `programFiles` growth during `verify()`.
+ * @evidence contracts/testing.md#independent-expectations Authored per-package plugin specifiers, option isolation invariants, exact `{ reload: true }` payloads, error statuses, refreshed `programFiles` lists and zero post-close resource counts come directly from the monorepo isolation and watch contracts.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, silent `programFiles` growth during `verify()`, sync-to-async resident reload handoff, and concurrent `close()` races mid-`checksAsync` and mid-`settle`.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary monorepo and no real compiler subprocess or worker thread.
  */
 export async function test_workspace_project_watch_monorepo_isolation_and_error_recovery(): Promise<void> {
@@ -168,7 +172,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
             }
             const files =
               config === pkgB.tsconfig &&
-              change.invalidate === true &&
+              change.reload === true &&
               verifyProgramFilesForB !== undefined
                 ? verifyProgramFilesForB
                 : [path.join(path.dirname(config), "src", "index.ts")];
@@ -293,9 +297,11 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
 
   await watch.close();
 
-  // Also verify sync checks() does not replay stale passing result after a throw.
+  // Also verify sync checks() does not replay stale passing result after a throw,
+  // and queues reload: true for any existing resident session on sync->async handoff.
   let syncThrow = false;
   const syncTopologies = new Map<string, MonorepoRecordingTopology>();
+  const syncSessions = new Map<string, MonorepoRecordingSession>();
   const syncWatch = new WorkspaceProjectWatch(
     {},
     {
@@ -315,12 +321,22 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
           stdout: `${path.basename(path.dirname(options.tsconfig!))} sync ok\n`,
         };
       },
-      checkAsync: async () => ({
-        diagnostics: [],
-        status: 0,
-        stderr: "",
-        stdout: "pkg-b sync ok\n",
-      }),
+      checkAsync: async () => {
+        throw new Error("one-shot checkAsync unused when createSession is set");
+      },
+      createSession: () => {
+        const session = new MonorepoRecordingSession((config) => {
+          syncSessions.set(config, session);
+          return {
+            diagnostics: [],
+            programFiles: [path.join(path.dirname(config), "src", "index.ts")],
+            status: 0,
+            stderr: "",
+            stdout: `${path.basename(path.dirname(config))} async ok\n`,
+          };
+        });
+        return session;
+      },
       createTopology: (options, callbacks) => {
         const topology = new MonorepoRecordingTopology(callbacks, false);
         syncTopologies.set(options.tsconfig!, topology);
@@ -328,8 +344,33 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       },
     },
   );
-  assert.equal(syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status, 0);
+  // Seed a resident session via checksAsync(), then run sync checks() (pass & throw).
+  assert.equal(
+    (await syncWatch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig])).status,
+    0,
+  );
   await syncWatch.settle();
+  // Successful sync check after a compiler edit bypasses unit.session, so the
+  // next async check must receive { reload: true } rather than only a delta.
+  syncTopologies.get(pkgB.tsconfig)!.callbacks.onInputChange({
+    kind: "compiler",
+    path: pkgB.indexTs,
+  });
+  assert.equal(syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status, 0);
+  syncTopologies.get(pkgB.tsconfig)!.callbacks.onInputChange({
+    kind: "compiler",
+    path: pkgB.indexTs,
+  });
+  assert.equal(
+    (await syncWatch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig])).status,
+    0,
+  );
+  assert.deepEqual(
+    syncSessions.get(pkgB.tsconfig)!.changes.at(-1),
+    { reload: true },
+    "sync check bypassing an existing resident session must force reload on next async check",
+  );
+  // Sync throw keeps unit dirty AND queues reload: true for a subsequent async check.
   syncThrow = true;
   syncTopologies.get(pkgB.tsconfig)!.callbacks.onInputChange({
     kind: "compiler",
@@ -341,7 +382,226 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     2,
     "sync check must remain dirty after a throw rather than replaying stale passing result",
   );
+  assert.equal(
+    (await syncWatch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig])).status,
+    0,
+  );
+  assert.deepEqual(
+    syncSessions.get(pkgB.tsconfig)!.changes.at(-1),
+    { reload: true },
+    "thrown sync check must queue reload: true before async recovery",
+  );
   await syncWatch.close();
+
+  // 5. Concurrent close() mid-checksAsync and mid-settle must spawn ZERO post-close
+  //    sessions or topologies and emit zero spurious shutdown stderr for queued siblings.
+  for (const rejectInFlight of [false, true]) {
+    let createdSessions = 0;
+    let createdTopologies = 0;
+    let syncCalls = 0;
+    let releaseB!: () => void;
+    let failB!: (error: Error) => void;
+    let bStarted!: () => void;
+    const bStartedPromise = new Promise<void>((resolve) => {
+      bStarted = resolve;
+    });
+    const bGate = new Promise<void>((resolve, reject) => {
+      releaseB = resolve;
+      failB = reject;
+    });
+    const raceSessions: Array<{ closed: boolean }> = [];
+    const raceWatch = new WorkspaceProjectWatch(
+      {},
+      {
+        onChange: () => {},
+        onError: (location, error) => {
+          throw new Error(`unexpected race error on ${location}`, {
+            cause: error,
+          });
+        },
+        onFailure: (error) => {
+          throw new Error("unexpected race failure", { cause: error });
+        },
+      },
+      {
+        check: () => {
+          ++syncCalls;
+          return { diagnostics: [], status: 0, stderr: "", stdout: "" };
+        },
+        checkAsync: async () => {
+          throw new Error("one-shot checkAsync unused");
+        },
+        createSession: () => {
+          ++createdSessions;
+          const record = {
+            closed: false,
+            async run(options: RunBuildOptions): Promise<TtscBuildResult> {
+              if (options.tsconfig === pkgB.tsconfig) {
+                bStarted();
+                await bGate;
+              }
+              return {
+                diagnostics: [],
+                status: 0,
+                stderr: "",
+                stdout: "ok\n",
+              };
+            },
+            async close(): Promise<void> {
+              record.closed = true;
+            },
+          };
+          raceSessions.push(record);
+          return record;
+        },
+        createTopology: (_options, callbacks) => {
+          ++createdTopologies;
+          return new MonorepoRecordingTopology(callbacks, false);
+        },
+      },
+    );
+
+    const inFlight = raceWatch.checksAsync()(pkgA.tsconfig, [
+      pkgB.tsconfig,
+      pkgC.tsconfig,
+    ]);
+    await bStartedPromise;
+    await raceWatch.close();
+    if (rejectInFlight) failB(new Error("resident session closed"));
+    else releaseB();
+    const raceResult = await inFlight;
+    assert.equal(
+      createdSessions,
+      1,
+      "queued pkg-c must never spawn a resident session after close()",
+    );
+    assert.equal(raceSessions[0]!.closed, true);
+    assert.equal(createdTopologies, 0);
+    assert.equal(
+      raceResult.stderr,
+      "",
+      "shutdown mid-checksAsync must not spam stderr for remaining siblings",
+    );
+
+    // Post-close checksAsync() and checks() must spawn zero sessions/topologies.
+    const postCloseAsync = await raceWatch.checksAsync()(pkgA.tsconfig, [
+      pkgB.tsconfig,
+      pkgC.tsconfig,
+    ]);
+    assert.equal(postCloseAsync.stderr, "");
+    assert.equal(createdSessions, 1);
+    const postCloseSync = raceWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]);
+    assert.equal(postCloseSync.status, 2);
+    assert.equal(syncCalls, 0);
+    assert.equal(createdSessions, 1);
+    assert.equal(createdTopologies, 0);
+  }
+
+  // Concurrent close() mid-settle: closing while pkg-b's refresh(false) is in flight
+  // must prevent pkg-b's verify() and pkg-c's topology creation.
+  {
+    let settleCreatedSessions = 0;
+    let settleCreatedTopologies = 0;
+    let settleVerifyCalls = 0;
+    let refreshStarted!: () => void;
+    let releaseRefresh!: () => void;
+    const refreshStartedPromise = new Promise<void>((resolve) => {
+      refreshStarted = resolve;
+    });
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const settleTopologies: Array<{ closed: boolean }> = [];
+    const settleWatch = new WorkspaceProjectWatch(
+      {},
+      {
+        onChange: () => {},
+        onError: (location, error) => {
+          throw new Error(`unexpected settle error on ${location}`, {
+            cause: error,
+          });
+        },
+        onFailure: (error) => {
+          throw new Error("unexpected settle failure", { cause: error });
+        },
+      },
+      {
+        check: () => {
+          throw new Error("sync check unused");
+        },
+        checkAsync: async () => {
+          throw new Error("one-shot checkAsync unused");
+        },
+        createSession: () => {
+          ++settleCreatedSessions;
+          return {
+            async run(
+              options: RunBuildOptions,
+              change: ResidentCheckWatchChange = {},
+            ): Promise<TtscBuildResult> {
+              if (change.reload === true) ++settleVerifyCalls;
+              await options.onProjectInputs?.({
+                files: [],
+                globs: [],
+                root: path.dirname(options.tsconfig!),
+              } satisfies ITtscProjectInputSnapshot);
+              return {
+                diagnostics: [],
+                status: 0,
+                stderr: "",
+                stdout: "ok\n",
+              };
+            },
+            async close(): Promise<void> {},
+          };
+        },
+        createTopology: (options) => {
+          ++settleCreatedTopologies;
+          const topology = {
+            closed: false,
+            membershipRevision: 0,
+            async refresh(): Promise<void> {
+              if (options.tsconfig === pkgB.tsconfig) {
+                refreshStarted();
+                await refreshGate;
+              }
+            },
+            async setExtraInputs(): Promise<void> {},
+            async setProjectInputs(): Promise<void> {},
+            async whenIdle(): Promise<void> {},
+            async close(): Promise<void> {
+              topology.closed = true;
+            },
+          };
+          settleTopologies.push(topology);
+          return topology;
+        },
+      },
+    );
+
+    await settleWatch.checksAsync()(pkgA.tsconfig, [
+      pkgB.tsconfig,
+      pkgC.tsconfig,
+    ]);
+    assert.equal(settleCreatedSessions, 2);
+    const settling = settleWatch.settle();
+    await refreshStartedPromise;
+    await settleWatch.close();
+    releaseRefresh();
+    await settling;
+    assert.equal(
+      settleCreatedTopologies,
+      1,
+      "queued pkg-c must never create a topology after close() mid-settle",
+    );
+    assert.equal(settleTopologies[0]!.closed, true);
+    assert.equal(
+      settleVerifyCalls,
+      0,
+      "verify() must not run after close() mid-settle",
+    );
+    assert.equal(settleCreatedSessions, 2);
+  }
 }
 
 class MonorepoRecordingSession {
