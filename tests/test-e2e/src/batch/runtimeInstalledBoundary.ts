@@ -25,7 +25,7 @@ import { runtimeTraceDirectory } from "./runtimeTraceDirectory";
  * @evidence contracts/e2e.md#necessary-boundary Bare package registration, inherited runtime hooks, Node's native resolution and map consumption, and cache reuse across process exits cannot be observed by direct calls to the source operations.
  * @evidence contracts/e2e.md#shared-execution All four installed launches share one SDK, authored fixture and cache. Two CLI processes are required for cross-process reuse, and the two public register processes exercise independent CJS and ESM startup.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each invocation has a separate trace directory. CI retains those traces outside the consumer. Cold starts in a new fixture cache, warm uses the same project and same cache, and registration starts only after that pair. Synchronous children settle before cleanup. An indeterminate launch preserves its fixture for the installation owner.
- * @evidence contracts/e2e.md#preserved-coverage The review record in migration/1981-runtime.md identifies the exact retained witnesses and direct operation owners. The retained legacy entries in `retainedLegacyBoundaries` execute the wider source-ownership, concurrency, invalidation and failure distinctions.
+ * @evidence contracts/e2e.md#preserved-coverage The review record in migration/1981-runtime.md identifies the exact boundary witnesses and direct operation owners. The named runtime boundaries in `runtimeBoundaries` and `runtime.workspace-corpus` execute the wider source-ownership, concurrency, invalidation and failure distinctions.
  */
 export function runtimeInstalledBoundary(workspace: {
   root: string;

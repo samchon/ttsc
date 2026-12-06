@@ -595,12 +595,6 @@
         },
         {
           "id": "runtime.native-plugins"
-        },
-        {
-          "id": "test_ttsx_builds_a_failing_project_once_for_every_file_it_owns"
-        },
-        {
-          "id": "test_ttsx_ttsc_cache_dir_relocates_the_runtime_cache"
         }
       ]
     }

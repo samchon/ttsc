@@ -165,6 +165,8 @@
     "tests/test-ttsc/src/features/test_plugin_descriptor_process_failures_are_classified_by_cause.ts",
     "tests/test-ttsc/src/features/test_plugin_descriptor_reason_honours_only_a_well_formed_envelope.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_commonjs_import_facade_preserves_own_exports_and_getter_outcomes.ts",
+    "tests/test-ttsc/src/features/ttsx-runtime/test_dependency_cache_reacquires_when_cached_root_loses_traversal.ts",
+    "tests/test-ttsc/src/features/ttsx-runtime/test_failed_project_build_memoizes_empty_project_once_per_process.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_owned_project_source_preserves_fallback_order_and_identity.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_parse_ttsx_cli_preserves_preload_order_program_arguments_and_early_rejections.ts",
     "tests/test-ttsc/src/features/ttsx-runtime/test_runtime_cache_handler_preserves_an_empty_nested_installation.ts",
