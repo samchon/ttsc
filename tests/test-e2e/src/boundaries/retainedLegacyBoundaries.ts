@@ -123,16 +123,6 @@ import { test_bun_register_preload_only_registers_a_single_default_plugin } from
 import { test_bun_runtime_does_not_rehash_the_project_per_module } from "../features/unplugin/native-plugins/adapters/test_bun_runtime_does_not_rehash_the_project_per_module";
 import { test_turbopack_loader_keeps_its_worker_through_a_failed_compile } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_keeps_its_worker_through_a_failed_compile";
 import { test_turbopack_loader_passes_through_an_out_of_program_module } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_passes_through_an_out_of_program_module";
-import { test_turbopack_loader_signals_a_change_before_turbopacks_baseline } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_signals_a_change_before_turbopacks_baseline";
-import { test_vite_serve_first_request_survives_missing_resolution_candidates } from "../features/unplugin/native-plugins/adapters/test_vite_serve_first_request_survives_missing_resolution_candidates";
-import { test_vite_serve_ignores_an_unrelated_missing_file_creation } from "../features/unplugin/native-plugins/adapters/test_vite_serve_ignores_an_unrelated_missing_file_creation";
-import { test_vite_serve_reports_errors_at_the_authored_line } from "../features/unplugin/native-plugins/adapters/test_vite_serve_reports_errors_at_the_authored_line";
-import { test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears } from "../features/unplugin/native-plugins/adapters/test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears";
-import { test_vite_serve_survives_missing_candidates_after_a_server_restart } from "../features/unplugin/native-plugins/adapters/test_vite_serve_survives_missing_candidates_after_a_server_restart";
-import { test_webpack_filesystem_cache_control_serves_stale_without_a_graph } from "../features/unplugin/native-plugins/adapters/test_webpack_filesystem_cache_control_serves_stale_without_a_graph";
-import { test_webpack_filesystem_cache_rebuilds_through_a_type_only_edge } from "../features/unplugin/native-plugins/adapters/test_webpack_filesystem_cache_rebuilds_through_a_type_only_edge";
-import { test_webpack_watch_rebuilds_through_a_type_only_edge } from "../features/unplugin/native-plugins/adapters/test_webpack_watch_rebuilds_through_a_type_only_edge";
-import { test_webpack_watch_reuses_the_generation_across_rebuilds } from "../features/unplugin/native-plugins/adapters/test_webpack_watch_reuses_the_generation_across_rebuilds";
 import { test_real_native_envelope_shared_corpus } from "../features/unplugin/native-plugins/envelope/test_real_native_envelope_shared_corpus";
 import { test_host_input_tracker_real_backends_agree } from "../features/unplugin/native-plugins/transform/test_host_input_tracker_real_backends_agree";
 import { test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again";
@@ -737,46 +727,6 @@ const SCENARIOS: Record<
     [
       "test_turbopack_loader_passes_through_an_out_of_program_module",
       test_turbopack_loader_passes_through_an_out_of_program_module,
-    ],
-    [
-      "test_turbopack_loader_signals_a_change_before_turbopacks_baseline",
-      test_turbopack_loader_signals_a_change_before_turbopacks_baseline,
-    ],
-    [
-      "test_vite_serve_first_request_survives_missing_resolution_candidates",
-      test_vite_serve_first_request_survives_missing_resolution_candidates,
-    ],
-    [
-      "test_vite_serve_ignores_an_unrelated_missing_file_creation",
-      test_vite_serve_ignores_an_unrelated_missing_file_creation,
-    ],
-    [
-      "test_vite_serve_reports_errors_at_the_authored_line",
-      test_vite_serve_reports_errors_at_the_authored_line,
-    ],
-    [
-      "test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears",
-      test_vite_serve_retransforms_the_importer_when_a_superseding_candidate_appears,
-    ],
-    [
-      "test_vite_serve_survives_missing_candidates_after_a_server_restart",
-      test_vite_serve_survives_missing_candidates_after_a_server_restart,
-    ],
-    [
-      "test_webpack_filesystem_cache_control_serves_stale_without_a_graph",
-      test_webpack_filesystem_cache_control_serves_stale_without_a_graph,
-    ],
-    [
-      "test_webpack_filesystem_cache_rebuilds_through_a_type_only_edge",
-      test_webpack_filesystem_cache_rebuilds_through_a_type_only_edge,
-    ],
-    [
-      "test_webpack_watch_rebuilds_through_a_type_only_edge",
-      test_webpack_watch_rebuilds_through_a_type_only_edge,
-    ],
-    [
-      "test_webpack_watch_reuses_the_generation_across_rebuilds",
-      test_webpack_watch_reuses_the_generation_across_rebuilds,
     ],
     [
       "test_real_native_envelope_shared_corpus",

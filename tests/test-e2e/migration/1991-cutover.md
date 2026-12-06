@@ -28,7 +28,7 @@ The domain records keep some legacy registrations as the only executed owner of 
 | Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
 | Linux arm64 | The `runtime`, `metro` and `graph` batches |
 | macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 163 fallback callbacks without another owner |
+| Linux x64 (7.1) | The `bun` batch and the 153 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -43,6 +43,9 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | Entries | Decisions | Connection |
 | --- | --- | --- |
 | Seven `ttsc/watch` topology layouts | Their same-named `test-ttsc` watch units | `watch-compiler-topology` |
+| Five Vite development-server sequences | `test-unplugin` Vite watch and candidate units | `unplugin.vite-serve` |
+| Four webpack watch and filesystem-cache contrasts | `test-unplugin` cache and delivery units | `unplugin.webpack-cache` |
+| The Turbopack record signal before its baseline | The watch-bridge and cached-delivery units | `metro.worker-session-records` |
 
 ## Timing
 
