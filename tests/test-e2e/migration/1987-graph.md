@@ -39,8 +39,8 @@ The old owner is `src/features/test_e2e_graph_batch.ts` unless shown otherwise. 
 | Inline path bounds | Disconnected versus shared junction versus depth bound; exact, long and complete path; self, one hop, externals, cycles, type and dispatch | New `test_ttscgraph_trace_reports_path_and_walk_bounds`. |
 | Inline walk omission | Self identity, ambiguous endpoints, forward/reverse/impact, excluded edges, actual cross/back edges, exact/exceeded node and hop caps | New `test_ttscgraph_trace_reports_path_and_walk_bounds`. |
 | Cold publisher | MCP EOF and public abort during active Go, no late publication, warm recovery | `graph.cold-publisher-lifetimes` uses the same actors with one minimal 7.0 lint/Evidence consumer and separate cold source caches. |
-| `test_e2e_installation` producer scene | Both 7.0/7.1 version and dump outputs come from the corresponding packed producers | #1990 retains the existing `case_installed_graph_runs_the_producer_of_each_typescript_line` with installed identity. |
-| `test_e2e_installation` line-peer scene | Real child exit and inherited pipe authority, including late delivery and platform distinctions | `graph.native-lifetimes` invokes the same process case through the packed Graph client's adapter. |
+| Installed producer scene | Both 7.0/7.1 version and dump outputs come from the corresponding packed producers | `packaging.graph-producers` runs `case_installed_graph_runs_the_producer_of_each_typescript_line` with installed identity. |
+| Installed line-peer scene | Real child exit and inherited pipe authority, including late delivery and platform distinctions | `graph.native-lifetimes` invokes the same process case through the packed Graph client's adapter. |
 | `MetroResidentBoundary.observeGraphProof` | Actual Graph outside-input recapture, error and recovered native result across two Programs | Metro #1986 owns the legacy hybrid adapter. The Graph-only candidate makes no equivalent outside-input claim. |
 
 ## Unregistered scene files

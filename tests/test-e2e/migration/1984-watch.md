@@ -65,7 +65,7 @@ The candidate and fallback watch entries preserve the following observations. Th
 | Binary use | The same candidate watcher requires the original PID and a refreshed `.last-used` after an edited source is checked. |
 | [Changed contributors](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors.ts) | Alpha/beta and retired PID |
 | [Markdown/Swagger](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs.ts) | `watch-declared-documents` retains exact diagnostics, quiet unrelated input, and the retired Go source in one watcher. Direct snapshot validation owns relative and Windows extended paths. Direct topology tests own React Native and preserve output classification. The legacy entry still owns real positional output and path protocol cases. |
-| [Project rule lifecycle](../src/features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch.ts) | Distinct blocked lifecycle IDs |
+| [Project rule lifecycle](../src/features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch.ts) | `watch-project-rule-lifecycle` runs CLI, API, LSP and watch project-rule transport on Linux arm64 |
 | [Emit selection](../src/features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes.ts) | Stable selection and fresh config |
 | Selected Go source and [external Go module](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package.ts) | Rebuilt output on owner edit |
 
@@ -97,7 +97,7 @@ Other original unplugin transform watcher cardinality/build-pass and fallback en
 
 ## Installed path identity
 
-`test_e2e_installation` owns the three `ttsc/os-boundaries/watch` callbacks. The matching `test-ttsc` source units retain snapshot merge, native directory-case and exact absent/existing authority cases. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. OS name alone is an obsolete case-folding oracle. The direct observed-authority case instead checks the normal and absent suffixes under the actual resolved authority. The packaging owner retains candidate installation assertions through rehearsal.
+`packaging.snapshot-merge`, `packaging.path-identity` and `packaging.directory-case` own the three `ttsc/os-boundaries/watch` callbacks across the 7.0 cells. The matching `test-ttsc` source units retain snapshot merge, native directory-case and exact absent/existing authority cases. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. OS name alone is an obsolete case-folding oracle. The direct observed-authority case instead checks the normal and absent suffixes under the actual resolved authority.
 
 ## Verification and unresolved proofs
 

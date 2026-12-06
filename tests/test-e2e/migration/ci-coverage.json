@@ -233,6 +233,9 @@
           "id": "watch-native-go-inputs"
         },
         {
+          "id": "watch-project-rule-lifecycle"
+        },
+        {
           "id": "case_snapshot_compiler_preserves_forwarded_arguments"
         },
         {
@@ -255,6 +258,15 @@
         },
         {
           "id": "test_spawn_sync_resilient_broker_preserves_process_contract"
+        },
+        {
+          "id": "compiler.resolution-recorder"
+        },
+        {
+          "id": "compiler.transform-host-failure"
+        },
+        {
+          "id": "compiler.shared-program"
         },
         {
           "id": "test_e2e_runtime_batch"
@@ -558,18 +570,6 @@
           "id": "case_unproven_plugin_source_is_rejected_after_native_preparation"
         },
         {
-          "id": "test_e2e_evidence"
-        },
-        {
-          "id": "test_e2e_installation"
-        },
-        {
-          "id": "test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries"
-        },
-        {
-          "id": "test_consumer_compiler_preserves_external_emit_provenance_process_control"
-        },
-        {
           "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
         },
         {
@@ -582,28 +582,16 @@
           "id": "test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance"
         },
         {
-          "id": "test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch"
-        },
-        {
           "id": "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project"
         },
         {
           "id": "test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir"
         },
         {
-          "id": "test_native_transformer_project_go_sidecar_handles_project_build"
-        },
-        {
           "id": "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel"
         },
         {
           "id": "test_ttsc_lint_descriptor_tracks_external_discovery_candidates"
-        },
-        {
-          "id": "test_ttsc_transform_host_failure_reports_its_own_program_once"
-        },
-        {
-          "id": "test_resolution_recorder_observes_require_resolve_through_the_supported_hooks"
         },
         {
           "id": "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts"

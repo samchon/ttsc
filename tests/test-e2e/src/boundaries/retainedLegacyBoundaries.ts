@@ -5,27 +5,19 @@ import path from "node:path";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
 import { test_e2e_bun_batch } from "../features/test_e2e_bun_batch";
 import { test_e2e_esbuild_batch } from "../features/test_e2e_esbuild_batch";
-import { test_e2e_evidence } from "../features/test_e2e_evidence";
 import { test_e2e_graph_batch } from "../features/test_e2e_graph_batch";
-import { test_e2e_installation } from "../features/test_e2e_installation";
 import { test_e2e_metro_batch } from "../features/test_e2e_metro_batch";
 import { test_e2e_runtime_batch } from "../features/test_e2e_runtime_batch";
 import { test_e2e_vite_batch } from "../features/test_e2e_vite_batch";
 import { test_e2e_webpack_batch } from "../features/test_e2e_webpack_batch";
-import { test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries } from "../features/ttsc/compiler/test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries";
-import { test_consumer_compiler_preserves_external_emit_provenance_process_control } from "../features/ttsc/compiler/test_consumer_compiler_preserves_external_emit_provenance_process_control";
 import { test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched";
 import { test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache";
 import { test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end";
 import { test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance";
-import { test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch } from "../features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch";
 import { test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project";
 import { test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir";
-import { test_native_transformer_project_go_sidecar_handles_project_build } from "../features/ttsc/native-plugins/driver/test_native_transformer_project_go_sidecar_handles_project_build";
 import { test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel";
 import { test_ttsc_lint_descriptor_tracks_external_discovery_candidates } from "../features/ttsc/native-plugins/utility/test_ttsc_lint_descriptor_tracks_external_discovery_candidates";
-import { test_ttsc_transform_host_failure_reports_its_own_program_once } from "../features/ttsc/native-plugins/utility/test_ttsc_transform_host_failure_reports_its_own_program_once";
-import { test_resolution_recorder_observes_require_resolve_through_the_supported_hooks } from "../features/ttsc/project/test_resolution_recorder_observes_require_resolve_through_the_supported_hooks";
 import { test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts";
 import { test_ttsx_forks_a_child_whose_entry_path_is_javascript } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_forks_a_child_whose_entry_path_is_javascript";
 import { test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require } from "../features/ttsc/ttsx-runtime/node-compatibility/test_ttsx_gives_a_javascript_commonjs_module_an_import_reaches_nodes_require";
@@ -210,16 +202,6 @@ const SCENARIOS: Record<
       "case_unproven_plugin_source_is_rejected_after_native_preparation",
       case_unproven_plugin_source_is_rejected_after_native_preparation,
     ],
-    ["test_e2e_evidence", test_e2e_evidence],
-    ["test_e2e_installation", test_e2e_installation],
-    [
-      "test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries",
-      test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries,
-    ],
-    [
-      "test_consumer_compiler_preserves_external_emit_provenance_process_control",
-      test_consumer_compiler_preserves_external_emit_provenance_process_control,
-    ],
     [
       "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
       test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched,
@@ -237,10 +219,6 @@ const SCENARIOS: Record<
       test_plugin_corpus_ttsx_runs_a_host_that_declares_no_emit_provenance,
     ],
     [
-      "test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch",
-      test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch,
-    ],
-    [
       "test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project",
       test_plugin_corpus_ttsc_lint_checks_the_owning_workspace_project,
     ],
@@ -249,24 +227,12 @@ const SCENARIOS: Record<
       test_plugin_corpus_ttsx_check_host_accepts_sibling_sources_without_rootdir,
     ],
     [
-      "test_native_transformer_project_go_sidecar_handles_project_build",
-      test_native_transformer_project_go_sidecar_handles_project_build,
-    ],
-    [
       "test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel",
       test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_parent_descriptor_channel,
     ],
     [
       "test_ttsc_lint_descriptor_tracks_external_discovery_candidates",
       test_ttsc_lint_descriptor_tracks_external_discovery_candidates,
-    ],
-    [
-      "test_ttsc_transform_host_failure_reports_its_own_program_once",
-      test_ttsc_transform_host_failure_reports_its_own_program_once,
-    ],
-    [
-      "test_resolution_recorder_observes_require_resolve_through_the_supported_hooks",
-      test_resolution_recorder_observes_require_resolve_through_the_supported_hooks,
     ],
     [
       "test_ttsx_coverage_maps_preserve_entry_and_dependency_sources_in_shared_hosts",

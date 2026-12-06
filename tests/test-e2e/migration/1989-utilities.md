@@ -56,7 +56,7 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 
 - The historical config scenes listed in `legacy-unregistered.txt` are source references. `nativeLintConfigCorpus` runs external wrapper fallback, wrapper precedence and typed/CJS configuration graphs. Direct Go tests own the portable config decisions.
 - The historical live-buffer scene is unregistered. The compiler migration records the currently executed and installed LSP transport owners.
-- `test_ttsc_transform_host_failure_reports_its_own_program_once` retains the transform producer failure. The compiler migration owns that assertion.
+- `compiler.transform-host-failure` (`test_ttsc_transform_host_failure_reports_its_own_program_once`) retains the real transform producer failure boundary on Linux arm64 beside `test_plugin_failure_recheck_follows_the_transform_host_report`. The compiler migration owns that assertion.
 - Esbuild's banner and source-map coordinates remain with the adapter case. The banner dependency case keeps the distinct runtime package owner.
 
 The raw config and write cases borrow the same packed SDK and Go objects as the other utility checks. Fixture roots keep actual typed and CJS cache keys distinct. Both new transports use the installed 7.1 compiler on the Linux x64 cell. Candidate CI receipts remain required for legacy removal.

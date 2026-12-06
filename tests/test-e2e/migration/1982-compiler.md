@@ -4,7 +4,7 @@ Issue #1982 tracks direct compiler and language-service checks. The candidate ex
 
 ## Shared compiler Program
 
-The scenarios batch invokes `test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries` with its compiler, cache, watch and source-artifact phases. A local `false` argument omits the watch and source-artifact phases and cannot attest the normal population.
+`compiler.shared-program` invokes `test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries` on Linux arm64 with its compiler, cache, watch and source-artifact phases. A local `false` argument omits the watch and source-artifact phases and cannot attest the normal population.
 
 | Assertion in the original Program corpus | Executable owner or decision |
 | --- | --- |
@@ -51,7 +51,7 @@ Paths in this section live under `src/features/ttsc` unless prefixed with `batch
 | Source or registered callback | Claim and surviving owner |
 | --- | --- |
 | `compiler/test_compiler_consumer_local_native_compiler_receives_the_launcher_contract` | Retain real compiler replacement argv/guard, ttsx output and executable-mode repair. |
-| `compiler/test_consumer_compiler_preserves_external_emit_provenance_process_control` | The called case owns all 41 rows and actual inactive/foreign compiler behavior. |
+| `compiler/consumer_compiler_preserves_external_emit_provenance_process_control` | Retired duplicate: `test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners` and its two adjacent provenance units own all 41 rows; `compiler.scripted-transport` owns the real scripted native executable connection. |
 | `compiler/case_consumer_compiler_preserves_external_emit_provenance` | Keep reported/observed gates, maps and symlink/layout/response controls once; source units cover portable verdicts. |
 | `compiler/test_plain_launch_proves_its_runtime_and_compiler_without_streaming` | Keep actual plain build and cold/warm trace observations. Runtime scope #1981 owns runtime compile receipts. |
 | `api/test_residenttransformprocess_lifecycle` | `resident_transform_reply` and `resident_transform_controlled_pipe` own framing/admission; preserve actual child disposal/death. |
@@ -61,7 +61,7 @@ Paths in this section live under `src/features/ttsc` unless prefixed with `batch
 | `api/test_ttsccompiler_source_plugin_discovery_shares_one_project` | Project/plugin parser units transfer selection. Keep worker missing-config envelopes, temporary-root and elapsed-off-thread controls. |
 | `project/test_owned_native_process_joins_cancelled_command_trees` | Preserve real argv, encoding, cwd, abort, dead supervisor and recovery/join cases. |
 | `project/test_spawn_sync_resilient_broker_preserves_process_contract` | Keep real subprocess success, nonzero, missing, signal, timeout and result cleanup. |
-| `project/test_resolution_recorder_observes_require_resolve_through_the_supported_hooks` | Resolution recorder units own valid/invalid witnesses. Preserve supported Node hook or incomplete outcome. |
+| `project/test_resolution_recorder_observes_require_resolve_through_the_supported_hooks` | Resolution recorder units own valid/invalid witnesses. `compiler.resolution-recorder` runs the supported Node hook profile on Linux arm64. |
 | `project/test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp` | #1983 owns descriptor envelopes/refusals. Keep actual API plus CLI and LSP failure propagation. |
 | `project/test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules` | #1983 retains real module-load observation of lazy CJS helper closure. |
 | `project/test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on` | #1983 owns module/subpackage/contributor attribution before build success or failure. |
@@ -145,7 +145,7 @@ The Windows observer originally started with empty module and object caches and 
 
 The isolated Windows claim case passed with `GOPROXY=off`. Three original native handles were enrolled and retired. The successor produced both expected results and released the remaining claim.
 
-`compiler.scripted-transport` runs the original launcher requests and six native process rows. They cover preserved JSX, response-file argv, ambiguous and missing sources, an unsupported shown value and MTS output. The provenance unit runs all 41 authored rows from the same table through the production adapter with supplied probes and a fixture writer. The two adjacent units call that adapter for settings changes and unreported writes. The legacy runner still executes the full recorder during rehearsal.
+`compiler.scripted-transport` runs the original launcher requests and six native process rows. They cover preserved JSX, response-file argv, ambiguous and missing sources, an unsupported shown value and MTS output. `test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners` runs all 41 authored rows from the same table through the production adapter with supplied probes and a fixture writer. `test_external_emit_provenance_separates_settings_from_rediscovered_roots` and `test_external_emit_provenance_observes_a_host_that_cannot_report_writes` call that adapter for settings changes and unreported writes. `compiler.transform-host-failure` runs the real transform-host failure recovery boundary beside `test_plugin_failure_recheck_follows_the_transform_host_report`, and `compiler.shared-program` runs the shared compiler Program corpus on Linux arm64.
 
 The older assertions above remain in rehearsal until these candidate receipts pass. Other compiler layouts, standalone process owners and native provenance controls still require their own recorded disposition.
 

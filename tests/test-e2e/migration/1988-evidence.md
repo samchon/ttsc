@@ -28,7 +28,7 @@ Both runners check each unlock through its package command. The local Windows `b
 
 ## Linked consumer transitions
 
-`scenarios_batch` calls `test_e2e_evidence`. Its four transition scenes share one linked consumer. The static `consumerCases` and watch populations below have independent preparation and verdicts in the legacy suite.
+The legacy Evidence consumer entry is retired: `evidence.consumer`, `evidence.backend`, `test_evidence_config_preserves_public_rule_types` and the `packages/evidence/native` Go tests own every transition, consumer-batch, file-rule and watcher assertion below.
 
 | Legacy scene | Assertions and candidate owner |
 | --- | --- |

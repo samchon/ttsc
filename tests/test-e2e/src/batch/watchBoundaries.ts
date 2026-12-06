@@ -8,6 +8,7 @@ import { test_plugin_corpus_check_watch_checks_the_owning_workspace_projects } f
 import { test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin";
 import { test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_check_watch_reloads_changed_lint_config_contributors";
 import { test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs";
+import { test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch } from "../features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch";
 import { test_ttsc_watch_plugin_free_check_keeps_private_incremental_state } from "../features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state";
 import { test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes } from "../features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes";
 import { case_watch_topology_worker_owns_responsive_ordered_lifetimes } from "../features/ttsc/scenes/case_watch_topology_worker_owns_responsive_ordered_lifetimes";
@@ -18,6 +19,7 @@ import { test_directory_observer_watches_only_admitted_directories } from "../fe
 import { test_linux_trackers_watch_no_package_tree } from "../features/unplugin/native-plugins/transform/test_linux_trackers_watch_no_package_tree";
 import { test_linux_watch_helper_keeps_every_watch_honest } from "../features/unplugin/native-plugins/transform/test_linux_watch_helper_keeps_every_watch_honest";
 import { test_watch_broker_hears_what_follows_ready } from "../features/unplugin/transform/test_watch_broker_hears_what_follows_ready";
+import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
 import { nativeWatchCorpus } from "./nativeWatchCorpus";
 import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
 
@@ -29,7 +31,7 @@ import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Each named callback runs actual compiler, OS or IPC operations. Its receipt follows completed assertions and observes allowed alias capability skips.
  * @evidence contracts/testing.md#independent-expectations The existing boundary callbacks retain authored paths, literal diagnostics and actual child or backend retirement as their oracles. This registry selects them by the CI cell.
- * @evidence contracts/testing.md#distinguishing-cases The three native hosts retain actual watch delivery and compiler check state. Linux arm64 adds helper transport, startup coalescing, native Go and contributor changes, and separate check and emit sessions.
+ * @evidence contracts/testing.md#distinguishing-cases The three native hosts retain actual watch delivery and compiler check state. Linux arm64 adds helper transport, startup coalescing, native Go and contributor changes, project-rule lifecycle across CLI, API, LSP and watch, and separate check and emit sessions.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner passes the explicit cell and receipt operation. The test-ttsc and test-unplugin unit runners separately invoke their authored input and policy cases.
  * @evidence contracts/e2e.md#necessary-boundary Real filesystem mutation, child IPC and native compiler results depend on the actual OS, backend and package wiring outside the supplied-operation units.
  * @evidence contracts/e2e.md#shared-execution The compiler topology carrier copies only its graph and response fixture. The native watch and resident config share one isolated producer and cache without the whole BatchWorkspace installation.
@@ -110,6 +112,14 @@ export async function watchBoundaries(
       recoverGoEnvironment: true,
     }),
   );
+  await run("watch-project-rule-lifecycle", async () => {
+    const restore = enterScenarioTemporaryParent();
+    try {
+      await test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch();
+    } finally {
+      restore();
+    }
+  });
 }
 
 function watchResidentInputs(): Promise<void> {
