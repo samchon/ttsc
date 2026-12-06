@@ -47,6 +47,7 @@ import { PassthroughFlags } from "./PassthroughFlags";
 import { PluginFailureDiagnostics } from "./PluginFailureDiagnostics";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import { TsgoArguments } from "./TsgoArguments";
+import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
@@ -504,61 +505,13 @@ export namespace BuildExecution {
       );
       if (checked.status !== 0) return checked;
 
-      let result: TtscBuildResult;
-      if (compilers.length !== 0) {
-        assertSharedHostCompatibility(compilers, "emit");
-        const compiled = buildWithNativeCompilerPlugins(
-          buildOptions,
-          execution,
-          compilers,
-          timing,
-        );
-        result = appendBuildOutput(checked, compiled);
-        if (
-          compiled.status !== 0 &&
-          compiled.typeScriptDiagnosticsReported !== true
-        ) {
-          result = appendTypeScriptDiagnosticsAfterPluginFailure(
-            result,
-            buildOptions,
-            execution,
-          );
-        }
-      } else if (
-        buildOptions.forceEmitProvenance === true &&
-        isProjectCompiler(
-          execution.projectRoot,
-          execution.tsgo,
-          buildOptions.env,
-        )
-      ) {
-        result = appendBuildOutput(
-          checked,
-          runSnapshotCompilerBuild(execution, buildOptions),
-        );
-      } else {
-        if (
-          buildOptions.skipDiagnosticsCheck !== true &&
-          !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins) &&
-          !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions)
-        ) {
-          const tsgoChecked = runTsgo(execution, ["--noEmit"], buildOptions);
-          if (tsgoChecked.status !== 0) {
-            return appendBuildOutput(checked, tsgoChecked);
-          }
-        }
-        const args = TsgoArguments.createTsgoBuildArgs(
-          execution,
-          buildOptions,
-          {
-            listEmittedFiles: buildOptions.forceListEmittedFiles === true,
-          },
-        );
-        const emitted = runTsgoBuild(execution, buildOptions, args);
-        result = appendBuildOutput(checked, emitted);
-      }
-
-      return result;
+      return runPreparedEmitPhase(
+        buildOptions,
+        execution,
+        checked,
+        compilers,
+        timing,
+      );
     }
 
     if (buildOptions.format === true) {
@@ -607,6 +560,89 @@ export namespace BuildExecution {
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
     return runTsgoBuild(execution, buildOptions, args);
+  }
+
+  /**
+   * Run the emit phase after check plugins and delegated workspace checks have
+   * succeeded. Shared by one-shot builds and emitting watch cycles so transform
+   * hosts, snapshot compilation and direct TypeScript-Go emission follow one
+   * policy.
+   *
+   * @evidence contracts/common.md#principled-implementation Transform hosts share one compatibility-checked process, snapshot emit preserves the native VFS contract, and direct compiler emission honors diagnostic gating and private watch incremental state.
+   * @evidence contracts/common.md#clear-and-simple-design One shared emit phase serves both `runPreparedSnapshotBuild` and `ResidentCheckWatchSession`, avoiding duplicated emit dispatch.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unacknowledged transform failures still trigger recovery diagnostics; watch incremental flags remain gated by `WatchIncrementalArgs.select`.
+   * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared one-shot and watch callers and the precondition that checks already passed.
+   * @evidence contracts/portability.md#os-neutral-implementation Delegates native process spawning and path resolution to `buildWithNativeCompilerPlugins`, `runSnapshotCompilerBuild` and `runTsgoBuild`.
+   * @evidence contracts/performance.md#efficient-algorithms Dispatches directly to the selected emit producer without re-running check plugins; watch cycles can reuse upstream incremental build info on direct `tsgo` emits.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
+   */
+  export function runPreparedEmitPhase(
+    buildOptions: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+    checked: TtscBuildResult,
+    compilers: readonly ITtscLoadedNativePlugin[],
+    timing: BuildTiming.BuildTiming,
+  ): TtscBuildResult {
+    if (compilers.length !== 0) {
+      assertSharedHostCompatibility(compilers, "emit");
+      const compiled = buildWithNativeCompilerPlugins(
+        buildOptions,
+        execution,
+        compilers,
+        timing,
+      );
+      const result = appendBuildOutput(checked, compiled);
+      if (
+        compiled.status !== 0 &&
+        compiled.typeScriptDiagnosticsReported !== true
+      ) {
+        return appendTypeScriptDiagnosticsAfterPluginFailure(
+          result,
+          buildOptions,
+          execution,
+        );
+      }
+      return result;
+    }
+    if (
+      buildOptions.forceEmitProvenance === true &&
+      isProjectCompiler(execution.projectRoot, execution.tsgo, buildOptions.env)
+    ) {
+      return appendBuildOutput(
+        checked,
+        runSnapshotCompilerBuild(execution, buildOptions),
+      );
+    }
+    if (
+      execution.nativePlugins.length > 0 &&
+      buildOptions.skipDiagnosticsCheck !== true &&
+      !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins) &&
+      !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions)
+    ) {
+      const tsgoChecked =
+        buildOptions.watchCheckBuildInfoFile !== undefined
+          ? runWatchTypeCheck(
+              execution,
+              buildOptions,
+              buildOptions.watchCheckBuildInfoFile,
+            )
+          : runTsgo(execution, ["--noEmit"], buildOptions);
+      if (tsgoChecked.status !== 0) {
+        return appendBuildOutput(checked, tsgoChecked);
+      }
+    }
+    const args = TsgoArguments.createTsgoBuildArgs(execution, buildOptions, {
+      listEmittedFiles:
+        buildOptions.forceListEmittedFiles === true ||
+        (execution.nativePlugins.length === 0 && buildOptions.quiet === false),
+      noEmitOnError:
+        execution.nativePlugins.length === 0 &&
+        buildOptions.skipDiagnosticsCheck !== true &&
+        !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
+    });
+    const emitted = runTsgoBuild(execution, buildOptions, args);
+    return appendBuildOutput(checked, emitted);
   }
 
   /**
@@ -1200,14 +1236,12 @@ export namespace BuildExecution {
       compilerEnv(options.env),
       execution.compilerSelection.compilerArgsCwd,
     );
-    const incremental =
-      buildInfoFile !== undefined &&
-      effective !== null &&
-      effective("incremental") === undefined &&
-      effective("composite") !== true &&
-      effective("tsBuildInfoFile") === undefined
-        ? ["--incremental", "true", "--tsBuildInfoFile", buildInfoFile]
-        : [];
+    const incremental = WatchIncrementalArgs.select(
+      options,
+      effective,
+      buildInfoFile,
+      false,
+    );
     return runTsgo(
       execution,
       ["--noEmit", "--listFiles", "true", ...incremental],
@@ -1320,31 +1354,43 @@ export namespace BuildExecution {
       options.watchWriteIfChanged === true &&
       traced === undefined &&
       options.forceEmitProvenance !== true;
+    const incrementalArgs =
+      options.watchBuildInfoFile !== undefined &&
+      traced === undefined &&
+      options.forceEmitProvenance !== true
+        ? WatchIncrementalArgs.select(
+            options,
+            userOptions,
+            options.watchBuildInfoFile,
+            true,
+          )
+        : [];
     const userListedFiles = userOptions?.("listFiles") === true;
     const run = (
       commandArgs: readonly string[],
     ): { result: TtscBuildResult; completedNormally: boolean } => {
       CompilerProjectSelection.assertCurrent(execution.compilerSelection);
-      const res = spawnNative(
-        execution.tsgo.binary,
-        traced !== undefined
-          ? [...commandArgs, "--traceResolution", "true"]
+      const effectiveArgs = [
+        ...commandArgs,
+        ...(traced !== undefined
+          ? ["--traceResolution", "true"]
           : listsProgram
-            ? [...commandArgs, "--listFiles", "true"]
-            : commandArgs,
-        {
-          cwd: execution.compilerSelection.compilerArgsCwd,
-          additionalProjectRoots: [
-            execution.projectRoot,
-            path.dirname(execution.tsconfig),
-          ],
-          env,
-          encoding: "utf8",
-          // The installed compiler starts no process of its own; a custom
-          // executable may be a wrapper that does.
-          pipe: execution.tsgo.packageJson !== "",
-        },
-      );
+            ? ["--listFiles", "true"]
+            : []),
+        ...incrementalArgs,
+      ];
+      const res = spawnNative(execution.tsgo.binary, effectiveArgs, {
+        cwd: execution.compilerSelection.compilerArgsCwd,
+        additionalProjectRoots: [
+          execution.projectRoot,
+          path.dirname(execution.tsconfig),
+        ],
+        env,
+        encoding: "utf8",
+        // The installed compiler starts no process of its own; a custom
+        // executable may be a wrapper that does.
+        pipe: execution.tsgo.packageJson !== "",
+      });
       if (res.error) {
         throw new Error(
           "ttsc.build: failed to spawn " +
@@ -1401,16 +1447,33 @@ export namespace BuildExecution {
           })
         : run(args).result;
     const displayed = applyEmittedFileListing(result, userListedEmitted);
-    const emittedFiles = displayed.emittedFiles ?? [];
+    const emittedFiles =
+      incrementalArgs.length !== 0
+        ? WatchIncrementalArgs.filterEmittedFiles(
+            displayed.emittedFiles ?? [],
+            options.watchBuildInfoFile,
+          )
+        : (displayed.emittedFiles ?? []);
+    const finalResult =
+      emittedFiles === displayed.emittedFiles
+        ? displayed
+        : { ...displayed, emittedFiles };
     if (options.quiet === false) {
       // A producer's last stdout line (the tsgo statistics block ends without a
       // newline) must not swallow the summary's first marker.
-      if (displayed.stdout.length !== 0 && !displayed.stdout.endsWith("\n")) {
-        displayed.stdout += "\n";
+      if (
+        finalResult.stdout.length !== 0 &&
+        !finalResult.stdout.endsWith("\n")
+      ) {
+        finalResult.stdout += "\n";
       }
-      displayed.stdout += verboseBuildSummary(execution, options, emittedFiles);
+      finalResult.stdout += verboseBuildSummary(
+        execution,
+        options,
+        emittedFiles,
+      );
     }
-    return normalizeBuildOutput(displayed, execution.projectRoot);
+    return normalizeBuildOutput(finalResult, execution.projectRoot);
   }
 
   /**
@@ -1584,6 +1647,46 @@ export namespace BuildExecution {
       consumer.workspaceConfigs,
       consumer.workspaceOwner,
     );
+    return mergeWorkspaceCheckResult(result, workspace);
+  }
+
+  /**
+   * Asynchronous counterpart to {@link completeWorkspaceChecks} for watch cycles
+   * whose delegated projects run asynchronously through resident sessions.
+   * Falls back to `checkWorkspaceProjects` when only a synchronous hook is
+   * supplied.
+   *
+   * @evidence contracts/common.md#principled-implementation Delegates to `checkWorkspaceProjectsAsync` when supplied and otherwise preserves synchronous `checkWorkspaceProjects`, merging output and status identically.
+   * @evidence contracts/common.md#clear-and-simple-design Shares `mergeWorkspaceCheckResult` with the synchronous step so output assembly cannot drift.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Delegated checks still run after a consumer failure and gate the final status without dropping consumer metadata.
+   * @evidence contracts/common.md#meaningful-documentation Native prose identifies async hook precedence and sync fallback.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Config paths pass through untouched; the hook owns path resolution.
+   * @evidence contracts/performance.md#efficient-algorithms One await on the delegated hook plus one result merge; lets watch sessions keep delegated projects resident off the synchronous blocking path.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reuse belongs to the supplied workspace watch hook.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a new merged result and retains nothing.
+   */
+  export async function completeWorkspaceChecksAsync(
+    result: TtscBuildResult,
+    consumer: TtscBuildResult,
+    options: RunBuildOptions,
+    tsconfig: string,
+  ): Promise<TtscBuildResult> {
+    if (!consumer.workspaceConfigs?.length) return result;
+    if (options.checkWorkspaceProjectsAsync !== undefined) {
+      const workspace = await options.checkWorkspaceProjectsAsync(
+        tsconfig,
+        consumer.workspaceConfigs,
+        consumer.workspaceOwner,
+      );
+      return mergeWorkspaceCheckResult(result, workspace);
+    }
+    return completeWorkspaceChecks(result, consumer, options, tsconfig);
+  }
+
+  function mergeWorkspaceCheckResult(
+    result: TtscBuildResult,
+    workspace: TtscBuildResult,
+  ): TtscBuildResult {
     return {
       ...result,
       diagnostics: [...result.diagnostics, ...workspace.diagnostics],

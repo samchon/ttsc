@@ -1,0 +1,416 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
+import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
+import { WorkspaceProjectWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch";
+import { ProjectPluginEntries } from "../../../../../packages/ttsc/src/plugin/internal/load/ProjectPluginEntries";
+import type { ITtscProjectInputSnapshot } from "../../../../../packages/ttsc/src/structures/internal/ITtscProjectInputSnapshot";
+import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies multi-package monorepo rule isolation across independent
+ * `packages/<pkg>/{lint.config.ts,package.json,tsconfig.json}` packages and
+ * error/registration-failure recovery in `WorkspaceProjectWatch`.
+ *
+ * In a monorepo where each package owns its own `tsconfig.json`, `package.json`
+ * and `lint.config.ts`, delegated workspace watches must keep each package's
+ * options, plugins, session and config reloads completely isolated, and must
+ * never replay stale passing results after a thrown check or send empty deltas
+ * to a resident session whose watcher failed to register.
+ *
+ * 1. Create a monorepo with `packages/pkg-a`, `packages/pkg-b` and
+ *    `packages/pkg-c`, each with distinct `tsconfig.json`, `package.json` and
+ *    `lint.config.ts`, and verify `ProjectPluginEntries.resolvePluginEntries`
+ *    resolves strictly per-package plugins with zero cross-package leakage.
+ * 2. Run `WorkspaceProjectWatch.checksAsync()` delegating `pkg-b` and `pkg-c` from
+ *    `pkg-a`, verifying each package receives its own `cwd` and `tsconfig` with
+ *    no consumer `plugins`, `pluginConfigDir` or `passthrough` leaked.
+ * 3. Emit a `lint.config.ts` config change on `pkg-b` and verify only `pkg-b`'s
+ *    session reloads (`{ reload: true }`) while `pkg-c` replays untouched.
+ * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
+ *    reloads instead of replaying a stale passing result; verify refused
+ *    initial topology registration queues `{ reload: true }` instead of `{}`;
+ *    verify `verify()` refreshes `programFiles` when membership grows quietly.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Exercises production `ProjectPluginEntries.resolvePluginEntries` on real temporary monorepo manifests and drives production `WorkspaceProjectWatch.checksAsync`, `checks`, `settle` and `close` with recording sessions and topologies.
+ * @evidence contracts/testing.md#independent-expectations Authored per-package plugin specifiers, option isolation invariants, exact `{ reload: true }` payloads, error statuses and refreshed `programFiles` lists come directly from the monorepo isolation and watch contracts.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, and silent `programFiles` growth during `verify()`.
+ * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary monorepo and no real compiler subprocess or worker thread.
+ */
+export async function test_workspace_project_watch_monorepo_isolation_and_error_recovery(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-monorepo-isolation-"),
+  );
+  fs.writeFileSync(
+    path.join(root, "pnpm-workspace.yaml"),
+    'packages:\n  - "packages/*"\n',
+    "utf8",
+  );
+
+  const makePackage = (
+    name: string,
+    pluginTransform?: string,
+    lintConfigContent?: string,
+  ) => {
+    const dir = path.join(root, "packages", name);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    const tsconfig = path.join(dir, "tsconfig.json");
+    const packageJson = path.join(dir, "package.json");
+    const lintConfig = path.join(dir, "lint.config.ts");
+    const indexTs = path.join(dir, "src", "index.ts");
+    fs.writeFileSync(
+      packageJson,
+      JSON.stringify({ name: `@mono/${name}`, private: true }, null, 2),
+      "utf8",
+    );
+    fs.writeFileSync(
+      tsconfig,
+      JSON.stringify(
+        {
+          compilerOptions: {
+            strict: true,
+            ...(pluginTransform === undefined
+              ? {}
+              : { plugins: [{ transform: pluginTransform }] }),
+          },
+          include: ["src/**/*.ts"],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    if (lintConfigContent !== undefined) {
+      fs.writeFileSync(lintConfig, lintConfigContent, "utf8");
+    }
+    fs.writeFileSync(indexTs, `export const ${name.replace("-", "_")} = 1;\n`);
+    return { dir, tsconfig, packageJson, lintConfig, indexTs };
+  };
+
+  const pkgA = makePackage(
+    "pkg-a",
+    "./plugin-a.cjs",
+    'export default { rules: { "rule-a": "error" } };\n',
+  );
+  const pkgB = makePackage(
+    "pkg-b",
+    "./plugin-b.cjs",
+    'export default { rules: { "rule-b": "warn" } };\n',
+  );
+  const pkgC = makePackage("pkg-c");
+
+  // 1. Per-package plugin discovery stays strictly isolated by package root.
+  const entriesA = ProjectPluginEntries.resolvePluginEntries(
+    readProjectConfig({ cwd: pkgA.dir, tsconfig: pkgA.tsconfig }),
+  );
+  const entriesB = ProjectPluginEntries.resolvePluginEntries(
+    readProjectConfig({ cwd: pkgB.dir, tsconfig: pkgB.tsconfig }),
+  );
+  const entriesC = ProjectPluginEntries.resolvePluginEntries(
+    readProjectConfig({ cwd: pkgC.dir, tsconfig: pkgC.tsconfig }),
+  );
+  assert.deepEqual(entriesA, [
+    { baseDir: pkgA.dir, config: { transform: "./plugin-a.cjs" } },
+  ]);
+  assert.deepEqual(entriesB, [
+    { baseDir: pkgB.dir, config: { transform: "./plugin-b.cjs" } },
+  ]);
+  assert.deepEqual(entriesC, []);
+
+  // 2. WorkspaceProjectWatch isolates options, sessions and lint.config.ts reloads per package.
+  const sessionsByConfig = new Map<string, MonorepoRecordingSession>();
+  const topologiesByConfig = new Map<string, MonorepoRecordingTopology>();
+  const errors: string[] = [];
+  let changeCount = 0;
+
+  let throwOnB = false;
+  let refuseFirstRefreshOnC = true;
+  let verifyProgramFilesForB: string[] | undefined;
+
+  const watch = new WorkspaceProjectWatch(
+    { singleThreaded: true },
+    {
+      onChange: () => {
+        ++changeCount;
+      },
+      onError: (location, error) => {
+        errors.push(`${location}: ${(error as Error).message}`);
+      },
+      onFailure: (error) => {
+        throw new Error("unexpected failure", { cause: error });
+      },
+    },
+    {
+      check: () => {
+        throw new Error("sync check unused in checksAsync test");
+      },
+      checkAsync: async () => {
+        throw new Error("one-shot checkAsync unused when createSession is set");
+      },
+      createSession: () => {
+        const session = new MonorepoRecordingSession(
+          (config, options, change) => {
+            sessionsByConfig.set(config, session);
+            // Strict per-package isolation: never leak consumer options into siblings.
+            assert.equal(options.cwd, path.dirname(config));
+            assert.equal(options.tsconfig, config);
+            assert.equal(options.emit, false);
+            assert.equal(options.plugins, undefined);
+            assert.equal(options.pluginConfigDir, undefined);
+            assert.equal(options.passthrough, undefined);
+            if (config === pkgB.tsconfig && throwOnB) {
+              throw new Error("pkg-b broken tsconfig");
+            }
+            const files =
+              config === pkgB.tsconfig &&
+              change.invalidate === true &&
+              verifyProgramFilesForB !== undefined
+                ? verifyProgramFilesForB
+                : [path.join(path.dirname(config), "src", "index.ts")];
+            return {
+              diagnostics: [],
+              programFiles: files,
+              status: 0,
+              stderr: "",
+              stdout: `${path.basename(path.dirname(config))} ok\n`,
+            };
+          },
+        );
+        return session;
+      },
+      createTopology: (options, callbacks) => {
+        const refuse =
+          options.tsconfig === pkgC.tsconfig && refuseFirstRefreshOnC;
+        if (refuse) refuseFirstRefreshOnC = false;
+        const topology = new MonorepoRecordingTopology(callbacks, refuse);
+        topologiesByConfig.set(options.tsconfig!, topology);
+        return topology;
+      },
+    },
+  );
+
+  // Verify() for pkg-b discovers a newly added file silently during registration window.
+  const addedInB = path.join(pkgB.dir, "src", "added.ts");
+  verifyProgramFilesForB = [pkgB.indexTs, addedInB];
+
+  const cycle = (): Promise<TtscBuildResult> =>
+    watch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig, pkgC.tsconfig]);
+
+  // Initial cycle: both pkg-b and pkg-c run in their own isolated sessions.
+  const first = await cycle();
+  assert.equal(first.status, 0);
+  assert.equal(
+    first.stdout,
+    `ttsc: ${pkgB.tsconfig}\npkg-b ok\nttsc: ${pkgC.tsconfig}\npkg-c ok\n`,
+  );
+  assert.notEqual(
+    sessionsByConfig.get(pkgB.tsconfig),
+    sessionsByConfig.get(pkgC.tsconfig),
+    "each delegated package must own a distinct resident session",
+  );
+
+  // Settle: pkg-b registers, verifies and refreshes topology with addedInB;
+  // pkg-c refuses its initial registration and queues reload for its next run.
+  await watch.settle();
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0]!.includes(pkgC.tsconfig));
+  assert.deepEqual(
+    topologiesByConfig.get(pkgB.tsconfig)!.refreshes.at(-1),
+    {
+      notify: true,
+      programFiles: [pkgB.indexTs, addedInB],
+      revision: 0,
+    },
+    "verify() must refresh topology when programFiles grows silently",
+  );
+
+  // Next cycle: pkg-b replays untouched; pkg-c (which failed registration) MUST receive { reload: true }!
+  verifyProgramFilesForB = undefined;
+  const second = await cycle();
+  assert.equal(second.status, 0);
+  assert.equal(
+    sessionsByConfig.get(pkgB.tsconfig)!.changes.length,
+    2,
+    "unchanged pkg-b must replay without running its session",
+  );
+  assert.deepEqual(
+    sessionsByConfig.get(pkgC.tsconfig)!.changes,
+    [{}, { reload: true }],
+    "unwatched pkg-c after refused registration must reload instead of sending empty delta {}",
+  );
+  await watch.settle();
+
+  // 3. Editing packages/pkg-b/lint.config.ts reloads ONLY pkg-b, never pkg-c.
+  const cRunsBefore = sessionsByConfig.get(pkgC.tsconfig)!.changes.length;
+  topologiesByConfig.get(pkgB.tsconfig)!.callbacks.onInputChange({
+    kind: "config",
+    path: pkgB.lintConfig,
+  });
+  assert.ok(changeCount >= 1);
+  const third = await cycle();
+  assert.equal(third.status, 0);
+  assert.deepEqual(sessionsByConfig.get(pkgB.tsconfig)!.changes.at(-1), {
+    reload: true,
+  });
+  assert.equal(
+    sessionsByConfig.get(pkgC.tsconfig)!.changes.length,
+    cRunsBefore,
+    "pkg-b lint.config.ts edit must not re-run pkg-c",
+  );
+  await watch.settle();
+
+  // 4. Thrown check on pkg-b must NOT leave stale passing result clean on the next cycle.
+  throwOnB = true;
+  topologiesByConfig.get(pkgB.tsconfig)!.callbacks.onInputChange({
+    kind: "compiler",
+    path: pkgB.indexTs,
+  });
+  const broken = await cycle();
+  assert.equal(broken.status, 2);
+  assert.ok(broken.stderr.includes("pkg-b broken tsconfig"));
+
+  // Next cycle WITHOUT any new watcher event: pkg-b must still re-run (with reload: true), NOT replay old ok!
+  const stillBroken = await cycle();
+  assert.equal(stillBroken.status, 2);
+  assert.ok(stillBroken.stderr.includes("pkg-b broken tsconfig"));
+  assert.deepEqual(sessionsByConfig.get(pkgB.tsconfig)!.changes.at(-1), {
+    reload: true,
+  });
+
+  // Fixing pkg-b recovers cleanly on the next cycle.
+  throwOnB = false;
+  const recovered = await cycle();
+  assert.equal(recovered.status, 0);
+  assert.ok(recovered.stdout.includes("pkg-b ok"));
+  assert.deepEqual(sessionsByConfig.get(pkgB.tsconfig)!.changes.at(-1), {
+    reload: true,
+  });
+
+  await watch.close();
+
+  // Also verify sync checks() does not replay stale passing result after a throw.
+  let syncThrow = false;
+  const syncTopologies = new Map<string, MonorepoRecordingTopology>();
+  const syncWatch = new WorkspaceProjectWatch(
+    {},
+    {
+      onChange: () => {},
+      onError: () => {},
+      onFailure: (error) => {
+        throw new Error("unexpected sync failure", { cause: error });
+      },
+    },
+    {
+      check: (options) => {
+        if (syncThrow) throw new Error("sync pkg-b boom");
+        return {
+          diagnostics: [],
+          status: 0,
+          stderr: "",
+          stdout: `${path.basename(path.dirname(options.tsconfig!))} sync ok\n`,
+        };
+      },
+      checkAsync: async () => ({
+        diagnostics: [],
+        status: 0,
+        stderr: "",
+        stdout: "pkg-b sync ok\n",
+      }),
+      createTopology: (options, callbacks) => {
+        const topology = new MonorepoRecordingTopology(callbacks, false);
+        syncTopologies.set(options.tsconfig!, topology);
+        return topology;
+      },
+    },
+  );
+  assert.equal(syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status, 0);
+  await syncWatch.settle();
+  syncThrow = true;
+  syncTopologies.get(pkgB.tsconfig)!.callbacks.onInputChange({
+    kind: "compiler",
+    path: pkgB.indexTs,
+  });
+  assert.equal(syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status, 2);
+  assert.equal(
+    syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status,
+    2,
+    "sync check must remain dirty after a throw rather than replaying stale passing result",
+  );
+  await syncWatch.close();
+}
+
+class MonorepoRecordingSession {
+  public readonly changes: ResidentCheckWatchChange[] = [];
+  public closed = false;
+
+  public constructor(
+    private readonly handler: (
+      config: string,
+      options: RunBuildOptions,
+      change: ResidentCheckWatchChange,
+    ) => TtscBuildResult,
+  ) {}
+
+  public async run(
+    options: RunBuildOptions,
+    change: ResidentCheckWatchChange = {},
+  ): Promise<TtscBuildResult> {
+    const config = options.tsconfig!;
+    this.changes.push(change);
+    await options.onProjectInputs?.({
+      files: [],
+      globs: [],
+      reloadFiles: [path.join(path.dirname(config), "lint.config.ts")],
+      root: path.dirname(config),
+    } satisfies ITtscProjectInputSnapshot);
+    return this.handler(config, options, change);
+  }
+
+  public async close(): Promise<void> {
+    this.closed = true;
+  }
+}
+
+class MonorepoRecordingTopology implements ReturnType<
+  WorkspaceProjectWatch.Operations["createTopology"]
+> {
+  public readonly refreshes: Array<{
+    notify: boolean;
+    programFiles?: readonly string[];
+    revision?: number;
+  }> = [];
+  public readonly membershipRevision = 0;
+  public closed = false;
+
+  public constructor(
+    public readonly callbacks: WatchTopologyWorkerProtocol.Callbacks,
+    private refuseFirst: boolean,
+  ) {}
+
+  public async refresh(
+    notify: boolean,
+    programFiles?: readonly string[],
+    revision?: number,
+  ): Promise<void> {
+    this.refreshes.push({ notify, programFiles, revision });
+    if (this.refuseFirst) {
+      this.refuseFirst = false;
+      throw new Error("initial topology registration refused");
+    }
+  }
+
+  public async setExtraInputs(): Promise<void> {}
+
+  public async setProjectInputs(): Promise<void> {}
+
+  public async whenIdle(): Promise<void> {}
+
+  public async close(): Promise<void> {
+    this.closed = true;
+  }
+}

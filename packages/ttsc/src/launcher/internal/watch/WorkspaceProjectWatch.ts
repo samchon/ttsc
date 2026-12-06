@@ -1,13 +1,17 @@
 import path from "node:path";
 
+import type { ResidentCheckWatchChange } from "../../../compiler/internal/build/ResidentCheckWatchChange";
+import { ResidentCheckWatchSession } from "../../../compiler/internal/build/ResidentCheckWatchSession";
 import type { RunBuildOptions } from "../../../compiler/internal/build/RunBuildOptions";
 import { runBuild } from "../../../compiler/internal/build/runBuild";
 import { withWorkspaceInputFiles } from "../../../compiler/internal/build/withWorkspaceInputFiles";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import { createWorkspaceProjectChecks } from "../createWorkspaceProjectChecks";
 import { AsyncWatchTopology } from "./AsyncWatchTopology";
+import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 
 /**
@@ -61,6 +65,7 @@ export class WorkspaceProjectWatch {
     private readonly operations: WorkspaceProjectWatch.Operations = {
       check: runBuild,
       checkAsync: runBuild.async,
+      createSession: () => new ResidentCheckWatchSession(),
       createTopology: (options, callbacks) =>
         new AsyncWatchTopology(options, callbacks),
     },
@@ -83,6 +88,31 @@ export class WorkspaceProjectWatch {
   public checks(): NonNullable<RunBuildOptions["checkWorkspaceProjects"]> {
     return createWorkspaceProjectChecks(this.options, (config, enqueue) =>
       this.check(config, enqueue),
+    );
+  }
+
+  /**
+   * Asynchronous delegated-check hook for one watch cycle. Each reached
+   * workspace project keeps its own resident watch session across edits so
+   * source edits update its Program incrementally instead of cold-starting a
+   * one-shot check subprocess.
+   *
+   * @returns An async hook that checks a new or changed project through its
+   *   resident session and replays unchanged projects.
+   * @evidence contracts/common.md#principled-implementation Shares the cycle-claiming queue with `checks` while running each dirty project through its own resident session with the coalesced watch changes it observed.
+   * @evidence contracts/common.md#clear-and-simple-design Reuses `createWorkspaceProjectChecks.async`, `ResidentCheckWatchSession` and `PendingResidentCheckWatchChanges` instead of duplicating residency logic.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unregistered or dirty projects always run their real check; resident sessions close when a project leaves delegation or the watch closes.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states resident per-project sessions and unchanged replay.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths and process lifecycles remain owned by `ResidentCheckWatchSession` and `AsyncWatchTopology`.
+   * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh.
+   * @evidence contracts/performance.md#reuse-equivalent-work Retains one resident session and cached result per reached delegated project until its own inputs move or it leaves the delegation graph.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Evicted units close both their topology and resident session; `close()` awaits all topologies and sessions.
+   */
+  public checksAsync(): NonNullable<
+    RunBuildOptions["checkWorkspaceProjectsAsync"]
+  > {
+    return createWorkspaceProjectChecks.async((config, enqueue) =>
+      this.checkAsync(config, enqueue),
     );
   }
 
@@ -112,6 +142,9 @@ export class WorkspaceProjectWatch {
         await unit.topology
           ?.close()
           .catch((error: unknown) => this.callbacks.onError(config, error));
+        await unit.session
+          ?.close()
+          .catch((error: unknown) => this.callbacks.onError(config, error));
       }
     for (const config of reached) {
       if (this.closed) return;
@@ -138,12 +171,15 @@ export class WorkspaceProjectWatch {
         // A membership change since the check already marked the project; the
         // worker applies the report only at the revision the check saw.
         if (!fresh && unit.topology.membershipRevision === unit.revision)
-          await unit.topology.refresh(true, undefined, unit.revision);
+          await unit.topology.refresh(true, unit.programFiles, unit.revision);
         if (fresh || republished) await this.verify(config, unit);
       } catch (error) {
         if (this.closed) return;
-        // Without a registered watch, only a fresh check can stand for it.
+        // Without a registered watch, only a fresh reload can stand for it:
+        // edits (including config edits) may have landed while unwatched, so
+        // an empty resident delta must not reuse a stale Program.
         unit.dirty = true;
+        unit.pending.push(undefined, true);
         this.callbacks.onError(config, error);
       }
     }
@@ -184,7 +220,7 @@ export class WorkspaceProjectWatch {
     const units = [...this.units.values()];
     this.units.clear();
     const results = await Promise.allSettled(
-      units.map((unit) => unit.topology?.close()),
+      units.flatMap((unit) => [unit.topology?.close(), unit.session?.close()]),
     );
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
@@ -203,7 +239,11 @@ export class WorkspaceProjectWatch {
     this.reached.add(config);
     let unit = this.units.get(config);
     if (unit === undefined) {
-      unit = { delegated: [], dirty: true };
+      unit = {
+        delegated: [],
+        dirty: true,
+        pending: new PendingResidentCheckWatchChanges(),
+      };
       this.units.set(config, unit);
     }
     if (!unit.dirty && unit.result !== undefined) {
@@ -213,20 +253,88 @@ export class WorkspaceProjectWatch {
     }
     // A notification for an edit made during this check marks it again.
     unit.dirty = false;
+    unit.pending.take();
     unit.revision = unit.topology?.membershipRevision;
     const observed = this.observe(config);
-    const result = this.operations.check(observed.options);
-    Object.assign(unit, observed.record(), { result });
+    let result: TtscBuildResult;
+    try {
+      result = this.operations.check(observed.options);
+    } catch (error) {
+      unit.dirty = true;
+      throw error;
+    }
+    Object.assign(unit, observed.record(), {
+      programFiles: result.programFiles,
+      result,
+    });
     if (unit.delegated.length !== 0)
       enqueue(config, unit.delegated, unit.owner);
     return result;
   }
 
+  private async checkAsync(
+    config: string,
+    enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+  ): Promise<TtscBuildResult> {
+    this.reached.add(config);
+    let unit = this.units.get(config);
+    if (unit === undefined) {
+      unit = {
+        delegated: [],
+        dirty: true,
+        pending: new PendingResidentCheckWatchChanges(),
+      };
+      this.units.set(config, unit);
+    }
+    if (!unit.dirty && unit.result !== undefined) {
+      if (unit.delegated.length !== 0)
+        enqueue(config, unit.delegated, unit.owner);
+      return unit.result;
+    }
+    unit.dirty = false;
+    const change = unit.pending.take();
+    unit.revision = unit.topology?.membershipRevision;
+    const observed = this.observe(config);
+    let result: TtscBuildResult;
+    try {
+      result = await this.runUnitCheck(unit, observed.options, change);
+    } catch (error) {
+      unit.dirty = true;
+      unit.pending.push(undefined, true);
+      throw error;
+    }
+    Object.assign(unit, observed.record(), {
+      programFiles: result.programFiles,
+      result,
+    });
+    if (unit.delegated.length !== 0)
+      enqueue(config, unit.delegated, unit.owner);
+    return result;
+  }
+
+  private runUnitCheck(
+    unit: Unit,
+    options: RunBuildOptions,
+    change: ResidentCheckWatchChange,
+  ): Promise<TtscBuildResult> {
+    if (this.operations.createSession !== undefined) {
+      unit.session ??= this.operations.createSession();
+      return unit.session.run(options, change);
+    }
+    return this.operations.checkAsync(options);
+  }
+
   /** Check a newly watched or republished project again, off the cycle. */
   private async verify(config: string, unit: Unit): Promise<void> {
     if (unit.dirty) return;
+    const revision = unit.topology?.membershipRevision;
     const observed = this.observe(config);
-    const result = await this.operations.checkAsync(observed.options);
+    // An edit that landed before watchers registered produced no path delta,
+    // so invalidate the resident Program to re-read disk while keeping the
+    // selected execution and sidecar warm.
+    const result = await this.runUnitCheck(unit, observed.options, {
+      invalidate: true,
+    });
     if (this.closed || this.units.get(config) !== unit || unit.dirty) return;
     const record = observed.record();
     if (record.captured !== undefined)
@@ -238,8 +346,23 @@ export class WorkspaceProjectWatch {
       result.stderr !== unit.result.stderr ||
       record.delegated.join("\n") !== unit.delegated.join("\n")
     ) {
-      Object.assign(unit, record, { captured: undefined, result });
+      Object.assign(unit, record, {
+        captured: undefined,
+        programFiles: result.programFiles,
+        result,
+      });
       this.callbacks.onChange();
+    } else if (
+      result.programFiles !== undefined &&
+      !sameStringList(result.programFiles, unit.programFiles)
+    ) {
+      unit.programFiles = result.programFiles;
+      if (
+        unit.topology !== undefined &&
+        unit.topology.membershipRevision === revision
+      ) {
+        await unit.topology.refresh(true, unit.programFiles, revision);
+      }
     }
   }
 
@@ -313,16 +436,17 @@ export class WorkspaceProjectWatch {
   }
 
   private topologyCallbacks(unit: Unit): WatchTopologyWorkerProtocol.Callbacks {
-    const changed = (): void => {
+    const changed = (change?: WatchInputChange, reload = false): void => {
       if (this.closed) return;
+      unit.pending.push(change, reload);
       unit.dirty = true;
       this.callbacks.onChange();
     };
     return {
       onError: (location, error) => this.callbacks.onError(location, error),
       onFailure: (error) => this.callbacks.onFailure(error),
-      onInputChange: changed,
-      onTopologyChange: changed,
+      onInputChange: (change) => changed(change, false),
+      onTopologyChange: () => changed(undefined, true),
     };
   }
 }
@@ -429,6 +553,22 @@ export namespace WorkspaceProjectWatch {
      */
     checkAsync(options: RunBuildOptions): Promise<TtscBuildResult>;
     /**
+     * Optional resident session factory per delegated project. When supplied
+     * (the default in production watch), `checksAsync` and `verify` run through
+     * one long-lived session per delegated project instead of cold one-shot
+     * builds.
+     *
+     * @evidence contracts/common.md#principled-implementation Uses the same `ResidentCheckWatchSession` owner as the consumer watch.
+     * @evidence contracts/common.md#clear-and-simple-design Optional factory preserves unit tests that supply only `check`/`checkAsync`.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Real resident sessions own check sidecars and incremental state.
+     * @evidence contracts/common.md#meaningful-documentation Native prose states production default and optionality.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The session owns native spawning.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work One session is retained per delegated project.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources `settle` and `close` close created sessions.
+     */
+    createSession?(): Pick<ResidentCheckWatchSession, "close" | "run">;
+    /**
      * Create one delegated project's watch.
      *
      * @param options The project's topology options.
@@ -458,6 +598,18 @@ export namespace WorkspaceProjectWatch {
   }
 }
 
+function sameStringList(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
+}
+
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {
   projectInputs?: ITtscProjectInputSnapshot;
@@ -471,6 +623,8 @@ interface Unit {
   delegated: readonly string[];
   dirty: boolean;
   owner?: string;
+  pending: PendingResidentCheckWatchChanges;
+  programFiles?: readonly string[];
   published?: {
     projectInputs?: ITtscProjectInputSnapshot;
     projectInputsKey?: string;
@@ -478,5 +632,6 @@ interface Unit {
   };
   result?: TtscBuildResult;
   revision?: number;
+  session?: Pick<ResidentCheckWatchSession, "close" | "run">;
   topology?: ReturnType<WorkspaceProjectWatch.Operations["createTopology"]>;
 }

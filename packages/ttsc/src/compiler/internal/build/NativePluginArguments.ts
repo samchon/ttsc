@@ -130,7 +130,8 @@ export namespace NativePluginArguments {
     ];
     if (
       args[0] === "check" &&
-      options.checkWorkspaceProjects !== undefined &&
+      (options.checkWorkspaceProjects !== undefined ||
+        options.checkWorkspaceProjectsAsync !== undefined) &&
       plugin.capabilities?.workspaceProjectChecks === true &&
       plugin.capabilities.checkObservations === true
     )

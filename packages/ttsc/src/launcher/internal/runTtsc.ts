@@ -741,6 +741,7 @@ function runWatch(
                 ? {}
                 : {
                     checkWorkspaceProjects: workspace.checks(),
+                    checkWorkspaceProjectsAsync: workspace.checksAsync(),
                     onStaleWatchInputs: () => trigger(),
                   }),
             };

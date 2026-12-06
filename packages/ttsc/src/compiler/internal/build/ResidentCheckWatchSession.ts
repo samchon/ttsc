@@ -25,19 +25,25 @@ import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
 import { residentCheckRequest } from "./residentCheckRequest";
+import { shouldRefreshProjectInputTopology } from "./shouldRefreshProjectInputTopology";
 import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
 import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
 
 /**
- * Watch coordinator for retained project selection and analysis-only Programs.
+ * Watch coordinator for retained project selection, resident check hosts and
+ * upstream incremental state across both analysis and emitting watch cycles.
  *
  * The selected project and compatible check-stage processes stay resident
- * across ordinary source and data edits. Compiler-only membership changes
- * retain selection and sidecars while invalidating their Programs. Config,
- * plugin contributor and declared reload-input changes can reset the session.
- * In an analysis cycle, resident-capable transform hosts also retain their
- * Programs, and other transform hosts run their `check` verb once per cycle.
- * Emitting cycles retain project and plugin selection and run a fresh build.
+ * across ordinary source and data edits in both `--noEmit --watch` and emitting
+ * `--watch` sessions. Compiler-only membership changes retain selection and
+ * sidecars while invalidating their Programs. Config, plugin contributor and
+ * declared reload-input changes reset the session. Pure Program-source edits
+ * reuse the already published project-input topology without re-spawning native
+ * `project-inputs` discovery. In an analysis cycle, resident-capable transform
+ * hosts also retain their Programs, and other transform hosts run their `check`
+ * verb once per cycle. Emitting cycles run resident checks first, then emit
+ * through transform hosts or upstream incremental `tsgo` state
+ * (`emit.tsbuildinfo`).
  *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
@@ -52,9 +58,9 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Capability-aware residency retains the actual transport-failure one-shot path and distinct configured check positions. Pending or rejected registration cannot restamp topology, and unchanged physical dependencies cannot bypass declared-alias publication.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state supported lanes, reset causes and the caller's serialization/stable-invocation premise; private capture and refresh prose distinguish committed topology, physical comparison and declared-alias publication, while run and dispose document lifecycle effects.
  * @evidence contracts/portability.md#os-neutral-implementation Native filesystem checks, cache touch helpers and child creation retain selected binary paths and delegated executable/argv/environment handling. BuildExecution owns native discovery and path normalization; initial capture forwards its snapshot without native operations and warm comparison preserves physical and declared representations.
- * @evidence contracts/performance.md#efficient-algorithms Per-cycle command planning, key serialization and buffer unions process configured checks and pending path text; sorting/comparison bytes, native cache observations, subscribed input discovery and delegated checks add work. Initial capture adds one shallow options copy and one awaited callback; warm refresh adds one native discovery, linear normalized comparison and callback, avoiding reset when topology is unchanged. Accumulated output can repeatedly copy earlier phase text.
- * @evidence contracts/performance.md#reuse-equivalent-work Process keys include binary/name/argv/compiler payload, while stable invocation context and reload guard the remaining startup inputs. The upstream compiler's incremental state carries a plugin-free check across cycles; the compiler itself decides what is affected. Accepted snapshots serve warm topology comparison only after watch registration completes; execution reuse also requires equal physical dependency topology. Emitting cycles reuse descriptor and plugin selection, then load a fresh native Program.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A plugin-free analysis cycle's upstream build info lives in one session-allocated directory under the OS temporary root, removed by dispose and close only while its captured identity still holds; a killed process leaves it to the OS temporary root. Initial capture closes over the session and caller for its build; warm handoff retains the previous and next snapshots until successful registration replaces the accepted population, while rejection preserves it. Reset clears active maps, execution and snapshots while retiring children and join promises remain separately retained. Unknown joins retain rejection and prevent replacement; delegated termination is not descendant settlement. Stable options bound active process keys by configured checks, but pending unique paths and repeated disposal chains have no independent historical ceiling.
+ * @evidence contracts/performance.md#efficient-algorithms Per-cycle command planning, key serialization and buffer unions process configured checks and pending path text; sorting/comparison bytes, native cache observations, subscribed input discovery and delegated checks add work. Initial capture adds one shallow options copy and one awaited callback; warm source-only edits skip native project-input discovery and worker publication, while external/invalidating/unclassified changes refresh topology once. Accumulated output can repeatedly copy earlier phase text.
+ * @evidence contracts/performance.md#reuse-equivalent-work Process keys include binary/name/argv/compiler payload, while stable invocation context and reload guard the remaining startup inputs. Resident check hosts serve both analysis and emitting watch cycles, and upstream incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`) carries direct TypeScript-Go checks and emits across cycles. Accepted snapshots serve warm topology comparison only after watch registration completes and are reused without rediscovery across pure source edits. Emitting transform hosts reuse descriptor and plugin selection, then load a fresh native Program.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Upstream incremental build info (`check.tsbuildinfo` / `emit.tsbuildinfo`) lives in one session-allocated directory under the OS temporary root, removed by reset, dispose and close only while its captured identity still holds; a killed process leaves it to the OS temporary root. Initial capture closes over the session and caller for its build; warm handoff retains the previous and next snapshots until successful registration replaces the accepted population, while rejection preserves it. Reset clears active maps, execution, snapshots and private build info while retiring children and join promises remain separately retained. Unknown joins retain rejection and prevent replacement; delegated termination is not descendant settlement. Stable options bound active process keys by configured checks, but pending unique paths and repeated disposal chains have no independent historical ceiling.
  */
 export class ResidentCheckWatchSession {
   private execution:
@@ -175,7 +181,14 @@ export class ResidentCheckWatchSession {
         touchPluginCacheEntryInUse(plugin.binary);
       buildOptions = BuildExecution.applyProjectNoEmit(options, execution);
     }
-    if (reusedExecution) {
+    if (
+      reusedExecution &&
+      shouldRefreshProjectInputTopology({
+        plugins: execution.nativePlugins,
+        hasSnapshot: this.projectInputs !== undefined,
+        change,
+      })
+    ) {
       const topologyChanged = await this.refreshProjectInputTopology(
         options,
         execution,
@@ -187,9 +200,6 @@ export class ResidentCheckWatchSession {
       }
     }
 
-    // An emitting cycle still loads a fresh native Program. Only its stable
-    // project/plugin selection survives, so a source edit does not reevaluate
-    // descriptors while config, plugin, and input-topology changes reset it.
     if (!residentCheckExecutionIsCompatible(buildOptions)) {
       return BuildTiming.appendTimingOutput(
         BuildExecution.runPreparedBuild(options, timing, execution, {
@@ -198,6 +208,99 @@ export class ResidentCheckWatchSession {
         }),
         timing,
       );
+    }
+
+    const additionalProjectRoots = [
+      path.dirname(execution.tsconfig),
+      ...systemTempOutsideProject.invocationRoot(options.cwd ?? process.cwd()),
+    ];
+
+    if (buildOptions.emit !== false) {
+      if (execution.compilerSelection.inspectionError !== undefined) {
+        return BuildTiming.appendTimingOutput(
+          BuildExecution.runPreparedBuild(options, timing, execution, {
+            ...buildOptions,
+            watchWriteIfChanged: true,
+          }),
+          timing,
+        );
+      }
+      const checked = await this.runCheckPlugins(
+        buildOptions,
+        execution,
+        timing,
+        change,
+        generation,
+        undefined,
+      );
+      this.assertOpen(generation);
+      let analyzed = checked;
+      if (checked.status !== 0) {
+        if (checked.typeScriptDiagnosticsReported !== true) {
+          if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+            process.stdout.write(`[ttsc:debug] recovery check\n`);
+          analyzed =
+            BuildExecution.appendTypeScriptDiagnosticsAfterPluginFailure(
+              checked,
+              buildOptions,
+              execution,
+            );
+        }
+        const withWorkspace = await BuildExecution.completeWorkspaceChecksAsync(
+          analyzed,
+          checked,
+          buildOptions,
+          execution.tsconfig,
+        );
+        this.assertOpen(generation);
+        return BuildTiming.appendTimingOutput(withWorkspace, timing);
+      }
+      const withWorkspace = await BuildExecution.completeWorkspaceChecksAsync(
+        checked,
+        checked,
+        buildOptions,
+        execution.tsconfig,
+      );
+      this.assertOpen(generation);
+      if (withWorkspace.status !== 0)
+        return BuildTiming.appendTimingOutput(withWorkspace, timing);
+
+      const compilers = execution.nativePlugins.filter(
+        (plugin) => plugin.stage === "transform",
+      );
+      const emitBuildInfo =
+        compilers.length === 0
+          ? this.buildInfoFile(
+              execution.projectRoot,
+              additionalProjectRoots,
+              "emit.tsbuildinfo",
+            )
+          : undefined;
+      const checkBuildInfo =
+        compilers.length === 0 &&
+        execution.nativePlugins.length > 0 &&
+        !BuildExecution.checkPluginsReportTypeScriptDiagnostics(
+          execution.nativePlugins,
+        )
+          ? this.buildInfoFile(
+              execution.projectRoot,
+              additionalProjectRoots,
+              "check.tsbuildinfo",
+            )
+          : undefined;
+      const emitted = BuildExecution.runPreparedEmitPhase(
+        {
+          ...buildOptions,
+          watchWriteIfChanged: true,
+          watchBuildInfoFile: emitBuildInfo,
+          watchCheckBuildInfoFile: checkBuildInfo,
+        },
+        execution,
+        withWorkspace,
+        compilers,
+        timing,
+      );
+      return BuildTiming.appendTimingOutput(emitted, timing);
     }
 
     const transformHost = planTransformHost(buildOptions, execution);
@@ -254,23 +357,23 @@ export class ResidentCheckWatchSession {
         BuildExecution.runWatchTypeCheck(
           execution,
           buildOptions,
-          this.buildInfoFile(execution.projectRoot, [
-            path.dirname(execution.tsconfig),
-            ...systemTempOutsideProject.invocationRoot(
-              options.cwd ?? process.cwd(),
-            ),
-          ]),
+          this.buildInfoFile(
+            execution.projectRoot,
+            additionalProjectRoots,
+            "check.tsbuildinfo",
+          ),
         ),
       );
     }
     // Delegated workspace projects follow the consumer's report, as in a
     // one-shot check, including after a consumer failure.
-    result = BuildExecution.completeWorkspaceChecks(
+    result = await BuildExecution.completeWorkspaceChecksAsync(
       result,
       checked,
       buildOptions,
       execution.tsconfig,
     );
+    this.assertOpen(generation);
     return BuildTiming.appendTimingOutput(result, timing);
   }
 
@@ -284,6 +387,7 @@ export class ResidentCheckWatchSession {
   private buildInfoFile(
     projectRoot: string,
     additionalProjectRoots: readonly string[],
+    fileName: "check.tsbuildinfo" | "emit.tsbuildinfo" = "check.tsbuildinfo",
   ): string | undefined {
     if (this.buildInfo === undefined) {
       try {
@@ -301,7 +405,7 @@ export class ResidentCheckWatchSession {
         return undefined;
       }
     }
-    return path.join(this.buildInfo.directory, "check.tsbuildinfo");
+    return path.join(this.buildInfo.directory, fileName);
   }
 
   /** Remove the build-info directory if it is still the one this session made. */
@@ -344,7 +448,6 @@ export class ResidentCheckWatchSession {
   public dispose(): void {
     if (this.closed) return;
     void this.reset("dispose");
-    this.releaseBuildInfo();
   }
 
   /**
@@ -364,7 +467,6 @@ export class ResidentCheckWatchSession {
     if (!this.closed) {
       this.closed = true;
       void this.reset("close");
-      this.releaseBuildInfo();
     }
     return this.retirement;
   }
@@ -423,6 +525,7 @@ export class ResidentCheckWatchSession {
     this.execution = undefined;
     this.projectInputs = undefined;
     this.workspaceInputFiles = [];
+    this.releaseBuildInfo();
     return this.retirement;
   }
 
@@ -579,7 +682,8 @@ export class ResidentCheckWatchSession {
             label,
             tsgoArgs,
           );
-        return options.checkWorkspaceProjects !== undefined &&
+        return (options.checkWorkspaceProjects !== undefined ||
+          options.checkWorkspaceProjectsAsync !== undefined) &&
           args.includes("--workspace-projects")
           ? runNativeCheckWithObservations(
               plugin,
@@ -899,13 +1003,13 @@ function projectInputSnapshotsEqual(
 }
 
 /**
- * Residency serves analysis-only cycles without fix/format/terminal effects. A
- * transform plugin does not disqualify the cycle: emit is off, so its host only
- * runs `check`, one-shot, while the check-stage hosts stay resident (#1864).
+ * Residency serves both analysis-only and emitting watch cycles without
+ * fix/format/terminal effects. Check-stage hosts always stay resident; in
+ * analysis cycles a transform host runs its `check` verb (resident when
+ * capable), and in emitting cycles the emit phase follows passing checks.
  */
 function residentCheckExecutionIsCompatible(options: RunBuildOptions): boolean {
   return (
-    options.emit === false &&
     options.fix !== true &&
     options.format !== true &&
     PassthroughFlags.forwardsTerminalTsgoFlag(options) === false

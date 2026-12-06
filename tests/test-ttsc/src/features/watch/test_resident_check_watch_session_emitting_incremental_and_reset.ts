@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { ResidentCheckWatchSession } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
+import { resolveTsgo } from "../../../../../packages/ttsc/src/compiler/internal/resolveTsgo";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies emitting watch cycles run incrementally through private build-info
+ * state, return program files on type errors without a redundant pre-emit
+ * compiler pass, recover cleanly after errors, and reset build state on config
+ * reloads.
+ *
+ * Emitting watches without transform plugins share `ResidentCheckWatchSession`
+ * and `BuildExecution.runPreparedEmitPhase`. Running a separate non-incremental
+ * `--noEmit` pre-check on plugin-free builds doubled every watch cycle and
+ * dropped `programFiles` on errors; retaining build info across `reload` could
+ * leak stale compiler state across `tsconfig.json` changes.
+ *
+ * 1. Run an initial emitting watch cycle and assert outputs exist in `dist/`,
+ *    `programFiles` lists both sources, and no `.tsbuildinfo` is created inside
+ *    the project directory.
+ * 2. Edit `src/a.ts` validly and assert `dist/a.js` updates while untouched
+ *    `dist/b.js` keeps its mtime via upstream incremental build info.
+ * 3. Introduce a type error in `src/a.ts` and assert non-zero status, preserved
+ *    `dist/a.js` (`--noEmitOnError`) and non-empty `programFiles` from the
+ *    single emitting compiler pass.
+ * 4. Fix `src/a.ts`, then reload with `outDir` moved to `dist2/` and close the
+ *    session, asserting clean recovery and fresh emission into `dist2/`.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Drives production `ResidentCheckWatchSession` over a real temporary TypeScript project with the installed `tsgo` binary across initial emit, incremental edit, type error, recovery, reload and close cycles.
+ * @evidence contracts/testing.md#independent-expectations Expected output paths, emitted JavaScript literals, mtime preservation on untouched outputs, TS2322 diagnostic failure, non-empty `programFiles` and absence of project-local `.tsbuildinfo` files are derived from the compiler contract.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts initial full emit, incremental single-file edit, error cycle with `--noEmitOnError` and `programFiles`, error-to-passing recovery and `reload: true` after `tsconfig.json` `outDir` change.
+ * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary workspace, uses `plugins: false` to avoid Go plugin builds, and closes the session in `finally`.
+ */
+export async function test_resident_check_watch_session_emitting_incremental_and_reset(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-emit-incremental-"),
+  );
+  const srcDir = path.join(root, "src");
+  const distDir = path.join(root, "dist");
+  const dist2Dir = path.join(root, "dist2");
+  fs.mkdirSync(srcDir, { recursive: true });
+
+  const tsconfig = path.join(root, "tsconfig.json");
+  const aSource = path.join(srcDir, "a.ts");
+  const bSource = path.join(srcDir, "b.ts");
+
+  const writeConfig = (outDir: string): void => {
+    fs.writeFileSync(
+      tsconfig,
+      JSON.stringify(
+        {
+          compilerOptions: {
+            module: "commonjs",
+            outDir,
+            rootDir: "./src",
+            strict: true,
+            target: "es2022",
+          },
+          include: ["src/**/*.ts"],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+  };
+
+  writeConfig("./dist");
+  fs.writeFileSync(aSource, "export const a: number = 1;\n", "utf8");
+  fs.writeFileSync(bSource, "export const b: number = 10;\n", "utf8");
+
+  const session = new ResidentCheckWatchSession();
+  const baseOptions = {
+    binary: resolveTsgo({ cwd: process.cwd() }).binary,
+    cwd: root,
+    emit: true,
+    plugins: false as const,
+    quiet: true,
+    tsconfig,
+  };
+
+  try {
+    // 1. Initial emitting cycle compiles both files and leaves no project-local build info.
+    const cycle1 = await session.run(baseOptions, {});
+    assert.equal(cycle1.status, 0, cycle1.stderr || cycle1.stdout);
+    const distA = path.join(distDir, "a.js");
+    const distB = path.join(distDir, "b.js");
+    assert.ok(fs.readFileSync(distA, "utf8").includes("exports.a = 1"));
+    assert.ok(fs.readFileSync(distB, "utf8").includes("exports.b = 10"));
+    assert.ok(
+      cycle1.programFiles?.includes(aSource) &&
+        cycle1.programFiles?.includes(bSource),
+      `expected programFiles to include both sources, got ${JSON.stringify(cycle1.programFiles)}`,
+    );
+    assert.equal(
+      collectTsBuildInfoFiles(root).length,
+      0,
+      "private watch build info must never be written inside the project tree",
+    );
+
+    // Backdate dist/b.js so any unnecessary rewrite is unambiguously detected.
+    const oldTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(distB, oldTime, oldTime);
+    const bMtimeBefore = fs.statSync(distB).mtimeMs;
+
+    // 2. Pure source edit to a.ts updates dist/a.js without rewriting dist/b.js.
+    fs.writeFileSync(aSource, "export const a: number = 2;\n", "utf8");
+    const cycle2 = await session.run(baseOptions, { changed: [aSource] });
+    assert.equal(cycle2.status, 0, cycle2.stderr || cycle2.stdout);
+    assert.ok(fs.readFileSync(distA, "utf8").includes("exports.a = 2"));
+    assert.equal(
+      fs.statSync(distB).mtimeMs,
+      bMtimeBefore,
+      "unchanged dist/b.js must not be rewritten on incremental watch emit",
+    );
+    assert.ok(
+      cycle2.programFiles?.includes(aSource) &&
+        cycle2.programFiles?.includes(bSource),
+    );
+
+    // 3. Type error fails without overwriting dist/a.js and still reports programFiles
+    //    from the single emitting compiler pass (no redundant pre-emit --noEmit).
+    fs.writeFileSync(aSource, 'export const a: number = "broken";\n', "utf8");
+    const cycle3 = await session.run(baseOptions, { changed: [aSource] });
+    assert.notEqual(cycle3.status, 0, "type error must fail emitting watch");
+    assert.ok(
+      `${cycle3.stdout}\n${cycle3.stderr}`.includes("TS2322"),
+      `expected TS2322 diagnostic, got ${cycle3.stdout}\n${cycle3.stderr}`,
+    );
+    assert.ok(
+      fs.readFileSync(distA, "utf8").includes("exports.a = 2"),
+      "--noEmitOnError must keep previous valid dist/a.js intact",
+    );
+    assert.ok(
+      cycle3.programFiles?.includes(aSource) &&
+        cycle3.programFiles?.includes(bSource),
+      "failed plugin-free emitting watch must still report programFiles from its single tsgo run",
+    );
+
+    // 4. Fixing the type error recovers cleanly and emits the updated output.
+    fs.writeFileSync(aSource, "export const a: number = 3;\n", "utf8");
+    const cycle4 = await session.run(baseOptions, { changed: [aSource] });
+    assert.equal(cycle4.status, 0, cycle4.stderr || cycle4.stdout);
+    assert.ok(fs.readFileSync(distA, "utf8").includes("exports.a = 3"));
+
+    // 5. Reload after tsconfig outDir change resets incremental state and emits both files into dist2/.
+    writeConfig("./dist2");
+    const cycle5 = await session.run(baseOptions, { reload: true });
+    assert.equal(cycle5.status, 0, cycle5.stderr || cycle5.stdout);
+    assert.ok(
+      fs
+        .readFileSync(path.join(dist2Dir, "a.js"), "utf8")
+        .includes("exports.a = 3"),
+    );
+    assert.ok(
+      fs
+        .readFileSync(path.join(dist2Dir, "b.js"), "utf8")
+        .includes("exports.b = 10"),
+    );
+    assert.equal(collectTsBuildInfoFiles(root).length, 0);
+  } finally {
+    await session.close();
+  }
+}
+
+function collectTsBuildInfoFiles(directory: string): string[] {
+  const found: string[] = [];
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...collectTsBuildInfoFiles(full));
+    else if (entry.name.endsWith(".tsbuildinfo")) found.push(full);
+  }
+  return found;
+}
