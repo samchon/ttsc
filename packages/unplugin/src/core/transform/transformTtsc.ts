@@ -175,6 +175,7 @@ async function runTransformTtsc(
     aliasPaths,
     compilerEnvironment,
     compilerOptions: options.compilerOptions,
+    filesystem,
     plugins: options.plugins,
     projectRoot: selectedProjectRoot,
     tsconfig,
