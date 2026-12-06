@@ -61,7 +61,10 @@ import { resolveRealPath } from "./resolveRealPath";
  */
 export class TsconfigReadTransaction {
   private readonly nodes = new Map<string, ConfigNode>();
-  private readonly rawSources = new Map<string, string | null>();
+  private readonly rawSources = new Map<
+    string,
+    { contents: string | null; parsed: object | null }
+  >();
 
   /** Optional decoded sources belong to this same caller-owned transaction. */
   public constructor(private readonly configs = new Map<string, unknown>()) {}
@@ -102,22 +105,23 @@ export class TsconfigReadTransaction {
     contents: string | null;
     parsed: object | null;
   } {
-    if (!this.rawSources.has(file)) {
+    let entry = this.rawSources.get(file);
+    if (entry === undefined) {
       try {
         const contents = fs.readFileSync(file, "utf8");
         const parsed = parseJsonc(contents);
-        this.rawSources.set(file, contents);
-        if (!this.configs.has(file)) this.configs.set(file, parsed);
+        entry = {
+          contents,
+          parsed: typeof parsed === "object" && parsed !== null ? parsed : null,
+        };
+        this.configs.set(file, parsed);
       } catch {
-        this.rawSources.set(file, null);
-        if (!this.configs.has(file)) this.configs.set(file, undefined);
+        entry = { contents: null, parsed: null };
+        this.configs.set(file, undefined);
       }
+      this.rawSources.set(file, entry);
     }
-    const parsed = this.configs.get(file);
-    return {
-      contents: this.rawSources.get(file) ?? null,
-      parsed: typeof parsed === "object" && parsed !== null ? parsed : null,
-    };
+    return entry;
   }
 
   /**

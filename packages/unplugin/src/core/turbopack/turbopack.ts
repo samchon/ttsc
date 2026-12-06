@@ -95,7 +95,8 @@ const watchState = createTurbopackWatchState();
  *   boundary every hit qualifies current producer proofs before selecting output;
  *   native observer authority may avoid rereading proven unchanged populations.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   The worker owns its cache, bridge and refreshed-root identity map for its lifetime.
+ *   The worker owns its cache, per-root watch bridges and refreshed-root identity
+ *   maps for its lifetime.
  *   Turbopack exposes no loader teardown hook, so native live resources rely on
  *   worker lifetime rather than this function's explicit join/close. Persistent
  *   session storage has its own pruning owner; no count/byte cap or descendant

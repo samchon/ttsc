@@ -5,7 +5,6 @@ import { compilerUsesCaseSensitiveFileNames } from "ttsc/tsconfig";
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
 import { traceInvocation } from "../../tracing/traceInvocation";
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
-import { TsconfigReadTransaction } from "../../tsconfig/TsconfigReadTransaction";
 import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPolicyOverlay";
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../cache/TRANSFORM_RESULT_FILESYSTEM";
@@ -247,12 +246,10 @@ export async function captureTransformGeneration(props: {
       props.tsconfig,
       projectRoot,
     );
-    const beforeConfigRead = new TsconfigReadTransaction();
     const tsconfigState = readTransformTsconfigState(
       props.tsconfig,
       materializesConfig,
       compilerProject.configDir,
-      beforeConfigRead,
     );
     const configured = createTransformTsconfig(
       props,
@@ -362,9 +359,7 @@ export async function captureTransformGeneration(props: {
             tsconfigSignature:
               tsconfigState.signature ??
               hashText(
-                JSON.stringify(
-                  readTsconfigSourceSnapshot(props.tsconfig, beforeConfigRead),
-                ),
+                JSON.stringify(readTsconfigSourceSnapshot(props.tsconfig)),
               ),
           })
         : undefined;

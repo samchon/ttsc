@@ -30,14 +30,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Mutate the base config and verify a fresh `readTransformTsconfigState`
  *    observes the new bytes, templates and signature.
  * 3. Verify `readTsconfigReferences` and `readTsconfigSourceSnapshot` reuse an
- *    existing transaction's decoded and raw observations without extra loads.
+ *    existing transaction's decoded and raw observations without extra loads,
+ *    and that a pre-populated `configs` map cannot produce torn `{ contents:
+ *    null, parsed: staleObject }` tuples when `readSource` catches a missing or
+ *    unparseable config.
  * 4. Populate `readProjectSelectionEntry` beyond its 256-entry LRU bound and
  *    verify eviction preserves recently accessed monorepo package configs while
  *    keeping sibling `packages/*` routing and rules isolated.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls readTransformTsconfigState, readTsconfigReferences, readTsconfigSourceSnapshot, readProjectSelectionEntry and resolveProjectSelection on real temporary tsconfig files, asserting shared transaction loading counts, materialized values, signature changes, LRU retention bounds and sibling-package isolation.
+ * @evidence contracts/testing.md#behavioral-verification Calls readTransformTsconfigState, readTsconfigReferences, readTsconfigSourceSnapshot, readProjectSelectionEntry and resolveProjectSelection on real temporary tsconfig files, asserting shared transaction loading counts, materialized values, signature changes, coupled error handling in readSource, LRU retention bounds and sibling-package isolation.
  * @evidence contracts/testing.md#independent-expectations Authored JSON fixtures and Node path anchors independently specify expected paths, templates, references, raw snapshot entries and per-package tsconfig routing; a counting Map subclass passed to TsconfigReadTransaction observes exact load counts without patching fs.
- * @evidence contracts/testing.md#distinguishing-cases Shared single-transaction assembly contrasts with a fresh call after base-config mutation; a touched monorepo config contrasts with an untouched older entry during LRU eviction; sibling packages with separate tsconfig/package/lint files contrast with each other.
+ * @evidence contracts/testing.md#distinguishing-cases Shared single-transaction assembly contrasts with a fresh call after base-config mutation; a pre-populated stale configs entry contrasts with missing and unparseable disk reads; a touched monorepo config contrasts with an untouched older entry during LRU eviction; sibling packages with separate tsconfig/package/lint files contrast with each other.
  * @evidence contracts/testing.md#execution-ownership Exported synchronous source unit running directly in-process over temporary fixture files without spawning a compiler, Go tool or bundler host.
  */
 export function test_tsconfig_state_and_selection_share_read_transactions(): void {
@@ -125,6 +128,41 @@ export function test_tsconfig_state_and_selection_share_read_transactions(): voi
     [...writes].sort(),
     [base, leaf].sort(),
     "readTsconfigReferences and readTsconfigSourceSnapshot must reuse the shared transaction",
+  );
+
+  // Pre-populated configs must never produce torn { contents: null, parsed: staleObject }.
+  const missingConfig = path.join(root, "deleted", "tsconfig.json");
+  const malformedConfig = path.join(root, "malformed.json");
+  fs.writeFileSync(malformedConfig, "{ invalid jsonc");
+  const staleConfigs = new Map<string, unknown>([
+    [missingConfig, { extends: "../base.json" }],
+    [malformedConfig, { extends: "./base.json" }],
+  ]);
+  const coupledTx = new TsconfigReadTransaction(staleConfigs);
+  assert.deepEqual(
+    coupledTx.readSource(missingConfig),
+    { contents: null, parsed: null },
+    "missing file readSource must return coupled nulls even when configs was pre-populated",
+  );
+  assert.equal(
+    coupledTx.read(missingConfig),
+    null,
+    "failed readSource must clear stale pre-populated configs entry",
+  );
+  assert.deepEqual(
+    coupledTx.readSource(malformedConfig),
+    { contents: null, parsed: null },
+    "unparseable JSONC readSource must return coupled nulls even when configs was pre-populated",
+  );
+  assert.equal(
+    coupledTx.read(malformedConfig),
+    null,
+    "unparseable readSource must clear stale pre-populated configs entry",
+  );
+  assert.deepEqual(
+    readTsconfigSourceSnapshot(missingConfig, coupledTx),
+    [{ path: missingConfig, contents: null }],
+    "source snapshot must not traverse stale extends from a pre-populated configs map",
   );
 
   // A fresh call observes base-config mutations and produces a new signature.

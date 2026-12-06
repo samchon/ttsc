@@ -98,12 +98,14 @@ export function matchesCachedExternalInputs(
         filesystem,
         state.identityContext,
       );
-      const after = inputMetadataSignature(file, filesystem);
       if (!observed) {
         return { matches: false, signatures: {} };
       }
-      if (before?.separable === true && before.signature === after) {
-        signatures[spelling] = after;
+      if (before?.separable === true) {
+        const after = inputMetadataSignature(file, filesystem);
+        if (before.signature === after) {
+          signatures[spelling] = after;
+        }
       }
       continue;
     }
@@ -145,20 +147,17 @@ export function matchesCachedExternalInputs(
         : hostInputStateHash(file, filesystem);
       if (shared !== undefined) sharedReads.set(shared, hash);
     }
-    const after = inputMetadataSignature(file, filesystem);
     if (
       !Object.prototype.hasOwnProperty.call(recordedHashes, identity) ||
       recordedHashes[identity] !== (hash ?? MISSING_INPUT_STATE)
     ) {
       return { matches: false, signatures: {} };
     }
-    if (
-      hash !== null &&
-      after !== undefined &&
-      before?.signature === after &&
-      before.separable
-    ) {
-      signatures[spelling] = after;
+    if (hash !== null && before?.separable === true) {
+      const after = inputMetadataSignature(file, filesystem);
+      if (after !== undefined && before.signature === after) {
+        signatures[spelling] = after;
+      }
     }
   }
   return { matches: true, signatures };

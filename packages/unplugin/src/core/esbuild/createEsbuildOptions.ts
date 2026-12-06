@@ -30,9 +30,10 @@ import { createEsbuildBuildLifecycle } from "./createEsbuildBuildLifecycle";
  * named by every module's result with one content, the generation's state, so
  * no result masks another.
  *
- * Esbuild tells a plugin nothing about whether its context watches, so the
- * bridge opens for a one-shot `build()` as well, and closes when the last
- * context of this plugin is disposed, which `build()` reports at its end.
+ * Esbuild tells a plugin nothing about whether its context watches, so each
+ * context opens its own root-anchored bridge for a one-shot `build()` as well,
+ * and closes it when that context is disposed, which `build()` reports at its
+ * end.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The native file loader returns source, parser/map and available project
@@ -84,6 +85,7 @@ export function createEsbuildOptions(
   options: ResolvedTtscUnpluginOptions,
   includes: (file: string) => boolean,
   openBridge: typeof openHostWatchBridge = openHostWatchBridge,
+  transform: typeof transformTtsc = transformTtsc,
 ): UnpluginOptions {
   const cache = createTtscTransformCache();
   const lifecycle = createEsbuildBuildLifecycle(cache);
@@ -122,12 +124,14 @@ export function createEsbuildOptions(
           async ({ path: file }) => {
             if (!includes(file)) return;
             const watchFiles = new Set<string>([file]);
-            const startedAt = (passStartedAt ??= (bridge ??=
-              openBridge(root)).begin());
+            const activeBridge = (bridge ??= openBridge(root));
+            const startedAt = (passStartedAt ??= activeBridge.begin());
             const register = (registration: TtscProjectRegistration) =>
               registerProjectRecord({
                 addWatchFile: (input) => watchFiles.add(input),
-                bridge: { instance: bridge!, startedAt },
+                ...(bridge === activeBridge
+                  ? { bridge: { instance: activeBridge, startedAt } }
+                  : {}),
                 registration,
               });
             let contents: string;
@@ -135,7 +139,7 @@ export function createEsbuildOptions(
             try {
               const source = await fs.promises.readFile(file, "utf8");
               const fallback = fallbackToolDirectoryLocation(root);
-              const result = await transformTtsc(
+              const result = await transform(
                 file,
                 source,
                 options,

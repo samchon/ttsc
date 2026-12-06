@@ -80,7 +80,10 @@ export namespace BoundedMap {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work
    *   Maintains caller-owned retention order without deciding cache validity.
    * @evidence contracts/performance.md#bound-retention-and-release-resources
-   *   Strictly bounds the caller's Map to at most `Math.max(0, limit)` entries.
+   *   Strictly bounds the caller's Map to at most
+   *   `limit > 0 ? Math.floor(limit) : 0` entries, clearing the map when the
+   *   effective integer cap is zero (including `0`, negative numbers, fractions
+   *   below `1`, and `NaN`).
    */
   export function set<K, V>(
     map: Map<K, V>,
@@ -88,7 +91,7 @@ export namespace BoundedMap {
     value: V,
     limit: number,
   ): void {
-    const cap = Math.max(0, limit);
+    const cap = limit > 0 ? Math.floor(limit) : 0;
     map.delete(key);
     if (cap === 0) {
       map.clear();

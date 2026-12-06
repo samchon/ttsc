@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
@@ -10,31 +11,40 @@ import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies Turbopack watch state and esbuild contexts isolate watch bridges and
- * record refreshes across distinct monorepo roots.
+ * record refreshes across distinct monorepo roots, deduplicate equivalent root
+ * spellings, and guard in-flight esbuild loads against mid-load disposal.
  *
  * A single Turbopack worker or shared esbuild plugin instance can serve modules
  * across multiple package roots. Sharing one bridge or one arguments-identity
  * flag across roots anchored later packages on the first package's root,
  * skipped persisted-record refreshes for sibling roots, suppressed retries
  * after a failed refresh, and kept an earlier esbuild context's bridge alive
- * until an unrelated sibling context disposed.
+ * until an unrelated sibling context disposed. Conversely, keying Turbopack
+ * state by lexical strings duplicated bridges for symlinked or case-equivalent
+ * spellings of one root, and `onDispose` firing during an in-flight esbuild
+ * `onLoad` cleared `bridge` before `register` ran.
  *
  * 1. Prepare watching Turbopack deliveries for two distinct package roots with the
  *    same compiler arguments and assert each opens its own bridge and refreshes
- *    its own tool directory; verify repeat deliveries reuse them and changed
- *    arguments re-refresh.
+ *    its own tool directory; verify repeat deliveries and
+ *    symlink/case-equivalent spellings reuse them without re-opening bridges or
+ *    re-refreshing, while changed arguments re-refresh.
  * 2. Inject a one-time refresh failure in both watching and one-shot modes and
  *    verify the next delivery retries refreshing instead of treating the failed
- *    attempt as complete.
+ *    attempt as complete; verify one-shot symlink spellings also deduplicate.
  * 3. Share one `createEsbuildOptions` plugin across two contexts with distinct
  *    `absWorkingDir` roots plus an unstarted third context; assert each active
  *    context opens its own root-anchored bridge and closes it independently on
  *    `onDispose`.
+ * 4. Dispose an esbuild context while its `onLoad` is in-flight before `register`
+ *    runs, and assert the load neither throws nor registers into the closed
+ *    bridge (or into a replacement bridge after restart) while still retaining
+ *    the record path in `watchFiles`.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls createTurbopackWatchState and createEsbuildOptions with injected bridge/refresh observers across real temporary multi-package fixtures, asserting per-root bridge isolation, refresh retries and independent disposal.
- * @evidence contracts/testing.md#independent-expectations Literal package root paths, refresh counts, error injections and close counts independently specify multi-root isolation and retry expectations without reading production internals.
- * @evidence contracts/testing.md#distinguishing-cases Distinct roots with equal arguments contrast with repeated same-root deliveries, changed arguments, transient refresh failures in watching vs one-shot modes, overlapping esbuild contexts and an unstarted context disposal.
- * @evidence contracts/testing.md#execution-ownership In-process source unit using injected HostWatchBridge doubles and temporary source files; no native watcher, compiler binary, esbuild binary or Next.js server runs.
+ * @evidence contracts/testing.md#behavioral-verification Calls createTurbopackWatchState and createEsbuildOptions with injected bridge/refresh/transform observers across real temporary multi-package and symlinked fixtures, asserting per-root bridge isolation, physical-identity deduplication, refresh retries, independent disposal and safe mid-load disposal.
+ * @evidence contracts/testing.md#independent-expectations Literal package root paths, symlink/case aliases, refresh counts, error injections, registration counts, watchFiles lists and close counts independently specify multi-root isolation, deduplication, retry and disposal-race expectations without reading production internals.
+ * @evidence contracts/testing.md#distinguishing-cases Distinct roots with equal arguments contrast with repeated same-root and symlink/case-equivalent deliveries, changed arguments, transient refresh failures in watching vs one-shot modes, overlapping esbuild contexts, an unstarted context disposal, and normal registration vs mid-load disposal.
+ * @evidence contracts/testing.md#execution-ownership In-process source unit using injected HostWatchBridge and transform doubles over temporary source files and directory links; no native watcher, compiler binary, esbuild binary or Next.js server runs.
  */
 export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): Promise<void> {
   const root = TestProject.createProject({
@@ -49,6 +59,7 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
   const makeBridge = (label: string) => {
     let seq = 0;
     let closed = 0;
+    let registers = 0;
     const instance: HostWatchBridge = {
       begin: () => ++seq,
       close: async () => {
@@ -56,7 +67,9 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
       },
       compiled: () => undefined,
       owes: () => false,
-      register: () => undefined,
+      register: () => {
+        registers += 1;
+      },
     };
     return {
       label,
@@ -66,6 +79,9 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
       },
       get closes() {
         return closed;
+      },
+      get registers() {
+        return registers;
       },
     };
   };
@@ -140,6 +156,53 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
   assert.equal(secondA.startedAt, 2);
   assert.equal(turboRefreshes.length, 2);
 
+  // Symlink/junction and case-equivalent spellings of rootA must deduplicate to the same bridge and refresh entry.
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  const rootALink = path.join(root, "packages", "pkg-a-link");
+  const rootBLink = path.join(root, "packages", "pkg-b-link");
+  fs.symlinkSync(rootA, rootALink, linkType);
+  fs.symlinkSync(rootB, rootBLink, linkType);
+  const linkedA = watchState.prepare({
+    projectRoot: rootALink,
+    toolDirectory: path.join(rootALink, "node_modules", ".cache", "ttsc"),
+    compilerArguments: "args-v1",
+    watching: true,
+    canWatch: true,
+  });
+  assert.equal(
+    linkedA.bridge,
+    firstA.bridge,
+    "symlinked root spelling must reuse the physical root's existing bridge",
+  );
+  assert.equal(linkedA.startedAt, 3);
+  assert.equal(
+    openedTurboRoots.length,
+    2,
+    "symlinked root spelling must not open a duplicate bridge",
+  );
+  assert.equal(
+    turboRefreshes.length,
+    2,
+    "symlinked toolDirectory spelling must not trigger a duplicate refresh",
+  );
+  const rootAUpper = path.join(root, "packages", "PKG-A");
+  if (fs.existsSync(rootAUpper)) {
+    const upperA = watchState.prepare({
+      projectRoot: rootAUpper,
+      toolDirectory: path.join(rootAUpper, "node_modules", ".cache", "ttsc"),
+      compilerArguments: "args-v1",
+      watching: true,
+      canWatch: true,
+    });
+    assert.equal(
+      upperA.bridge,
+      firstA.bridge,
+      "case-equivalent root spelling on a case-insensitive directory must reuse the existing bridge",
+    );
+    assert.equal(openedTurboRoots.length, 2);
+    assert.equal(turboRefreshes.length, 2);
+  }
+
   // 2. Failed refresh in watching mode must retry on the next delivery.
   failOnceFor = path.resolve(toolA);
   assert.throws(
@@ -192,6 +255,19 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
     turboRefreshes.length,
     6,
     "a failed one-shot refresh must not suppress retrying on the next delivery",
+  );
+  // One-shot symlink spelling of rootB/toolB must reuse the completed refresh entry.
+  watchState.prepare({
+    projectRoot: rootBLink,
+    toolDirectory: path.join(rootBLink, "node_modules", ".cache", "ttsc"),
+    compilerArguments: "args-v1",
+    watching: false,
+    canWatch: false,
+  });
+  assert.equal(
+    turboRefreshes.length,
+    6,
+    "symlinked one-shot toolDirectory spelling must reuse the completed refresh",
   );
 
   // 3. Shared esbuild plugin isolates per-context bridges and closes them independently.
@@ -273,4 +349,115 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
   assert.equal(esbuildOpened[1]!.begins, 2);
   ctxB.dispose();
   assert.equal(esbuildOpened[1]!.closes, 1);
+
+  // 4. onDispose during an in-flight onLoad neither throws nor registers into the closed bridge.
+  const raceBridges: ReturnType<typeof makeBridge>[] = [];
+  let releaseInFlight!: () => void;
+  let notifyInFlightEntered!: () => void;
+  const inFlightEntered = new Promise<void>((resolve) => {
+    notifyInFlightEntered = resolve;
+  });
+  const inFlightGate = new Promise<void>((resolve) => {
+    releaseInFlight = resolve;
+  });
+  const recordFile = path.join(toolA, "project-record.json");
+  let callIndex = 0;
+  const racePlugin = createEsbuildOptions(
+    resolveOptions({ plugins: false }),
+    isTransformTarget,
+    (bridgeRoot) => {
+      const created = makeBridge(bridgeRoot);
+      raceBridges.push(created);
+      return created.instance;
+    },
+    async (_id, source, _opts, _aliases, _cache, hooks) => {
+      const currentCall = ++callIndex;
+      if (currentCall === 1) {
+        notifyInFlightEntered();
+        await inFlightGate;
+      }
+      hooks?.project?.register({
+        failed: false,
+        inputs: () => [],
+        record: recordFile,
+      });
+      return { code: source };
+    },
+  );
+  const makeRaceContext = (absWorkingDir: string) => {
+    let onStart: (() => void) | undefined;
+    let onDispose: (() => void) | undefined;
+    let onLoad:
+      | ((args: {
+          path: string;
+        }) => Promise<
+          | { contents?: string; errors?: unknown[]; watchFiles?: string[] }
+          | undefined
+        >)
+      | undefined;
+    const build = {
+      initialOptions: { absWorkingDir },
+      onStart: (fn: () => void) => {
+        onStart = fn;
+      },
+      onDispose: (fn: () => void) => {
+        onDispose = fn;
+      },
+      onLoad: (
+        _opts: unknown,
+        fn: (args: {
+          path: string;
+        }) => Promise<
+          | { contents?: string; errors?: unknown[]; watchFiles?: string[] }
+          | undefined
+        >,
+      ) => {
+        onLoad = fn;
+      },
+    };
+    racePlugin.esbuild!.setup!(build as never);
+    return {
+      start: () => onStart!(),
+      dispose: () => onDispose!(),
+      load: (file: string) => onLoad!({ path: file }),
+    };
+  };
+
+  const raceCtx = makeRaceContext(rootA);
+  raceCtx.start();
+  const inFlightLoad = raceCtx.load(path.join(rootA, "src", "a.ts"));
+  await inFlightEntered;
+  assert.equal(raceBridges.length, 1);
+  // Dispose while the first onLoad is suspended inside transform before register runs.
+  raceCtx.dispose();
+  assert.equal(raceBridges[0]!.closes, 1);
+  releaseInFlight();
+  const raceResult = await inFlightLoad;
+  assert.equal(
+    raceResult?.errors,
+    undefined,
+    "onDispose during an in-flight onLoad must not cause registerProjectRecord to throw",
+  );
+  assert.equal(
+    raceBridges[0]!.registers,
+    0,
+    "in-flight onLoad must not register into an already closed bridge",
+  );
+  assert.ok(
+    raceResult?.watchFiles?.includes(recordFile),
+    "in-flight onLoad must still report recordFile in watchFiles",
+  );
+
+  // Sanity check: a live (non-disposed) load DOES register into its active bridge.
+  raceCtx.start();
+  const liveResult = await raceCtx.load(path.join(rootA, "src", "a.ts"));
+  assert.equal(liveResult?.errors, undefined);
+  assert.equal(raceBridges.length, 2);
+  assert.equal(
+    raceBridges[1]!.registers,
+    1,
+    "live onLoad must register into its active bridge",
+  );
+  raceCtx.dispose();
+  assert.equal(raceBridges[1]!.closes, 1);
 }

@@ -35,8 +35,8 @@ const MAX_PLUGIN_SOURCE_DIGESTS = 128;
  * Source enumeration and byte reads use ttsc's native filesystem. Injected
  * metadata must describe that same source tree; this adapter does not make
  * arbitrary foreign filesystems interchangeable. The process-wide map has no
- * historical-directory eviction or owner partition and can grow with distinct
- * directory spellings.
+ * owner partition and retains at most 128 least-recently-used directory
+ * spellings via `BoundedMap`, evicting the oldest entries when full.
  *
  * @param directory The source directory. WARNING (samchon/ttsc#1725): the map
  *   below ends with the process, and every bundler worker or restart is a new
@@ -51,7 +51,7 @@ const MAX_PLUGIN_SOURCE_DIGESTS = 128;
  * @evidence contracts/common.md#principled-implementation The build's exact file selector signs names and metadata around a fresh byte digest; matching separable signatures permit reuse only under the same native source-tree and refreshed-clock premises.
  * @evidence contracts/common.md#clear-and-simple-design This coordinator owns the directory digest entry while ttsc owns selection and byte hashing and inputMetadataEvidence owns stamp interpretation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A quiet tracker or equal timestamps alone cannot certify reuse; changed or unavailable evidence requires the real source digest rather than expected output or a compensating cache exception.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain population invalidation, before/after proof, fresh clock ordering, native-view assumptions and unbounded retained entries, with separated tags following documentation guidance.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain population invalidation, before/after proof, fresh clock ordering, native-view assumptions and the 128-entry LRU retention cap, with separated tags following documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation OS-neutral native source paths use Node resolution and ttsc's native selector; injected metadata must observe those paths. A different filesystem view or path dialect is not supported by the native enumeration/read calls here.
  * @evidence contracts/performance.md#efficient-algorithms Reuse with a held listing stats D directories and F files without enumerating any. A miss delegates digest acquisition to ttsc. Only a separable pre-read signature needs a second metadata pass, which replays the pre-read listing while its stamps hold.
  * @evidence contracts/performance.md#reuse-equivalent-work All calls share DIGESTS by resolved directory spelling; current separable metadata must match the signature recorded around the producer read. The key does not partition filesystem owners, so sharing assumes one native source view. A miss of a caller naming its project takes the digest the load recorded in that project's plugin cache, across processes.

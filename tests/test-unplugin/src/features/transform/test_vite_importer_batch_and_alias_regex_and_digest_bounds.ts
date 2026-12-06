@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { pluginSourceDigest } from "ttsc/plugin-source";
 
 import { createAliasPaths } from "../../../../../packages/unplugin/src/core/transform/alias/createAliasPaths";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
+import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
+import { pluginSourceFilesDigest } from "../../../../../packages/unplugin/src/core/transform/inputs/pluginSourceFilesDigest";
 import { BoundedMap } from "../../../../../packages/unplugin/src/core/transform/utils/BoundedMap";
 import { matchesCachedExternalInputs } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedExternalInputs";
 import type { ViteDevServerLike } from "../../../../../packages/unplugin/src/core/vite/ViteDevServerLike";
@@ -19,8 +24,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
 /**
  * Verifies Vite importer invalidation/reload scans `fileToModulesMap` at most
  * once per graph per call, `createAliasPaths` preserves stateful `g`/`y` regex
- * shadowing without mutating caller `lastIndex`, and `BoundedMap` enforces LRU
- * eviction bounds.
+ * shadowing without mutating caller `lastIndex`, `BoundedMap` and
+ * `pluginSourceFilesDigest` enforce LRU eviction bounds, and
+ * `matchesCachedExternalInputs` short-circuits immediately on mismatch.
  *
  * When a shared type or config edit affects `I` importers whose spellings miss
  * `getModulesByFile`, scanning `fileToModulesMap` with a fresh identity context
@@ -30,21 +36,26 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *
  * 1. Create a module graph with a counting `fileToModulesMap` and 8 affected
  *    importers whose `getModulesByFile` misses; call `invalidateImporters` and
- *    `reloadImporters` and assert each iterates `fileToModulesMap` once while
- *    delivering all 8 nodes, and 0 times when `getModulesByFile` hits.
+ *    `reloadImporters` (awaiting deterministic callback completion) and assert
+ *    each iterates `fileToModulesMap` once while delivering all 8 nodes, and 0
+ *    times when `getModulesByFile` hits.
  * 2. Translate aliases preceded by stateful `/^@legacy/g` and `/^@sticky/y` RegExp
  *    declarations and assert every matching string alias is shadowed while
  *    caller `lastIndex` remains 0 and non-matching aliases translate.
  * 3. Exercise `BoundedMap.touch` and `BoundedMap.set` across promotion,
- *    oldest-first eviction, stored `undefined` values and zero-cap clearing.
+ *    oldest-first eviction, stored `undefined` values, zero/negative/`NaN`/
+ *    fractional caps, and call `pluginSourceFilesDigest` across 130 directories
+ *    to verify its 128-entry LRU eviction evicts untouched oldest directories
+ *    while preserving recently touched directories.
  * 4. Call `matchesCachedExternalInputs` when the first of five external inputs has
  *    changed and assert it returns `{ matches: false, signatures: {} }`
- *    immediately without probing the four remaining external files.
+ *    immediately without probing trailing external files or recapturing a
+ *    post-mismatch metadata signature.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls invalidateImporters, reloadImporters, createAliasPaths, BoundedMap and matchesCachedExternalInputs against real temporary files and counting observers, asserting exact graph scan counts, delivered nodes, regex shadowing, LRU retention and early mismatch short-circuiting.
- * @evidence contracts/testing.md#independent-expectations Literal file lists, node identities, regex patterns, LRU sequences and first-mismatch probe counts independently define expected scan counts (1 on miss, 0 on hit), shadowed keys, eviction order and zero probes on trailing external inputs.
- * @evidence contracts/testing.md#distinguishing-cases Fallback misses across multiple importers contrast with exact-hit fast paths; stateful g/y regexes contrast with non-matching string aliases; touched entries and undefined values contrast with untouched evicted entries and zero cap; early external mismatch contrasts with scanning trailing inputs.
- * @evidence contracts/testing.md#execution-ownership In-process source unit operating over temporary files and structural ViteDevServerLike objects without starting a Vite dev server or native compiler.
+ * @evidence contracts/testing.md#behavioral-verification Calls invalidateImporters, reloadImporters, createAliasPaths, BoundedMap, pluginSourceFilesDigest and matchesCachedExternalInputs against real temporary files and counting observers, asserting exact graph scan counts, delivered nodes, regex shadowing, LRU retention, 128-entry digest eviction and early mismatch short-circuiting.
+ * @evidence contracts/testing.md#independent-expectations Literal file lists, node identities, regex patterns, LRU sequences, ttsc pluginSourceDigest byte hashes and first-mismatch probe counts independently define expected scan counts (1 on miss, 0 on hit), shadowed keys, eviction order and zero trailing or post-mismatch metadata probes.
+ * @evidence contracts/testing.md#distinguishing-cases Fallback misses across multiple importers contrast with exact-hit fast paths; stateful g/y regexes contrast with non-matching string aliases; touched entries, undefined values and fractional/NaN/zero caps contrast with untouched evicted entries; evicted vs touched plugin source directories contrast under held metadata; early external mismatch contrasts with post-mismatch signature recapture and trailing probes.
+ * @evidence contracts/testing.md#execution-ownership In-process source unit operating over temporary files and structural ViteDevServerLike objects without starting a Vite dev server, Go toolchain or native compiler.
  */
 export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -94,6 +105,10 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
   // 1b. reloadImporters also scans fileToModulesMap at most once across all 8 missing importers.
   fallbackIterations = 0;
   const reloaded: ViteModuleNodeLike[] = [];
+  let resolveReloads!: () => void;
+  const allReloaded = new Promise<void>((resolve) => {
+    resolveReloads = resolve;
+  });
   const reloadServer: ViteDevServerLike = {
     moduleGraph: {
       getModulesByFile: () => undefined,
@@ -101,10 +116,11 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
     },
     reloadModule: async (node) => {
       reloaded.push(node);
+      if (reloaded.length === affected.size) resolveReloads();
     },
   };
   reloadImporters(reloadServer, affected);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await allReloaded;
   assert.equal(
     fallbackIterations,
     1,
@@ -165,7 +181,7 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
     "caller sticky RegExp lastIndex must remain untouched",
   );
 
-  // 3. BoundedMap LRU promotion, undefined values, eviction, and zero cap.
+  // 3a. BoundedMap LRU promotion, undefined values, eviction, and non-positive/NaN/fractional caps.
   const lru = new Map<string, number | undefined>();
   BoundedMap.set(lru, "a", 1, 2);
   BoundedMap.set(lru, "b", undefined, 2);
@@ -176,8 +192,85 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
   assert.equal(lru.has("missing"), false);
   BoundedMap.set(lru, "d", 4, 0);
   assert.equal(lru.size, 0);
+  BoundedMap.set(lru, "x", 10, 2);
+  BoundedMap.set(lru, "y", 20, Number.NaN);
+  assert.equal(
+    lru.size,
+    0,
+    "NaN cap must clear the map instead of growing unboundedly",
+  );
+  BoundedMap.set(lru, "x", 10, 2);
+  BoundedMap.set(lru, "y", 20, 0.5);
+  assert.equal(lru.size, 0, "fractional cap below 1 must floor to 0 and clear");
+  BoundedMap.set(lru, "x", 10, 1.9);
+  BoundedMap.set(lru, "y", 20, 1.9);
+  assert.deepEqual(
+    [...lru.keys()],
+    ["y"],
+    "fractional cap >= 1 must floor to integer bound",
+  );
 
-  // 4. matchesCachedExternalInputs short-circuits on the first mismatch without probing remaining inputs.
+  // 3b. pluginSourceFilesDigest enforces its 128-entry LRU cap directly.
+  const digestRoot = path.join(root, "plugin-digests");
+  const clockRef = path.join(root, "plugin-clock");
+  fs.mkdirSync(clockRef, { recursive: true });
+  const past = new Date(Date.now() - 3_600_000);
+  const pluginDirs: string[] = [];
+  for (let i = 0; i < 130; i += 1) {
+    const dir = path.join(digestRoot, `p-${i}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const goMod = path.join(dir, "go.mod");
+    const mainGo = path.join(dir, "main.go");
+    fs.writeFileSync(goMod, `module example.com/p${i}\n\ngo 1.24\n`);
+    fs.writeFileSync(mainGo, `package main\nconst id = ${i}\n`);
+    fs.utimesSync(goMod, past, past);
+    fs.utimesSync(mainGo, past, past);
+    pluginDirs.push(dir);
+  }
+  const heldStats = new Map<string, fs.BigIntStats>();
+  const digestFs: TtscTransformFilesystemOperations = {
+    ...DEFAULT_FILESYSTEM_OPERATIONS,
+    lstat: (location) =>
+      heldStats.get(path.resolve(location)) ??
+      DEFAULT_FILESYSTEM_OPERATIONS.lstat(location),
+  };
+  refreshFilesystemClockReference(clockRef, digestFs);
+  const oldDigest0 = pluginSourceFilesDigest(pluginDirs[0]!, digestFs);
+  const oldDigest1 = pluginSourceFilesDigest(pluginDirs[1]!, digestFs);
+  for (let i = 2; i < pluginDirs.length; i += 1) {
+    pluginSourceFilesDigest(pluginDirs[i]!, digestFs);
+    if (i === 70) {
+      // Touch p-1 mid-way so it stays newer than p-0 under LRU eviction.
+      pluginSourceFilesDigest(pluginDirs[1]!, digestFs);
+    }
+  }
+  // Hold metadata of p-0 and p-1 and mutate both files on disk.
+  for (const idx of [0, 1]) {
+    const dir = pluginDirs[idx]!;
+    heldStats.set(path.resolve(dir), DEFAULT_FILESYSTEM_OPERATIONS.lstat(dir));
+    for (const name of ["go.mod", "main.go"]) {
+      const file = path.join(dir, name);
+      heldStats.set(
+        path.resolve(file),
+        DEFAULT_FILESYSTEM_OPERATIONS.lstat(file),
+      );
+    }
+    fs.appendFileSync(path.join(dir, "main.go"), "// mutated\n");
+  }
+  const freshDigest0 = pluginSourceDigest(pluginDirs[0]!);
+  assert.notEqual(freshDigest0, oldDigest0);
+  assert.equal(
+    pluginSourceFilesDigest(pluginDirs[0]!, digestFs),
+    freshDigest0,
+    "oldest untouched plugin directory must have been evicted beyond the 128-entry LRU cap and re-read from disk",
+  );
+  assert.equal(
+    pluginSourceFilesDigest(pluginDirs[1]!, digestFs),
+    oldDigest1,
+    "recently touched plugin directory must survive 128-entry LRU eviction and reuse its cached digest under held metadata",
+  );
+
+  // 4. matchesCachedExternalInputs short-circuits on the first mismatch without probing remaining inputs or recapturing metadata.
   const fixture = createCachedDeliveryUnitFixture();
   try {
     const projectRoot = path.dirname(path.dirname(fixture.file));
@@ -189,6 +282,7 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
       return file;
     });
     const touched = new Set<string>();
+    let dep0Lstats = 0;
     const filesystem = transformFilesystem(
       createTtscTransformCache({
         readFile(file) {
@@ -197,6 +291,7 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
         },
         lstat(file) {
           if (deps.includes(file)) touched.add(file);
+          if (file === deps[0]) dep0Lstats += 1;
           return fs.lstatSync(file, { bigint: true });
         },
         stat(file) {
@@ -222,6 +317,11 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
       [...touched],
       [deps[0]!],
       "first mismatch must stop without probing trailing external inputs",
+    );
+    assert.equal(
+      dep0Lstats,
+      1,
+      "mismatched input must return before recapturing post-read metadata signature",
     );
   } finally {
     fixture.dispose();
