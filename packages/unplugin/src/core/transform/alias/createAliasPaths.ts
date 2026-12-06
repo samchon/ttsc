@@ -35,12 +35,14 @@ import { normalizeAliases } from "./normalizeAliases";
  *   through normalizePath, so the emitted paths use forward slashes on every
  *   OS.
  * @evidence contracts/performance.md#efficient-algorithms
- *   Translates each alias once; the winner search rescans the declarations
- *   per eligible key, up to A-times-T candidates for A declarations/T translations.
- *   Native anchor/target text, normalization and RegExp construction/testing
- *   add their real costs; no alias count or regex runtime bound is enforced.
- *   Ordered rescanning preserves string and preceding regex shadowing without
- *   pretending longest-key compiler lookup has the host's first-match policy.
+ *   Translates each alias once and clones each RegExp declaration once before
+ *   precedence matching, resetting `lastIndex` per test instead of recompiling
+ *   RegExps in the inner loop. The winner search checks up to A declarations
+ *   per eligible key (A-times-T candidates for A declarations/T translations).
+ *   Native anchor/target text, normalization and RegExp matching add their real
+ *   costs; no alias count or regex runtime bound is enforced. Ordered matching
+ *   preserves string and preceding regex shadowing without pretending
+ *   longest-key compiler lookup has the host's first-match policy.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Exact/subtree output keys reuse the selected declaration's translated
  *   targets within this call. Diagnostic descriptions are shared across calls
@@ -132,6 +134,15 @@ export function createAliasPaths(aliases: unknown): Record<string, string[]> {
       targets.map((target) => normalizePath(target)),
     );
   }
+  // Pre-clone each RegExp declaration once so stateful `g`/`y` flags never
+  // mutate the caller's pattern and the inner precedence loop never recompiles
+  // the same RegExp per string alias.
+  const clonedPatterns = new Map<(typeof declarations)[number], RegExp>();
+  for (const entry of declarations) {
+    if (entry.find instanceof RegExp) {
+      clonedPatterns.set(entry, new RegExp(entry.find));
+    }
+  }
   // TypeScript selects the longest paths key; Vite selects the first matching
   // declaration. Every more-specific key must therefore carry the first
   // declaration's replacement, not the later declaration that supplied it.
@@ -140,8 +151,11 @@ export function createAliasPaths(aliases: unknown): Record<string, string[]> {
     const winner = declarations.find((entry) => {
       if (typeof entry.find === "string")
         return entry.find === key || key.startsWith(`${entry.find}/`);
-      if (entry.find instanceof RegExp)
-        return new RegExp(entry.find.source, entry.find.flags).test(key);
+      const pattern = clonedPatterns.get(entry);
+      if (pattern !== undefined) {
+        pattern.lastIndex = 0;
+        return pattern.test(key);
+      }
       return false;
     });
     const targets = winner === undefined ? undefined : translated.get(winner);

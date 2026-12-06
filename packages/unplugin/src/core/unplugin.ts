@@ -238,6 +238,52 @@ const unpluginFactory: UnpluginFactory<
   }): true | null =>
     selectRollupCachedModuleTransform(bridge, cachedModules, module);
 
+  const endOneShotBuild = function (this: {
+    meta?: { watchMode?: boolean };
+  }): void {
+    if (this.meta?.watchMode !== true) {
+      resetTtscTransformCache(transformCache);
+    }
+  };
+  const closeBuildWatcher = async (): Promise<void> => {
+    resetTtscTransformCache(transformCache);
+    await closeBridge();
+  };
+  // Shared compiler hook wiring for webpack and Rspack so both hosts stay
+  // identical across source-map restoration, dependency reporting, watch
+  // closure and shared-cache lease release.
+  const wireCompilerHooks = (compiler: {
+    options: { module: { rules: unknown[] } };
+    hooks: {
+      done: {
+        tap(
+          name: string,
+          callback: (stats: {
+            compilation: { fileDependencies: Iterable<string> };
+          }) => void,
+        ): void;
+      };
+      watchClose: { tap(name: string, callback: () => void): void };
+      shutdown: { tap(name: string, callback: () => void): void };
+    };
+  }): void => {
+    registerTtscSourceMapLoader(compiler);
+    compiler.hooks.done.tap(name, (stats) => {
+      reportCompiledProjectRecords(bridge, stats.compilation.fileDependencies);
+    });
+    compiler.hooks.watchClose.tap(name, () => {
+      // A compiler can watch again with different session options.
+      closeBridge().catch(() => undefined);
+    });
+    compiler.hooks.shutdown.tap(name, () => {
+      // The shared generation outlives this compiler for the next one; the
+      // lease resets it once no compiler has used it for its grace.
+      if (shared === undefined) resetTtscTransformCache(transformCache);
+      else shared.lease.release();
+      closeBridge().catch(() => undefined);
+    });
+  };
+
   return {
     name,
     enforce: "pre",
@@ -381,15 +427,8 @@ const unpluginFactory: UnpluginFactory<
     // which repeats per rebuild, so those hosts would start discarding a valid
     // generation on every edit, which is samchon/ttsc#1300 again.
     rollup: {
-      buildEnd(this: { meta?: { watchMode?: boolean } }) {
-        if (this.meta?.watchMode !== true) {
-          resetTtscTransformCache(transformCache);
-        }
-      },
-      async closeWatcher() {
-        resetTtscTransformCache(transformCache);
-        await closeBridge();
-      },
+      buildEnd: endOneShotBuild,
+      closeWatcher: closeBuildWatcher,
       // Rollup asks here before it serves a module from its cache. A record
       // moved while Rollup is building invalidates the cache that build
       // started from, and the build's own result then replaces it, so the
@@ -402,60 +441,15 @@ const unpluginFactory: UnpluginFactory<
       shouldTransformCachedModule,
     },
     rolldown: {
-      buildEnd(this: { meta?: { watchMode?: boolean } }) {
-        if (this.meta?.watchMode !== true) {
-          resetTtscTransformCache(transformCache);
-        }
-      },
-      async closeWatcher() {
-        resetTtscTransformCache(transformCache);
-        await closeBridge();
-      },
+      buildEnd: endOneShotBuild,
+      closeWatcher: closeBuildWatcher,
     },
 
     // These hosts map a top-level buildEnd to a per-compilation hook, so use
     // their true compiler or context teardown instead. The custom callbacks
     // are installed by unplugin alongside its ordinary transform wiring.
-    webpack(compiler) {
-      registerTtscSourceMapLoader(compiler);
-      compiler.hooks.done.tap(name, (stats) => {
-        reportCompiledProjectRecords(
-          bridge,
-          stats.compilation.fileDependencies,
-        );
-      });
-      compiler.hooks.watchClose.tap(name, () => {
-        // A compiler can watch again with different session options.
-        closeBridge().catch(() => undefined);
-      });
-      compiler.hooks.shutdown.tap(name, () => {
-        // The shared generation outlives this compiler for the next one; the
-        // lease resets it once no compiler has used it for its grace.
-        if (shared === undefined) resetTtscTransformCache(transformCache);
-        else shared.lease.release();
-        closeBridge().catch(() => undefined);
-      });
-    },
-    rspack(compiler) {
-      registerTtscSourceMapLoader(compiler);
-      compiler.hooks.done.tap(name, (stats) => {
-        reportCompiledProjectRecords(
-          bridge,
-          stats.compilation.fileDependencies,
-        );
-      });
-      compiler.hooks.watchClose.tap(name, () => {
-        // A compiler can watch again with different session options.
-        closeBridge().catch(() => undefined);
-      });
-      compiler.hooks.shutdown.tap(name, () => {
-        // The shared generation outlives this compiler for the next one; the
-        // lease resets it once no compiler has used it for its grace.
-        if (shared === undefined) resetTtscTransformCache(transformCache);
-        else shared.lease.release();
-        closeBridge().catch(() => undefined);
-      });
-    },
+    webpack: wireCompilerHooks,
+    rspack: wireCompilerHooks,
     farm: {
       // Farm offers no per-module opt-out of its persistent cache, so where
       // no record can be written its cache is turned off (samchon/ttsc#1480).

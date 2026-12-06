@@ -10,7 +10,11 @@ import { filesystemClockReferences } from "../clock/filesystemClockReferences";
 import { filesystemListingDevices } from "../clock/filesystemListingDevices";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import { BoundedMap } from "../utils/BoundedMap";
 import { inputMetadataEvidence } from "./inputMetadataEvidence";
+
+/** Maximum retained plugin-source digest entries in this process. */
+const MAX_PLUGIN_SOURCE_DIGESTS = 128;
 
 /**
  * Return the build's plugin-source digest, reusing it only when the complete
@@ -51,7 +55,7 @@ import { inputMetadataEvidence } from "./inputMetadataEvidence";
  * @evidence contracts/portability.md#os-neutral-implementation OS-neutral native source paths use Node resolution and ttsc's native selector; injected metadata must observe those paths. A different filesystem view or path dialect is not supported by the native enumeration/read calls here.
  * @evidence contracts/performance.md#efficient-algorithms Reuse with a held listing stats D directories and F files without enumerating any. A miss delegates digest acquisition to ttsc. Only a separable pre-read signature needs a second metadata pass, which replays the pre-read listing while its stamps hold.
  * @evidence contracts/performance.md#reuse-equivalent-work All calls share DIGESTS by resolved directory spelling; current separable metadata must match the signature recorded around the producer read. The key does not partition filesystem owners, so sharing assumes one native source view. A miss of a caller naming its project takes the digest the load recorded in that project's plugin cache, across processes.
- * @evidence contracts/performance.md#bound-retention-and-release-resources DIGESTS is module-owned and retains one digest/signature per encountered key until failed stabilization deletes that key or the process ends; no historical-directory bound or explicit teardown currently exists.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources DIGESTS is module-owned and bounded to at most 128 least-recently-used directory entries via BoundedMap, evicting oldest entries while failed stabilization deletes its own key immediately.
  */
 export function pluginSourceFilesDigest(
   directory: string,
@@ -68,7 +72,7 @@ export function pluginSourceFilesDigest(
   const listings = filesystemListingDevices(filesystem);
   const directoryEvidence = (entry: string) =>
     pluginSourceDirectoryEvidence(entry, references, listings, filesystem);
-  const known = DIGESTS.get(key);
+  const known = BoundedMap.touch(DIGESTS, key);
   const before = pluginSourceFilesSignature(key, evidence, {
     directory: directoryEvidence,
     known: known?.listing,
@@ -80,7 +84,12 @@ export function pluginSourceFilesDigest(
   ) {
     // A walk that stated every directory leaves its listing for the next proof.
     if (before.listing !== undefined && before.listing !== known.listing)
-      DIGESTS.set(key, { ...known, listing: before.listing });
+      BoundedMap.set(
+        DIGESTS,
+        key,
+        { ...known, listing: before.listing },
+        MAX_PLUGIN_SOURCE_DIGESTS,
+      );
     return known.digest;
   }
   const digest = provenPluginSourceDigest(key, projectRoot);
@@ -97,11 +106,16 @@ export function pluginSourceFilesDigest(
     after.signature === before.signature &&
     after.separable
   ) {
-    DIGESTS.set(key, {
-      digest,
-      signature: after.signature,
-      listing: after.listing,
-    });
+    BoundedMap.set(
+      DIGESTS,
+      key,
+      {
+        digest,
+        signature: after.signature,
+        listing: after.listing,
+      },
+      MAX_PLUGIN_SOURCE_DIGESTS,
+    );
   } else {
     DIGESTS.delete(key);
   }

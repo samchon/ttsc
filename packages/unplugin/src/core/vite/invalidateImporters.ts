@@ -1,4 +1,8 @@
+import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
+
+import { createHostPathIdentityContext } from "../transform/filesystem/createHostPathIdentityContext";
 import type { ViteDevServerLike } from "./ViteDevServerLike";
+import type { ViteModuleNodeLike } from "./ViteModuleNodeLike";
 import { selectModuleGraphs } from "./selectModuleGraphs";
 import { selectModulesByFile } from "./selectModulesByFile";
 
@@ -27,23 +31,32 @@ import { selectModulesByFile } from "./selectModulesByFile";
  *   Importer spellings enter the selector's slash-normalized exact lookup and
  *   native identity fallback; original opaque nodes stay with their owning graph.
  * @evidence contracts/performance.md#efficient-algorithms
- *   E selected graph occurrences and I importer spellings produce E-times-I
- *   lookups; missed exact lookups can scan G keys with native identity queries.
- *   Each of N returned node occurrences invokes host invalidation independently,
- *   so graph aliases and overlapping importer results can repeat effects.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This step requests effectful invalidation, not a reusable computed result;
- *   opaque graph/node equality does not supply cross-request validity proof.
+ *   E selected graph occurrences and I importer spellings perform E-times-I
+ *   exact lookups; missed exact lookups lazily build one reverse identity index
+ *   per graph (O(G) per graph instead of O(I * G)) sharing one call-local
+ *   path-identity context. Each of N returned node occurrences invokes host
+ *   invalidation independently.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   Importers of one synchronous call share the lazily constructed path-identity
+ *   context and per-graph reverse index when exact lookups miss; no state
+ *   outlives the call, and host invalidation effects still run per node.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   Acquires no handle, timer or retained state of its own.
+ *   Acquires no handle, timer or retained state beyond the synchronous call.
  */
 export function invalidateImporters(
   server: ViteDevServerLike,
   importers: ReadonlySet<string>,
 ): void {
+  let identities: FilesystemPathIdentityContext | undefined;
+  const getIdentities = (): FilesystemPathIdentityContext =>
+    (identities ??= createHostPathIdentityContext());
   for (const graph of selectModuleGraphs(server)) {
+    const lookup: {
+      identities(): FilesystemPathIdentityContext;
+      byIdentity?: Map<string, ViteModuleNodeLike[]>;
+    } = { identities: getIdentities };
     for (const importer of importers) {
-      for (const node of selectModulesByFile(graph, importer)) {
+      for (const node of selectModulesByFile(graph, importer, lookup)) {
         try {
           graph.invalidateModule?.(node);
         } catch {
