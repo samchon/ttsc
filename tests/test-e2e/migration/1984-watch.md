@@ -67,7 +67,7 @@ The candidate and fallback watch entries preserve the following observations. Th
 | [Markdown/Swagger](../src/features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs.ts) | `watch-declared-documents` retains exact diagnostics, quiet unrelated input, and the retired Go source in one watcher. Direct snapshot validation owns relative and Windows extended paths. Direct topology tests own React Native and preserve output classification. The legacy entry still owns real positional output and path protocol cases. |
 | [Project rule lifecycle](../src/features/ttsc/native-plugins/corpus-misc/test_project_rule_lifecycle_surfaces_through_package_discovery_cli_api_and_watch.ts) | Distinct blocked lifecycle IDs |
 | [Emit selection](../src/features/ttsc/native-plugins/corpus-ttsc/test_plugin_corpus_emit_watch_reuses_plugin_selection_until_config_changes.ts) | Stable selection and fresh config |
-| [Selected Go source](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source.ts) and [external Go module](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package.ts) | Rebuilt output on owner edit |
+| Selected Go source and [external Go module](../src/features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package.ts) | Rebuilt output on owner edit |
 
 `watch-resident-inputs` also owns the real transitions from these fallback entries.
 

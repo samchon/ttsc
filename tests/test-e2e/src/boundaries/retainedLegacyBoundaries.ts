@@ -14,7 +14,6 @@ import { test_e2e_vite_batch } from "../features/test_e2e_vite_batch";
 import { test_e2e_webpack_batch } from "../features/test_e2e_webpack_batch";
 import { test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries } from "../features/ttsc/compiler/test_compiler_shared_program_preserves_emit_and_diagnostic_boundaries";
 import { test_consumer_compiler_preserves_external_emit_provenance_process_control } from "../features/ttsc/compiler/test_consumer_compiler_preserves_external_emit_provenance_process_control";
-import { test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source } from "../features/ttsc/native-plugins/compiler/test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source";
 import { test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched";
 import { test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_nested_project_reuses_the_prepared_workspace_cache";
 import { test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end } from "../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_ttsx_register_executes_source_plugin_output_end_to_end";
@@ -93,44 +92,6 @@ import { test_bun_runtime_does_not_rehash_the_project_per_module } from "../feat
 import { test_turbopack_loader_keeps_its_worker_through_a_failed_compile } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_keeps_its_worker_through_a_failed_compile";
 import { test_turbopack_loader_passes_through_an_out_of_program_module } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_passes_through_an_out_of_program_module";
 import { test_real_native_envelope_shared_corpus } from "../features/unplugin/native-plugins/envelope/test_real_native_envelope_shared_corpus";
-import { test_host_input_tracker_real_backends_agree } from "../features/unplugin/native-plugins/transform/test_host_input_tracker_real_backends_agree";
-import { test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again";
-import { test_transformttsc_a_linked_project_keeps_its_notification_coverage } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_linked_project_keeps_its_notification_coverage";
-import { test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names";
-import { test_transformttsc_a_plugin_writing_below_the_root_leaves_a_pooled_compile_settled } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_plugin_writing_below_the_root_leaves_a_pooled_compile_settled";
-import { test_transformttsc_a_pooled_session_does_not_publish_a_compile_whose_graph_proof_failed } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_pooled_session_does_not_publish_a_compile_whose_graph_proof_failed";
-import { test_transformttsc_a_shared_session_serves_a_plugin_input_recreated_after_a_failed_compile } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_shared_session_serves_a_plugin_input_recreated_after_a_failed_compile";
-import { test_transformttsc_build_passes_retain_no_filesystem_watchers } from "../features/unplugin/native-plugins/transform/test_transformttsc_build_passes_retain_no_filesystem_watchers";
-import { test_transformttsc_caches_one_compile_with_unproven_resolution_candidates } from "../features/unplugin/native-plugins/transform/test_transformttsc_caches_one_compile_with_unproven_resolution_candidates";
-import { test_transformttsc_certifies_no_dependency_state_first_seen_after_its_compile } from "../features/unplugin/native-plugins/transform/test_transformttsc_certifies_no_dependency_state_first_seen_after_its_compile";
-import { test_transformttsc_compile_leaves_the_event_loop_and_environment_free } from "../features/unplugin/native-plugins/transform/test_transformttsc_compile_leaves_the_event_loop_and_environment_free";
-import { test_transformttsc_compile_snapshot_aba_race_cannot_authorize_stale_output } from "../features/unplugin/native-plugins/transform/test_transformttsc_compile_snapshot_aba_race_cannot_authorize_stale_output";
-import { test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output } from "../features/unplugin/native-plugins/transform/test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output";
-import { test_transformttsc_descriptor_input_race_cannot_authorize_stale_generation } from "../features/unplugin/native-plugins/transform/test_transformttsc_descriptor_input_race_cannot_authorize_stale_generation";
-import { test_transformttsc_events_after_the_compile_do_not_fail_capture } from "../features/unplugin/native-plugins/transform/test_transformttsc_events_after_the_compile_do_not_fail_capture";
-import { test_transformttsc_external_compile_snapshot_aba_race_cannot_authorize_stale_output } from "../features/unplugin/native-plugins/transform/test_transformttsc_external_compile_snapshot_aba_race_cannot_authorize_stale_output";
-import { test_transformttsc_external_hardlink_write_invalidates_generation } from "../features/unplugin/native-plugins/transform/test_transformttsc_external_hardlink_write_invalidates_generation";
-import { test_transformttsc_failed_generation_recovery_batch } from "../features/unplugin/native-plugins/transform/test_transformttsc_failed_generation_recovery_batch";
-import { test_transformttsc_hands_a_fallback_record_or_refuses_a_watching_delivery } from "../features/unplugin/native-plugins/transform/test_transformttsc_hands_a_fallback_record_or_refuses_a_watching_delivery";
-import { test_transformttsc_independent_graph_leaf_compile_snapshot_aba_race_cannot_authorize_stale_output } from "../features/unplugin/native-plugins/transform/test_transformttsc_independent_graph_leaf_compile_snapshot_aba_race_cannot_authorize_stale_output";
-import { test_transformttsc_notified_absent_candidate_is_not_reprobed } from "../features/unplugin/native-plugins/transform/test_transformttsc_notified_absent_candidate_is_not_reprobed";
-import { test_transformttsc_persistent_project_watcher_cardinality_is_bounded } from "../features/unplugin/native-plugins/transform/test_transformttsc_persistent_project_watcher_cardinality_is_bounded";
-import { test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation } from "../features/unplugin/native-plugins/transform/test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation";
-import { test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation } from "../features/unplugin/native-plugins/transform/test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation";
-import { test_transformttsc_persistent_validation_proves_shared_inputs_once } from "../features/unplugin/native-plugins/transform/test_transformttsc_persistent_validation_proves_shared_inputs_once";
-import { test_transformttsc_persistent_validation_uses_per_file_inputs } from "../features/unplugin/native-plugins/transform/test_transformttsc_persistent_validation_uses_per_file_inputs";
-import { test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart } from "../features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart";
-import { test_transformttsc_pooled_workers_recover_from_a_dead_compiler } from "../features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_recover_from_a_dead_compiler";
-import { test_transformttsc_pooled_workers_refuse_a_publication_of_another_build_environment } from "../features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_refuse_a_publication_of_another_build_environment";
-import { test_transformttsc_pooled_workers_refuse_a_publication_of_another_plugin_source } from "../features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_refuse_a_publication_of_another_plugin_source";
-import { test_transformttsc_recompiles_after_its_plugin_source_is_edited } from "../features/unplugin/native-plugins/transform/test_transformttsc_recompiles_after_its_plugin_source_is_edited";
-import { test_transformttsc_separated_stamp_re_earns_its_signature } from "../features/unplugin/native-plugins/transform/test_transformttsc_separated_stamp_re_earns_its_signature";
-import { test_transformttsc_synchronous_membership_change_reaches_the_next_delivery } from "../features/unplugin/native-plugins/transform/test_transformttsc_synchronous_membership_change_reaches_the_next_delivery";
-import { test_transformttsc_typed_native_configs_keep_project_root_stable } from "../features/unplugin/native-plugins/transform/test_transformttsc_typed_native_configs_keep_project_root_stable";
-import { test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation } from "../features/unplugin/native-plugins/transform/test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation";
-import { test_transformttsc_uses_filesystem_path_identity } from "../features/unplugin/native-plugins/transform/test_transformttsc_uses_filesystem_path_identity";
-import { test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that_came_and_went } from "../features/unplugin/native-plugins/transform/test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that_came_and_went";
-import { test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir } from "../features/unplugin/native-plugins/transform/test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir";
 import { case_explicit_precompilation_overlaps_project_gates } from "../features/unplugin/scenes/case_explicit_precompilation_overlaps_project_gates";
 import { case_unproven_plugin_source_is_rejected_after_native_preparation } from "../features/unplugin/scenes/case_unproven_plugin_source_is_rejected_after_native_preparation";
 import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
@@ -237,13 +198,7 @@ const SCENARIOS: Record<
   Cell,
   readonly (readonly [string, Operation, string?])[]
 > = {
-  "win32-x64": [
-    [
-      "test_transformttsc_typed_native_configs_keep_project_root_stable",
-      test_transformttsc_typed_native_configs_keep_project_root_stable,
-      "No second writable Windows volume",
-    ],
-  ],
+  "win32-x64": [],
   "linux-arm64": [],
   "darwin-arm64": [],
   "linux-x64-typescript-7.1": [
@@ -264,10 +219,6 @@ const SCENARIOS: Record<
     [
       "test_consumer_compiler_preserves_external_emit_provenance_process_control",
       test_consumer_compiler_preserves_external_emit_provenance_process_control,
-    ],
-    [
-      "test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source",
-      test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source,
     ],
     [
       "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched",
@@ -576,154 +527,6 @@ const SCENARIOS: Record<
     [
       "test_real_native_envelope_shared_corpus",
       test_real_native_envelope_shared_corpus,
-    ],
-    [
-      "test_host_input_tracker_real_backends_agree",
-      test_host_input_tracker_real_backends_agree,
-    ],
-    [
-      "test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again",
-      test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again,
-    ],
-    [
-      "test_transformttsc_a_linked_project_keeps_its_notification_coverage",
-      test_transformttsc_a_linked_project_keeps_its_notification_coverage,
-    ],
-    [
-      "test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names",
-      test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names,
-    ],
-    [
-      "test_transformttsc_a_plugin_writing_below_the_root_leaves_a_pooled_compile_settled",
-      test_transformttsc_a_plugin_writing_below_the_root_leaves_a_pooled_compile_settled,
-    ],
-    [
-      "test_transformttsc_a_pooled_session_does_not_publish_a_compile_whose_graph_proof_failed",
-      test_transformttsc_a_pooled_session_does_not_publish_a_compile_whose_graph_proof_failed,
-    ],
-    [
-      "test_transformttsc_a_shared_session_serves_a_plugin_input_recreated_after_a_failed_compile",
-      test_transformttsc_a_shared_session_serves_a_plugin_input_recreated_after_a_failed_compile,
-    ],
-    [
-      "test_transformttsc_build_passes_retain_no_filesystem_watchers",
-      test_transformttsc_build_passes_retain_no_filesystem_watchers,
-    ],
-    [
-      "test_transformttsc_caches_one_compile_with_unproven_resolution_candidates",
-      test_transformttsc_caches_one_compile_with_unproven_resolution_candidates,
-    ],
-    [
-      "test_transformttsc_certifies_no_dependency_state_first_seen_after_its_compile",
-      test_transformttsc_certifies_no_dependency_state_first_seen_after_its_compile,
-    ],
-    [
-      "test_transformttsc_compile_leaves_the_event_loop_and_environment_free",
-      test_transformttsc_compile_leaves_the_event_loop_and_environment_free,
-    ],
-    [
-      "test_transformttsc_compile_snapshot_aba_race_cannot_authorize_stale_output",
-      test_transformttsc_compile_snapshot_aba_race_cannot_authorize_stale_output,
-    ],
-    [
-      "test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output",
-      test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output,
-    ],
-    [
-      "test_transformttsc_descriptor_input_race_cannot_authorize_stale_generation",
-      test_transformttsc_descriptor_input_race_cannot_authorize_stale_generation,
-    ],
-    [
-      "test_transformttsc_events_after_the_compile_do_not_fail_capture",
-      test_transformttsc_events_after_the_compile_do_not_fail_capture,
-    ],
-    [
-      "test_transformttsc_external_compile_snapshot_aba_race_cannot_authorize_stale_output",
-      test_transformttsc_external_compile_snapshot_aba_race_cannot_authorize_stale_output,
-    ],
-    [
-      "test_transformttsc_external_hardlink_write_invalidates_generation",
-      test_transformttsc_external_hardlink_write_invalidates_generation,
-    ],
-    [
-      "test_transformttsc_failed_generation_recovery_batch",
-      test_transformttsc_failed_generation_recovery_batch,
-    ],
-    [
-      "test_transformttsc_hands_a_fallback_record_or_refuses_a_watching_delivery",
-      test_transformttsc_hands_a_fallback_record_or_refuses_a_watching_delivery,
-    ],
-    [
-      "test_transformttsc_independent_graph_leaf_compile_snapshot_aba_race_cannot_authorize_stale_output",
-      test_transformttsc_independent_graph_leaf_compile_snapshot_aba_race_cannot_authorize_stale_output,
-    ],
-    [
-      "test_transformttsc_notified_absent_candidate_is_not_reprobed",
-      test_transformttsc_notified_absent_candidate_is_not_reprobed,
-    ],
-    [
-      "test_transformttsc_persistent_project_watcher_cardinality_is_bounded",
-      test_transformttsc_persistent_project_watcher_cardinality_is_bounded,
-    ],
-    [
-      "test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation",
-      test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation,
-    ],
-    [
-      "test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation",
-      test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation,
-    ],
-    [
-      "test_transformttsc_persistent_validation_proves_shared_inputs_once",
-      test_transformttsc_persistent_validation_proves_shared_inputs_once,
-    ],
-    [
-      "test_transformttsc_persistent_validation_uses_per_file_inputs",
-      test_transformttsc_persistent_validation_uses_per_file_inputs,
-    ],
-    [
-      "test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart",
-      test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart,
-    ],
-    [
-      "test_transformttsc_pooled_workers_recover_from_a_dead_compiler",
-      test_transformttsc_pooled_workers_recover_from_a_dead_compiler,
-    ],
-    [
-      "test_transformttsc_pooled_workers_refuse_a_publication_of_another_build_environment",
-      test_transformttsc_pooled_workers_refuse_a_publication_of_another_build_environment,
-    ],
-    [
-      "test_transformttsc_pooled_workers_refuse_a_publication_of_another_plugin_source",
-      test_transformttsc_pooled_workers_refuse_a_publication_of_another_plugin_source,
-    ],
-    [
-      "test_transformttsc_recompiles_after_its_plugin_source_is_edited",
-      test_transformttsc_recompiles_after_its_plugin_source_is_edited,
-    ],
-    [
-      "test_transformttsc_separated_stamp_re_earns_its_signature",
-      test_transformttsc_separated_stamp_re_earns_its_signature,
-    ],
-    [
-      "test_transformttsc_synchronous_membership_change_reaches_the_next_delivery",
-      test_transformttsc_synchronous_membership_change_reaches_the_next_delivery,
-    ],
-    [
-      "test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation",
-      test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation,
-    ],
-    [
-      "test_transformttsc_uses_filesystem_path_identity",
-      test_transformttsc_uses_filesystem_path_identity,
-    ],
-    [
-      "test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that_came_and_went",
-      test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that_came_and_went,
-    ],
-    [
-      "test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir",
-      test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir,
     ],
   ],
 };

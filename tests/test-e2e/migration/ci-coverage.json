@@ -112,10 +112,6 @@
         },
         {
           "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
-        },
-        {
-          "id": "test_transformttsc_typed_native_configs_keep_project_root_stable",
-          "skipReason": "No second writable Windows volume"
         }
       ]
     },
@@ -484,6 +480,12 @@
           "id": "unplugin.process-session"
         },
         {
+          "id": "unplugin.transform-generation"
+        },
+        {
+          "id": "unplugin.shared-compile"
+        },
+        {
           "id": "packaging.unplugin-declarations"
         },
         {
@@ -566,9 +568,6 @@
         },
         {
           "id": "test_consumer_compiler_preserves_external_emit_provenance_process_control"
-        },
-        {
-          "id": "test_ttsc_watch_rebuilds_for_a_selected_go_plugin_source"
         },
         {
           "id": "test_plugin_corpus_ttsx_check_plugin_pass_leaves_build_info_untouched"
@@ -800,117 +799,6 @@
         },
         {
           "id": "test_real_native_envelope_shared_corpus"
-        },
-        {
-          "id": "test_host_input_tracker_real_backends_agree"
-        },
-        {
-          "id": "test_transformttsc_a_failed_compile_that_raced_its_repair_is_compiled_again"
-        },
-        {
-          "id": "test_transformttsc_a_linked_project_keeps_its_notification_coverage"
-        },
-        {
-          "id": "test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names"
-        },
-        {
-          "id": "test_transformttsc_a_plugin_writing_below_the_root_leaves_a_pooled_compile_settled"
-        },
-        {
-          "id": "test_transformttsc_a_pooled_session_does_not_publish_a_compile_whose_graph_proof_failed"
-        },
-        {
-          "id": "test_transformttsc_a_shared_session_serves_a_plugin_input_recreated_after_a_failed_compile"
-        },
-        {
-          "id": "test_transformttsc_build_passes_retain_no_filesystem_watchers"
-        },
-        {
-          "id": "test_transformttsc_caches_one_compile_with_unproven_resolution_candidates"
-        },
-        {
-          "id": "test_transformttsc_certifies_no_dependency_state_first_seen_after_its_compile"
-        },
-        {
-          "id": "test_transformttsc_compile_leaves_the_event_loop_and_environment_free"
-        },
-        {
-          "id": "test_transformttsc_compile_snapshot_aba_race_cannot_authorize_stale_output"
-        },
-        {
-          "id": "test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output"
-        },
-        {
-          "id": "test_transformttsc_descriptor_input_race_cannot_authorize_stale_generation"
-        },
-        {
-          "id": "test_transformttsc_events_after_the_compile_do_not_fail_capture"
-        },
-        {
-          "id": "test_transformttsc_external_compile_snapshot_aba_race_cannot_authorize_stale_output"
-        },
-        {
-          "id": "test_transformttsc_external_hardlink_write_invalidates_generation"
-        },
-        {
-          "id": "test_transformttsc_failed_generation_recovery_batch"
-        },
-        {
-          "id": "test_transformttsc_hands_a_fallback_record_or_refuses_a_watching_delivery"
-        },
-        {
-          "id": "test_transformttsc_independent_graph_leaf_compile_snapshot_aba_race_cannot_authorize_stale_output"
-        },
-        {
-          "id": "test_transformttsc_notified_absent_candidate_is_not_reprobed"
-        },
-        {
-          "id": "test_transformttsc_persistent_project_watcher_cardinality_is_bounded"
-        },
-        {
-          "id": "test_transformttsc_persistent_utility_config_dependencies_invalidate_the_generation"
-        },
-        {
-          "id": "test_transformttsc_persistent_utility_config_link_retarget_invalidates_generation"
-        },
-        {
-          "id": "test_transformttsc_persistent_validation_proves_shared_inputs_once"
-        },
-        {
-          "id": "test_transformttsc_persistent_validation_uses_per_file_inputs"
-        },
-        {
-          "id": "test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart"
-        },
-        {
-          "id": "test_transformttsc_pooled_workers_recover_from_a_dead_compiler"
-        },
-        {
-          "id": "test_transformttsc_pooled_workers_refuse_a_publication_of_another_build_environment"
-        },
-        {
-          "id": "test_transformttsc_pooled_workers_refuse_a_publication_of_another_plugin_source"
-        },
-        {
-          "id": "test_transformttsc_recompiles_after_its_plugin_source_is_edited"
-        },
-        {
-          "id": "test_transformttsc_separated_stamp_re_earns_its_signature"
-        },
-        {
-          "id": "test_transformttsc_synchronous_membership_change_reaches_the_next_delivery"
-        },
-        {
-          "id": "test_transformttsc_unnotified_utility_config_link_retarget_invalidates_generation"
-        },
-        {
-          "id": "test_transformttsc_uses_filesystem_path_identity"
-        },
-        {
-          "id": "test_transformttsc_utility_config_proof_refuses_a_nearer_candidate_that_came_and_went"
-        },
-        {
-          "id": "test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir"
         }
       ]
     }

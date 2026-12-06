@@ -28,7 +28,7 @@ The domain records keep some legacy registrations as the only executed owner of 
 | Windows x64 | The cross-volume typed native config callback, skipped without a second writable volume |
 | Linux arm64 | The `runtime`, `metro` and `graph` batches |
 | macOS arm64 | The `vite`, `esbuild` and `webpack` batches |
-| Linux x64 (7.1) | The `bun` batch and the 122 fallback callbacks without another owner |
+| Linux x64 (7.1) | The `bun` batch and the 83 fallback callbacks without another owner |
 
 Each batch keeps its legacy shared workspace. The fallback callbacks run under the private temporary parent the legacy scenarios batch used. The placement follows the legacy cell durations: the Windows job also runs every unit, so the 7.1 cell takes the fallback callbacks and the toolchains they need.
 
@@ -56,6 +56,8 @@ A retained entry leaves the list when units own each decision it makes and a bou
 | Two empty-root `ttscserver` handshakes, direct and through the launcher without `TTSCSERVER_BINARY` | `TestLSPInitializeMergesPluginCapabilities` | `compiler.lsp.transport`, whose installed launcher resolves the platform server without `TTSCSERVER_BINARY` and exits with code 0 |
 | Two package-discovered descriptors with the same relative `transform` spelling | `test_plugin_discovery_identifies_transforms_by_resolved_path` | `utility/lint-transport` discovers and loads an installed package plugin |
 | Package artifact collection beside a live Go build lease | `test_go_cache_pruning_respects_object_budgets_and_ownership`, which already ran the same lease and collection | None needed |
+| A watched Go plugin through GOENV option and linker failures and a source edit | The plugin build environment and watch-change units | `watch-native-go-inputs`, which already ran the same transitions |
+| 32 unplugin transform generation cases (snapshot and ABA races, pooled publication refusals, utility config proofs, path identity, watcher scope, persistent validation budgets) | The `test-unplugin` capture verdict, attempt disposition, shared compile identity, project record and persistent validation units | `unplugin.transform-generation` and `unplugin.shared-compile`, which run the six cases that need a real compile, process or event loop |
 | A typed lint config loaded without a ttsx on PATH | None | `utility/lint-config-transport`, whose installed command now names no ttsx and drops every PATH directory holding one |
 
 The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.

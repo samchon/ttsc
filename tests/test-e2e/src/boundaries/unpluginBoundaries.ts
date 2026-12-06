@@ -26,8 +26,15 @@ import { test_rollup_build_given_a_cache_rebuilds_through_a_type_only_edge } fro
 import { test_rollup_disposes_at_the_right_boundary } from "../features/unplugin/native-plugins/adapters/test_rollup_disposes_at_the_right_boundary";
 import { test_turbopack_loader_proves_its_own_records_under_a_session } from "../features/unplugin/native-plugins/adapters/test_turbopack_loader_proves_its_own_records_under_a_session";
 import { test_vite_build_serves_wrapper_queries_from_the_host } from "../features/unplugin/native-plugins/adapters/test_vite_build_serves_wrapper_queries_from_the_host";
+import { test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names } from "../features/unplugin/native-plugins/transform/test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names";
+import { test_transformttsc_compile_leaves_the_event_loop_and_environment_free } from "../features/unplugin/native-plugins/transform/test_transformttsc_compile_leaves_the_event_loop_and_environment_free";
+import { test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output } from "../features/unplugin/native-plugins/transform/test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output";
+import { test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart } from "../features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart";
+import { test_transformttsc_pooled_workers_recover_from_a_dead_compiler } from "../features/unplugin/native-plugins/transform/test_transformttsc_pooled_workers_recover_from_a_dead_compiler";
+import { test_transformttsc_recompiles_after_its_plugin_source_is_edited } from "../features/unplugin/native-plugins/transform/test_transformttsc_recompiles_after_its_plugin_source_is_edited";
 import { case_vite_optimizer_discovers_transform_imports } from "../features/unplugin/scenes/case_vite_optimizer_discovers_transform_imports";
 import { test_transform_session_store_outlives_its_process } from "../features/unplugin/transform/test_transform_session_store_outlives_its_process";
+import { enterScenarioTemporaryParent } from "../internal/enterScenarioTemporaryParent";
 import { MYTYPE_V2 } from "../internal/unplugin/internal/adapter-webpack/MYTYPE_V2";
 import { createTypeEdgeProject } from "../internal/unplugin/internal/adapter-webpack/createTypeEdgeProject";
 import { programRuns } from "../internal/unplugin/internal/real-native-envelope/programRuns";
@@ -48,10 +55,11 @@ interface IInstalledTarget {
  * 1. Deliver original and edited source through one native envelope cache.
  * 2. Observe host rebuilds, cache restoration and authored map delivery.
  * 3. Run focused Rollup, Vite, Bun, Turbopack and cross-process boundaries.
+ * 4. Run native transform generation and shared compile scenarios.
  *
  * @evidence contracts/testing.md#behavioral-verification The built API receives graph and source output from the native 7.1 host. Its isolated process inherits the verified installed compiler and requires an explicit 7.1-only option. Actual esbuild, webpack and Rspack bundle output is executed and the fixture producer independently records invocation counts. Webpack and Rspack also share one real Program that reports the ordered inline entries and linked configuration paths.
  * @evidence contracts/testing.md#independent-expectations Authored declaration text and source labels supply expected outputs. The native linked contributor and protocol fixture each append one byte for their own invocation, independently of the returned bytes and host cache state. The authored prefix and the inline override differ, and the physical banner file fixes the expected config and configFile values.
- * @evidence contracts/testing.md#distinguishing-cases Native sibling reuse and edited text, esbuild context failure and one-shot disposal, authored coordinates in three hosts, paired bundler sharing, webpack watch and disk cache, Vite watching, restart, watcherless startup, wrapper queries and both optimizers, Rollup cache and teardown, plus Bun build, preload and filter, Turbopack records and session-store lifetimes.
+ * @evidence contracts/testing.md#distinguishing-cases Native sibling reuse and edited text, esbuild context failure and one-shot disposal, authored coordinates in three hosts, paired bundler sharing, webpack watch and disk cache, Vite watching, restart, watcherless startup, wrapper queries and both optimizers, Rollup cache and teardown, plus Bun build, preload and filter, Turbopack records and session-store lifetimes. Native generation covers a lasting edit during capture, a plugin source edit and a responsive event loop during a held compile; shared compiles cover adoption across a restart, recovery from a dead holder and record witnesses in a new process.
  * @evidence contracts/testing.md#execution-ownership The candidate test runner supplies an awaited receipt callback for each named operation. Each call owns an actual host lifetime or session; independent operations continue when another fails.
  * @evidence contracts/e2e.md#necessary-boundary Compiled adapter exports, host rebuild and dispose callbacks, actual bundle evaluation, and native envelope and process receipts observe connections that direct policy tests omit.
  * @evidence contracts/e2e.md#shared-execution Webpack and Rspack keep one compatible generation per type input state. Three map consumers share one native fixture and its compiler artifacts. Vite watches and restarts before its distinct watcherless startup. Webpack disk cache contrasts require reopened hosts with independent graph settings.
@@ -118,6 +126,24 @@ export async function unpluginBoundaries(
       "unplugin.process-session",
       test_transform_session_store_outlives_its_process,
     ],
+    [
+      "unplugin.transform-generation",
+      () =>
+        inScenarioParent(async () => {
+          await test_transformttsc_compile_snapshot_race_cannot_authorize_stale_output();
+          await test_transformttsc_recompiles_after_its_plugin_source_is_edited();
+          await test_transformttsc_compile_leaves_the_event_loop_and_environment_free();
+        }),
+    ],
+    [
+      "unplugin.shared-compile",
+      () =>
+        inScenarioParent(async () => {
+          await test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart();
+          await test_transformttsc_pooled_workers_recover_from_a_dead_compiler();
+          await test_transformttsc_a_new_process_witnesses_the_dependencies_its_record_names();
+        }),
+    ],
   ] as const;
   const failures = new TestFailureLedger();
   for (const [id, operation] of cases)
@@ -127,6 +153,19 @@ export async function unpluginBoundaries(
       failures.add(error);
     }
   failures.throwIfFailed("unplugin host boundaries failed");
+}
+
+/**
+ * Run native transform scenarios under a private temporary parent outside the
+ * checkout, and restore the inherited temporary variables afterwards.
+ */
+async function inScenarioParent(operation: () => Promise<void>): Promise<void> {
+  const restore = enterScenarioTemporaryParent();
+  try {
+    await operation();
+  } finally {
+    restore();
+  }
 }
 
 function resolveInstalledUnpluginCompiler(target: IInstalledTarget) {
