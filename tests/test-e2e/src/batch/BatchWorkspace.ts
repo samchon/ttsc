@@ -64,6 +64,7 @@ export namespace BatchWorkspace {
   }
   let preparation: Promise<Workspace> | undefined;
   let reuseFailure: Error | undefined;
+  let typescriptVersion: string | undefined;
 
   /** Borrow the immutable prepared input graph; preparation happens once. */
   export function open(): Promise<Workspace> {
@@ -347,6 +348,31 @@ export namespace BatchWorkspace {
       void preparation.then(({ allocatedRoot }) =>
         TestProject.retainTemporaryDirectory(allocatedRoot, reason),
       );
+  }
+
+  /**
+   * Release the prepared inputs so later borrowers install another TypeScript
+   * line.
+   *
+   * The legacy TypeScript 7.1 lane installed the nightly across the whole
+   * repository, so its shared workspace declared 7.1. A cell that keeps the
+   * repository on 7.0 reopens the workspace on the given version for the
+   * consumers that need that compiler.
+   *
+   * 1. Refuse a workspace a consumer marked unreusable.
+   * 2. Close the current preparation, then forget it.
+   * 3. Record the version for the next preparation.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design One override replaces only the declared compiler version; every other prepared input keeps its single recipe.
+   * @evidence contracts/portability.md#os-neutral-implementation The version reaches the same package manager invocation on every host.
+   * @evidence contracts/performance.md#reuse-equivalent-work A different compiler line is a different input, so the closed preparation cannot serve later borrowers. Borrowers after the reopen share the new preparation.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The previous preparation releases its directories through the ordinary close before the next one allocates.
+   */
+  export async function reopen(typescript: string): Promise<void> {
+    if (reuseFailure !== undefined) throw reuseFailure;
+    await close();
+    preparation = undefined;
+    typescriptVersion = typescript;
   }
 
   /** Release shared inputs only after all consumers have returned. */
@@ -771,13 +797,15 @@ export namespace BatchWorkspace {
         dependencies: {
           ttsc: "file:./.compiler-archives/ttsc.tgz",
           [`@ttsc/${target}`]: platformArchive,
-          // The workspace's own TypeScript, so a lane that installs another
-          // line, such as the 7.1 E2E lane, tests that line's compiler target.
-          typescript: (
-            createRequire(
-              path.join(TestProject.WORKSPACE_ROOT, "package.json"),
-            )("typescript/package.json") as { version: string }
-          ).version,
+          // The workspace's own TypeScript unless a consumer reopened the
+          // workspace on another line, so that line's compiler target runs.
+          typescript:
+            typescriptVersion ??
+            (
+              createRequire(
+                path.join(TestProject.WORKSPACE_ROOT, "package.json"),
+              )("typescript/package.json") as { version: string }
+            ).version,
         },
       }),
     );

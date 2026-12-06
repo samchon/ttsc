@@ -1,3 +1,8 @@
+import { TestProject } from "@ttsc/testing";
+import fs from "node:fs";
+import path from "node:path";
+
+import { BatchWorkspace } from "../batch/BatchWorkspace";
 import { test_e2e_bun_batch } from "../features/test_e2e_bun_batch";
 import { test_e2e_esbuild_batch } from "../features/test_e2e_esbuild_batch";
 import { test_e2e_evidence } from "../features/test_e2e_evidence";
@@ -200,6 +205,8 @@ type Operation = () => unknown;
  * 2. Await each batch body in the legacy order.
  * 3. Await each scenario under the private temporary parent the fallback used, and
  *    report a false result with the reason its host lacks.
+ * 4. Reopen the shared workspace on the pinned TypeScript 7.1 nightly for the
+ *    scenarios that the legacy 7.1 lane ran against it, and await them.
  *
  * @evidence contracts/testing.md#behavioral-verification Each registration calls the original exported body with its own launches and assertions; this dispatcher adds no expectation.
  * @evidence contracts/testing.md#independent-expectations Expectations stay in the original bodies, authored independently of this placement.
@@ -207,7 +214,7 @@ type Operation = () => unknown;
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner calls this function with its receipt observer for the selected cell. The coverage ledger lists every name per cell, and the gate rejects a missing, duplicate or unplanned receipt.
  * @evidence contracts/e2e.md#necessary-boundary The retained distinctions need actual installed or built hosts, native processes, filesystem links or OS notifications, as the migration records state for each one.
  * @evidence contracts/e2e.md#shared-execution Batch bodies borrow the shared boundary workspace the candidate runner closes. Standalone scenarios prepare private projects and share only the Go object cache, as they did in the fallback.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Bodies run one after another. Standalone scenarios share the physical temporary parent outside the checkout and restore the previous temporary variables afterwards.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Bodies run one after another. Standalone scenarios share the physical temporary parent outside the checkout and restore the previous temporary variables afterwards. The nightly reopen follows every 7.0 borrower and refuses a workspace a consumer marked unreusable.
  * @evidence contracts/e2e.md#preserved-coverage Each legacy entry without another executed owner runs once on a cell where the legacy matrix also ran it, so no retained assertion depends on the removed workflow.
  */
 export async function retainedLegacyBoundaries(
@@ -222,14 +229,32 @@ export async function retainedLegacyBoundaries(
       await operation();
     });
   const scenarios = SCENARIOS[cell];
-  if (scenarios.length === 0) return;
+  const nightly = NIGHTLY_SCENARIOS[cell];
+  if (scenarios.length === 0 && nightly.length === 0) return;
+  const scenario = (id: string, operation: Operation, capability?: string) =>
+    run(id, async () =>
+      (await operation()) === false
+        ? { skip: capability ?? "Legacy callback returned false" }
+        : undefined,
+    );
   await withScenarioTemporaryParent(async () => {
     for (const [id, operation, capability] of scenarios)
-      await run(id, async () =>
-        (await operation()) === false
-          ? { skip: capability ?? "Legacy callback returned false" }
-          : undefined,
-      );
+      await scenario(id, operation, capability);
+    if (nightly.length === 0) return;
+    // The legacy 7.1 lane installed the nightly across the repository. This
+    // cell keeps the repository on 7.0, so only the shared workspace reopens
+    // on the nightly, after every 7.0 borrower has returned.
+    const { version } = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          TestProject.WORKSPACE_ROOT,
+          "tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json",
+        ),
+        "utf8",
+      ),
+    ) as { version: string };
+    await BatchWorkspace.reopen(version);
+    for (const [id, operation] of nightly) await scenario(id, operation);
   });
 }
 
@@ -267,10 +292,6 @@ const SCENARIOS: Record<
   "linux-arm64": [],
   "darwin-arm64": [],
   "linux-x64-typescript-7.1": [
-    [
-      "test_bun_content_mapper_permissions_and_dependencies",
-      test_bun_content_mapper_permissions_and_dependencies,
-    ],
     [
       "case_explicit_precompilation_overlaps_project_gates",
       case_explicit_precompilation_overlaps_project_gates,
@@ -940,6 +961,25 @@ const SCENARIOS: Record<
     [
       "test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir",
       test_ttsc_undeclared_run_scrubs_inherited_plugin_config_dir,
+    ],
+  ],
+};
+
+/**
+ * Standalone fallback scenarios that need the shared workspace on the pinned
+ * TypeScript 7.1 nightly, by cell.
+ */
+const NIGHTLY_SCENARIOS: Record<
+  Cell,
+  readonly (readonly [string, Operation])[]
+> = {
+  "win32-x64": [],
+  "linux-arm64": [],
+  "darwin-arm64": [],
+  "linux-x64-typescript-7.1": [
+    [
+      "test_bun_content_mapper_permissions_and_dependencies",
+      test_bun_content_mapper_permissions_and_dependencies,
     ],
   ],
 };
