@@ -12,14 +12,15 @@ import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runT
  * reports its paths without invoking a compiler. Exact status and stream text
  * distinguish schema refusals from a command that silently accepts everything.
  *
- * 1. Query canonical, mixed-case and project-alias arguments with explicit roots.
+ * 1. Query canonical, mixed-case, project-alias and `TTSC_CACHE_DIR` env arguments
+ *    with explicit and relocated roots.
  * 2. Require independently authored path fields for each successful query.
  * 3. Reject attached/spaced JSON values and unsupported/unknown options with their
  *    literal errors, restoring captured streams and environment afterward.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc and its private parseCachePathsArgs, project resolver and cache report operation. Three accepted argv lists require status zero and literal cwd/project/cache/plugin/Go roots plus required, cacheable and accelerator arrays. Four invalid lists require status two, empty stdout and exact stderr.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc and its private parseCachePathsArgs, project resolver and cache report operation. Four accepted argv/environment queries require status zero and literal cwd/project/cache/plugin/Go roots plus required, cacheable and accelerator arrays. Four invalid lists require status two, empty stdout and exact stderr.
  * @evidence contracts/testing.md#independent-expectations Expected path components, source provenance and complete error messages are authored literals from the cache command contract; one command's report is never used as another's oracle.
- * @evidence contracts/testing.md#distinguishing-cases Canonical and uppercase JSON/cwd/cache names contrast with JSON attached true, spaced false, unsupported binary and unknown options. Project alias -P selects the authored tsconfig while both explicit and default cache roots are checked.
+ * @evidence contracts/testing.md#distinguishing-cases Canonical and uppercase JSON/cwd/cache names contrast with JSON attached true, spaced false, unsupported binary and unknown options. Project alias -P selects the authored tsconfig while explicit flag, default and TTSC_CACHE_DIR-relocated cache roots are all checked.
  * @evidence contracts/testing.md#execution-ownership This direct source unit uses a temporary resolver input and synchronous stream capture, spawns no command and builds no artifact. The E2E compiler corpus retains the real public cache command boundary; lexical refusals and report values belong here.
  */
 export function test_cache_paths_dispatch_preserves_schema_and_reported_roots(): void {
@@ -97,6 +98,25 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
         });
       });
     }
+    const externalCache = path.join(root, "external-ttsc-cache");
+    process.env.TTSC_CACHE_DIR = externalCache;
+    stdout = stderr = "";
+    check(["--json", "--cwd", root, "(TTSC_CACHE_DIR)"], () => {
+      assert.equal(runTtsc(["cache", "paths", "--json", "--cwd", root]), 0);
+      assert.equal(stderr, "");
+      assert.deepEqual(JSON.parse(stdout), {
+        cacheRoot: externalCache,
+        acceleratorRoots: [goRoot],
+        cacheableRoots: [externalCache, goRoot],
+        cwd: root,
+        goBuildCacheRoot: goRoot,
+        goBuildCacheSource: "TTSC_GO_CACHE_DIR",
+        pluginCacheRoot: path.join(externalCache, "plugins"),
+        projectRoot: root,
+        requiredRoots: [path.join(externalCache, "plugins")],
+      });
+    });
+    process.env.TTSC_CACHE_DIR = "";
     for (const [argv, expected] of [
       [["--json=true"], "ttsc: --json does not take a value\n"],
       [["--json", "false"], 'ttsc: cache paths does not support "false"\n'],
