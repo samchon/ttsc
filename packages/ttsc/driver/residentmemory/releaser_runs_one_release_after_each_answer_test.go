@@ -6,18 +6,23 @@ import (
 )
 
 // TestReleaserRunsOneReleaseAfterEachAnswer verifies a Releaser runs its
-// release off the caller, never two at once, and again after one finishes
-// (#2017).
+// release off the caller, never two at once, and runs one trailing release
+// for the answers written during a running one (#2017).
+//
+// A collection marks from its start, so an answer written during a release
+// keeps its garbage through that release; dropping its request left that
+// garbage committed while the host idled.
 //
 //  1. Start a release that blocks, and require AfterAnswer to return while it
 //     runs.
-//  2. Call AfterAnswer twice more while it runs: no second release starts.
-//  3. Unblock it and Wait: exactly one release ran.
-//  4. Call AfterAnswer again: a new release runs.
+//  2. Call AfterAnswer twice more while it runs.
+//  3. Unblock it and Wait: exactly two releases ran, the first and one
+//     trailing release for both overlapping answers.
+//  4. Call AfterAnswer again: one more release runs.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual Releaser runs a supplied release whose calls are counted and blocked through channels.
-// @evidence contracts/testing.md#independent-expectations The expected counts follow from the single-flight contract: answers during a release add none, an answer after it adds one.
-// @evidence contracts/testing.md#distinguishing-cases A blocking release separates an asynchronous start from a synchronous one, which fails the bounded call instead of hanging, overlapping answers from serial ones, and Wait's join from a race.
+// @evidence contracts/testing.md#independent-expectations The expected counts follow from the coalescing contract: answers during a release add one trailing release together, an answer after it adds one.
+// @evidence contracts/testing.md#distinguishing-cases A blocking release separates an asynchronous start from a synchronous one, which fails the bounded call instead of hanging, dropped or per-answer overlapping releases from one trailing release, and Wait's join from a race.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit with only goroutines and channels; no host process or runtime release runs.
 func TestReleaserRunsOneReleaseAfterEachAnswer(t *testing.T) {
   started := make(chan struct{}, 4)
@@ -46,16 +51,13 @@ func TestReleaserRunsOneReleaseAfterEachAnswer(t *testing.T) {
   releaser.AfterAnswer()
   close(unblock)
   releaser.Wait()
-  if calls != 1 {
-    t.Fatalf("releases while one ran = %d, want 1", calls)
-  }
-  if len(started) != 0 {
-    t.Fatalf("an overlapping answer started %d more releases", len(started))
+  if calls != 2 {
+    t.Fatalf("releases for one answer and two during it = %d, want 2 (one trailing)", calls)
   }
 
   releaser.AfterAnswer()
   releaser.Wait()
-  if calls != 2 {
-    t.Fatalf("releases after the first finished = %d, want 2", calls)
+  if calls != 3 {
+    t.Fatalf("releases after the trailing one finished = %d, want 3", calls)
   }
 }

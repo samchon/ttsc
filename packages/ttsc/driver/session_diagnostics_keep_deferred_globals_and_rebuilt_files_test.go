@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply generations answer Program.Diagnostics, compared with cold LoadProgram output and with the current Program's SourceFile identities.
 // @evidence contracts/testing.md#independent-expectations TS2318 follows from the authored lib selection; the cold load is the oracle for both generations; the current SourceFile is the Program's own lookup.
-// @evidence contracts/testing.md#distinguishing-cases A body edit that reuses the Program and an import edit that rebuilds it are separate generations; losing the deferred global fails the first; with the global removed first, only the re-parse refusal keeps a stale SourceFile from the second.
+// @evidence contracts/testing.md#distinguishing-cases A body edit that reuses the Program and an import edit that rebuilds it are separate generations; on TypeScript-Go 7.0 losing the deferred global fails the first (7.1 reports it either way); with the global removed first, only the re-parse refusal keeps a stale SourceFile from the second.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with an in-process Session the test closes; no native binary starts.
 func TestSessionDiagnosticsKeepDeferredGlobalsAndRebuiltFiles(t *testing.T) {
   root := t.TempDir()

@@ -25,11 +25,14 @@ import (
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The runtime's own collection and scavenger return memory; no heap limit or collection percentage is guessed for unknown Programs.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why idle hosts keep garbage, what a release keeps and the issue.
 // @evidence contracts/portability.md#os-neutral-implementation debug.FreeOSMemory returns pages through each platform's runtime allocator.
-// @evidence contracts/performance.md#efficient-algorithms One full collection and scavenge per answer, skipped while another is running; the answering goroutine never waits for it.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is a runtime effect with no result to share; a running release absorbs the requests that arrive during it.
+// @evidence contracts/performance.md#efficient-algorithms One full collection and scavenge after an answer, and at most one trailing one for all answers written during it; the answering goroutine never waits for either.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is a runtime effect with no result to share; the answers written during one release share one trailing release.
 // @evidence contracts/performance.md#bound-retention-and-release-resources At most one release goroutine is live per Releaser. A host exits without joining it, since exit returns all memory and the launcher allows one second after EOF; Wait serves an owner that must observe completion.
 type Releaser struct {
   release func()
+  // pending records an answer written since the running release began, whose
+  // garbage that release's collection cannot reclaim.
+  pending atomic.Bool
   running atomic.Bool
   done    sync.WaitGroup
 }
@@ -51,31 +54,43 @@ func New(release func()) *Releaser {
   return &Releaser{release: release}
 }
 
-// AfterAnswer starts a release unless one is already running; call it once the
-// answer is written.
+// AfterAnswer starts a release, or, when one is running, asks for one more
+// after it; call it once the answer is written. A collection marks from its
+// start, so the garbage of an answer written during a release survives that
+// release, and the answers written during one release share one more.
 //
-// @evidence contracts/common.md#principled-implementation A release starts only after the caller wrote its answer, and a running one already covers the garbage of answers it overlaps.
-// @evidence contracts/common.md#clear-and-simple-design One compare-and-swap decides whether to start, and the goroutine clears it when the release returns.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Overlapping answers skip a release instead of queueing collections.
+// @evidence contracts/common.md#principled-implementation A release starts only after the caller wrote its answer, and an answer written during a running release gets a trailing release, since that collection began before its garbage existed.
+// @evidence contracts/common.md#clear-and-simple-design A pending flag and one compare-and-swap decide whether to start or trail; one goroutine drains the requests.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Overlapping answers coalesce into one trailing release instead of queueing a collection each or dropping theirs.
 // @evidence contracts/common.md#meaningful-documentation The call contract is stated.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The release function owns the native effect.
 // @evidence contracts/performance.md#efficient-algorithms Constant work on the caller's goroutine.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is an effect, not a reusable result.
 // @evidence contracts/performance.md#bound-retention-and-release-resources At most one goroutine runs at a time and is tracked for Wait.
 func (r *Releaser) AfterAnswer() {
+  r.pending.Store(true)
   if !r.running.CompareAndSwap(false, true) {
     return
   }
   r.done.Add(1)
-  go func() {
-    defer r.done.Done()
-    defer r.running.Store(false)
+  go r.drain()
+}
+
+// drain releases until no answer was written during the last release.
+func (r *Releaser) drain() {
+  defer r.done.Done()
+  for {
+    r.pending.Store(false)
     if r.release == nil {
       debug.FreeOSMemory()
+    } else {
+      r.release()
+    }
+    r.running.Store(false)
+    if !r.pending.Load() || !r.running.CompareAndSwap(false, true) {
       return
     }
-    r.release()
-  }()
+  }
 }
 
 // Wait blocks until a started release returns. A host does not call it on

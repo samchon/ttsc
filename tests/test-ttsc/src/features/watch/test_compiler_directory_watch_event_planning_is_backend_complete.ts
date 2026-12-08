@@ -31,7 +31,7 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change, rearm and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
- * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
+ * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform and an unconfirmed membership keeping the name rules, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
  * @evidence contracts/testing.md#execution-ownership Executes planner and identity policy in one source-unit process with supplied virtual filesystem operations; no native watch, filesystem case query, compiler or child process is needed.
  */
 export const test_compiler_directory_watch_event_planning_is_backend_complete =
@@ -305,6 +305,28 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       }).refresh,
       true,
       "darwin: a package.json copied in keeps its times and still lists",
+    );
+    // A platform whose backend is not known to report structure as rename,
+    // and a caller that cannot vouch for its membership, keep the name rules.
+    assert.equal(
+      plan({ changed: path.join(root, "sibling.ts"), platform: "freebsd" }),
+      true,
+      "freebsd: an unknown backend keeps the name rules",
+    );
+    assert.equal(
+      planCompilerDirectoryWatchEvent({
+        changed: path.join(root, "sibling.ts"),
+        event: "change",
+        exists: () => true,
+        isDirectory: () => false,
+        identities,
+        location: root,
+        nameRulesOnly: true,
+        platform: "win32",
+        trackedFiles,
+      }).refresh,
+      true,
+      "an unconfirmed membership keeps the name rules",
     );
     const holding = (location: string) => location === directory;
     assert.equal(

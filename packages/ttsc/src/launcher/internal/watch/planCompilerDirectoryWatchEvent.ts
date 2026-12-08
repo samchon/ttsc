@@ -25,19 +25,24 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * and a listing after every build bought nothing (samchon/ttsc#1954).
  *
  * On Windows and Linux, a named `change` of an untracked path that still exists
- * moves no membership unless the compiler reads it as configuration (`.json`).
- * Their backends, ReadDirectoryChangesW and inotify through `fs.watch`, deliver
- * an entry's appearance, removal or move as `rename`, and a merged notification
- * keeps one, so a bare `change` names content or metadata of a path outside the
- * Program. Windows updates a file's last-access time when a process reads it,
- * which reaches the watch as `change`: one compiler reading the files a sibling
- * project's watch covers made that watch list its whole Program again, project
- * after project (samchon/ttsc#2015). macOS keeps the name rules: its FSEvents
- * stream reports a file copied in with an older birth time (`cp -p`, Finder, an
- * extracted archive) as `change`, and other platforms' backends are not known
- * to separate the two. A `.json` whose content and metadata last changed before
- * the listing behind the current membership started was read by that listing as
- * it is, so its last-access event lists nothing either (samchon/ttsc#2018).
+ * moves no membership unless the compiler reads it as configuration (`.json`)
+ * or it is a Linux directory, whose per-directory backend hears its entries no
+ * other way. Their backends, ReadDirectoryChangesW and inotify through
+ * `fs.watch`, deliver an entry's appearance, removal or move as `rename`, and a
+ * merged notification keeps one, so a bare `change` names content or metadata
+ * of a path outside the Program. Windows updates a file's last-access time when
+ * a process reads it, which reaches the watch as `change`: one compiler reading
+ * the files a sibling project's watch covers made that watch list its whole
+ * Program again, project after project (samchon/ttsc#2015). macOS keeps the
+ * name rules: its FSEvents stream reports a file copied in with an older birth
+ * time (`cp -p`, Finder, an extracted archive) as `change`, and other
+ * platforms' backends are not known to separate the two. A `.json` whose
+ * content and metadata last changed more than two seconds of file-time slack
+ * before the listing behind the current membership started was read by that
+ * listing as it is, so its last-access event lists nothing either
+ * (samchon/ttsc#2018). A caller whose last build threw before reporting its
+ * membership asks for the name rules alone (`nameRulesOnly`), since that build
+ * may have imported an untracked file.
  *
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
@@ -86,6 +91,12 @@ export function planCompilerDirectoryWatchEvent(input: {
   mapped?: readonly string[];
   /** The files the current program emits, keyed as `trackedFiles` is. */
   outputFiles?: ReadonlyMap<string, string>;
+  /**
+   * Judge untracked paths by their names alone, as before samchon/ttsc#2015:
+   * the caller cannot vouch that its membership includes everything the last
+   * build read, because that build threw before reporting it.
+   */
+  nameRulesOnly?: boolean;
   platform: NodeJS.Platform;
   /**
    * When the earliest compiler listing behind the current membership started,
@@ -209,6 +220,7 @@ function namedEventMayMoveMembership(
   const changed = path.resolve(input.changed!);
   const content =
     input.event === "change" &&
+    input.nameRulesOnly !== true &&
     (input.platform === "win32" || input.platform === "linux") &&
     input.isDirectory !== undefined &&
     input.exists(changed);

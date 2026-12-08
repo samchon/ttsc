@@ -92,6 +92,13 @@ export class WatchTopology {
    * applied, and any refresh that lists settles it too.
    */
   private membershipAwaitsReport = false;
+  /**
+   * Whether a build threw after the last listing or report (#2016). An import
+   * that build added may name a file this watch does not track, so until a
+   * listing or report confirms membership again, an event of an untracked path
+   * keeps the name rules and can list instead of being judged by its kind.
+   */
+  private membershipUnconfirmed = false;
   private directories = new Map<string, string>();
   private directoryWatchers = new Map<string, DirectoryWatcher>();
   private extraInputs: readonly string[] = [];
@@ -266,8 +273,10 @@ export class WatchTopology {
    * re-resolution after this refresh's watcher registration then waits for that
    * report instead of listing the whole Program a second time (#2016). When the
    * build reports nothing, the caller refreshes in the `"awaitedOnly"` mode,
-   * which lists only while a registration still waits and otherwise does
-   * nothing, so a failing build pays no listing per cycle.
+   * which lists only while a registration still waits, so a failing build pays
+   * no listing per cycle. Otherwise it lists nothing, and until a listing or
+   * report confirms membership again, untracked paths are judged by their names
+   * alone, since the build that threw may have imported one.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -283,7 +292,10 @@ export class WatchTopology {
     programFiles?: readonly string[],
     mode?: "awaitedOnly" | "reportFollows",
   ): void {
-    if (mode === "awaitedOnly" && !this.membershipAwaitsReport) return;
+    if (mode === "awaitedOnly" && !this.membershipAwaitsReport) {
+      this.membershipUnconfirmed = true;
+      return;
+    }
     this.refreshCompilerInputs(
       notify,
       false,
@@ -413,7 +425,10 @@ export class WatchTopology {
     this.compilerListings = listings;
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer.
-    if (!reuseListings) this.membershipAwaitsReport = false;
+    if (!reuseListings) {
+      this.membershipAwaitsReport = false;
+      this.membershipUnconfirmed = false;
+    }
     const selectionChanged =
       this.analysisOnly !== next.analysisOnly ||
       !WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) ||
@@ -1185,6 +1200,7 @@ export class WatchTopology {
       location,
       identities: this.lexicalIdentities,
       outputFiles: this.outputFiles,
+      nameRulesOnly: this.membershipUnconfirmed,
       platform: process.platform,
       readSince: this.compilerMembershipReadSince(),
       trackedFiles: this.files,
@@ -2684,8 +2700,11 @@ type CompilerListing = {
   selection: string;
   /**
    * When the compiler listing behind these inputs started, in epoch
-   * milliseconds; a build's report keeps the listing time it replaced, which
-   * precedes that build's reads. Absent when no listing of this topology ran.
+   * milliseconds. A build's report keeps the time of the most recent listing,
+   * which precedes the build's reads unless a listing ran during the build;
+   * then a report that differs from that listing notifies and rebuilds, and a
+   * matching one only makes the time more conservative. Absent when no listing
+   * of this topology ran.
    */
   since?: number;
   /** Whether one of its files or a config changed since the compiler answered. */

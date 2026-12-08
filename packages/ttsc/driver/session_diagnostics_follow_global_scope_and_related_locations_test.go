@@ -14,21 +14,23 @@ import (
 // an unchanged file's related information (#2011).
 //
 // TypeScript-Go 7.0 kept the diagnostics of files that used a script's globals
-// after that script became a module, so the watch reported a pass a cold check
-// fails. Upstream also reuses an unaffected file's diagnostic object when the
+// after that script became a module or retyped them, so the watch reported a
+// pass a cold check fails. Upstream also reuses an unaffected file's diagnostic object when the
 // change left declarations alone, so its related information named the
 // changed file's previous positions and SourceFile.
 //
 //  1. Check a project where `user.ts` reads a global that `globals.ts`
 //     declares, then make `globals.ts` a module: the resident report equals a
-//     cold load's, which reports the missing name.
+//     cold load's, which reports the missing name. Retype the global instead,
+//     both in a global script and in a module's `declare global`: the report
+//     equals a cold load's, which reports the mismatch in `user.ts`.
 //  2. Check `a.ts`, whose error relates to `Foo` in `b.ts`; twice insert lines
 //     above `Foo`: every report equals a cold load's, and every related
 //     location names the current SourceFile at the cold position.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply generations answer Program.Diagnostics and are compared with a cold LoadProgram, including the raw related information's file and position.
 // @evidence contracts/testing.md#independent-expectations Cold loads of the same files supply every expected diagnostic, position and related location.
-// @evidence contracts/testing.md#distinguishing-cases A global script turned module exercises the 7.0 global-scope refusal; declaration-preserving edits above a related declaration exercise the related-information refusal, and the second edit is the one whose signature stays unchanged.
+// @evidence contracts/testing.md#distinguishing-cases A global script turned module and a retyped global (script and declare global) exercise the two 7.0 global-scope gaps; declaration-preserving edits above a related declaration exercise the related-information refusal, and the second edit is the one whose signature stays unchanged.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects with in-process Sessions that the test closes; no native binary starts.
 func TestSessionDiagnosticsFollowGlobalScopeAndRelatedLocations(t *testing.T) {
   t.Run("global scope lost", func(t *testing.T) {
@@ -39,7 +41,7 @@ func TestSessionDiagnosticsFollowGlobalScopeAndRelatedLocations(t *testing.T) {
     write("src/user.ts", "export const x: number = shared;\n")
     session := newIncrementalSession(t, root)
     defer session.Close()
-    assertMatchesCold(t, root, "initial", session.Program())
+    assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
 
     moduleText := "export {};\ndeclare var shared: number;\n"
     write("src/globals.ts", moduleText)
@@ -48,8 +50,32 @@ func TestSessionDiagnosticsFollowGlobalScopeAndRelatedLocations(t *testing.T) {
     if !containsCode(current, 2304) {
       t.Fatalf("a global made module-local must leave its user unresolved: %v", current)
     }
-    assertMatchesCold(t, root, "global script made a module", session.Program())
+    assertMatchesCold(t, root, "global script made a module", session.Program(), current)
   })
+
+  for _, global := range []struct{ name, before, after string }{
+    {"global script retyped", "declare var shared: number;\n", "declare var shared: string;\n"},
+    {"declare global retyped", "export {};\ndeclare global {\n  var shared: number;\n}\n", "export {};\ndeclare global {\n  var shared: string;\n}\n"},
+  } {
+    t.Run(global.name, func(t *testing.T) {
+      root := t.TempDir()
+      write := residentFixtureWriter(t, root)
+      write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+      globals := write("src/globals.ts", global.before)
+      write("src/user.ts", "export const x: number = shared;\n")
+      session := newIncrementalSession(t, root)
+      defer session.Close()
+      assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
+
+      write("src/globals.ts", global.after)
+      session.Apply(globals, global.after)
+      report := session.Program().Diagnostics()
+      if !containsCode(report, 2322) {
+        t.Fatalf("a retyped global must fail its user: %v", report)
+      }
+      assertMatchesCold(t, root, global.name, session.Program(), report)
+    })
+  }
 
   t.Run("related locations", func(t *testing.T) {
     root := t.TempDir()
@@ -60,13 +86,13 @@ func TestSessionDiagnosticsFollowGlobalScopeAndRelatedLocations(t *testing.T) {
     write("src/a.ts", "import type { Foo } from \"./b\";\nexport const f: Foo = {};\n")
     session := newIncrementalSession(t, root)
     defer session.Close()
-    assertMatchesCold(t, root, "initial", session.Program())
+    assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
 
     for index, padding := range []string{"\n\n", "\n\n\n\n\n\n"} {
       text := padding + declaration
       write("src/b.ts", text)
       session.Apply(b, text)
-      assertMatchesCold(t, root, []string{"first insertion", "second insertion"}[index], session.Program())
+      assertMatchesCold(t, root, []string{"first insertion", "second insertion"}[index], session.Program(), session.Program().Diagnostics())
     }
   })
 }
@@ -103,17 +129,20 @@ func containsCode(diagnostics []Diagnostic, code int32) bool {
   return false
 }
 
-// assertMatchesCold requires program's diagnostics to equal a cold load's,
-// including each raw diagnostic's related locations, and requires every
-// location to name program's current SourceFile.
-func assertMatchesCold(t *testing.T, root, label string, program *Program) {
+// assertMatchesCold requires resident, program's one report for this
+// generation, to equal a cold load's, including each raw diagnostic's related
+// locations, and requires every location to name program's current
+// SourceFile. A Program answers once per generation, as a host asks: upstream
+// skips the semantic stage when asked again after it found a global
+// diagnostic.
+func assertMatchesCold(t *testing.T, root, label string, program *Program, resident []Diagnostic) {
   t.Helper()
   cold, _, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{ForceNoEmit: true})
   if err != nil || cold == nil {
     t.Fatalf("%s: cold load: %v", label, err)
   }
   defer cold.Close()
-  expected, resident := cold.Diagnostics(), program.Diagnostics()
+  expected := cold.Diagnostics()
   if len(expected) != len(resident) {
     t.Fatalf("%s: resident %d diagnostics, cold %d\nresident=%v\ncold=%v", label, len(resident), len(expected), resident, expected)
   }

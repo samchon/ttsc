@@ -835,7 +835,6 @@ interface Unit {
   dirty: boolean;
   /** The watch's listing succeeded, so a resident check publishes through it. */
   listed?: boolean;
-  /** A resident check's Program files, for `settle` to hand its watch. */
   /**
    * What a direct check reported for `settle` to hand the watch: its Program
    * files at the revision it saw, or that it threw and reported none.
