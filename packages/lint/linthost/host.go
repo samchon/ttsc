@@ -664,6 +664,13 @@ func (p *program) applyChange(absPath string) bool {
   if !ok {
     return false
   }
+  // A save that left the text as parsed changes nothing; a new generation
+  // would only re-parse the file and withdraw diagnostic reuse (#2011).
+  if file := p.sourceFileByPath(absPath); file != nil {
+    if data, err := os.ReadFile(absPath); err == nil && string(data) == file.Text() {
+      return true
+    }
+  }
   fs := bundled.WrapFS(cachedvfs.From(osvfs.FS()))
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
@@ -681,6 +688,8 @@ func (p *program) applyChange(absPath string) bool {
     p.inputObserver = nil
     p.configInputs = nil
     p.tsProgram = newProg
+    // The previous generation's answer would keep its Program reachable.
+    p.diagnostics, p.diagnosticsOf = nil, nil
     if !reused {
       p.physicalPaths = nil
     } else if p.physicalPaths != nil {

@@ -93,97 +93,39 @@ type IncrementalProgram = incremental.Program
 // as `tsc --watch` does for each new Program (internal/execute/watcher.go).
 // A nil previous computes every file. A resident check host passes the wrapper
 // of its last cycle so an edit re-checks only the files the reference map and
-// declaration signatures mark affected (samchon/ttsc#2011).
+// declaration signatures mark affected (samchon/ttsc#2011). Upstream decides
+// which files are affected; where its engine reuses a diagnostic a cold check
+// would recompute, ttsc answers as `tsc --watch` does.
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must pass a nil previous.
-// Upstream compares the option set and file versions itself and discards
-// state that no longer applies. These generations compute every file, so
-// their report equals a cold check (#2011):
+// It also requires the previous generation's SourceFile objects. `tsc --watch`
+// keeps them through its parse cache, while ttsc's hosts rebuild a Program
+// without one, re-parsing every file; a diagnostic reused there would name the
+// previous SourceFile, so a generation that re-parsed an unchanged file
+// computes every file.
 //
-//   - one under assumeChangesOnlyAffectDirectDependencies, where upstream
-//     stops at direct importers by design;
-//   - one after a previous generation that reported a global diagnostic, such
-//     as a missing global type, which only the checker that looked the type up
-//     reports. TypeScript-Go 7.0 loses it on reuse; 7.1 passes the fixture
-//     either way, and the refusal stays because a global diagnostic is a
-//     configuration error, where a full check costs little;
-//   - one in which a file re-parsed with unchanged text owns a diagnostic:
-//     upstream keeps it, naming the previous SourceFile;
-//   - one in which a file that moved holds related information of another
-//     file's diagnostic: upstream reuses that diagnostic when the change left
-//     the declarations alone, and its location would name the old text.
-//
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options. The adapter withholds the previous wrapper where upstream reuse would diverge from a cold check: assumeChangesOnlyAffectDirectDependencies, deferred global diagnostics, a re-parsed file that owns diagnostics, and related information located in a file that moved.
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options, as tsc --watch does. The adapter withholds the previous wrapper only where ttsc's hosts differ from tsc --watch: a rebuild that re-parsed unchanged files.
 // @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise and the issue that introduced the wrapper.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
-// @evidence contracts/performance.md#efficient-algorithms The reuse guard reads the previous answer's cached global diagnostics, compares each file's SourceFile identity, reads text only for a replaced file, and, when a file was replaced, walks the previous generation's semantic diagnostics and their related information once; that walk checks only files the previous answer left unchecked. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
+// @evidence contracts/performance.md#efficient-algorithms The guard compares each file's SourceFile identity once and reads text only for a replaced file, stopping at the first unchanged re-parse. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
 // @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics, and keeps no pointer to previous. A caller holding the latest wrapper keeps that wrapper's Program, checked checkers included, reachable until it builds the next wrapper.
 func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *IncrementalProgram {
-  if previous != nil && !incrementalStateReusable(program, previous) {
+  if previous != nil && reparsedUnchangedFile(program, previous) {
     previous = nil
   }
   return incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
 }
 
-// incrementalStateReusable reports whether program may reuse previous's
-// per-file semantic diagnostics; see NewIncrementalProgram.
-func incrementalStateReusable(program *Program, previous *IncrementalProgram) bool {
-  // Upstream stops at direct importers by design under this option, where a
-  // cold check does not.
-  if program.Options().AssumeChangesOnlyAffectDirectDependencies.IsTrue() {
-    return false
-  }
-  ctx := context.Background()
-  if len(previous.GetGlobalDiagnostics(ctx)) != 0 {
-    return false
-  }
+// reparsedUnchangedFile reports whether program holds a new SourceFile for a
+// file whose text the previous generation already parsed.
+func reparsedUnchangedFile(program *Program, previous *IncrementalProgram) bool {
   prior := previous.GetProgram()
-  // Each previous SourceFile the new Program replaced, and whether it was
-  // re-parsed with the same text: upstream re-checks a file whose text moved
-  // and keeps the diagnostics of one whose text did not.
-  moved := make(map[*innerast.SourceFile]bool)
   for _, file := range program.GetSourceFiles() {
-    old := prior.GetSourceFileByPath(file.PathKey())
-    if old == nil || old == file {
-      continue
-    }
-    moved[old] = old.Text() == file.Text()
-  }
-  if len(moved) == 0 {
-    return true
-  }
-  // A previous answer that stopped at syntactic or option diagnostics carried
-  // its predecessor's diagnostics forward, so this read checks only the files
-  // it left affected.
-  for _, diagnostic := range previous.GetSemanticDiagnostics(ctx, nil) {
-    if sameText, own := moved[diagnostic.File()]; own {
-      // A kept diagnostic of a re-parsed file names its previous SourceFile.
-      if sameText {
-        return false
-      }
-      continue
-    }
-    // A reused diagnostic of an unchanged file locates its related
-    // information in the previous text of a file that moved.
-    if relatesToAny(diagnostic.RelatedInformation(), moved) {
-      return false
-    }
-  }
-  return true
-}
-
-// relatesToAny reports whether any related information, at any depth, is
-// located in one of files.
-func relatesToAny(related []*innerast.Diagnostic, files map[*innerast.SourceFile]bool) bool {
-  for _, information := range related {
-    if _, hit := files[information.File()]; hit {
-      return true
-    }
-    if relatesToAny(information.RelatedInformation(), files) {
+    if old := prior.GetSourceFileByPath(file.PathKey()); old != nil && old != file && old.Text() == file.Text() {
       return true
     }
   }

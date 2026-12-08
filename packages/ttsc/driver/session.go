@@ -117,6 +117,11 @@ func (s *Session) Apply(absPath, content string) bool {
   // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
   // pending ProgramPlugin and mutate the very generation being updated.
   if file := s.sourceFile(absPath); file != nil {
+    // A save that left the text as parsed changes nothing; a new generation
+    // would only re-parse the file and withdraw diagnostic reuse (#2011).
+    if file.Text() == content {
+      return true
+    }
     name = string(file.FileName())
   }
   changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
@@ -133,6 +138,8 @@ func (s *Session) Apply(absPath, content string) bool {
     }
     checker, release := newProg.GetTypeChecker(context.Background())
     s.prog.TSProgram = newProg
+    // The previous generation's answer would keep its Program reachable.
+    s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
     s.prog.Checker = checker
     s.prog.checkerRelease = release
     s.prog.Host = newHost
