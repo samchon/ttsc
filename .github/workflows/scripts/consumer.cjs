@@ -39,10 +39,13 @@ fs.writeFileSync(workspaceFile, YAML.stringify(workspace));
 // (nestia's migrate bundler) falls back to a template's stale pins.
 const lockFile = path.join(consumer, "pnpm-lock.yaml");
 const declaredCatalogs = {};
+// A pnpm 11+ lockfile starts with a separate document for the package manager
+// itself, so every document is read.
 if (fs.existsSync(lockFile))
-  for (const [catalog, entries] of Object.entries(YAML.parse(fs.readFileSync(lockFile, "utf8")).catalogs ?? {}))
-    for (const name of Object.keys(artifacts))
-      if (entries[name]) (declaredCatalogs[catalog] ??= {})[name] = entries[name];
+  for (const document of YAML.parseAllDocuments(fs.readFileSync(lockFile, "utf8")))
+    for (const [catalog, entries] of Object.entries(document.toJS()?.catalogs ?? {}))
+      for (const name of Object.keys(artifacts))
+        if (entries[name]) (declaredCatalogs[catalog] ??= {})[name] = entries[name];
 
 // pnpm's installation hook binds dependency and peer edges to the same
 // candidate; a peer with the candidate's version otherwise selects registry code.
