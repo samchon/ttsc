@@ -27,7 +27,7 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation debug.FreeOSMemory returns pages through each platform's runtime allocator.
 // @evidence contracts/performance.md#efficient-algorithms One full collection and scavenge per answer, skipped while another is running; the answering goroutine never waits for it.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is a runtime effect with no result to share; a running release absorbs the requests that arrive during it.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one release goroutine is live per Releaser, and Wait joins it before the host exits.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one release goroutine is live per Releaser. A host exits without joining it, since exit returns all memory and the launcher allows one second after EOF; Wait serves an owner that must observe completion.
 type Releaser struct {
   release func()
   running atomic.Bool
@@ -78,9 +78,11 @@ func (r *Releaser) AfterAnswer() {
   }()
 }
 
-// Wait blocks until a started release returns.
+// Wait blocks until a started release returns. A host does not call it on
+// exit, where a running release only delays the exit; an owner that must
+// observe a release's completion, such as a test, does.
 //
-// @evidence contracts/common.md#principled-implementation A host joins its release before it exits, so no release outlives its owner.
+// @evidence contracts/common.md#principled-implementation Joining is offered to an owner that needs completion, while a host's exit is never held by a release whose memory the exit returns anyway.
 // @evidence contracts/common.md#clear-and-simple-design The wait group joins the one goroutine AfterAnswer starts.
 // @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Joining decides nothing.
 // @evidence contracts/common.md#meaningful-documentation The blocking contract is stated.

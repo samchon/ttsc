@@ -13,7 +13,7 @@ import (
 
 // TestCheckServeReleasesAnswerMemoryAfterWriting verifies the resident lint
 // host returns an answer's garbage to the OS only after writing that answer,
-// and joins the release before it exits (#2017).
+// off the answering loop, which leaves it running on exit (#2017).
 //
 // An idle host kept the heap its last check grew to, and a workspace watch
 // keeps one host per plugin and project, so the watch ran out of memory before
@@ -21,12 +21,12 @@ import (
 //
 //  1. Serve two cycles through the actual check-serve loop with a release that
 //     records how many answers were written when it ran.
-//  2. Require both answers, a release finished by the time the loop returns,
-//     and every release started after at least one answer.
+//  2. Require both answers, and, once the test joins the releaser, at least
+//     one release, every one started after at least one answer.
 //
 // @evidence contracts/testing.md#behavioral-verification runCheckServeWithIO serves real cycles over a temporary project; the supplied release observes the written answers through a locked writer.
 // @evidence contracts/testing.md#independent-expectations Two request lines must produce two answers; the ordering follows from the release contract, independent of the Releaser's single-flight timing.
-// @evidence contracts/testing.md#distinguishing-cases A release started before any answer reads zero, and a loop that does not join returns before the delayed record, each failing a distinct assertion; the residentmemory unit owns overlap.
+// @evidence contracts/testing.md#distinguishing-cases A release started before any answer reads zero and a loop that never releases records nothing, each failing a distinct assertion; the residentmemory unit owns overlap and asynchrony.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit drives the serve loop in the test process; the runtime release is replaced, so no collection runs and no binary starts.
 func TestCheckServeReleasesAnswerMemoryAfterWriting(t *testing.T) {
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
@@ -34,21 +34,19 @@ func TestCheckServeReleasesAnswerMemoryAfterWriting(t *testing.T) {
   out := &answerCountingWriter{}
   var mutex sync.Mutex
   var observed []int
-  started := 0
+  var releaser *residentmemory.Releaser
   previous := newAnswerMemoryReleaser
   newAnswerMemoryReleaser = func() *residentmemory.Releaser {
-    return residentmemory.New(func() {
+    releaser = residentmemory.New(func() {
       // Read first, record late: a release started before its answer reads
-      // none, and a loop that does not join returns before the record.
+      // none, and only the test's own join sees the record.
       written := out.answers()
-      mutex.Lock()
-      started++
-      mutex.Unlock()
       time.Sleep(100 * time.Millisecond)
       mutex.Lock()
       observed = append(observed, written)
       mutex.Unlock()
     })
+    return releaser
   }
   defer func() { newAnswerMemoryReleaser = previous }()
 
@@ -64,13 +62,13 @@ func TestCheckServeReleasesAnswerMemoryAfterWriting(t *testing.T) {
   if out.answers() != 2 {
     t.Fatalf("answers = %d, want 2", out.answers())
   }
+  // The loop leaves a running release behind so exit is never delayed; join
+  // it here before reading what it observed.
+  releaser.Wait()
   mutex.Lock()
   defer mutex.Unlock()
   if len(observed) == 0 {
     t.Fatal("no release followed an answer")
-  }
-  if len(observed) != started {
-    t.Fatalf("%d of %d releases were still running when the loop returned", started-len(observed), started)
   }
   for _, written := range observed {
     if written < 1 {

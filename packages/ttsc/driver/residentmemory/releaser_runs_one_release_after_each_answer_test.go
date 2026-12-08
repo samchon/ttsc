@@ -2,6 +2,7 @@ package residentmemory
 
 import (
   "testing"
+  "time"
 )
 
 // TestReleaserRunsOneReleaseAfterEachAnswer verifies a Releaser runs its
@@ -16,7 +17,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The actual Releaser runs a supplied release whose calls are counted and blocked through channels.
 // @evidence contracts/testing.md#independent-expectations The expected counts follow from the single-flight contract: answers during a release add none, an answer after it adds one.
-// @evidence contracts/testing.md#distinguishing-cases A blocking release separates an asynchronous start from a synchronous one, overlapping answers from serial ones, and Wait's join from a race.
+// @evidence contracts/testing.md#distinguishing-cases A blocking release separates an asynchronous start from a synchronous one, which fails the bounded call instead of hanging, overlapping answers from serial ones, and Wait's join from a race.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit with only goroutines and channels; no host process or runtime release runs.
 func TestReleaserRunsOneReleaseAfterEachAnswer(t *testing.T) {
   started := make(chan struct{}, 4)
@@ -28,7 +29,18 @@ func TestReleaserRunsOneReleaseAfterEachAnswer(t *testing.T) {
     <-unblock
   })
 
-  releaser.AfterAnswer()
+  // AfterAnswer must return while its release blocks; a synchronous release
+  // would hang here, so the call is bounded.
+  answered := make(chan struct{})
+  go func() {
+    releaser.AfterAnswer()
+    close(answered)
+  }()
+  select {
+  case <-answered:
+  case <-time.After(5 * time.Second):
+    t.Fatal("AfterAnswer waited for its release")
+  }
   <-started
   releaser.AfterAnswer()
   releaser.AfterAnswer()

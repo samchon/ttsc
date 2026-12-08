@@ -89,7 +89,7 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read with os.ReadFile; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. After each written answer a residentmemory.Releaser returns that answer's garbage to the OS while the host idles (#2017), and the loop joins it before returning. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. After each written answer a residentmemory.Releaser returns that answer's garbage to the OS while the host idles (#2017); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   base, ok := parseHostOptions("check-serve", args, io.Discard, os.Stderr)
   if !ok {
@@ -98,8 +98,9 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   base.noEmit = true
   state := &checkServeState{base: base}
   defer state.close()
+  // A running release is not joined on return: exit returns the memory
+  // anyway, and the launcher allows a host one second to exit after EOF.
   memory := newAnswerMemoryReleaser()
-  defer memory.Wait()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {

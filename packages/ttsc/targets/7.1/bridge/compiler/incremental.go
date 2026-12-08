@@ -98,21 +98,24 @@ type IncrementalProgram = incremental.Program
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must pass a nil previous.
 // Upstream compares the option set and file versions itself and discards
-// state that no longer applies. Two more generations compute every file, so
+// state that no longer applies. These generations compute every file, so
 // their report equals a cold check (#2011):
 //
 //   - one after a previous generation that reported a global diagnostic, such
 //     as a missing global type: only the checker that looked the type up
 //     reports it, and the file that did may not be checked again;
 //   - one that re-parsed an unchanged file, as a rebuilt Program does: a reused
-//     diagnostic would point at the previous generation's SourceFile.
+//     diagnostic would point at the previous generation's SourceFile;
+//   - one in which a changed file holds related information of an unchanged
+//     file's diagnostic: upstream reuses that diagnostic when the change left
+//     the declarations alone, and its location would name the old text.
 //
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options. The adapter withholds the previous wrapper where upstream reuse would diverge from a cold check: deferred global diagnostics and re-parsed SourceFiles.
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options. The adapter withholds the previous wrapper where upstream reuse would diverge from a cold check: deferred global diagnostics, re-parsed SourceFiles, and related information located in a changed file.
 // @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise and the issue that introduced the wrapper.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
-// @evidence contracts/performance.md#efficient-algorithms The reuse guard reads the previous pool's global diagnostics and compares each file's SourceFile identity, reading text only for a re-parsed file. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
+// @evidence contracts/performance.md#efficient-algorithms The reuse guard reads the previous pool's global diagnostics and compares each file's SourceFile identity, reading text only for a changed file; when a file changed it walks the previous generation's cached semantic diagnostics and their related information once. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
 // @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics, and keeps no pointer to previous. A caller holding the latest wrapper keeps that wrapper's Program, checked checkers included, reachable until it builds the next wrapper.
 func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *IncrementalProgram {
@@ -125,16 +128,51 @@ func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *Incr
 // incrementalStateReusable reports whether program may reuse previous's
 // per-file semantic diagnostics; see NewIncrementalProgram.
 func incrementalStateReusable(program *Program, previous *IncrementalProgram) bool {
-  if len(previous.GetGlobalDiagnostics(context.Background())) != 0 {
+  ctx := context.Background()
+  if len(previous.GetGlobalDiagnostics(ctx)) != 0 {
     return false
   }
   prior := previous.GetProgram()
+  changed := make(map[*innerast.SourceFile]struct{})
   for _, file := range program.GetSourceFiles() {
-    if old := prior.GetSourceFileByPath(file.PathKey()); old != nil && old != file && old.Text() == file.Text() {
+    old := prior.GetSourceFileByPath(file.PathKey())
+    if old == nil || old == file {
+      continue
+    }
+    if old.Text() == file.Text() {
+      return false
+    }
+    changed[old] = struct{}{}
+  }
+  if len(changed) == 0 {
+    return true
+  }
+  // A reused diagnostic of an unchanged file keeps related information that
+  // locates it in a changed file's previous text, which upstream reuses when
+  // the change left the declarations alone.
+  for _, diagnostic := range previous.GetSemanticDiagnostics(ctx, nil) {
+    if _, own := changed[diagnostic.File()]; own {
+      continue
+    }
+    if relatesToAny(diagnostic.RelatedInformation(), changed) {
       return false
     }
   }
   return true
+}
+
+// relatesToAny reports whether any related information, at any depth, is
+// located in one of files.
+func relatesToAny(related []*innerast.Diagnostic, files map[*innerast.SourceFile]struct{}) bool {
+  for _, information := range related {
+    if _, hit := files[information.File()]; hit {
+      return true
+    }
+    if relatesToAny(information.RelatedInformation(), files) {
+      return true
+    }
+  }
+  return false
 }
 
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles

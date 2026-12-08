@@ -17,13 +17,14 @@ import (
 //
 //  1. Under a lib without Disposable, a `using` declaration reports TS2318;
 //     an edit to another file must still report it, equal to a cold load.
-//  2. Fix the configuration-independent part: add an import to another file,
-//     which rebuilds the Program; every reported diagnostic must point at the
-//     current generation's SourceFile and equal a cold load.
+//  2. Remove the `using` declaration, so no global diagnostic refuses reuse,
+//     then add an import to another file, which rebuilds the Program: every
+//     reported diagnostic must point at the current generation's SourceFile
+//     and equal a cold load.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply generations answer Program.Diagnostics, compared with cold LoadProgram output and with the current Program's SourceFile identities.
 // @evidence contracts/testing.md#independent-expectations TS2318 follows from the authored lib selection; the cold load is the oracle for both generations; the current SourceFile is the Program's own lookup.
-// @evidence contracts/testing.md#distinguishing-cases A body edit that reuses the Program and an import edit that rebuilds it are separate generations; losing the deferred global fails the first, a stale SourceFile fails the second.
+// @evidence contracts/testing.md#distinguishing-cases A body edit that reuses the Program and an import edit that rebuilds it are separate generations; losing the deferred global fails the first; with the global removed first, only the re-parse refusal keeps a stale SourceFile from the second.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with an in-process Session the test closes; no native binary starts.
 func TestSessionDiagnosticsKeepDeferredGlobalsAndRebuiltFiles(t *testing.T) {
   root := t.TempDir()
@@ -87,6 +88,13 @@ func TestSessionDiagnosticsKeepDeferredGlobalsAndRebuiltFiles(t *testing.T) {
     t.Fatal("body edit should update the resident Program")
   }
   matchesCold("body edit beside a deferred global", session.Program().Diagnostics())
+
+  // Drop the deferred global first, so only the re-parse refusal stands
+  // between the rebuilt Program and a stale reused diagnostic.
+  alphaText := "export function run(): void {}\n"
+  write("src/alpha.ts", alphaText)
+  session.Apply(filepath.Join(root, "src", "alpha.ts"), alphaText)
+  matchesCold("deferred global removed", session.Program().Diagnostics())
 
   importText := "import { gamma } from \"./gamma\";\nexport const beta: number = gamma;\n"
   write("src/beta.ts", importText)
