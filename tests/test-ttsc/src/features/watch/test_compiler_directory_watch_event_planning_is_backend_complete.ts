@@ -14,17 +14,15 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  * aliases and unknown case policy; native case discovery is not exercised.
  *
  * 1. Plan a named POSIX change and rename for a tracked file and require its
- *    change, its rearm and no refresh.
- * 2. Plan filename-less events on POSIX and Windows and require every surviving
- *    tracked input to change, with a refresh.
- * 3. Plan a filename-less rename after an input disappeared (only the survivor
- *    changes) and a named change of an untracked file (no change, refresh
- *    only).
- * 4. Contrast Windows named rename, missing/empty members and an outside root.
- * 5. For named untracked paths, refresh only for compiler-readable names,
+ *    change, its rearm and no refresh; plan filename-less events on POSIX and
+ *    Windows, also after an input disappeared, and require every surviving
+ *    tracked input to change, with a refresh; plan a named change of an
+ *    untracked file and require a refresh only.
+ * 2. Contrast Windows named rename, missing/empty members and an outside root.
+ * 3. For named untracked paths, refresh only for compiler-readable names,
  *    member-holding paths, member-proven mapper extensions and directories a
  *    backend may not descend into (#1865).
- * 6. On Windows and Linux, refresh for a content change of a surviving untracked
+ * 4. On Windows and Linux, refresh for a content change of a surviving untracked
  *    file only when its times do not precede the listing's start (#2015,
  *    #2018), and for a Linux directory. On macOS, whose FSEvents stream can
  *    report a copy as change, and on other platforms, keep the name rules.

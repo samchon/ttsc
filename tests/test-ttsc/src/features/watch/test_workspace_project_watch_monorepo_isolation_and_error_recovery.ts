@@ -34,9 +34,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Emit a `lint.config.ts` config change on `pkg-b` and verify only `pkg-b`'s
  *    session reloads (`{ reload: true }`) while `pkg-c` replays untouched.
  * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
- *    reloads instead of replaying a stale passing result; verify refused
- *    initial topology registration queues `{ reload: true }` instead of `{}`;
- *    verify the `verify()` that follows a synchronous first check refreshes
+ *    reloads instead of replaying a stale passing result, and that settle hands
+ *    a thrown sync check's watch the failed report; verify refused initial
+ *    topology registration queues `{ reload: true }` instead of `{}`; verify
+ *    the `verify()` that follows a synchronous first check refreshes
  *    `programFiles` both when membership grows quietly and when
  *    `status`/`stdout` also change (without firing `onChange` if `close()`
  *    lands during the topology refresh); verify sync-check to async-check
@@ -216,11 +217,21 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
   assert.equal(errors.length, 1);
   assert.ok(errors[0]!.includes(pkgC.tsconfig));
   assert.deepEqual(topologiesByConfig.get(pkgB.tsconfig)!.refreshes, [
-    { notify: false, programFiles: undefined, revision: undefined },
+    {
+      mode: "reportFollows",
+      notify: false,
+      programFiles: undefined,
+      revision: undefined,
+    },
   ]);
   await watch.settle();
   assert.deepEqual(topologiesByConfig.get(pkgB.tsconfig)!.refreshes, [
-    { notify: false, programFiles: undefined, revision: undefined },
+    {
+      mode: "reportFollows",
+      notify: false,
+      programFiles: undefined,
+      revision: undefined,
+    },
     { notify: true, programFiles: [pkgB.indexTs], revision: 0 },
   ]);
   assert.deepEqual(
@@ -372,6 +383,15 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     path: pkgB.indexTs,
   });
   assert.equal(syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status, 2);
+  // The thrown check reported no Program, so settle hands its watch the
+  // failure, which lists only while a registration waits for a report.
+  await syncWatch.settle();
+  assert.deepEqual(syncTopologies.get(pkgB.tsconfig)!.refreshes.at(-1), {
+    mode: "reportFailed",
+    notify: true,
+    programFiles: undefined,
+    revision: 0,
+  });
   assert.equal(
     syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status,
     2,
@@ -810,6 +830,7 @@ class MonorepoRecordingTopology implements ReturnType<
 > {
   public readonly refreshes: Array<{
     notify: boolean;
+    mode?: "reportFailed" | "reportFollows";
     programFiles?: readonly string[];
     revision?: number;
   }> = [];
@@ -825,8 +846,14 @@ class MonorepoRecordingTopology implements ReturnType<
     notify: boolean,
     programFiles?: readonly string[],
     revision?: number,
+    mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
-    this.refreshes.push({ notify, programFiles, revision });
+    this.refreshes.push({
+      notify,
+      programFiles,
+      revision,
+      ...(mode === undefined ? {} : { mode }),
+    });
     if (this.refuseFirst) {
       this.refuseFirst = false;
       throw new Error("initial topology registration refused");

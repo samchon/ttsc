@@ -193,6 +193,7 @@ export class WorkspaceProjectWatch {
               true,
               membership.programFiles,
               membership.revision,
+              membership.failed === true ? "reportFailed" : undefined,
             );
           } catch (error) {
             if (this.closed) return;
@@ -320,10 +321,11 @@ export class WorkspaceProjectWatch {
     } catch (error) {
       unit.dirty = true;
       unit.pending.push(undefined, true);
-      // No report follows, so `settle` lists a watched project: the edit
-      // behind this check may have imported a file nothing watches yet.
+      // No report follows, so `settle` lists a watched project whose
+      // registration still waits for one; the next check reads what this
+      // one missed.
       if (unit.topology !== undefined)
-        unit.membership = { revision: unit.revision };
+        unit.membership = { failed: true, revision: unit.revision };
       throw error;
     }
     // A sync check bypassed any existing resident session and drained its
@@ -386,9 +388,10 @@ export class WorkspaceProjectWatch {
       if (!this.closed) {
         unit.dirty = true;
         unit.pending.push(undefined, true);
-        // A check that threw reported no membership, so `settle` lists the
-        // project, as its registration may wait for a report (#2016).
-        if (direct) unit.membership = { revision };
+        // A check that threw reported no membership, so `settle` lists a
+        // watched project whose registration still waits for a report (#2016).
+        if (unit.topology !== undefined)
+          unit.membership = { failed: true, revision };
       }
       throw error;
     }
@@ -847,10 +850,11 @@ interface Unit {
   /** The watch's listing succeeded, so a resident check publishes through it. */
   listed?: boolean;
   /**
-   * What a direct check reported for `settle` to hand the watch: its Program
-   * files at the revision it saw, or none when it threw, for a listing.
+   * What a check reported for `settle` to hand the watch: its Program files at
+   * the revision it saw, none for a listing, or that it threw.
    */
   membership?: {
+    failed?: boolean;
     programFiles?: readonly string[];
     revision?: number;
   };

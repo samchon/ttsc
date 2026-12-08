@@ -26,20 +26,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * name rules and lists for each of these events.
  *
  * 1. Watch a project whose listing holds `src/main.ts` beside untracked
- *    `src/sibling.ts`, `src/types.d.ts` and `src/vendor.js`.
- * 2. Deliver `change` for each untracked file after reading it, including a
- *    `package.json` written before the listing started, and for the
- *    member-holding `src` directory: assert no listing on Windows, one for the
- *    Linux directory, and one per batch on macOS.
- * 3. Deliver `change` for an unchanged member: assert no listing and no report.
- * 4. Write `late.json` after the listing, wait past the slack and apply a build's
+ *    `src/sibling.ts`, `src/types.d.ts` and `src/vendor.js`, and deliver
+ *    `change` for each after reading it, including a `package.json` written
+ *    before the listing started, for the member-holding `src` directory and for
+ *    an unchanged member: assert no listing on Windows, one for the Linux
+ *    directory, one per batch on macOS, and no report for the member.
+ * 2. Write `late.json` after the listing, wait past the slack and apply a build's
  *    report: a read of `late.json` lists, since the report keeps the listing's
  *    time rather than its own, while a read of `package.json` lists only on
  *    macOS.
- * 5. Write `package.json` and deliver `change`, and deliver `rename` for the
+ * 3. Write `package.json` and deliver `change`, and deliver `rename` for the
  *    untracked source: assert each lists the Program again, and the
  *    `package.json` edit rebuilds although membership stayed.
- * 6. Edit the member and deliver `change`: assert it is reported without a
+ * 4. Edit the member and deliver `change`: assert it is reported without a
  *    listing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
@@ -117,7 +116,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     await settleWatchEvents();
     counted = listings;
 
-    // 2. Content events outside the Program, as a read produces them.
+    // 1. Content events outside the Program, as a read produces them.
     for (const file of [sibling, declaration, script, manifest]) read(file);
     await decided();
     listed(narrowed ? 0 : 1, "an untracked file's content lists nothing");
@@ -128,7 +127,9 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       "only the recursive Windows backend reports the directory's entries",
     );
 
-    // 3. A member's unchanged bytes.
+    // A member's unchanged bytes. On macOS the name rules made the previous
+    // package.json read rebuild; only this step's reports count.
+    changes.length = 0;
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();
     listed(0, "a member's read lists nothing");
@@ -138,7 +139,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       `and reports nothing: ${JSON.stringify(changes)}`,
     );
 
-    // 4. A build's report keeps the time of the listing it replaced, which its
+    // 2. A build's report keeps the time of the listing it replaced, which its
     // reads follow: a .json written after that listing still lists.
     fs.writeFileSync(late, "{}");
     await pastSlack();
@@ -155,7 +156,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       "a .json read as the listing saw it lists nothing",
     );
 
-    // 5. Events that can move membership still list.
+    // 3. Events that can move membership still list.
     changes.length = 0;
     fs.writeFileSync(manifest, JSON.stringify({ name: "fixture", types: "x" }));
     deliverWatchEvent(recorder.watchers, manifest, "change");
@@ -178,7 +179,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     await decided();
     listed(1, "a source moved in lists");
 
-    // 6. A member's edit is still reported, without a listing.
+    // 4. A member's edit is still reported, without a listing.
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();

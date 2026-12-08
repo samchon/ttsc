@@ -162,7 +162,8 @@ export class AsyncWatchTopology {
    * reporting build right after this refresh passes the `"reportFollows"` mode,
    * so the re-resolution after registration waits for that report (#2016). A
    * refresh without a report lists the current state, so it applies whatever
-   * the revision.
+   * the revision; after a build that threw, the `"reportFailed"` mode lists
+   * only while a registration still waits for a report.
    *
    * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.
@@ -177,7 +178,7 @@ export class AsyncWatchTopology {
     notify: boolean,
     programFiles?: readonly string[],
     expectedMembershipRevision?: number,
-    mode?: "reportFollows",
+    mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
     return this.request({
       expectedMembershipRevision,

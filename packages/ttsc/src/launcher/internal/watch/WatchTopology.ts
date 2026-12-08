@@ -265,8 +265,10 @@ export class WatchTopology {
    * build's membership, passes the `"reportFollows"` mode. Membership
    * re-resolution after this refresh's watcher registration then waits for that
    * report instead of listing the whole Program a second time (#2016). A build
-   * that throws or completes without a report leaves the caller to refresh
-   * without `programFiles`, which lists.
+   * that completes without a report leaves the caller to refresh without
+   * `programFiles`, which lists. A build that throws passes the
+   * `"reportFailed"` mode, which lists only while a registration still waits
+   * for a report: the next build reads whatever a throwing one missed.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -280,8 +282,9 @@ export class WatchTopology {
   public refresh(
     notify: boolean,
     programFiles?: readonly string[],
-    mode?: "reportFollows",
+    mode?: "reportFailed" | "reportFollows",
   ): void {
+    if (mode === "reportFailed" && !this.membershipAwaitsReport) return;
     this.refreshCompilerInputs(
       notify,
       false,
@@ -356,6 +359,9 @@ export class WatchTopology {
     // the root project only; every other project lists as it would have.
     const awaited = built && this.membershipAwaitsReport;
     let moved = false;
+    // Whether a project the report does not cover listed other inputs than
+    // before: the build that reported never compiled those.
+    let referencedMoved = false;
     const next = resolveWatchTopology(
       this.options,
       this.lexicalIdentities,
@@ -392,6 +398,12 @@ export class WatchTopology {
             : reuse
               ? last!.inputs
               : this.getCompilerInputs(project, options);
+        if (
+          root === undefined &&
+          !reuse &&
+          (last === undefined || !sameInputs(last.inputs, inputs))
+        )
+          referencedMoved = true;
         listings.set(project.path, {
           inputs,
           question,
@@ -477,6 +489,8 @@ export class WatchTopology {
         );
       }
     }
+    // The directories watched before this refresh registers new ones.
+    const heardDirectories = this.directories;
     this.directories = next.directories;
     this.fixedOutputFiles = next.fixedOutputFiles;
     this.outputFiles = next.outputFiles;
@@ -506,9 +520,20 @@ export class WatchTopology {
     let reportedReloads: Set<string> | undefined;
     // The report a registration waited for is the membership the build itself
     // compiled, read after the watchers registered: a member it adds needs no
-    // rebuild, and a later edit of one reaches those watchers (#2016).
+    // rebuild, and a later edit of one reaches those watchers (#2016). A
+    // referenced project listed anew is not that build's, so its move still
+    // rebuilds, and so does a member it adds in a directory nothing watched:
+    // an edit after the build read it reached no watcher.
     const ownMembership =
-      awaited && !selectionChanged && projectInputProgramOverlap.length === 0;
+      awaited &&
+      !referencedMoved &&
+      !selectionChanged &&
+      projectInputProgramOverlap.length === 0 &&
+      compilerProgramMembershipChange.every(
+        (file) =>
+          !next.files.has(this.pathKey(file)) ||
+          this.wasWatched(path.dirname(file), heardDirectories),
+      );
     if (notify && changed && !ownMembership) {
       if (compilerProgramMembershipChange.length !== 0) {
         // The list can arrive ahead of the config or response-file event.
@@ -1165,6 +1190,22 @@ export class WatchTopology {
     return since;
   }
 
+  /**
+   * Whether a watcher of `watched` heard `directory`: it is one of them, or,
+   * under the recursive Windows backend, lies below one.
+   */
+  private wasWatched(
+    directory: string,
+    watched: ReadonlyMap<string, string>,
+  ): boolean {
+    for (let current = directory; ; ) {
+      if (watched.has(this.pathKey(current))) return true;
+      const parent = path.dirname(current);
+      if (process.platform !== "win32" || parent === current) return false;
+      current = parent;
+    }
+  }
+
   /** Decide one merged directory notification of the compiler lane. */
   private decideCompilerDirectoryNotification(
     notification: PendingNotification,
@@ -1188,6 +1229,7 @@ export class WatchTopology {
       location,
       identities: this.lexicalIdentities,
       outputFiles: this.outputFiles,
+      outputs: this.outputs.values(),
       platform: process.platform,
       readSince: this.compilerMembershipReadSince(),
       trackedFiles: this.files,
@@ -1207,8 +1249,10 @@ export class WatchTopology {
         );
       refreshes.push({ changed, location });
       // A package.json moves module formats, exports and type roots without
-      // moving membership, so a listing alone would rebuild nothing; tsc's
-      // watch rebuilds for the package.json files it resolved through.
+      // moving membership, so a listing alone would rebuild nothing. tsc's
+      // watch rebuilds for the package.json files it resolved through; a
+      // watched directory holds members or their ancestors, so every
+      // package.json it reports is invalidated as one of them.
       if (
         plan.refresh &&
         changed !== undefined &&
@@ -2691,6 +2735,17 @@ function compilerContentChangedAt(location: string): number | undefined {
   if (stats === undefined) return undefined;
   const latest = stats.mtimeNs > stats.ctimeNs ? stats.mtimeNs : stats.ctimeNs;
   return Number(latest / 1_000_000n);
+}
+
+/** Whether two listings name the same inputs in the same order. */
+function sameInputs(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((input, index) => input === right[index])
+  );
 }
 
 type CompilerListing = {

@@ -15,13 +15,13 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * that build imported unwatched.
  *
  * 1. Serve a recording topology whose membership revision is 5.
- * 2. Send a report at revision 4, a thrown build's refresh at revision 4, and a
- *    report at revision 5.
- * 3. Require the topology to see exactly the second and third.
+ * 2. Send a report at revision 4, a thrown build's refresh at revision 4, a report
+ *    at revision 5, and a refresh a reporting build follows.
+ * 3. Require the topology to see exactly the last three, each with its mode.
  *
  * @evidence contracts/testing.md#behavioral-verification The production worker dispatcher serves real MessagePort requests; the recording topology observes which refreshes reach the core.
  * @evidence contracts/testing.md#independent-expectations The expected calls follow from the protocol: a report needs its revision, a listing carries none.
- * @evidence contracts/testing.md#distinguishing-cases A stale report, a stale refresh without a report and a current report separate what the revision guards from what it does not.
+ * @evidence contracts/testing.md#distinguishing-cases A stale report, a stale refresh without a report and a current report separate what the revision guards from what it does not; the thrown build's and the startup refresh's modes reach the core unchanged.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one in-process MessageChannel and closes it; no worker thread, watcher or compiler starts.
  */
 export async function test_watch_topology_worker_applies_a_listing_at_any_revision(): Promise<void> {
@@ -63,6 +63,7 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
     await send(2, {
       expectedMembershipRevision: 4,
       method: "refresh",
+      mode: "reportFailed",
       notify: true,
     });
     await send(3, {
@@ -71,9 +72,18 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
       notify: true,
       programFiles: ["current.ts"],
     });
+    await send(4, {
+      method: "refresh",
+      mode: "reportFollows",
+      notify: false,
+    });
   } finally {
     channel.port1.close();
     channel.port2.close();
   }
-  assert.deepEqual(calls, ["true  default", "true current.ts default"]);
+  assert.deepEqual(calls, [
+    "true  reportFailed",
+    "true current.ts default",
+    "false  reportFollows",
+  ]);
 }

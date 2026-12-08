@@ -14,14 +14,15 @@ import (
 // nothing re-checked every file.
 //
 //  1. Load a Session with IncrementalDiagnostics over a file with an error.
-//  2. Apply the same text to that file and to a file without diagnostics: the
-//     Program and the error's diagnostic object are the ones before.
+//  2. Apply the same text to that file and to a file without diagnostics, also
+//     behind a byte order mark: the Program and the error's diagnostic object
+//     are the ones before.
 //  3. Apply an edit to the clean file: the error's diagnostic object is still
 //     reused, and the report equals a cold load's.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply calls are observed through the resident Program pointer and the raw diagnostic objects Program.Diagnostics returns.
 // @evidence contracts/testing.md#independent-expectations An unchanged save changes no input, so the same generation is expected; the cold load is the oracle after a real edit.
-// @evidence contracts/testing.md#distinguishing-cases An unchanged save of the erroneous file and of a clean file are separate steps, and a later real edit shows reuse still holds; a new generation or a re-check fails the identity assertions.
+// @evidence contracts/testing.md#distinguishing-cases An unchanged save of the erroneous file, of a clean file and of that file's text behind a byte order mark are separate steps, and a later real edit shows reuse still holds; a new generation or a re-check fails the identity assertions.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with an in-process Session the test closes; no native binary starts.
 func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
   root := t.TempDir()
@@ -46,7 +47,9 @@ func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
   before := gammaError(session.Program().Diagnostics()).raw
   generation := session.Program().TSProgram
 
-  for _, save := range []struct{ file, text string }{{gamma, gammaText}, {beta, betaText}} {
+  // A buffer read from disk can keep a byte order mark the parsed text lacks.
+  saves := []struct{ file, text string }{{gamma, gammaText}, {beta, betaText}, {beta, sourcePreambleBOM + betaText}}
+  for _, save := range saves {
     session.Apply(save.file, save.text)
     if session.Program().TSProgram != generation {
       t.Fatalf("an unchanged save of %s made a new generation", filepath.Base(save.file))

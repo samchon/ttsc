@@ -30,6 +30,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: samchon/automovie
+          # The commit the asserted counts were measured on.
+          ref: db8bca053c840840fd15e6354cd0fc0e4eec9593
           path: experimental/automovie
       - name: Locate Go caches
         id: go-cache

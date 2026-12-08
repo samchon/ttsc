@@ -61,7 +61,7 @@ export function planCompilerDirectoryWatchEvent(input: {
   changed?: string;
   /**
    * When an existing path's content or metadata last changed, in epoch
-   * milliseconds; absent, every `.json` content event lists.
+   * milliseconds; absent, content events fall to the name rules.
    */
   contentChangedAt?(location: string): number | undefined;
   event: string;
@@ -89,10 +89,16 @@ export function planCompilerDirectoryWatchEvent(input: {
   mapped?: readonly string[];
   /** The files the current program emits, keyed as `trackedFiles` is. */
   outputFiles?: ReadonlyMap<string, string>;
+  /**
+   * Output directories and files the options fix, such as `outDir`. The
+   * compiler excludes them from its roots, so nothing created below one that
+   * holds no member moves membership.
+   */
+  outputs?: Iterable<string>;
   platform: NodeJS.Platform;
   /**
    * When the earliest compiler listing behind the current membership started,
-   * in epoch milliseconds; absent, every `.json` content event lists.
+   * in epoch milliseconds; absent, content events fall to the name rules.
    */
   readSince?: number;
   trackedFiles: ReadonlyMap<string, string>;
@@ -193,9 +199,10 @@ function createdDirectory(
  * compiler would read; on the recursive Windows and macOS backends its entries
  * report events of their own, so only a directory moved in or out (`rename`)
  * needs the listing there, while a per-directory backend lists for any
- * directory event. A file the current program emits leaves membership as it was
- * unless it is a member, as does every other named path the compiler never
- * reads, such as a log or a lock file.
+ * directory event. A file the current program emits, or any path below a
+ * member-free output directory, leaves membership as it was unless it is a
+ * member, as does every other named path the compiler never reads, such as a
+ * log or a lock file.
  *
  * On Windows and Linux, a `change` of a file that still exists and has not
  * changed since the listing behind the current membership started was a read,
@@ -219,6 +226,7 @@ function namedEventMayMoveMembership(
   for (const file of input.trackedFiles.values())
     if (identities.lexicalIsWithin(changed, path.resolve(file))) return true;
   if (input.outputFiles?.has(identities.lexicalKey(changed))) return false;
+  if (belowMemberFreeOutput(input, identities, changed)) return false;
   // A content event of a file unchanged since the listing behind membership
   // started was a read: the listing saw it as it is.
   if (content && listedAsItIs(input, changed)) return false;
@@ -239,6 +247,30 @@ function namedEventMayMoveMembership(
   if (extension === "") return false;
   for (const file of input.trackedFiles.values())
     if (path.extname(file).toLowerCase() === extension) return true;
+  return false;
+}
+
+/**
+ * Whether `changed` lies below an option-fixed output that holds no member. An
+ * `outDir` that holds the sources, such as `.`, still lets a created source
+ * move membership.
+ */
+function belowMemberFreeOutput(
+  input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
+  identities: ProjectInputPathIdentityContext,
+  changed: string,
+): boolean {
+  if (input.outputs === undefined) return false;
+  for (const output of input.outputs) {
+    if (!identities.lexicalIsWithin(output, changed)) continue;
+    let holdsMember = false;
+    for (const file of input.trackedFiles.values())
+      if (identities.lexicalIsWithin(output, path.resolve(file))) {
+        holdsMember = true;
+        break;
+      }
+    if (!holdsMember) return true;
+  }
   return false;
 }
 

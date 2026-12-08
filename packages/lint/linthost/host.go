@@ -88,7 +88,9 @@ type program struct {
   retainIncremental bool
   // incremental wraps the generation programDiagnostics last answered for and
   // keeps that generation's Program reachable until the next answer replaces
-  // it; close drops it.
+  // it; close drops it. A request that fails before answering, such as one
+  // whose lint config does not load, keeps it, so the next answer still reuses
+  // what that generation checked.
   incremental *shimcompiler.IncrementalProgram
   // diagnostics is the compiler's sorted whole-Program report for the
   // generation diagnosticsOf names. Upstream skips the semantic stage when
@@ -655,7 +657,8 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
 // correct, but callers use the reused flag to distinguish incremental updates
 // from full Program reconstruction in product telemetry.
 // It returns false, leaving the Program unchanged, when absPath has no rooted
-// file name.
+// file name. A file whose disk text, read once more, equals the parsed text
+// keeps the generation and returns true.
 func (p *program) applyChange(absPath string) bool {
   if p == nil || p.tsProgram == nil {
     return false
@@ -665,9 +668,10 @@ func (p *program) applyChange(absPath string) bool {
     return false
   }
   // A save that left the text as parsed changes nothing; a new generation
-  // would only re-parse the file and withdraw diagnostic reuse (#2011).
+  // would only re-parse the file and withdraw diagnostic reuse (#2011). The
+  // read decodes the file as the host that parsed it did.
   if file := p.sourceFileByPath(absPath); file != nil {
-    if data, err := os.ReadFile(absPath); err == nil && string(data) == file.Text() {
+    if text, ok := osvfs.FS().ReadFile(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == file.Text() {
       return true
     }
   }

@@ -32,11 +32,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    cycle request, no publication to the refused watch and a reload next
  *    cycle, after which the watch lists and the next edit's check publishes
  *    through it directly.
- * 4. Throw from a first check; require settle to list the project, since no report
- *    follows (#2016), also when the membership revision moved during that
- *    check.
- * 5. Close while a registration lists; require no check, a closed watch and no
- *    registration of the queued sibling.
+ * 4. Throw from a first check; require settle to hand the watch the failed report,
+ *    whose registration still waits for one (#2016), also when the membership
+ *    revision moved during that check. Close while a registration lists;
+ *    require no check, a closed watch and no registration of the queued
+ *    sibling.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the production owner through `checksAsync`, `settle` and `close` with scripted session and topology operations whose calls land in one ordered log per project.
  * @evidence contracts/testing.md#independent-expectations Every expected log is authored from the issue's required order (listing, publication before reading, one check, refresh with the check's Program files) and from the coalescing contract of `PendingResidentCheckWatchChanges`, not from the implementation's output.
@@ -306,13 +306,16 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     `refresh:true@0 ${source(failing)}`,
   ]);
 
-  // 4. A check that threw reported no Program, so settle lists the project
-  // (#2016).
+  // 4. A check that threw reported no Program, so settle hands its watch the
+  // failure, which lists while the registration waits (#2016).
   await watch
     .checksAsync()(consumer, [throwing])
     .catch(() => undefined);
   await watch.settle();
-  assert.deepEqual(log(throwing), [...inCycle(throwing), "refresh:true@0 "]);
+  assert.deepEqual(log(throwing), [
+    ...inCycle(throwing),
+    "refresh:true@0 +reportFailed",
+  ]);
   await cycle([throwing]);
   await watch.settle();
   assert.deepEqual(log(throwing).slice(6), [
@@ -334,10 +337,10 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   await watch.settle();
   assert.deepEqual(log(thrownMoved), [
     ...inCycle(thrownMoved),
-    "refresh:true@0 ",
+    "refresh:true@0 +reportFailed",
   ]);
 
-  // 5. Closing during a registration starts no check and no later registration.
+  // Closing during a registration starts no check and no later registration.
   const closingCycle = watch.checksAsync()(consumer, [closing, queued]);
   await waitUntil(() => log(closing).length === 1);
   const before = sessions;
