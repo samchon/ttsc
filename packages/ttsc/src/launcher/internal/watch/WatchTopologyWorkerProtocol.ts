@@ -67,6 +67,8 @@ export namespace WatchTopologyWorkerProtocol {
         programFiles?: readonly string[];
         /** Admit this build's report only while the worker revision holds. */
         expectedMembershipRevision?: number;
+        /** A reporting build starts after this refresh (#2016). */
+        reportFollows?: boolean;
       }
     | {
         method: "setExtraInputs";

@@ -376,6 +376,9 @@ export class WorkspaceProjectWatch {
       if (!this.closed) {
         unit.dirty = true;
         unit.pending.push(undefined, true);
+        // A check that threw reported no membership, so `settle` lists the
+        // project, including what its registration still waits for (#2016).
+        if (direct) unit.membership = { revision };
       }
       throw error;
     }
@@ -411,7 +414,15 @@ export class WorkspaceProjectWatch {
     unit: Unit,
   ): Promise<"refused" | "watched"> {
     try {
-      await this.createTopology(config, unit).refresh(false);
+      // The check that follows reads every directory after this registration
+      // and reports its membership, which re-resolves it in place of a second
+      // listing (#2016).
+      await this.createTopology(config, unit).refresh(
+        false,
+        undefined,
+        undefined,
+        true,
+      );
       unit.listed = true;
       return "watched";
     } catch (error) {

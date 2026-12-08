@@ -800,6 +800,16 @@ function runWatch(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
           );
         }
+      } else if (!completed && !closed) {
+        try {
+          // A build that threw reported no membership, so the watch lists it,
+          // including what a registration still waits for (#2016).
+          await watch.refresh(true, undefined, membershipRevision);
+        } catch (error) {
+          process.stderr.write(
+            `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
+          );
+        }
       }
       // Delegated projects register, publish and verify before the cycle ends,
       // so a change they report afterwards requests the next one.
@@ -1061,7 +1071,10 @@ function runWatch(
     onTopologyChange: () => trigger(undefined, true),
   });
   const start = async (): Promise<void> => {
-    await topology!.refresh(false);
+    // The first build reads every directory after this registration and
+    // reports its membership, which re-resolves it in place of a second
+    // listing (#2016).
+    await topology!.refresh(false, undefined, undefined, true);
     if (closed) return;
     process.stdout.write(`[ttsc] watching ${watchMessagePath(cwd, root)}\n`);
     started = true;

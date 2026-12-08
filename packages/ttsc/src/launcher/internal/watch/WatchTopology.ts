@@ -83,6 +83,15 @@ export class WatchTopology {
   private compilerPostRegistrationReconciliationScheduled = false;
   private compilerPostRegistrationSkipUnobservedProjectInputWatchRoots = true;
   private compilerPostRegistrationReuseListings = true;
+  /**
+   * Whether membership re-resolution after a registration waits for a build's
+   * report instead of a listing (#2016). A refresh made just before a build
+   * registers its watchers before that build reads the directories, so the
+   * build's Program already answers what a listing after registration would.
+   * The report answers the root project; every other project lists when it is
+   * applied, and any refresh that lists settles it too.
+   */
+  private membershipAwaitsReport = false;
   private directories = new Map<string, string>();
   private directoryWatchers = new Map<string, DirectoryWatcher>();
   private extraInputs: readonly string[] = [];
@@ -252,17 +261,33 @@ export class WatchTopology {
    * build's reported membership as `programFiles`; the root project then needs
    * no listing of its own (#1865).
    *
+   * A caller that starts a build right after this refresh, and reports that
+   * build's membership, passes `reportFollows`. Membership re-resolution after
+   * this refresh's watcher registration then waits for that report instead of
+   * listing the whole Program a second time (#2016). The caller refreshes
+   * without `programFiles` when the build reports nothing.
+   *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs never subtract from compiler-reported inputs; failed registration cannot claim complete replacement coverage.
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
-   * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work while actual compiler membership is refreshed rather than inferred from quiet notifications.
+   * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work while actual compiler membership is refreshed rather than inferred from quiet notifications; a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing (#2016).
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
-  public refresh(notify: boolean, programFiles?: readonly string[]): void {
-    this.refreshCompilerInputs(notify, false, false, programFiles);
+  public refresh(
+    notify: boolean,
+    programFiles?: readonly string[],
+    reportFollows: boolean = false,
+  ): void {
+    this.refreshCompilerInputs(
+      notify,
+      false,
+      false,
+      programFiles,
+      reportFollows,
+    );
   }
 
   /**
@@ -307,6 +332,8 @@ export class WatchTopology {
    *   loaded its Program reported it, with the same project, arguments and
    *   argument directory a listing would use. It answers the root project in
    *   place of a second compiler run (#1865); referenced projects still list.
+   * @param reportFollows A build starts after this refresh and reports its
+   *   membership, so re-resolution after this registration waits for it.
    * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
@@ -314,6 +341,7 @@ export class WatchTopology {
     skipUnobservedProjectInputWatchRoots: boolean,
     reuseListings: boolean = false,
     programFiles?: readonly string[],
+    reportFollows: boolean = false,
   ): Set<string> | undefined {
     this.beginLexicalTransaction();
     const listings = new Map<string, CompilerListing>();
@@ -323,6 +351,9 @@ export class WatchTopology {
         ? undefined
         : [...programFiles];
     const built = reported !== undefined;
+    // A report that stands for the re-resolution after registration covers
+    // the root project only; every other project lists as it would have.
+    const awaited = built && this.membershipAwaitsReport;
     let moved = false;
     const next = resolveWatchTopology(
       this.options,
@@ -342,7 +373,7 @@ export class WatchTopology {
         // (samchon/ttsc#1974).
         const reuse =
           last?.question === question &&
-          (reuseListings || (built && !moved && !last.stale));
+          (reuseListings || (built && !awaited && !moved && !last.stale));
         if (
           process.env.TTSC_WATCH_DEBUG_INPUTS &&
           (root !== undefined || !reuse)
@@ -374,6 +405,9 @@ export class WatchTopology {
     );
     this.resolved = next;
     this.compilerListings = listings;
+    // Every project was just listed or answered by a report read after the
+    // registration, so no re-resolution waits any longer.
+    if (!reuseListings) this.membershipAwaitsReport = false;
     const selectionChanged =
       this.analysisOnly !== next.analysisOnly ||
       !WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) ||
@@ -455,8 +489,12 @@ export class WatchTopology {
     this.syncExtraWatchers();
     this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
     if (fileWatcherRegistered || directoryWatcherRegistered) {
+      // The build that follows reads the directories after this registration,
+      // so its report re-resolves membership in place of a second listing.
+      if (directoryWatcherRegistered && reportFollows)
+        this.membershipAwaitsReport = true;
       this.scheduleCompilerPostRegistrationReconciliation(
-        directoryWatcherRegistered,
+        directoryWatcherRegistered && !reportFollows,
         skipUnobservedProjectInputWatchRoots,
         reuseListings,
       );

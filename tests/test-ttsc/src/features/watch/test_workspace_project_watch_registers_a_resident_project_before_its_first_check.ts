@@ -20,21 +20,24 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * counts every listing, publication, check and refresh, so a change that brings
  * either cost back fails here.
  *
- * 1. Reach A, which delegates B, and require per project: listing, one `{}` check
- *    that publishes plugin and project inputs before its read, then a refresh
- *    with the check's `programFiles`; settle and replay add nothing.
+ * 1. Reach A, which delegates B, and require per project: a listing whose
+ *    re-resolution waits for the check's report (#2016), one `{}` check that
+ *    publishes plugin and project inputs before its read, then a refresh with
+ *    the check's `programFiles`; settle and replay add nothing.
  * 2. Report an input edit, a stale workspace-ownership input and a membership
  *    change during three first checks; require a cycle request for each and
  *    exactly one recheck with the expected delta, which also publishes through
  *    its watch and runs no verifying check.
  * 3. Refuse one registration and fail one post-check refresh; require the error,
  *    no publication to the refused watch and a reload next cycle.
- * 4. Close while a registration lists; require no check, a closed watch and no
+ * 4. Throw from a first check; require settle to list the project, since no report
+ *    stands for the re-resolution its registration deferred (#2016).
+ * 5. Close while a registration lists; require no check, a closed watch and no
  *    registration of the queued sibling.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the production owner through `checksAsync`, `settle` and `close` with scripted session and topology operations whose calls land in one ordered log per project.
  * @evidence contracts/testing.md#independent-expectations Every expected log is authored from the issue's required order (listing, publication before reading, one check, refresh with the check's Program files) and from the coalescing contract of `PendingResidentCheckWatchChanges`, not from the implementation's output.
- * @evidence contracts/testing.md#distinguishing-cases A registration after the check, an unawaited publication, a reloading second check, a second listing, a settle-time republication, a lost mid-check edit or stale input, a refresh at a moved revision, a refused registration treated as watched, a swallowed refresh failure and a check started after close each change a logged count or order. `test_workspace_project_watch_rechecks_across_its_registration_window` owns the synchronous verify; `test_workspace_project_watch_runs_resident_sessions_and_passes_deltas` owns later deltas and eviction.
+ * @evidence contracts/testing.md#distinguishing-cases A registration after the check, an unawaited publication, a reloading second check, a second listing, a settle-time republication, a lost mid-check edit or stale input, a refresh at a moved revision, a refused registration treated as watched, a swallowed refresh failure, a registration that lists twice instead of waiting for the report, a thrown check left unlisted and a check started after close each change a logged count or order. `test_workspace_project_watch_rechecks_across_its_registration_window` owns the synchronous verify; `test_workspace_project_watch_runs_resident_sessions_and_passes_deltas` owns later deltas and eviction.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a TestProject consumer config; no compiler subprocess, sidecar or watcher thread starts.
  */
 export async function test_workspace_project_watch_registers_a_resident_project_before_its_first_check(): Promise<void> {
@@ -47,7 +50,18 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     path.join(root, "packages", name, "tsconfig.json");
   const source = (target: string): string =>
     path.join(path.dirname(target), "src", "index.ts");
-  const [a, b, edited, stale, moved, refused, failing, closing, queued] = [
+  const [
+    a,
+    b,
+    edited,
+    stale,
+    moved,
+    refused,
+    failing,
+    throwing,
+    closing,
+    queued,
+  ] = [
     "a",
     "b",
     "edited",
@@ -55,9 +69,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     "moved",
     "refused",
     "failing",
+    "throwing",
     "closing",
     "queued",
   ].map(config) as [
+    string,
     string,
     string,
     string,
@@ -121,6 +137,8 @@ export async function test_workspace_project_watch_registers_a_resident_project_
             } satisfies ITtscProjectInputSnapshot);
             entries.push("read");
             during.get(target)?.(options, topologies.get(target)!);
+            if (target === throwing && entries.length === 5)
+              throw new Error("check threw");
             if (target === a) options.checkWorkspaceProjects!(target, [b]);
             return {
               diagnostics: [],
@@ -153,7 +171,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     assert.equal(result.status, 0);
   };
   const firstCheck = (target: string): string[] => [
-    "refresh:false",
+    "refresh:false+report",
     "run {}",
     "setExtraInputs plugin.cjs",
     "setProjectInputs",
@@ -229,7 +247,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
 
   // 3. A refused registration and a failed post-check refresh recover by reload.
   await cycle([refused, failing]);
-  assert.deepEqual(log(refused), ["refresh:false", "run {}", "read"]);
+  assert.deepEqual(log(refused), ["refresh:false+report", "run {}", "read"]);
   assert.deepEqual(errors, ["refused: listing refused"]);
   await watch.settle();
   assert.deepEqual(log(failing), firstCheck(failing));
@@ -249,7 +267,24 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     `refresh:true@0 ${source(failing)}`,
   ]);
 
-  // 4. Closing during a registration starts no check and no later registration.
+  // 4. A check that threw reported no Program, so settle lists its project in
+  // place of the report its registration waited for (#2016).
+  await watch
+    .checksAsync()(consumer, [throwing])
+    .catch(() => undefined);
+  await watch.settle();
+  assert.deepEqual(log(throwing), [...inCycle(throwing), "refresh:true@0 "]);
+  await cycle([throwing]);
+  await watch.settle();
+  assert.deepEqual(log(throwing).slice(6), [
+    'run {"reload":true}',
+    "setExtraInputs plugin.cjs",
+    "setProjectInputs",
+    "read",
+    `refresh:true@0 ${source(throwing)}`,
+  ]);
+
+  // 5. Closing during a registration starts no check and no later registration.
   const closingCycle = watch.checksAsync()(consumer, [closing, queued]);
   await waitUntil(() => log(closing).length === 1);
   const before = sessions;
@@ -257,7 +292,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   topologies.get(closing)!.gate!.resolve();
   const closed = await closingCycle;
   assert.equal(closed.stderr, "");
-  assert.deepEqual(log(closing), ["refresh:false"]);
+  assert.deepEqual(log(closing), ["refresh:false+report"]);
   assert.equal(topologies.get(closing)!.closed, true);
   assert.equal(topologies.has(queued), false);
   assert.equal(sessions, before);
@@ -291,11 +326,14 @@ class ScriptedTopology implements ReturnType<
     notify: boolean,
     programFiles?: readonly string[],
     revision?: number,
+    reportFollows?: boolean,
   ): Promise<void> {
     this.entries.push(
       notify
         ? `refresh:true@${revision} ${(programFiles ?? []).join(",")}`
-        : "refresh:false",
+        : reportFollows === true
+          ? "refresh:false+report"
+          : "refresh:false",
     );
     await this.gate?.promise;
     if (!notify && this.refuseListing) {
