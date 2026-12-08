@@ -1,5 +1,8 @@
 import path from "node:path";
 
+/** The `(line,column): ` that follows a non-pretty diagnostic's file name. */
+const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
+
 /**
  * Separate the upstream compiler's `--listFiles` answer from the rest of one
  * run's standard output.
@@ -20,9 +23,6 @@ import path from "node:path";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure split of one run's text shares nothing across runs.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned arrays and text transfer to the caller; nothing is retained.
  */
-/** The `(line,column): ` that follows a non-pretty diagnostic's file name. */
-const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
-
 export namespace CompilerProgramFiles {
   /**
    * Split one run's standard output into its listed Program files and the
