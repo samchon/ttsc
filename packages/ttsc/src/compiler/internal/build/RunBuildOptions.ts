@@ -246,14 +246,14 @@ export type RunBuildOptions = TtscBuildOptions & {
   onProjectInputs?: TtscProjectInputsHandler;
 
   /**
-   * Request an external source map in an emitting direct tsgo lane even when
-   * the project configures none. Later forwarded sourceMap assignments can
-   * override this default. Ttsx runtime builds use it to request a map for
-   * inlining under the source URL. Applied only to the plain tsgo emit — never
-   * forwarded to a native plugin host, whose own emit honours the project's
-   * `sourceMap` setting.
+   * Request a source map of this kind in an emitting direct tsgo lane even when
+   * the project configures none. Later forwarded map assignments can override
+   * this default. Ttsx runtime builds use it to request a map to rewrite under
+   * the source URL; `runtimeEmitProfile` decides the kind. Applied only to the
+   * plain tsgo emit — never forwarded to a native plugin host, whose own emit
+   * honours the project's `sourceMap` setting.
    */
-  forceRuntimeSourceMap?: boolean;
+  forceRuntimeSourceMap?: "inline" | "external";
 
   /** Retain an already selected project's lexical identity across API lanes. */
   resolvedProject?: ITtscParsedProjectConfig;

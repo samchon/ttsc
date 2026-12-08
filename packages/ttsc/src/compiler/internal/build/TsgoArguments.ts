@@ -55,12 +55,10 @@ export namespace TsgoArguments {
       if (execution.rewriteRelativeImportExtensionsForEmit) {
         args.push("--rewriteRelativeImportExtensions");
       }
-      // The ttsx runtime build asks for an external map when the project emits
-      // none, so its served emit carries a map to inline under the source URL.
-      // Pushed before passthrough so an explicit user `--sourceMap` still wins.
-      if (options.forceRuntimeSourceMap === true) {
-        args.push("--sourceMap", "true");
-      }
+      // The ttsx runtime build asks for a map when the project emits none, so
+      // its served emit carries one to rewrite under the source URL. Pushed
+      // before passthrough so an explicit user map option still wins.
+      args.push(...forcedSourceMapArgs(options));
       // Pushed before passthrough for the same reason: a user `--rootDir` still
       // wins over the value ttsc pins for its own injected `outDir`.
       args.push(...pinnedRootDirArgs(execution, options));
@@ -87,6 +85,15 @@ export namespace TsgoArguments {
       ),
     );
     return args;
+  }
+
+  /** The flags requesting the source map a runtime build must carry, if any. */
+  function forcedSourceMapArgs(options: RunBuildOptions): string[] {
+    return options.forceRuntimeSourceMap === "inline"
+      ? ["--inlineSourceMap", "true"]
+      : options.forceRuntimeSourceMap === "external"
+        ? ["--sourceMap", "true"]
+        : [];
   }
 
   /**
@@ -217,9 +224,7 @@ export namespace TsgoArguments {
     return createNativeTsgoArgs(
       options,
       [
-        ...(options.forceRuntimeSourceMap === true
-          ? ["--sourceMap", "true"]
-          : []),
+        ...forcedSourceMapArgs(options),
         ...pinnedRootDirArgs(execution, options),
         ...emitNoCheckArgs(options),
       ],

@@ -2596,6 +2596,7 @@ function buildDependency(
     resolveSourceBuildCachePaths,
     runBuild,
     runtimeCompilerArgs,
+    runtimeEmitProfile,
   } = runtimeBuildPath();
   const project = paths.project ?? readPluginDescriptorProjectConfig(tsconfig);
   const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
@@ -2668,9 +2669,7 @@ function buildDependency(
       // source URL, but only when the dependency configures none itself. Routed
       // as a dedicated build option, not a forwarded tsgo flag, so it never
       // reaches a native plugin host's argument parser.
-      forceRuntimeSourceMap:
-        project.compilerOptions.sourceMap !== true &&
-        project.compilerOptions.inlineSourceMap !== true,
+      forceRuntimeSourceMap: runtimeEmitProfile(project).forceRuntimeSourceMap,
       // Honour the dependency's own transform plugins: a source-shipping package
       // can itself depend on a transform (e.g. a fixture whose values are built
       // with `typia.createRandom`), and its runtime behaviour is wrong without it.

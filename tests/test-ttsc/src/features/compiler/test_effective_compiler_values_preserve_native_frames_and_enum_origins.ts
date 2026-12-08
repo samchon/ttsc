@@ -34,7 +34,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    fallback.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual effective reader, runtime arguments/profile, module classifier and positional output resolver preserve native frames and enum origins. Scalar @data remains an operand; CompilerArgumentsInspection tokenizes an authored response file into a literal vector and records one observation. Unsafe trailing response extensions return null with unchanged argv and no available native compiler; actual native expansion is unobserved.
- * @evidence contracts/testing.md#independent-expectations Literal native whitespace code points, authored commonjs/ESNext/JSX settings, native simple İ-to-i folding and ordinary CLI null/empty reset semantics define expected formats, suffixes and runtime overrides independently of generated metadata or product outputs. Literal map-policy booleans distinguish missing/off maps, configured/forwarded maps, false/null resets and config-only fallback independently of the profile result.
+ * @evidence contracts/testing.md#independent-expectations Literal native whitespace code points, authored commonjs/ESNext/JSX settings, native simple İ-to-i folding and ordinary CLI null/empty reset semantics define expected formats, suffixes and runtime overrides independently of generated metadata or product outputs. Literal map kinds distinguish missing/off maps (inline), configured/forwarded maps (none), forwarded false/null inline resets and a map root (external) and config-only fallback independently of the profile result.
  * @evidence contracts/testing.md#distinguishing-cases All 27 native whitespace characters on either or both sides, raw JSON whitespace, leading-dash invalid values, Unicode native folding, absence versus null and empty resets, repeated assignments, aliases, config-only rejected assignments, dash/@ scalar operands and genuine response frames distinguish the verified causes. Every observation is collected before failure is reported.
  * @evidence contracts/testing.md#execution-ownership This source unit invokes authored operations and reads real temporary config/source/response files in one process. The two selected native binary paths are independently absent; it starts no compiler, consumer host, SDK build or OS observer. Existing watch units and native boundary cases retain event delivery and compiler integration ownership.
  */
@@ -367,62 +367,68 @@ export function test_effective_compiler_values_preserve_native_frames_and_enum_o
   }
   const mapPolicies: readonly {
     name: string;
-    options: Record<string, boolean>;
+    options: Record<string, unknown>;
     args: readonly string[];
-    expected: boolean;
-    fallbackExpected?: boolean;
+    expected: "inline" | "external" | undefined;
+    fallback?: { expected: "inline" | "external" | undefined };
   }[] = [
-    { name: "omitted", options: {}, args: [], expected: true },
+    { name: "omitted", options: {}, args: [], expected: "inline" },
     {
       name: "both off",
       options: { sourceMap: false, inlineSourceMap: false },
       args: [],
-      expected: true,
+      expected: "inline",
     },
     {
       name: "configured external map",
       options: { sourceMap: true },
       args: [],
-      expected: false,
+      expected: undefined,
     },
     {
       name: "configured inline map",
       options: { inlineSourceMap: true },
       args: [],
-      expected: false,
+      expected: undefined,
     },
     {
       name: "combined inline map and external false",
       options: { sourceMap: false, inlineSourceMap: false },
       args: ["--inlineSourceMap", "--sourceMap", "false"],
-      expected: false,
-      fallbackExpected: true,
+      expected: undefined,
+      fallback: { expected: "external" },
     },
     {
       name: "external false before inline map",
       options: {},
       args: ["--sourceMap", "false", "--inlineSourceMap"],
-      expected: false,
+      expected: undefined,
     },
     {
       name: "forwarded inline map",
       options: { sourceMap: false, inlineSourceMap: false },
       args: ["--inlineSourceMap"],
-      expected: false,
-      fallbackExpected: true,
+      expected: undefined,
+      fallback: { expected: "external" },
     },
     {
       name: "forwarded false overrides configured inline map",
       options: { inlineSourceMap: true },
       args: ["--inlineSourceMap", "false"],
-      expected: true,
-      fallbackExpected: false,
+      expected: "external",
+      fallback: { expected: undefined },
     },
     {
       name: "present null resets configured inline map",
       options: { inlineSourceMap: true },
       args: ["--inlineSourceMap", "null"],
-      expected: true,
+      expected: "external",
+    },
+    {
+      name: "configured map root",
+      options: { mapRoot: "maps" },
+      args: [],
+      expected: "external",
     },
   ];
   for (const [index, policy] of mapPolicies.entries()) {
@@ -462,13 +468,13 @@ export function test_effective_compiler_values_preserve_native_frames_and_enum_o
         );
       }
     });
-    if (policy.fallbackExpected !== undefined)
+    if (policy.fallback !== undefined)
       observe(`explicit null provisional map policy ${policy.name}`, () => {
         // Supplying null observes the supported fallback, not a compiler rejection.
         assert.equal(
           runtimeEmitProfile(mapProject, policy.args, undefined, null)
             .forceRuntimeSourceMap,
-          policy.fallbackExpected,
+          policy.fallback.expected,
         );
       });
   }

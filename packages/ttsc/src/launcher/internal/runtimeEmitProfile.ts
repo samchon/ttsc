@@ -1,4 +1,5 @@
 import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffectiveCompilerOptions";
+import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
 import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscParsedProjectConfig";
 import type { OwningModuleOptions } from "./runtime/OwningModuleOptions";
 import { projectModuleOptions } from "./runtime/projectModuleOptions";
@@ -15,9 +16,13 @@ import { projectModuleOptions } from "./runtime/projectModuleOptions";
  *   module. `ttsx --module esnext` on a CommonJS project emitted ESM that the
  *   runtime then served as CommonJS, and the entry never ran while the run
  *   exited 0.
- * - `forceRuntimeSourceMap` adds `--sourceMap` when the build would carry no map
- *   to inline. A forwarded `--inlineSourceMap` already carries one, and forcing
- *   `sourceMap` beside it failed the build with TS5053.
+ * - `forceRuntimeSourceMap` names the map to add when the build would carry none
+ *   to serve. An inline map adds no file per module to the emit, its stored
+ *   bundle or the program's reads, so it is preferred. A forwarded
+ *   `inlineSourceMap` assignment, or a response file that may hold one, would
+ *   override it, and `mapRoot` requires an external map, so those builds add
+ *   `--sourceMap` instead. A build that already carries a map adds neither:
+ *   forcing the other kind beside it fails with TS5053.
  *
  * @param project - The project the runtime build compiles.
  * @param passthrough - The flags forwarded to that build, in order.
@@ -42,8 +47,8 @@ export function runtimeEmitProfile(
   /** The emit-deciding options the runtime classifies served files with. */
   moduleOptions: OwningModuleOptions;
 
-  /** Whether the build must be asked for a source map. */
-  forceRuntimeSourceMap: boolean;
+  /** The source map the build must be asked for, if it carries none. */
+  forceRuntimeSourceMap: "inline" | "external" | undefined;
 } {
   const option =
     effectiveOptions === undefined
@@ -60,8 +65,25 @@ export function runtimeEmitProfile(
       target: read("target", ["t"]),
     }),
     forceRuntimeSourceMap:
-      !isOn(read("sourceMap")) && !isOn(read("inlineSourceMap")),
+      isOn(read("sourceMap")) || isOn(read("inlineSourceMap"))
+        ? undefined
+        : overridesInlineMap(passthrough) ||
+            (typeof read("mapRoot") === "string" && read("mapRoot") !== "")
+          ? "external"
+          : "inline",
   };
+}
+
+/**
+ * Whether the forwarded flags, which follow every flag ttsc adds, could assign
+ * `inlineSourceMap` after a forced one.
+ */
+function overridesInlineMap(passthrough: readonly string[]): boolean {
+  const forwarded = readCompilerOptionValues(passthrough);
+  return (
+    forwarded.values.has("inlineSourceMap") ||
+    forwarded.responseFiles.length !== 0
+  );
 }
 
 /** Whether a config value or a forwarded flag value turns an option on. */
