@@ -14,7 +14,7 @@ import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reclaim is an ownership-changing effect; a prior result cannot authorize another generation's recovery.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources Successful retirement transfers current into its tombstone; false or native failure does not certify recovery. Historical tombstones remain until container removal, and native peer-handle waiting/probe cleanup have no independent bounded completion here.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Successful retirement transfers current into its tombstone; false or native failure does not certify recovery. The tombstone keeps this process's observer record until a later release proves this process gone and collects it; native peer-handle waiting/probe cleanup have no independent bounded completion here.
  */
 export function reclaimDependencyBuildLock(
   lockDir: string,

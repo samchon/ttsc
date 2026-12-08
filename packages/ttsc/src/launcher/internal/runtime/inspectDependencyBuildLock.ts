@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockFence } from "./DependencyBuildLockFence";
 import type { DependencyBuildLockObservation } from "./DependencyBuildLockObservation";
 import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
@@ -19,15 +18,22 @@ import { isLocalProcessGone } from "./isLocalProcessGone";
  * sequential observations, not an atomic snapshot or incarnation lease. `now`
  * is the caller's millisecond timestamp; age follows observed mtime.
  *
+ * An abandoned answer is returned only after this process is recorded as an
+ * observer inside the generation, so its fence stays guarded by the tombstone
+ * until this process is gone. Recording also confirms the generation still
+ * holds `current`; otherwise the answer is released. Registration failures
+ * other than a vanished generation propagate.
+ *
  * @evidence contracts/common.md#principled-implementation Generation identity fences every holder observation; a valid owner requires conservative local liveness evidence, while missing owner data uses the explicit stale-generation policy without stealing an unreadable identity.
- * @evidence contracts/common.md#clear-and-simple-design Separate generation, owner, age and label helpers supply one state classifier; the discriminated result makes recovery authority explicit to callers.
+ * @evidence contracts/common.md#clear-and-simple-design The protocol's record readers and observer registration plus private age and label helpers supply one state classifier; the discriminated result makes recovery authority explicit to callers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No fixture age or broad pid-probe failure marks a valid owner dead; ownerless recovery is the protocol's supported corruption policy rather than a fabricated lease.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe uncertainty and recovery grounds, and the acquisition-order comment explains why an unreadable generation cannot be stolen safely.
  * @evidence contracts/portability.md#os-neutral-implementation Native fs/path and conservative host/pid probes supply observations. Missing-directory age is released, other stat errors yield zero age; owner read errors instead yield no valid owner and can enter the stale-age policy. Neither path spelling nor hostname convention authenticates stable namespace or machine identity.
- * @evidence contracts/performance.md#efficient-algorithms At most two record reads and one stat avoid history scans, but actual path/record bytes, trimming/grammar, JSON parsing, diagnostic host/time text and native liveness/IO contribute cost. Record contents are read before validation without a fixed byte cap.
+ * @evidence contracts/performance.md#efficient-algorithms At most two record reads and one stat avoid history scans, but actual path/record bytes, trimming/grammar, JSON parsing, diagnostic host/time text and native liveness/IO contribute cost. Record contents are read before validation without a fixed byte cap. Only an abandoned answer adds one observer registration.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Lock state changes between observations, so an earlier classification cannot replace a fresh recovery decision.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous record reads retain no handle or history; the returned fence transfers an observation to its caller without owning the lock.
+ *
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Reads retain no handle. An abandoned answer leaves one observer record per module and generation, which tombstone collection removes once this process is gone; the returned fence transfers an observation without owning the lock.
  */
 export function inspectDependencyBuildLock(
   lockDir: string,
@@ -37,7 +43,7 @@ export function inspectDependencyBuildLock(
     lockDir,
     DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
   );
-  const generation = readDependencyLockGeneration(currentDir);
+  const generation = DependencyBuildLockProtocol.readGeneration(currentDir);
   if (generation === null) {
     if (dependencyLockAgeMs(currentDir, now) === null) {
       return { state: "released" };
@@ -52,15 +58,11 @@ export function inspectDependencyBuildLock(
     };
   }
   const fence: DependencyBuildLockFence = { generation };
-  const owner = readDependencyLockOwner(currentDir);
+  const owner = DependencyBuildLockProtocol.readOwner(currentDir);
   if (owner !== null) {
     const label = describeDependencyLockOwner(owner);
     if (isLocalProcessGone(owner)) {
-      return {
-        state: "abandoned",
-        reason: `${label} is no longer running`,
-        fence,
-      };
+      return abandoned(lockDir, fence, `${label} is no longer running`);
     }
     return { state: "active", owner: label, fence };
   }
@@ -69,13 +71,13 @@ export function inspectDependencyBuildLock(
     return { state: "released" };
   }
   if (ageMs > DEP_BUILD_LOCK_STALE_MS) {
-    return {
-      state: "abandoned",
-      reason: `lock generation has no ${DependencyBuildLockProtocol.DEP_BUILD_LOCK_OWNER_FILE} and is ${DependencyBuildLockProtocol.formatDuration(
+    return abandoned(
+      lockDir,
+      fence,
+      `lock generation has no ${DependencyBuildLockProtocol.DEP_BUILD_LOCK_OWNER_FILE} and is ${DependencyBuildLockProtocol.formatDuration(
         ageMs,
       )} old`,
-      fence,
-    };
+    );
   }
   return {
     state: "active",
@@ -86,61 +88,20 @@ export function inspectDependencyBuildLock(
 
 const DEP_BUILD_LOCK_STALE_MS = 30_000;
 
-interface DependencyLockOwner {
-  hostname: string;
-  pid: number;
-  startedAt?: string;
-}
-
-function readDependencyLockOwner(
-  generationDir: string,
-): DependencyLockOwner | null {
-  try {
-    const parsed = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          generationDir,
-          DependencyBuildLockProtocol.DEP_BUILD_LOCK_OWNER_FILE,
-        ),
-        "utf8",
-      ),
-    ) as Record<string, unknown>;
-    if (
-      typeof parsed.hostname !== "string" ||
-      typeof parsed.pid !== "number" ||
-      !Number.isInteger(parsed.pid) ||
-      parsed.pid <= 0
-    ) {
-      return null;
-    }
-    return {
-      hostname: parsed.hostname,
-      pid: parsed.pid,
-      startedAt:
-        typeof parsed.startedAt === "string" ? parsed.startedAt : undefined,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function readDependencyLockGeneration(generationDir: string): string | null {
-  try {
-    const generation = fs
-      .readFileSync(
-        path.join(
-          generationDir,
-          DependencyBuildLockProtocol.DEP_BUILD_LOCK_GENERATION_FILE,
-        ),
-        "utf8",
-      )
-      .trim();
-    return DependencyBuildGeneration.isDependencyGeneration(generation)
-      ? generation
-      : null;
-  } catch {
-    return null;
-  }
+/**
+ * Hand out an abandoned fence only after this process is recorded as its
+ * observer. Retirement then carries the record into the tombstone, which keeps
+ * the fence guarded until this process is gone. A generation retired meanwhile
+ * reads as released, so the caller observes again instead of acting.
+ */
+function abandoned(
+  lockDir: string,
+  fence: DependencyBuildLockFence,
+  reason: string,
+): DependencyBuildLockObservation {
+  return DependencyBuildLockProtocol.registerObserver(lockDir, fence.generation)
+    ? { state: "abandoned", reason, fence }
+    : { state: "released" };
 }
 
 /** Age of an observed lock directory, or `null` when it no longer exists. */
@@ -155,7 +116,9 @@ function dependencyLockAgeMs(
   }
 }
 
-function describeDependencyLockOwner(owner: DependencyLockOwner): string {
+function describeDependencyLockOwner(
+  owner: DependencyBuildLockProtocol.IOwner,
+): string {
   const started =
     owner.startedAt === undefined ? "" : ` started at ${owner.startedAt}`;
   return `pid ${owner.pid} on ${owner.hostname}${started}`;
