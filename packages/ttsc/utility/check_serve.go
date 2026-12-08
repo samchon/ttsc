@@ -15,16 +15,18 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
-// answerMemoryReleaser releases an answer's garbage while the host idles
-// (#2017); the loop calls AfterAnswer once the answer is written.
+// answerMemoryReleaser releases the answers' garbage once the host idles
+// (#2017); the loop calls BeforeRequest when a request arrives and
+// AfterAnswer once its answer is written.
 type answerMemoryReleaser interface {
   AfterAnswer()
+  BeforeRequest()
 }
 
 // newAnswerMemoryReleaser returns the loop's releaser; a test observes when
 // the loop calls it.
 var newAnswerMemoryReleaser = func() answerMemoryReleaser {
-  return residentmemory.New(nil)
+  return residentmemory.New(nil, residentmemory.IdlePeriod)
 }
 
 // checkServeRequest is one analysis watch cycle: the filesystem transitions
@@ -95,7 +97,7 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read with os.ReadFile; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. After each written answer a residentmemory.Releaser returns that answer's garbage to the OS while the host idles (#2017); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   base, ok := parseHostOptions("check-serve", args, io.Discard, os.Stderr)
   if !ok {
@@ -112,6 +114,7 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   for {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
       if err := encoder.Encode(state.handle(line)); err != nil {
         fmt.Fprintf(os.Stderr, "ttsc utility check-serve: write error: %v\n", err)
         return 2

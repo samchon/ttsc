@@ -18,11 +18,12 @@ import (
 //
 //  1. Serve two cycles through the actual check-serve loop with a releaser
 //     that records, when the loop calls it, how many answers were written.
-//  2. Require both answers and one call per answer, each after its own answer.
+//  2. Require both answers, a cancelling call before each request is handled
+//     and a scheduling call after each answer is written.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckServe serves real cycles over a temporary project; the supplied releaser records the written answers synchronously when the loop calls it.
-// @evidence contracts/testing.md#independent-expectations Two request lines must produce two answers, and the release contract places one call after each.
-// @evidence contracts/testing.md#distinguishing-cases A call before its answer records one answer too few, and a missing call shortens the record, each failing the exact comparison; the residentmemory unit owns asynchrony and overlap.
+// @evidence contracts/testing.md#independent-expectations Two request lines must produce two answers, and the release contract places one cancelling call before each request and one scheduling call after each answer.
+// @evidence contracts/testing.md#distinguishing-cases A scheduling call before its answer records one answer too few, a cancelling call after the answer one too many, and a missing call shortens the record, each failing the exact comparison; the residentmemory unit owns idleness, cancellation and asynchrony.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit drives the serve loop in the test process; the releaser is replaced, so no collection runs and no binary starts.
 func TestCheckServeReleasesAnswerMemoryAfterWriting(t *testing.T) {
   root := writeCheckServeProject(t, "export const value: number = 'text';\n")
@@ -43,20 +44,24 @@ func TestCheckServeReleasesAnswerMemoryAfterWriting(t *testing.T) {
   if out.answers() != 2 {
     t.Fatalf("answers = %d, want 2", out.answers())
   }
-  if got := fmt.Sprint(releases.observed); got != "[1 2]" {
-    t.Fatalf("answers written at each release = %s, want [1 2]", got)
+  if got := fmt.Sprint(releases.observed); got != "[before 0 after 1 before 1 after 2]" {
+    t.Fatalf("answers written at each call = %s, want [before 0 after 1 before 1 after 2]", got)
   }
 }
 
 // recordingReleaser records how many answers were written whenever the loop
-// asks it to release.
+// reports a request or an answer to it.
 type recordingReleaser struct {
   written  func() int
-  observed []int
+  observed []string
 }
 
 func (r *recordingReleaser) AfterAnswer() {
-  r.observed = append(r.observed, r.written())
+  r.observed = append(r.observed, fmt.Sprintf("after %d", r.written()))
+}
+
+func (r *recordingReleaser) BeforeRequest() {
+  r.observed = append(r.observed, fmt.Sprintf("before %d", r.written()))
 }
 
 // answerCountingWriter counts newline-terminated answers.

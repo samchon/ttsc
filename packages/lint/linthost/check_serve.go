@@ -14,16 +14,18 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
-// answerMemoryReleaser releases an answer's garbage while the host idles
-// (#2017); the loop calls AfterAnswer once the answer is written.
+// answerMemoryReleaser releases the answers' garbage once the host idles
+// (#2017); the loop calls BeforeRequest when a request arrives and
+// AfterAnswer once its answer is written.
 type answerMemoryReleaser interface {
   AfterAnswer()
+  BeforeRequest()
 }
 
 // newAnswerMemoryReleaser returns the loop's releaser; a test observes when
 // the loop calls it.
 var newAnswerMemoryReleaser = func() answerMemoryReleaser {
-  return residentmemory.New(nil)
+  return residentmemory.New(nil, residentmemory.IdlePeriod)
 }
 
 // serveCheckRequest is one check-watch cycle. Base compiler, project, plugin,
@@ -201,7 +203,7 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; no shell command or guessed platform separator implements watch transitions.
 // @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure built-in AST walks and directive parsing via exact SourceFile pointer caching while type-aware, external-state, contributor and project rules still evaluate current state. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close the Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and after each written answer a residentmemory.Releaser returns that answer's garbage to the OS while the host idles (#2017), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close the Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return runCheckServeWithIO(in, out, os.Stderr, args)
 }
@@ -239,6 +241,7 @@ func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int
   for {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
       if err := handleServeCheckLine(line, base, state, encoder); err != nil {
         fmt.Fprintf(errOut, "@ttsc/lint check-serve: write error: %v\n", err)
         return 2
