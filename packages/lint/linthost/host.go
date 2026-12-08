@@ -1004,11 +1004,8 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
     )
     return shimcompiler.SortAndDeduplicateDiagnostics(raw)
   }
-  // An updated generation re-checks only what upstream marks affected; the
-  // same generation asked twice reuses its own wrapper.
-  if p.incremental == nil || p.incremental.GetProgram() != p.tsProgram {
-    p.incremental = shimcompiler.NewIncrementalProgram(p.tsProgram, p.incremental)
-  }
+  // An updated generation re-checks only what upstream marks affected.
+  p.incremental = shimcompiler.NewIncrementalProgram(p.tsProgram, p.incremental)
   raw := shimcompiler.GetDiagnosticsOfAnyProgram(
     ctx,
     p.incremental,

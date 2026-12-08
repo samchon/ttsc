@@ -27,21 +27,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Refresh before a build over a project referencing a library: assert one
  *    listing each, and none more once registration reconciliation ran.
  * 2. Create an app source with no event, and apply the build's report naming it:
- *    assert the library is listed again, the app is not, and an edit of the
- *    created source is heard.
- * 3. Apply the next report, then refresh as a failed build would: assert no
- *    listing either time. Then an untracked source's content event lists, since
- *    the failed build may have imported it, and once that listing confirmed the
- *    membership, the next one lists only on macOS. On Windows and Linux that
- *    one was skipped by its kind, so the next thrown build lists once, and the
- *    one after lists nothing.
+ *    assert the library is listed again, the app is not, the report starts no
+ *    rebuild since the build compiled the source, and an edit of the created
+ *    source is heard.
+ * 3. Apply the next report: assert no listing.
  * 4. A refresh with no following build lists each project twice, as before.
- * 5. Refresh before a build that reports nothing: assert the failed build's
- *    refresh lists both projects, and a second failure lists nothing.
+ * 5. Refresh before a build that throws: assert the refresh after it lists both
+ *    projects.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root) and which file appeared without an event, so listing counts and the heard edit are authored from the issue's contract.
- * @evidence contracts/testing.md#distinguishing-cases A following report versus none separates one listing from two; the awaited report lists the referenced project while a later report lists nothing; a missing report falls back to listing both once, while a failure with nothing awaited lists nothing but restores the name rules until the next listing, and lists once when an event was skipped by its kind; the created source's edit, counted after the report's own announcement, is heard only if the report was applied.
+ * @evidence contracts/testing.md#distinguishing-cases A following report versus none separates one listing from two; the awaited report lists the referenced project while a later report lists nothing; a missing report falls back to listing both; the awaited report announces nothing, and the created source's edit is heard only if the report was applied.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lets_a_following_report_answer_the_listing_after_registration(): Promise<void> {
@@ -121,9 +117,13 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       ["lib"],
       "the report answers the app; the library lists as it would have",
     );
-    // Applying the report already announced the new member; only the edit
-    // may report it now.
-    watch.changes.length = 0;
+    // The build compiled the created source itself, so its report starts no
+    // rebuild; the source's next edit does.
+    assert.deepEqual(
+      watch.changes,
+      [],
+      "the build's own report starts no rebuild",
+    );
     fs.appendFileSync(created, "export const more = 1;\n");
     deliverWatchEvent(watch.recorder.watchers, created, "change");
     await settled();
@@ -138,58 +138,10 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     );
     watch.listed.length = 0;
 
-    // 3. Later reports list nothing, and nothing waits for one any more.
+    // 3. Later reports list nothing.
     watch.topology.refresh(true, [main, created]);
     await settled();
     assert.deepEqual(watch.listed, []);
-    watch.topology.refresh(true, undefined, "awaitedOnly");
-    await settled();
-    assert.deepEqual(
-      watch.listed,
-      [],
-      "a failed build after the report lists nothing",
-    );
-
-    // The failed build may have imported a file this watch does not track, so
-    // an untracked source's content event lists until a listing confirms the
-    // membership; after that, Windows and Linux judge it by its kind again.
-    const untracked = write("app/src/untracked.ts", "export const u = 1;\n");
-    watch.listed.length = 0;
-    deliverWatchEvent(watch.recorder.watchers, untracked, "change");
-    await settled();
-    assert.deepEqual(
-      watch.listed.sort(),
-      ["app", "lib"],
-      "an untracked source lists while the membership is unconfirmed",
-    );
-    watch.listed.length = 0;
-    fs.appendFileSync(untracked, "export const v = 1;\n");
-    deliverWatchEvent(watch.recorder.watchers, untracked, "change");
-    await settled();
-    assert.deepEqual(
-      watch.listed.sort(),
-      process.platform === "win32" || process.platform === "linux"
-        ? []
-        : ["app", "lib"],
-      "a confirmed membership judges the event by its kind",
-    );
-    // That event was skipped by its kind on Windows and Linux; a build that
-    // throws next may have imported the file, so its refresh lists once.
-    watch.listed.length = 0;
-    watch.topology.refresh(true, undefined, "awaitedOnly");
-    await settled();
-    assert.deepEqual(
-      watch.listed.sort(),
-      process.platform === "win32" || process.platform === "linux"
-        ? ["app", "lib"]
-        : [],
-      "a thrown build after a skipped event lists once",
-    );
-    watch.listed.length = 0;
-    watch.topology.refresh(true, undefined, "awaitedOnly");
-    await settled();
-    assert.deepEqual(watch.listed, [], "and not again");
-    fs.rmSync(untracked);
     fs.rmSync(created);
   } finally {
     watch.topology.close();
@@ -205,19 +157,15 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     plain.topology.close();
   }
 
-  // 5. A build that reports nothing leaves the listing to the next refresh.
+  // 5. A build that throws reports nothing, so the refresh after it lists.
   const failed = open();
   try {
     failed.topology.refresh(false, undefined, "reportFollows");
     await settled();
     failed.listed.length = 0;
-    failed.topology.refresh(true, undefined, "awaitedOnly");
+    failed.topology.refresh(true);
     await settled();
     assert.deepEqual(failed.listed.sort(), ["app", "lib"]);
-    failed.listed.length = 0;
-    failed.topology.refresh(true, undefined, "awaitedOnly");
-    await settled();
-    assert.deepEqual(failed.listed, [], "a second failure lists nothing");
   } finally {
     failed.topology.close();
   }

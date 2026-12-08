@@ -7,13 +7,12 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
 
 /**
  * Verifies the topology worker drops a build's report from an older membership
- * revision, yet applies a thrown build's refresh at any revision
- * (samchon/ttsc#2016).
+ * revision, yet applies a listing at any revision (samchon/ttsc#2016).
  *
  * The revision keeps a report built before a newer membership notification from
- * overwriting it. A refresh after a thrown build carries no report, and
- * skipping it at a moved revision left the watch's name rules off while the
- * Program could hold a file that build imported.
+ * overwriting it. A refresh without a report, as after a thrown build, lists
+ * the current state, and skipping it at a moved revision could leave a file
+ * that build imported unwatched.
  *
  * 1. Serve a recording topology whose membership revision is 5.
  * 2. Send a report at revision 4, a thrown build's refresh at revision 4, and a
@@ -21,11 +20,11 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * 3. Require the topology to see exactly the second and third.
  *
  * @evidence contracts/testing.md#behavioral-verification The production worker dispatcher serves real MessagePort requests; the recording topology observes which refreshes reach the core.
- * @evidence contracts/testing.md#independent-expectations The expected calls follow from the protocol: a report needs its revision, a thrown build's refresh carries none.
- * @evidence contracts/testing.md#distinguishing-cases A stale report, a stale thrown-build refresh and a current report separate the revision gate from the mode.
+ * @evidence contracts/testing.md#independent-expectations The expected calls follow from the protocol: a report needs its revision, a listing carries none.
+ * @evidence contracts/testing.md#distinguishing-cases A stale report, a stale refresh without a report and a current report separate what the revision guards from what it does not.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one in-process MessageChannel and closes it; no worker thread, watcher or compiler starts.
  */
-export async function test_watch_topology_worker_applies_a_thrown_build_refresh_at_any_revision(): Promise<void> {
+export async function test_watch_topology_worker_applies_a_listing_at_any_revision(): Promise<void> {
   const calls: string[] = [];
   const topology = {
     refresh: (
@@ -64,7 +63,6 @@ export async function test_watch_topology_worker_applies_a_thrown_build_refresh_
     await send(2, {
       expectedMembershipRevision: 4,
       method: "refresh",
-      mode: "awaitedOnly",
       notify: true,
     });
     await send(3, {
@@ -77,5 +75,5 @@ export async function test_watch_topology_worker_applies_a_thrown_build_refresh_
     channel.port1.close();
     channel.port2.close();
   }
-  assert.deepEqual(calls, ["true  awaitedOnly", "true current.ts default"]);
+  assert.deepEqual(calls, ["true  default", "true current.ts default"]);
 }

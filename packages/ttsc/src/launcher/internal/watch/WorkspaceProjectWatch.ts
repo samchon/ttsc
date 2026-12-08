@@ -181,10 +181,11 @@ export class WorkspaceProjectWatch {
         // worker applies it only at the revision the check saw, and a
         // membership change since then already marked the project.
         const topology = unit.topology;
-        // A thrown check carries no report for the revision to guard.
+        // A listing in place of a report reads the current state, so only a
+        // report needs the revision the check saw.
         if (
           topology !== undefined &&
-          (membership.threw === true ||
+          (membership.programFiles === undefined ||
             topology.membershipRevision === membership.revision)
         )
           try {
@@ -192,7 +193,6 @@ export class WorkspaceProjectWatch {
               true,
               membership.programFiles,
               membership.revision,
-              membership.threw === true ? "awaitedOnly" : undefined,
             );
           } catch (error) {
             if (this.closed) return;
@@ -220,6 +220,9 @@ export class WorkspaceProjectWatch {
         if (!fresh && topology.membershipRevision === unit.revision) {
           await topology.refresh(true, unit.programFiles, unit.revision);
           if (this.closed) return;
+          // A watch whose registration was refused now lists, so the next
+          // resident check publishes through it again (#2012).
+          if (this.operations.createSession !== undefined) unit.listed = true;
         }
         if (fresh || republished) {
           await this.verify(config, unit);
@@ -317,6 +320,10 @@ export class WorkspaceProjectWatch {
     } catch (error) {
       unit.dirty = true;
       unit.pending.push(undefined, true);
+      // No report follows, so `settle` lists a watched project: the edit
+      // behind this check may have imported a file nothing watches yet.
+      if (unit.topology !== undefined)
+        unit.membership = { revision: unit.revision };
       throw error;
     }
     // A sync check bypassed any existing resident session and drained its
@@ -380,8 +387,8 @@ export class WorkspaceProjectWatch {
         unit.dirty = true;
         unit.pending.push(undefined, true);
         // A check that threw reported no membership, so `settle` lists the
-        // project if its registration still waits for one (#2016).
-        if (direct) unit.membership = { revision, threw: true };
+        // project, as its registration may wait for a report (#2016).
+        if (direct) unit.membership = { revision };
       }
       throw error;
     }
@@ -392,10 +399,12 @@ export class WorkspaceProjectWatch {
     });
     if (registration === "refused") {
       // Without a registered watch, only a fresh reload can stand for it, and
-      // settle publishes nothing to a topology whose listing failed.
+      // settle publishes nothing to a topology whose listing failed. The next
+      // cycle runs that reload; the refused watch is not registered again.
       unit.captured = undefined;
       unit.dirty = true;
       unit.pending.push(undefined, true);
+      this.callbacks.onChange();
     } else if (direct) {
       // `settle` hands the watch this check's Program after the cycle's output,
       // as the consumer's watch does, so no sibling check waits for it.
@@ -839,12 +848,11 @@ interface Unit {
   listed?: boolean;
   /**
    * What a direct check reported for `settle` to hand the watch: its Program
-   * files at the revision it saw, or that it threw and reported none.
+   * files at the revision it saw, or none when it threw, for a listing.
    */
   membership?: {
     programFiles?: readonly string[];
     revision?: number;
-    threw?: true;
   };
   owner?: string;
   pending: PendingResidentCheckWatchChanges;

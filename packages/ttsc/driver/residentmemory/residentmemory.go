@@ -14,7 +14,8 @@ import (
 // A resident host idles between watch cycles with the heap its last check
 // grew to. The Go runtime keeps up to twice the live heap, and an idle process
 // never allocates, so the garbage of that check stays committed until the
-// forced periodic collection, and its pages stay mapped after it. A watch over
+// forced periodic collection, and the scavenger returns its pages only
+// gradually after it. A watch over
 // a workspace keeps one host per plugin and project, so that garbage added up
 // to more than the machine's memory. The live Program stays resident.
 //
@@ -27,7 +28,7 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation debug.FreeOSMemory returns pages through each platform's runtime allocator.
 // @evidence contracts/performance.md#efficient-algorithms One full collection and scavenge after an answer, and at most one trailing one for all answers written during it; the answering goroutine never waits for either.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is a runtime effect with no result to share; the answers written during one release share one trailing release.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one release goroutine is live per Releaser. A host exits without joining it, since exit returns all memory and the launcher allows one second after EOF; Wait serves an owner that must observe completion.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one release runs at a time per Releaser, though a new goroutine can start while a finished one is still returning. A host exits without joining it, since exit returns all memory and the launcher allows one second after EOF; Wait serves an owner that must observe completion.
 type Releaser struct {
   release func()
   // pending records an answer written since the running release began, whose

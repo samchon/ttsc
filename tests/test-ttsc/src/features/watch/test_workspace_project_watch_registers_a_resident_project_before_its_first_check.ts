@@ -28,11 +28,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    change during three first checks; require a cycle request for each and
  *    exactly one recheck with the expected delta, which also publishes through
  *    its watch and runs no verifying check.
- * 3. Refuse one registration and fail one post-check refresh; require the error,
- *    no publication to the refused watch and a reload next cycle.
- * 4. Throw from a first check; require settle to refresh in the `awaitedOnly`
- *    mode, which lists only while the registration still waits for a report
- *    (#2016), also when the membership revision moved during that check.
+ * 3. Refuse one registration and fail one post-check refresh; require the error, a
+ *    cycle request, no publication to the refused watch and a reload next
+ *    cycle, after which the watch lists and the next edit's check publishes
+ *    through it directly.
+ * 4. Throw from a first check; require settle to list the project, since no report
+ *    follows (#2016), also when the membership revision moved during that
+ *    check.
  * 5. Close while a registration lists; require no check, a closed watch and no
  *    registration of the queued sibling.
  *
@@ -260,6 +262,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     "read",
   ]);
   assert.deepEqual(errors, ["refused: listing refused"]);
+  assert.equal(changes.length, 4, "a refusal requests the reloading cycle");
   await watch.settle();
   assert.deepEqual(log(failing), firstCheck(failing));
   assert.deepEqual(errors, [
@@ -269,7 +272,32 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   assert.equal(log(refused).length, 3, "settle publishes to no refused watch");
   await cycle([refused, failing]);
   await watch.settle();
-  assert.deepEqual(log(refused).slice(3, 5), ['run {"reload":true}', "read"]);
+  // The reload publishes and lists through the watch once, then checks again
+  // for the window it was unwatched.
+  assert.deepEqual(log(refused).slice(3), [
+    'run {"reload":true}',
+    "read",
+    "setProjectInputs",
+    "setExtraInputs plugin.cjs",
+    `refresh:true@0 ${source(refused)}`,
+    'run {"reload":true}',
+    "read",
+  ]);
+  // The watch lists now, so the next edit publishes through it (#2012).
+  topologies
+    .get(refused)!
+    .callbacks.onInputChange({ kind: "project", path: source(refused) });
+  await cycle([refused]);
+  await watch.settle();
+  assert.deepEqual(
+    log(refused).slice(10),
+    recheck(
+      refused,
+      { changed: [source(refused)], external: [source(refused)] },
+      0,
+    ),
+    "a recovered watch takes resident checks directly",
+  );
   assert.deepEqual(log(failing).slice(6), [
     'run {"reload":true}',
     "setExtraInputs plugin.cjs",
@@ -278,16 +306,13 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     `refresh:true@0 ${source(failing)}`,
   ]);
 
-  // 4. A check that threw reported no Program, so settle asks the watch to
-  // list only while its registration still waits for a report (#2016).
+  // 4. A check that threw reported no Program, so settle lists the project
+  // (#2016).
   await watch
     .checksAsync()(consumer, [throwing])
     .catch(() => undefined);
   await watch.settle();
-  assert.deepEqual(log(throwing), [
-    ...inCycle(throwing),
-    "refresh:true@0 +awaitedOnly",
-  ]);
+  assert.deepEqual(log(throwing), [...inCycle(throwing), "refresh:true@0 "]);
   await cycle([throwing]);
   await watch.settle();
   assert.deepEqual(log(throwing).slice(6), [
@@ -297,8 +322,8 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     "read",
     `refresh:true@0 ${source(throwing)}`,
   ]);
-  // A refresh after a thrown check carries no report, so a membership change
-  // during that check does not skip it (#2016).
+  // A listing carries no report, so a membership change during that check
+  // does not skip it (#2016).
   during.set(thrownMoved, (_options, topology) => {
     topology.revision = 1;
   });
@@ -309,7 +334,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   await watch.settle();
   assert.deepEqual(log(thrownMoved), [
     ...inCycle(thrownMoved),
-    "refresh:true@0 +awaitedOnly",
+    "refresh:true@0 ",
   ]);
 
   // 5. Closing during a registration starts no check and no later registration.
@@ -354,7 +379,7 @@ class ScriptedTopology implements ReturnType<
     notify: boolean,
     programFiles?: readonly string[],
     revision?: number,
-    mode?: "awaitedOnly" | "reportFollows",
+    mode?: "reportFollows",
   ): Promise<void> {
     this.entries.push(
       (notify

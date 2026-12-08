@@ -24,15 +24,14 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  * 5. For named untracked paths, refresh only for compiler-readable names,
  *    member-holding paths, member-proven mapper extensions and directories a
  *    backend may not descend into (#1865).
- * 6. On Windows and Linux, for a content change of a surviving untracked path,
- *    refresh only for a `.json` and a Linux directory (#2015), and only for a
- *    `.json` whose times do not precede the listing's start (#2018). On macOS,
- *    whose FSEvents stream can report a copy as change, keep the name rules.
- *    Mark an event skipped by its kind that its name alone would have listed.
+ * 6. On Windows and Linux, refresh for a content change of a surviving untracked
+ *    file only when its times do not precede the listing's start (#2015,
+ *    #2018), and for a Linux directory. On macOS, whose FSEvents stream can
+ *    report a copy as change, and on other platforms, keep the name rules.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change, rearm and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
- * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform and an unconfirmed membership keeping the name rules, a source's skipped content event marked unlike a log's, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
+ * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform keeping the name rules, a read versus a write of every source kind on each platform, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
  * @evidence contracts/testing.md#execution-ownership Executes planner and identity policy in one source-unit process with supplied virtual filesystem operations; no native watch, filesystem case query, compiler or child process is needed.
  */
 export const test_compiler_directory_watch_event_planning_is_backend_complete =
@@ -208,38 +207,22 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       true,
       "a declaration moved in can become a member",
     );
-    // On Windows and Linux, content events of a surviving path outside the
-    // Program, such as the last-access updates Windows reports when a
-    // compiler reads a file (#2015), cannot move membership: their backends
-    // report structure as rename. macOS FSEvents reports a file copied in
-    // with an older birth time as change, so there the name decides.
-    for (const platform of ["win32", "darwin", "linux"] as const) {
-      for (const name of ["types.d.ts", "sibling.ts", "vendor.js"])
-        assert.equal(
-          plan({ changed: path.join(root, name), platform }),
-          platform === "darwin",
-          platform === "darwin"
-            ? `darwin: ${name} may have been copied in`
-            : `${platform}: ${name}'s content cannot make it a member`,
-        );
-      assert.equal(
-        plan({ changed: path.join(root, "pkg", "package.json"), platform }),
-        true,
-        `${platform}: package.json content moves resolution`,
-      );
-    }
-    // A .json the listing behind the membership read as it is moves nothing:
-    // a read leaves the modification and change times where they were
-    // (#2018). Two seconds of slack cover FAT's file-time granularity.
-    const manifest = path.join(root, "pkg", "package.json");
+    // A content event of a surviving untracked file lists only when the file
+    // changed since the listing behind the membership started (#2015, #2018):
+    // a read, such as the last-access update Windows reports for a compiler
+    // reading a file, moves neither the modification nor the change time.
+    // Without times to read it lists, and macOS FSEvents can report a file
+    // copied in as change, so there the name rules decide.
     const listedAt = 1_000_000;
-    const json = (props: {
+    const timed = (props: {
+      changed: string;
       changedAt?: number;
       readSince?: number;
       event?: string;
+      platform?: NodeJS.Platform;
     }) =>
       planCompilerDirectoryWatchEvent({
-        changed: manifest,
+        changed: props.changed,
         ...("changedAt" in props
           ? { contentChangedAt: () => props.changedAt }
           : {}),
@@ -248,10 +231,53 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         isDirectory: () => false,
         identities,
         location: root,
-        platform: "win32",
+        platform: props.platform ?? "win32",
         ...("readSince" in props ? { readSince: props.readSince } : {}),
         trackedFiles,
       }).refresh;
+    for (const platform of ["win32", "darwin", "linux"] as const)
+      for (const name of [
+        "types.d.ts",
+        "sibling.ts",
+        "vendor.js",
+        path.join("pkg", "package.json"),
+      ]) {
+        const changed = path.join(root, name);
+        assert.equal(
+          timed({
+            changed,
+            changedAt: listedAt - 60_000,
+            readSince: listedAt,
+            platform,
+          }),
+          platform === "darwin",
+          platform === "darwin"
+            ? `darwin: ${name} may have been copied in`
+            : `${platform}: a read of ${name} lists nothing`,
+        );
+        assert.equal(
+          timed({
+            changed,
+            changedAt: listedAt + 1,
+            readSince: listedAt,
+            platform,
+          }),
+          true,
+          `${platform}: a write to ${name} after the listing lists`,
+        );
+        assert.equal(
+          timed({ changed, platform }),
+          true,
+          `${platform}: ${name} without times lists`,
+        );
+      }
+    const manifest = path.join(root, "pkg", "package.json");
+    const json = (props: {
+      changedAt?: number;
+      readSince?: number;
+      event?: string;
+    }) => timed({ changed: manifest, ...props });
+    // Two seconds of slack cover FAT's file-time granularity.
     assert.equal(
       json({ changedAt: listedAt - 60_000, readSince: listedAt }),
       false,
@@ -307,65 +333,22 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       true,
       "darwin: a package.json copied in keeps its times and still lists",
     );
-    // A platform whose backend is not known to report structure as rename,
-    // and a caller that cannot vouch for its membership, keep the name rules.
+    // A platform whose backend is not known to report structure as rename
+    // keeps the name rules whatever the times.
     assert.equal(
-      plan({ changed: path.join(root, "sibling.ts"), platform: "freebsd" }),
+      timed({
+        changed: path.join(root, "sibling.ts"),
+        changedAt: listedAt - 60_000,
+        readSince: listedAt,
+        platform: "freebsd",
+      }),
       true,
       "freebsd: an unknown backend keeps the name rules",
     );
     assert.equal(
-      planCompilerDirectoryWatchEvent({
-        changed: path.join(root, "sibling.ts"),
-        event: "change",
-        exists: () => true,
-        isDirectory: () => false,
-        identities,
-        location: root,
-        nameRulesOnly: true,
-        platform: "win32",
-        trackedFiles,
-      }).refresh,
-      true,
-      "an unconfirmed membership keeps the name rules",
-    );
-    // A content event skipped by its kind, where the name alone would have
-    // listed, is marked so a thrown build can list once (#2016).
-    const skipped = (props: {
-      changed: string;
-      platform?: NodeJS.Platform;
-      nameRulesOnly?: boolean;
-    }) =>
-      planCompilerDirectoryWatchEvent({
-        changed: props.changed,
-        event: "change",
-        exists: () => true,
-        isDirectory: () => false,
-        identities,
-        location: root,
-        ...(props.nameRulesOnly === true ? { nameRulesOnly: true } : {}),
-        platform: props.platform ?? "win32",
-        trackedFiles,
-      }).skippedByKind;
-    assert.equal(
-      skipped({ changed: path.join(root, "sibling.ts") }),
-      true,
-      "a source's content event is skipped by its kind",
-    );
-    assert.equal(
-      skipped({ changed: log }),
-      undefined,
-      "a log was never listed by its name either",
-    );
-    assert.equal(
-      skipped({ changed: path.join(root, "sibling.ts"), platform: "darwin" }),
-      undefined,
-      "macOS lists by the name rules, skipping nothing",
-    );
-    assert.equal(
-      skipped({ changed: path.join(root, "sibling.ts"), nameRulesOnly: true }),
-      undefined,
-      "an unconfirmed membership lists, skipping nothing",
+      timed({ changed: log, changedAt: listedAt + 1, readSince: listedAt }),
+      false,
+      "a written log was never compiler input",
     );
     const holding = (location: string) => location === directory;
     assert.equal(
@@ -428,16 +411,25 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       true,
       "an extension a content mapper admitted, shown by a member, can join",
     );
-    assert.equal(
-      plan({ changed: mapped, trackedFiles: admitted }),
-      false,
-      "but its content alone cannot make it a member",
-    );
-    assert.equal(
-      plan({ changed: mapped, trackedFiles: admitted, platform: "darwin" }),
-      true,
-      "unless FSEvents may have reported a copy as change",
-    );
+    for (const platform of ["win32", "darwin"] as const)
+      assert.equal(
+        planCompilerDirectoryWatchEvent({
+          changed: mapped,
+          contentChangedAt: () => listedAt - 60_000,
+          event: "change",
+          exists: () => true,
+          isDirectory: () => false,
+          identities,
+          location: root,
+          platform,
+          readSince: listedAt,
+          trackedFiles: admitted,
+        }).refresh,
+        platform === "darwin",
+        platform === "darwin"
+          ? "unless FSEvents may have reported a copy as change"
+          : "but a read of it moves nothing",
+      );
 
     const outside = path.join(path.dirname(root), "outside.ts");
     assert.deepEqual(

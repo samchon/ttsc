@@ -37,7 +37,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    time rather than its own, while a read of `package.json` lists only on
  *    macOS.
  * 5. Write `package.json` and deliver `change`, and deliver `rename` for the
- *    untracked source: assert each lists the Program again.
+ *    untracked source: assert each lists the Program again, and the
+ *    `package.json` edit rebuilds although membership stayed.
  * 6. Edit the member and deliver `change`: assert it is reported without a
  *    listing.
  *
@@ -155,10 +156,24 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     );
 
     // 5. Events that can move membership still list.
+    changes.length = 0;
     fs.writeFileSync(manifest, JSON.stringify({ name: "fixture", types: "x" }));
     deliverWatchEvent(recorder.watchers, manifest, "change");
     await decided();
     listed(1, "package.json content lists");
+    // Membership stayed, yet module formats and exports may have moved, so
+    // the edit rebuilds as tsc's watch rebuilds for package.json files.
+    assert.ok(
+      changes.some(
+        (change) =>
+          change.kind === "compiler" &&
+          "invalidate" in change &&
+          change.invalidate === true &&
+          "path" in change &&
+          path.resolve(String(change.path)) === manifest,
+      ),
+      `the package.json edit rebuilds: ${JSON.stringify(changes)}`,
+    );
     deliverWatchEvent(recorder.watchers, sibling, "rename");
     await decided();
     listed(1, "a source moved in lists");

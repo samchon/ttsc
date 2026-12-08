@@ -2,23 +2,27 @@ import {
   assert,
   createFakeNativePreview,
   createProject,
+  fs,
   path,
 } from "../../../internal/ttsc/internal/toolchain";
 import { WatchSession } from "../../../internal/ttsc/internal/watch";
 
 /**
- * Verifies one startup build consumes an addition found during registration.
+ * Verifies one startup build consumes a source added during the first listing.
+ *
+ * The first build reads every directory after the watchers register, so its
+ * report brings the source the listing missed into the watch without a second
+ * listing or a second build (samchon/ttsc#2016).
  *
  * 1. List only the original source while adding a second source to the project.
- * 2. Let the worker reconcile membership and deliver the change before its initial
- *    refresh reply.
- * 3. Require one startup build with both sources and no delayed duplicate.
+ * 2. Require one startup build that saw both sources, and no delayed duplicate.
+ * 3. Edit the added source and require it to start the next build.
  *
- * @evidence contracts/testing.md#behavioral-verification A real CLI and its topology worker consume a scripted compiler's membership. The launcher reports the added source before its watching banner, then acknowledges one successful build with both sources. The quiet interval gives an untracked debounce callback time to fire.
- * @evidence contracts/testing.md#independent-expectations The script creates the second source during the first listing and returns both paths thereafter. The transcript must show that addition before the first build and exactly one build start and completion.
- * @evidence contracts/testing.md#distinguishing-cases Owns pre-reply membership delivery and startup batching. The resident check corpus separately exercises later source edits, membership changes and configuration reloads.
+ * @evidence contracts/testing.md#behavioral-verification A real CLI and its topology worker consume a scripted compiler's membership. The launcher acknowledges one successful build with both sources, whose report starts no further build, and the added source's edit starts the next. The quiet interval gives an untracked debounce callback time to fire.
+ * @evidence contracts/testing.md#independent-expectations The script creates the second source during the first listing and returns both paths thereafter. The transcript must show exactly one startup build start and completion that saw both sources, then a build for the added source's edit.
+ * @evidence contracts/testing.md#distinguishing-cases Owns a source the first listing missed and startup batching: a second listing or a rebuild for the report would add a build, and an unwatched added source would start none. The resident check corpus separately exercises later source edits, membership changes and configuration reloads.
  * @evidence contracts/testing.md#execution-ownership The Linux arm64 watch-startup-coalescing receipt runs this case against the built launcher and the executable scripted compiler. WatchSession joins the launcher on exit.
- * @evidence contracts/e2e.md#necessary-boundary A real worker message preceding its refresh reply exercises the launcher's timer and IPC handoff; direct topology calls do not exercise that ordering.
+ * @evidence contracts/e2e.md#necessary-boundary The launcher's startup refresh, first build and the worker's application of that build's report cross the worker IPC boundary in order; direct topology calls do not exercise that ordering.
  * @evidence contracts/e2e.md#shared-execution One watch and project use the script launcher fixture's shared native executable preparation. The script controls membership timing without building plugin artifacts.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The compiler stub and sources belong to the temporary project. WatchSession joins the launcher before the tracked project is released.
  * @evidence contracts/e2e.md#preserved-coverage This checks startup ordering and cycle counts while the existing compiler-stub and resident watch cases retain their own assertions.
@@ -74,16 +78,13 @@ if (args.includes("--listFilesOnly")) {
       1,
       transcript,
     );
-    // The worker's debug stdout can arrive later than its callback message.
-    // Match the change as received and printed by the launcher itself.
-    const watching = transcript.indexOf("[ttsc] watching ");
-    assert.ok(watching >= 0, transcript);
-    assert.match(
-      transcript.slice(0, watching),
-      /\[ttsc:debug\] change compiler invalidate [^\n]*added\.ts/,
-    );
-    assert.match(transcript, /\[ttsc:debug\] cycle \{"invalidate":true/);
     assert.match(transcript, /compiler saw both sources/);
+    // The build's report brought the added source into the watch.
+    fs.appendFileSync(
+      path.join(root, "src", "added.ts"),
+      "export const more = true;\n",
+    );
+    await session.waitForBuilds(2);
   } finally {
     await session.close();
   }

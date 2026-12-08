@@ -92,19 +92,6 @@ export class WatchTopology {
    * applied, and any refresh that lists settles it too.
    */
   private membershipAwaitsReport = false;
-  /**
-   * Whether a build threw after the last listing or report (#2016). An import
-   * that build added may name a file this watch does not track, so until a
-   * listing or report confirms membership again, an event of an untracked path
-   * keeps the name rules and can list instead of being judged by its kind.
-   */
-  private membershipUnconfirmed = false;
-  /**
-   * Whether an untracked path's event was skipped by its kind since the last
-   * listing or report (`CompilerDirectoryWatchEventPlan.skippedByKind`). A
-   * build that throws may have imported that path, so its failure lists once.
-   */
-  private membershipEventSkipped = false;
   private directories = new Map<string, string>();
   private directoryWatchers = new Map<string, DirectoryWatcher>();
   private extraInputs: readonly string[] = [];
@@ -277,14 +264,9 @@ export class WatchTopology {
    * A caller that starts a build right after this refresh, and reports that
    * build's membership, passes the `"reportFollows"` mode. Membership
    * re-resolution after this refresh's watcher registration then waits for that
-   * report instead of listing the whole Program a second time (#2016). When the
-   * build throws, leaving no result, the caller refreshes in the
-   * `"awaitedOnly"` mode. It lists only while a registration still waits for a
-   * report, or when an untracked path's event was skipped by its kind since the
-   * last listing or report, which that build may have imported; so a build that
-   * keeps throwing pays no listing per cycle. Until a listing or report
-   * completes, untracked paths are judged by their names alone. A completed
-   * build without a report refreshes in the default mode, which lists.
+   * report instead of listing the whole Program a second time (#2016). A build
+   * that throws or completes without a report leaves the caller to refresh
+   * without `programFiles`, which lists.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -298,19 +280,13 @@ export class WatchTopology {
   public refresh(
     notify: boolean,
     programFiles?: readonly string[],
-    mode?: "awaitedOnly" | "reportFollows",
+    mode?: "reportFollows",
   ): void {
-    if (mode === "awaitedOnly") {
-      // Cleared only by a listing or report that completes, so a listing that
-      // throws here leaves the name rules on.
-      this.membershipUnconfirmed = true;
-      if (!this.membershipAwaitsReport && !this.membershipEventSkipped) return;
-    }
     this.refreshCompilerInputs(
       notify,
       false,
       false,
-      mode === "awaitedOnly" ? undefined : programFiles,
+      programFiles,
       mode === "reportFollows",
     );
   }
@@ -435,11 +411,7 @@ export class WatchTopology {
     this.compilerListings = listings;
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer.
-    if (!reuseListings) {
-      this.membershipAwaitsReport = false;
-      this.membershipEventSkipped = false;
-      this.membershipUnconfirmed = false;
-    }
+    if (!reuseListings) this.membershipAwaitsReport = false;
     const selectionChanged =
       this.analysisOnly !== next.analysisOnly ||
       !WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) ||
@@ -532,7 +504,12 @@ export class WatchTopology {
       );
     }
     let reportedReloads: Set<string> | undefined;
-    if (notify && changed) {
+    // The report a registration waited for is the membership the build itself
+    // compiled, read after the watchers registered: a member it adds needs no
+    // rebuild, and a later edit of one reaches those watchers (#2016).
+    const ownMembership =
+      awaited && !selectionChanged && projectInputProgramOverlap.length === 0;
+    if (notify && changed && !ownMembership) {
       if (compilerProgramMembershipChange.length !== 0) {
         // The list can arrive ahead of the config or response-file event.
         // Unchanged paths and metadata alone cannot authorize selection reuse.
@@ -1211,12 +1188,10 @@ export class WatchTopology {
       location,
       identities: this.lexicalIdentities,
       outputFiles: this.outputFiles,
-      nameRulesOnly: this.membershipUnconfirmed,
       platform: process.platform,
       readSince: this.compilerMembershipReadSince(),
       trackedFiles: this.files,
     });
-    if (plan.skippedByKind === true) this.membershipEventSkipped = true;
     this.rearmFileWatchers(plan.rearm);
     for (const file of this.compilerChangesToReport(
       plan.changes,
@@ -1231,6 +1206,20 @@ export class WatchTopology {
           `[ttsc:debug] compiler directory refresh ${JSON.stringify({ location, changed: changed ?? null })}\n`,
         );
       refreshes.push({ changed, location });
+      // A package.json moves module formats, exports and type roots without
+      // moving membership, so a listing alone would rebuild nothing; tsc's
+      // watch rebuilds for the package.json files it resolved through.
+      if (
+        plan.refresh &&
+        changed !== undefined &&
+        plan.changes.length === 0 &&
+        path.basename(changed).toLowerCase() === "package.json"
+      )
+        this.callbacks.onInputChange({
+          invalidate: true,
+          kind: "compiler",
+          path: changed,
+        });
     }
   }
 

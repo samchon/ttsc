@@ -1291,7 +1291,7 @@ func (p *Program) PluginObservationsIncomplete() bool {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
 // @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
 // @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream incremental wrapper reuses per-file semantic diagnostics across Session generations under its version, reference and signature proof, as tsc --watch does; otherwise compiler checker state owns reuse within one generation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program. Under IncrementalDiagnostics one wrapper holds per-file versions, references and diagnostics, and keeps the Program it last answered for reachable until the next answer or Close. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program. The generation's whole-Program answer is kept with the Program it names until a new generation replaces it, Session.Apply drops it, or Close. Under IncrementalDiagnostics one wrapper holds per-file versions, references and diagnostics, and keeps the Program it last answered for reachable until the next answer or Close; a Program that leaves that path drops it. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
 func (p *Program) Diagnostics() []Diagnostic {
   return p.diagnostics(nil)
 }
@@ -1382,12 +1382,10 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     // found a global diagnostic; the generation's answer has not moved.
     raw = slices.Clone(p.wholeDiagnostics)
   } else if files == nil && p.IncrementalDiagnostics() {
-    // An updated generation re-checks only what upstream marks affected; the
-    // same generation asked twice reuses its own wrapper. Text versions are
-    // what upstream compares, so ASTs a linked plugin mutated never reuse.
-    if p.incremental == nil || p.incremental.GetProgram() != p.TSProgram {
-      p.incremental = shimcompiler.NewIncrementalProgram(p.TSProgram, p.incremental)
-    }
+    // An updated generation re-checks only what upstream marks affected.
+    // Text versions are what upstream compares, so ASTs a linked plugin
+    // mutated never reuse.
+    p.incremental = shimcompiler.NewIncrementalProgram(p.TSProgram, p.incremental)
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.incremental,
@@ -1412,6 +1410,10 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
     p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
+    // A Program that left the incremental path keeps no wrapper alive.
+    if !p.IncrementalDiagnostics() {
+      p.incremental = nil
+    }
   }
   raw = filterDiagnostics(raw)
   // filterDiagnostics runs first because it resolves a node from the position

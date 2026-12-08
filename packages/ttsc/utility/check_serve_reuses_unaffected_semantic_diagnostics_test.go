@@ -55,7 +55,7 @@ func TestCheckServeReusesUnaffectedSemanticDiagnostics(t *testing.T) {
 
   writeCheckServeFile(t, provider, "export const value: string = 'value';\n")
   retyped := serveCheckLine(t, state, checkServeRequest{Changed: []string{provider}})
-  if !retyped.Telemetry.IncrementalDiagnostics || retyped.Telemetry.ProgramLoads != 1 {
+  if !retyped.Telemetry.Reused || !retyped.Telemetry.IncrementalDiagnostics || retyped.Telemetry.ProgramLoads != 1 {
     t.Fatalf("exported type change = %#v", retyped)
   }
   assertColdCheck(t, args, retyped)

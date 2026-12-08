@@ -802,14 +802,11 @@ function runWatch(
         }
       } else if (!completed && !closed) {
         try {
-          // A build that threw reported no membership, so the watch lists if
-          // its registration still waits for one (#2016).
-          await watch.refresh(
-            true,
-            undefined,
-            membershipRevision,
-            "awaitedOnly",
-          );
+          // A build that threw reported no membership, so the watch lists:
+          // its registration may wait for that report (#2016), and the edit
+          // that started it may have imported a file in a directory nothing
+          // watches yet.
+          await watch.refresh(true, undefined, membershipRevision);
         } catch (error) {
           process.stderr.write(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,

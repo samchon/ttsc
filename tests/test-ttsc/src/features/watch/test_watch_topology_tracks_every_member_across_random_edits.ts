@@ -18,11 +18,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * sequences of filesystem operations and builds (samchon/ttsc#2015,
  * samchon/ttsc#2016, samchon/ttsc#2018).
  *
- * The watch skips listings for events it judges unable to move membership, lets
- * a build's report stand for listings, and falls back to its name rules after a
- * build throws. A wrong judgment strands a file: the Program reads it but the
- * watch never tracks it, so its edits start no rebuild. Review found each such
- * case through one sequence someone thought of; this test draws the sequences.
+ * The watch skips listings for reads of untracked files, lets a build's report
+ * stand for listings, and lists after a build throws. A wrong judgment strands
+ * a file: the Program reads it but the watch never tracks it, so its edits
+ * start no rebuild. Review found each such case through one sequence someone
+ * thought of; this test draws the sequences.
  *
  * The Program is what `main.ts` reaches through imports, so untracked sources
  * lie beside it; an import added to a member is followed by a build that
@@ -35,13 +35,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    report or throw a build, create, delete, edit or read an untracked source,
  *    read a member or `package.json`, nest a new directory, or report a build.
  * 3. After every operation: an edit of a random member is reported, a read is not,
- *    and, on Windows and Linux with a confirmed membership, an untracked
- *    source's edit and a `package.json` read list nothing. Every few
- *    operations, an edit of every member is reported.
+ *    an untracked write is not, and, on Windows and Linux, a read of an
+ *    untracked source or `package.json` unchanged since the first listing lists
+ *    nothing. Every few operations, an edit of every member is reported.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications over a real directory tree; reported input changes and counted listings are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The expected members are the sources `main.ts` reaches on disk, which the supplied listing also returns, so the oracle does not depend on the topology's decisions.
- * @evidence contracts/testing.md#distinguishing-cases Imports followed by a report or a thrown build, untracked edits and reads, deletions, nested directories and package.json reads interleave under fixed seeds; a stranded member fails the edit check, a reported read fails the read check, and a listing for an untracked edit or an unchanged package.json fails the listing check, each with the operation history.
+ * @evidence contracts/testing.md#distinguishing-cases Imports followed by a report or a thrown build, untracked edits and reads, deletions, nested directories and package.json reads interleave under fixed seeds; a stranded member fails the edit check, a reported read or untracked write fails the report check, and a listing for a read of an unchanged untracked source or package.json fails the listing check, each with the operation history.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_tracks_every_member_across_random_edits(): Promise<void> {
@@ -140,18 +140,18 @@ async function run(seed: number): Promise<void> {
         ? path.resolve(String(change.path)) === file
         : change.kind === "compiler" && change.invalidate === true,
     );
-  // The test's own view of whether the watch has confirmed its membership:
-  // a thrown build unconfirms it, and a listing or report confirms it.
-  let confirmed = true;
+  // Untracked sources never written since the first listing: a read of one
+  // is a last-access event the listing already saw.
+  const pristine = new Set(sources().filter((file) => file !== main));
   const counted = async (action: () => void): Promise<number> => {
     const before = listings;
     action();
     await settled();
-    if (listings !== before) confirmed = true;
     return listings - before;
   };
   const heard = async (file: string): Promise<void> => {
     changes.length = 0;
+    pristine.delete(file);
     await counted(() => {
       fs.appendFileSync(file, `// ${history.length}\n`);
       deliverWatchEvent(recorder.watchers, file, "change");
@@ -164,11 +164,10 @@ async function run(seed: number): Promise<void> {
   const build = async (): Promise<void> => {
     if (next(2) === 0) {
       await counted(() => topology.refresh(true, members()));
-      confirmed = true;
       history.push("report");
     } else {
-      await counted(() => topology.refresh(true, undefined, "awaitedOnly"));
-      confirmed = false;
+      // A thrown build reports nothing, so the watch lists.
+      await counted(() => topology.refresh(true));
       history.push("threw");
     }
   };
@@ -210,14 +209,27 @@ async function run(seed: number): Promise<void> {
         await build();
       } else if (operation === 3 && untracked.length !== 0) {
         const file = untracked[next(untracked.length)]!;
-        const listed = await counted(() => {
-          fs.appendFileSync(file, "// edited\n");
-          deliverWatchEvent(recorder.watchers, file, "change");
-        });
-        history.push(`edit-untracked:${path.basename(file)}`);
-        assert.ok(!reported(file), `${context()}: an untracked edit reported`);
-        if (narrowed && confirmed)
-          assert.equal(listed, 0, `${context()}: an untracked edit listed`);
+        if (next(2) === 0) {
+          // A write to an untracked source may list, but reports no change.
+          pristine.delete(file);
+          await counted(() => {
+            fs.appendFileSync(file, "// edited\n");
+            deliverWatchEvent(recorder.watchers, file, "change");
+          });
+          history.push(`edit-untracked:${path.basename(file)}`);
+          assert.ok(
+            !reported(file),
+            `${context()}: an untracked edit reported`,
+          );
+        } else if (pristine.has(file)) {
+          const listed = await counted(() => {
+            fs.readFileSync(file);
+            deliverWatchEvent(recorder.watchers, file, "change");
+          });
+          history.push(`read-untracked:${path.basename(file)}`);
+          if (narrowed)
+            assert.equal(listed, 0, `${context()}: an untracked read listed`);
+        }
       } else if (operation === 4) {
         const file = reached[next(reached.length)]!;
         await counted(() => {
@@ -227,13 +239,12 @@ async function run(seed: number): Promise<void> {
         history.push(`read:${path.basename(file)}`);
         assert.ok(!reported(file), `${context()}: a read was reported`);
       } else if (operation === 5) {
-        const wasConfirmed = confirmed;
         const listed = await counted(() => {
           fs.readFileSync(manifest);
           deliverWatchEvent(recorder.watchers, manifest, "change");
         });
         history.push("read:package.json");
-        if (narrowed && wasConfirmed)
+        if (narrowed)
           assert.equal(listed, 0, `${context()}: a package.json read listed`);
       } else if (operation === 6) {
         const file = path.join(source, `created${++created}.ts`);
@@ -264,7 +275,6 @@ async function run(seed: number): Promise<void> {
         history.push(`nest:${path.relative(source, file)}`);
       } else {
         await counted(() => topology.refresh(true, members()));
-        confirmed = true;
         history.push("report");
       }
 

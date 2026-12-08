@@ -62,8 +62,7 @@ func (r *recordingReleaser) AfterAnswer() {
   r.observed = append(r.observed, r.written())
 }
 
-// answerCountingWriter counts newline-terminated answers under a lock, since
-// a release reads it from another goroutine.
+// answerCountingWriter counts newline-terminated answers.
 type answerCountingWriter struct {
   mutex  sync.Mutex
   buffer bytes.Buffer

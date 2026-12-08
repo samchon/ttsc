@@ -17,10 +17,10 @@ import (
 //  1. Load a project whose `using` declaration needs a type the selected lib
 //     lacks, beside an ordinary type error, with and without
 //     IncrementalDiagnostics.
-//  2. Ask Diagnostics three times: every answer equals the first, which
+//  2. Ask Diagnostics again several times: every answer equals the first, which
 //     reports both errors.
 //
-// @evidence contracts/testing.md#behavioral-verification Real LoadProgram and Session Programs answer Diagnostics repeatedly; their reports are compared.
+// @evidence contracts/testing.md#behavioral-verification Real Session Programs, with and without IncrementalDiagnostics, answer Diagnostics repeatedly; their reports are compared.
 // @evidence contracts/testing.md#independent-expectations TS2318 follows from the selected lib and TS2322 from the authored assignment; the first answer is upstream's own first-pass report.
 // @evidence contracts/testing.md#distinguishing-cases Both the plain and the incremental diagnostic paths are asked again; an answer missing TS2322 or differing from the first fails.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with in-process Programs the test closes; no native binary starts.

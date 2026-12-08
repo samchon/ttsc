@@ -160,9 +160,9 @@ export class AsyncWatchTopology {
    * an expected revision, a newer membership or config notification supersedes
    * the report and already schedules another build. A caller that starts a
    * reporting build right after this refresh passes the `"reportFollows"` mode,
-   * so the re-resolution after registration waits for that report, and passes
-   * `"awaitedOnly"` when that build threw (#2016). That refresh carries no
-   * report, so it applies whatever the revision.
+   * so the re-resolution after registration waits for that report (#2016). A
+   * refresh without a report lists the current state, so it applies whatever
+   * the revision.
    *
    * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.
@@ -177,7 +177,7 @@ export class AsyncWatchTopology {
     notify: boolean,
     programFiles?: readonly string[],
     expectedMembershipRevision?: number,
-    mode?: "awaitedOnly" | "reportFollows",
+    mode?: "reportFollows",
   ): Promise<void> {
     return this.request({
       expectedMembershipRevision,
