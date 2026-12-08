@@ -24,18 +24,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Watch a project whose listing holds `src/main.ts` beside untracked
  *    `src/sibling.ts`, `src/types.d.ts` and `src/vendor.js`.
- * 2. Deliver `change` for each untracked file after reading it, and for the
+ * 2. Deliver `change` for each untracked file after reading it, including a
+ *    `package.json` written before the listing started (#2018), and for the
  *    member-holding `src` directory: assert no listing on a recursive backend
  *    (one listing for the directory on a per-directory backend).
  * 3. Deliver `change` for an unchanged member: assert no listing and no report.
- * 4. Deliver `change` for `package.json` and `rename` for the untracked source:
- *    assert each lists the Program again.
+ *    Apply a build's report and read `package.json` again: assert no listing.
+ * 4. Write `package.json` and deliver `change`, and deliver `rename` for the
+ *    untracked source: assert each lists the Program again.
  * 5. Edit the member and deliver `change`: assert it is reported without a
  *    listing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind separates a listing from none.
- * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; package.json content lists while source content does not; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits recursive from per-directory backends.
+ * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while the same file written after the listing lists, and source content lists in neither case; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits recursive from per-directory backends.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
@@ -59,6 +61,9 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     JSON.stringify({ files: ["src/main.ts"] }),
   );
 
+  // A file last written more than the file-time slack before the listing
+  // started was read by it as it is (#2018).
+  await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
   let listings = 0;
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
@@ -96,7 +101,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     const listed = listings;
 
     // 2. Content events outside the Program, as a read produces them.
-    for (const file of [sibling, declaration, script]) {
+    for (const file of [sibling, declaration, script, manifest]) {
       fs.readFileSync(file);
       deliverWatchEvent(recorder.watchers, file, "change");
     }
@@ -121,6 +126,20 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       changes.length,
       0,
       `and reports nothing: ${JSON.stringify(changes)}`,
+    );
+
+    // A build's report keeps the time of the listing it replaced, which its
+    // reads follow, so a read after the report still lists nothing (#2018).
+    topology.refresh(true, [main]);
+    await decided();
+    assert.equal(listings, afterDirectory, "a report lists nothing");
+    fs.readFileSync(manifest);
+    deliverWatchEvent(recorder.watchers, manifest, "change");
+    await decided();
+    assert.equal(
+      listings,
+      afterDirectory,
+      "a read after a report lists nothing",
     );
 
     // 4. Events that can move membership still list.

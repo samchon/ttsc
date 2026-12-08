@@ -383,6 +383,8 @@ export class WatchTopology {
               ? `[ttsc:debug] compiler membership reported ${JSON.stringify({ project: project.path, files: root.length })}\n`
               : `[ttsc:debug] compiler listing ${JSON.stringify(project.path)}\n`,
           );
+        const listed = root === undefined && !reuse;
+        const since = listed ? Date.now() : last?.since;
         const inputs =
           root !== undefined
             ? root
@@ -393,6 +395,7 @@ export class WatchTopology {
           inputs,
           question,
           selection,
+          ...(since === undefined ? {} : { since }),
           stale: reuse && root === undefined && last!.stale,
         });
         return inputs;
@@ -1141,6 +1144,21 @@ export class WatchTopology {
     return false;
   }
 
+  /**
+   * When the earliest compiler listing behind the current membership started,
+   * or undefined when some project's membership has no listing of this topology
+   * behind it (#2018).
+   */
+  private compilerMembershipReadSince(): number | undefined {
+    let since: number | undefined;
+    for (const listing of this.compilerListings.values()) {
+      if (listing.since === undefined) return undefined;
+      since =
+        since === undefined ? listing.since : Math.min(since, listing.since);
+    }
+    return since;
+  }
+
   /** Decide one merged directory notification of the compiler lane. */
   private decideCompilerDirectoryNotification(
     notification: PendingNotification,
@@ -1155,6 +1173,7 @@ export class WatchTopology {
     }
     const plan = planCompilerDirectoryWatchEvent({
       changed,
+      contentChangedAt: compilerContentChangedAt,
       event: notification.rename ? "rename" : "change",
       exists: fs.existsSync,
       inspectDirectory: inspectCreatedDirectory,
@@ -1164,6 +1183,7 @@ export class WatchTopology {
       identities: this.lexicalIdentities,
       outputFiles: this.outputFiles,
       platform: process.platform,
+      readSince: this.compilerMembershipReadSince(),
       trackedFiles: this.files,
     });
     this.rearmFileWatchers(plan.rearm);
@@ -2641,12 +2661,30 @@ type DirectoryRefresh = {
   location: string;
 };
 
+/**
+ * When a path's content or metadata last changed, in epoch milliseconds: the
+ * later of its modification and change times. A read that only updates the
+ * last-access time moves neither (#2018).
+ */
+function compilerContentChangedAt(location: string): number | undefined {
+  const stats = readWatchFileStat(location);
+  if (stats === undefined) return undefined;
+  const latest = stats.mtimeNs > stats.ctimeNs ? stats.mtimeNs : stats.ctimeNs;
+  return Number(latest / 1_000_000n);
+}
+
 type CompilerListing = {
   /** The reader's own array, which the topology never mutates. */
   inputs: string[];
   question: string;
   /** The parsed config the listing was asked under. */
   selection: string;
+  /**
+   * When the compiler listing behind these inputs started, in epoch
+   * milliseconds; a build's report keeps the listing time it replaced, which
+   * precedes that build's reads. Absent when no listing of this topology ran.
+   */
+  since?: number;
   /** Whether one of its files or a config changed since the compiler answered. */
   stale: boolean;
 };

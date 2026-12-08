@@ -25,11 +25,12 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *    member-holding paths, member-proven mapper extensions and directories a
  *    backend may not descend into (#1865).
  * 6. For a content change of a surviving untracked path, refresh only for a
- *    `.json` and a per-directory backend's directory (#2015).
+ *    `.json` and a per-directory backend's directory (#2015), and only for a
+ *    `.json` whose times do not precede the listing's start (#2018).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change, rearm and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
- * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on every backend, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, and a member-holding directory's change on recursive versus per-directory backends separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
+ * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on every backend, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on recursive versus per-directory backends, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
  * @evidence contracts/testing.md#execution-ownership Executes planner and identity policy in one source-unit process with supplied virtual filesystem operations; no native watch, filesystem case query, compiler or child process is needed.
  */
 export const test_compiler_directory_watch_event_planning_is_backend_complete =
@@ -222,6 +223,69 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         `${platform}: package.json content moves resolution`,
       );
     }
+    // A .json the listing behind the membership read as it is moves nothing:
+    // a read leaves the modification and change times where they were
+    // (#2018). Two seconds of slack cover FAT's file-time granularity.
+    const manifest = path.join(root, "pkg", "package.json");
+    const listedAt = 1_000_000;
+    const json = (props: {
+      changedAt?: number;
+      readSince?: number;
+      event?: string;
+    }) =>
+      planCompilerDirectoryWatchEvent({
+        changed: manifest,
+        ...("changedAt" in props
+          ? { contentChangedAt: () => props.changedAt }
+          : {}),
+        event: props.event ?? "change",
+        exists: () => true,
+        isDirectory: () => false,
+        identities,
+        location: root,
+        platform: "win32",
+        ...("readSince" in props ? { readSince: props.readSince } : {}),
+        trackedFiles,
+      }).refresh;
+    assert.equal(
+      json({ changedAt: listedAt - 60_000, readSince: listedAt }),
+      false,
+      "a package.json read by the listing as it is lists nothing",
+    );
+    assert.equal(
+      json({ changedAt: listedAt + 1, readSince: listedAt }),
+      true,
+      "a package.json written after the listing started lists",
+    );
+    assert.equal(
+      json({ changedAt: listedAt - 1_500, readSince: listedAt }),
+      true,
+      "a write within the file-time slack of the listing lists",
+    );
+    assert.equal(
+      json({ changedAt: listedAt - 60_000 }),
+      true,
+      "without a listing time every package.json event lists",
+    );
+    assert.equal(
+      json({ changedAt: undefined, readSince: listedAt }),
+      true,
+      "an unreadable time lists",
+    );
+    assert.equal(
+      json({ readSince: listedAt }),
+      true,
+      "a caller that cannot read times lists",
+    );
+    assert.equal(
+      json({
+        changedAt: listedAt - 60_000,
+        readSince: listedAt,
+        event: "rename",
+      }),
+      true,
+      "a package.json moved in lists whatever its times",
+    );
     const holding = (location: string) => location === directory;
     assert.equal(
       plan({ changed: directory, isDirectory: holding }),

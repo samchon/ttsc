@@ -31,14 +31,17 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * path outside the Program. Windows updates a file's last-access time when a
  * process reads it, which reaches the watch as `change`: one compiler reading
  * the files a sibling project's watch covers made that watch list its whole
- * Program again, project after project (samchon/ttsc#2015).
+ * Program again, project after project (samchon/ttsc#2015). A `.json` whose
+ * content and metadata last changed before the listing behind the current
+ * membership started was read by that listing as it is, so its last-access
+ * event lists nothing either (samchon/ttsc#2018).
  *
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
  * missing key conservatively routes eligible lexical aliases without merging
  * stored members. `platform` controls rearming, not filesystem case policy.
  *
- * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. A content change of a surviving untracked path refreshes only for a `.json` configuration or a per-directory backend's directory, since every backend reports structure as rename.
+ * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. A content change of a surviving untracked path refreshes only for a `.json` configuration whose content or metadata changed after the listing behind the current membership started, or a per-directory backend's directory, since every backend reports structure as rename and a read moves neither file time.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
@@ -50,6 +53,11 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  */
 export function planCompilerDirectoryWatchEvent(input: {
   changed?: string;
+  /**
+   * When an existing path's content or metadata last changed, in epoch
+   * milliseconds; absent, every `.json` content event lists.
+   */
+  contentChangedAt?(location: string): number | undefined;
   event: string;
   exists(location: string): boolean;
   /**
@@ -76,6 +84,11 @@ export function planCompilerDirectoryWatchEvent(input: {
   /** The files the current program emits, keyed as `trackedFiles` is. */
   outputFiles?: ReadonlyMap<string, string>;
   platform: NodeJS.Platform;
+  /**
+   * When the earliest compiler listing behind the current membership started,
+   * in epoch milliseconds; absent, every `.json` content event lists.
+   */
+  readSince?: number;
   trackedFiles: ReadonlyMap<string, string>;
 }): CompilerDirectoryWatchEventPlan {
   const identities =
@@ -182,7 +195,8 @@ function createdDirectory(
  * it moves membership only through a `.json` the compiler reads as
  * configuration, or through a directory of a per-directory backend, which hears
  * its entries no other way. A recursive backend reports the entries of a
- * member-holding directory itself.
+ * member-holding directory itself. A `.json` the listing behind the current
+ * membership already read as it is moves nothing either (`listedAsItIs`).
  */
 function namedEventMayMoveMembership(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
@@ -198,7 +212,11 @@ function namedEventMayMoveMembership(
   for (const file of input.trackedFiles.values())
     if (identities.lexicalIsWithin(changed, path.resolve(file))) return true;
   if (input.outputFiles?.has(identities.lexicalKey(changed))) return false;
-  if (content) return path.extname(changed).toLowerCase() === ".json";
+  if (content)
+    return (
+      path.extname(changed).toLowerCase() === ".json" &&
+      !listedAsItIs(input, changed)
+    );
   if (input.exists(changed)) {
     // A caller that cannot tell directories apart gets the listing.
     if (input.isDirectory === undefined) return true;
@@ -218,3 +236,32 @@ function namedEventMayMoveMembership(
     if (path.extname(file).toLowerCase() === extension) return true;
   return false;
 }
+
+/**
+ * Whether the compiler listing behind the current membership read `location` as
+ * it is now: its content and metadata last changed before that listing started
+ * (#2018).
+ *
+ * Windows updates a file's last-access time when a process reads it and reports
+ * that as `change`, so the first compiler to read the `package.json` files
+ * below `node_modules` made the watch list its whole Program again. A write
+ * moves the modification and change times; a read moves neither. The slack
+ * covers the coarsest file-time granularity in use, FAT's two seconds, so a
+ * write just before the listing still lists. The listing time and the file
+ * times come from the same clock, which a filesystem served by another machine
+ * with a skewed clock does not guarantee.
+ */
+function listedAsItIs(
+  input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
+  location: string,
+): boolean {
+  if (input.readSince === undefined || input.contentChangedAt === undefined)
+    return false;
+  const changedAt = input.contentChangedAt(location);
+  return (
+    changedAt !== undefined && changedAt < input.readSince - FILE_TIME_SLACK_MS
+  );
+}
+
+/** The coarsest file-time granularity a supported filesystem records (FAT). */
+const FILE_TIME_SLACK_MS = 2_000;
