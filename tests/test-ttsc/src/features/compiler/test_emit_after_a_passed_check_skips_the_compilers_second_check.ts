@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
+import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
+import { TsgoArguments } from "../../../../../packages/ttsc/src/compiler/internal/build/TsgoArguments";
+import { resolveTsgo } from "../../../../../packages/ttsc/src/compiler/internal/resolveTsgo";
+import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies an emit after a passed complete check runs the compiler with
+ * `--noCheck`, so a build with a lint host checks its Program once.
+ *
+ * A check host such as `@ttsc/lint` acknowledges a complete TypeScript report
+ * for the Program, and the build then emitted through a compiler that checked
+ * every file again: a one-shot build checked twice, and every emitting watch
+ * cycle checked its affected files twice.
+ *
+ * 1. Run the emit phase over a project with a type error, after a check host's
+ *    passed report that acknowledged completeness, and after one that did not:
+ *    assert the first emits without checking and the second reports the error.
+ * 2. Compose emit arguments after a passed check, for a caller that skips the
+ *    diagnostics check, after an explicit `--noCheck false`, for
+ *    `--showConfig`, without emitting, and for a native host: assert
+ *    `--noCheck` precedes the user's flags in each emit, and is absent
+ *    otherwise.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production emit phase runs the installed TypeScript-Go compiler over a real project; whether its type error is reported shows whether the compiler checked.
+ * @evidence contracts/testing.md#independent-expectations The fixture's type error, TS2322, is fixed by the source; the acknowledgement decides whether a complete check already stood for the Program, so the expected outcome follows from the check host's contract.
+ * @evidence contracts/testing.md#distinguishing-cases An acknowledged versus an unacknowledged passed report separates an emit without a check from one with it; a passed check, a skipped diagnostics check, a user override, a terminal request, a no-emit pass and the native host payload separate where the flag appears.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and runs the installed compiler synchronously; the check host is a descriptor only, so no plugin process starts.
+ */
+export function test_emit_after_a_passed_check_skips_the_compilers_second_check(): void {
+  const root = TestProject.physicalPath(
+    TestProject.createProject({
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          module: "commonjs",
+          outDir: "dist",
+          rootDir: "src",
+          strict: true,
+          target: "es2022",
+        },
+        include: ["src"],
+      }),
+      "src/main.ts": 'export const value: number = "text";\n',
+    }),
+  );
+  try {
+    const context = BuildExecution.resolveExecutionContext({
+      binary: resolveTsgo({ cwd: process.cwd() }).binary,
+      cwd: root,
+      emit: true,
+      plugins: false,
+    });
+    const lint = {
+      binary: process.execPath,
+      config: { transform: "lint" },
+      kind: "executable",
+      name: "lint",
+      reportsTypeScriptDiagnostics: true,
+      source: "lint",
+      stage: "check",
+    } as unknown as ITtscLoadedNativePlugin;
+    const execution = { ...context, nativePlugins: [lint] };
+    const passed = (acknowledged: boolean): TtscBuildResult => ({
+      diagnostics: [],
+      status: 0,
+      stderr: "",
+      stdout: "",
+      ...(acknowledged ? { typeScriptDiagnosticsReported: true as const } : {}),
+    });
+    const emit = (acknowledged: boolean) => {
+      fs.rmSync(path.join(root, "dist"), { force: true, recursive: true });
+      return BuildExecution.runPreparedEmitPhase(
+        { cwd: root, emit: true, quiet: true },
+        execution,
+        passed(acknowledged),
+        [],
+        BuildTiming.createBuildTiming({}),
+      );
+    };
+
+    // 1. The acknowledged report stands for the emit's own check.
+    const unchecked = emit(true);
+    assert.equal(
+      unchecked.status,
+      0,
+      `an acknowledged report's emit checks nothing: ${unchecked.stdout}${unchecked.stderr}`,
+    );
+    assert.doesNotMatch(`${unchecked.stdout}${unchecked.stderr}`, /TS2322/);
+    assert.ok(fs.existsSync(path.join(root, "dist", "main.js")));
+    const checked = emit(false);
+    assert.match(
+      `${checked.stdout}${checked.stderr}`,
+      /TS2322/,
+      "an unacknowledged report's emit checks the Program",
+    );
+
+    // 2. Where the flag appears.
+    const configPath = path.join(root, "tsconfig.json");
+    const args = (
+      options: Parameters<typeof TsgoArguments.createTsgoBuildArgs>[1],
+    ) =>
+      TsgoArguments.createTsgoBuildArgs(context, options, {
+        listEmittedFiles: false,
+      });
+    const user = ["--noCheck", "false"];
+    const afterCheck = args({
+      emit: true,
+      passthrough: user,
+      programChecked: true,
+    });
+    assert.ok(afterCheck.includes("--noCheck"));
+    assert.ok(
+      afterCheck.indexOf("--noCheck") < afterCheck.lastIndexOf("--noCheck"),
+      `the user's explicit flag follows and wins: ${JSON.stringify(afterCheck)}`,
+    );
+    assert.ok(
+      args({ emit: true, skipDiagnosticsCheck: true }).includes("--noCheck"),
+    );
+    assert.ok(
+      !args({
+        emit: true,
+        passthrough: ["--showConfig"],
+        programChecked: true,
+      }).includes("--noCheck"),
+      "a print-and-exit request shows the user's configuration",
+    );
+    assert.ok(!args({ emit: true }).includes("--noCheck"));
+    assert.deepEqual(args({ emit: false, programChecked: true }), [
+      "-p",
+      configPath,
+      "--noEmit",
+    ]);
+    const native = TsgoArguments.createNativeBuildTsgoArgs(context, {
+      emit: true,
+      passthrough: user,
+      programChecked: true,
+    });
+    const nativeArgs = JSON.parse(native!) as string[];
+    assert.ok(
+      nativeArgs.indexOf("--noCheck") < nativeArgs.lastIndexOf("--noCheck"),
+      `a native host receives the flag ahead of the user's: ${native}`,
+    );
+    assert.equal(
+      TsgoArguments.createNativeBuildTsgoArgs(context, { emit: true }),
+      undefined,
+    );
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+}

@@ -64,9 +64,9 @@ export namespace TsgoArguments {
       // Pushed before passthrough for the same reason: a user `--rootDir` still
       // wins over the value ttsc pins for its own injected `outDir`.
       args.push(...pinnedRootDirArgs(execution, options));
-    } else if (options.emit === false) {
-      args.push("--noEmit");
     }
+    if (options.emit === false) args.push("--noEmit");
+    else args.push(...emitNoCheckArgs(options));
     if (options.outDir) {
       args.push("--outDir", path.resolve(execution.cwd, options.outDir));
     }
@@ -221,9 +221,36 @@ export namespace TsgoArguments {
           ? ["--sourceMap", "true"]
           : []),
         ...pinnedRootDirArgs(execution, options),
+        ...emitNoCheckArgs(options),
       ],
       false,
     );
+  }
+
+  /**
+   * `--noCheck` for an emit whose Program a complete check already passed, or
+   * whose caller skips the diagnostics check, before the user's own flags so an
+   * explicit `--noCheck false` still wins. A print-and-exit request such as
+   * `--showConfig` receives none, so it prints the user's configuration.
+   * TypeScript-Go then skips semantic checking only: syntax and
+   * declaration-emit diagnostics are still reported, and incremental build
+   * information records the check as pending.
+   *
+   * @evidence contracts/common.md#principled-implementation The flag follows a passed complete check or a caller that asked for none; every other emit checks as before, and a terminal request is left as the user wrote it.
+   * @evidence contracts/common.md#clear-and-simple-design One selector serves the direct compiler and native host argument composers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An upstream compiler option skips the repeated check; no diagnostic is filtered or compiler behavior replaced.
+   * @evidence contracts/common.md#meaningful-documentation The comment states when the flag applies, its precedence and what the compiler still reports.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It returns a fixed argument without a native operation.
+   * @evidence contracts/performance.md#efficient-algorithms Two field reads short-circuit before the one terminal-flag scan of the forwarded arguments.
+   * @evidence contracts/performance.md#reuse-equivalent-work A check already passed for this Program stands for the emit's own.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned array transfers to the composer.
+   */
+  export function emitNoCheckArgs(options: RunBuildOptions): string[] {
+    return (options.programChecked === true ||
+      options.skipDiagnosticsCheck === true) &&
+      !PassthroughFlags.forwardsTerminalTsgoFlag(options)
+      ? ["--noCheck"]
+      : [];
   }
 
   /**

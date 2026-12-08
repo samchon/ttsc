@@ -71,6 +71,15 @@ export type RunBuildOptions = TtscBuildOptions & {
   skipDiagnosticsCheck?: boolean;
 
   /**
+   * A complete check of this Program already passed in this build: a check
+   * host's acknowledged TypeScript report or the independent no-emit pass. The
+   * emitting compiler then runs with `--noCheck`, as does one whose caller
+   * skips the diagnostics check, so it emits without checking every file a
+   * second time. Syntax and emit diagnostics are still reported.
+   */
+  programChecked?: boolean;
+
+  /**
    * Request `--listEmittedFiles` when the user did not ask for paths. Later
    * forwarded assignments can still override this internal default, and actual
    * producer output determines what is returned. Callers locating one emitted

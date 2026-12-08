@@ -567,7 +567,8 @@ export namespace BuildExecution {
    * Run the emit phase after check plugins and delegated workspace checks have
    * succeeded. Shared by one-shot builds and emitting watch cycles so transform
    * hosts, snapshot compilation and direct TypeScript-Go emission follow one
-   * policy.
+   * policy. Once a complete check of the Program has passed, the emitting
+   * compiler runs with `--noCheck` rather than checking every file again.
    *
    * @evidence contracts/common.md#principled-implementation Transform hosts share one compatibility-checked process, snapshot emit preserves the native VFS contract, and direct compiler emission honors diagnostic gating and private watch incremental state.
    * @evidence contracts/common.md#clear-and-simple-design One shared emit phase serves both `runPreparedSnapshotBuild` and `ResidentCheckWatchSession`, avoiding duplicated emit dispatch.
@@ -575,7 +576,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared one-shot and watch callers and the precondition that checks already passed.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates native process spawning and path resolution to `buildWithNativeCompilerPlugins`, `runSnapshotCompilerBuild` and `runTsgoBuild`.
    * @evidence contracts/performance.md#efficient-algorithms Dispatches directly to the selected emit producer without re-running check plugins; watch cycles can reuse upstream incremental build info on direct `tsgo` emits.
-   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host or run as the independent no-emit pass, lets the emitting compiler skip its own semantic check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
   export function runPreparedEmitPhase(
@@ -585,10 +586,16 @@ export namespace BuildExecution {
     compilers: readonly ITtscLoadedNativePlugin[],
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
+    // A check host's acknowledged complete report already checked this
+    // Program, and it passed; the emit need not check every file again.
+    const reported =
+      checked.status === 0 &&
+      checked.typeScriptDiagnosticsReported === true &&
+      checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
     if (compilers.length !== 0) {
       assertSharedHostCompatibility(compilers, "emit");
       const compiled = buildWithNativeCompilerPlugins(
-        buildOptions,
+        reported ? { ...buildOptions, programChecked: true } : buildOptions,
         execution,
         compilers,
         timing,
@@ -624,6 +631,7 @@ export namespace BuildExecution {
         runSnapshotCompilerBuild(execution, buildOptions),
       );
     }
+    let programChecked = reported;
     if (
       execution.nativePlugins.length > 0 &&
       buildOptions.skipDiagnosticsCheck !== true &&
@@ -641,8 +649,12 @@ export namespace BuildExecution {
       if (tsgoChecked.status !== 0) {
         return appendBuildOutput(checked, tsgoChecked);
       }
+      programChecked = true;
     }
-    const args = TsgoArguments.createTsgoBuildArgs(execution, buildOptions, {
+    const emitOptions = programChecked
+      ? { ...buildOptions, programChecked: true }
+      : buildOptions;
+    const args = TsgoArguments.createTsgoBuildArgs(execution, emitOptions, {
       listEmittedFiles:
         buildOptions.forceListEmittedFiles === true ||
         (execution.nativePlugins.length === 0 && buildOptions.quiet === false),
@@ -651,7 +663,7 @@ export namespace BuildExecution {
         buildOptions.skipDiagnosticsCheck !== true &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
-    const emitted = runTsgoBuild(execution, buildOptions, args);
+    const emitted = runTsgoBuild(execution, emitOptions, args);
     return appendBuildOutput(checked, emitted);
   }
 
