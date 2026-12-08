@@ -91,6 +91,8 @@ export function prepareExecution(
       systemProjectRoots?: readonly string[];
       /** The runtime build store, when the persistent cache is on. */
       runtimeBuildCacheDir?: string;
+      /** The orphan lowering store, whose parent is the run's cache root. */
+      orphanCacheDir: string;
       /** The entry project's config and root. */
       tsconfig: string;
       projectRoot: string;
@@ -178,6 +180,7 @@ export function prepareExecution(
       canChangeRuntimeRun: context.canChangeRuntimeRun,
       systemProjectRoots: context.systemProjectRoots,
       runtimeBuildCacheDir: context.runtimeBuildCacheDir,
+      orphanCacheDir: context.orphanCacheDir,
       tsconfig: context.tsconfig,
       projectRoot: context.root,
     });

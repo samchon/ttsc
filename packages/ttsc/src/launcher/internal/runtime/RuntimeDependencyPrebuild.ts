@@ -193,6 +193,9 @@ export namespace RuntimeDependencyPrebuild {
    * @param props.runDir The run directory, which holds the run's dependency
    *   cache.
    * @param props.store The runtime build store.
+   * @param props.orphanCacheDir The run's orphan store, whose parent names the
+   *   run's cache root to the workers, so they build into and look up in the
+   *   program's store.
    * @param props.tsconfig The entry project's config.
    * @param props.projectRoot The entry project's root.
    * @param props.systemProjectRoots Consumer boundaries of a system cache.
@@ -202,7 +205,7 @@ export namespace RuntimeDependencyPrebuild {
    *   the worker manifest named.
    * @returns A function that stops every worker still running and resolves once
    *   each has exited.
-   * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache and plugin policy and owns no source.
+   * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache, cache root and plugin policy and owns no source, so a worker's builds land in the store the program looks up.
    * @evidence contracts/common.md#clear-and-simple-design Projects are dealt round-robin to at most four workers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing config drops out of the list; a worker failure is not reported, because the program builds what it needs itself.
    * @evidence contracts/common.md#meaningful-documentation Parameters state their roles and the result's contract.
@@ -214,6 +217,7 @@ export namespace RuntimeDependencyPrebuild {
   export function start(props: {
     runDir: string;
     store: string;
+    orphanCacheDir: string;
     tsconfig: string;
     projectRoot: string;
     systemProjectRoots?: readonly string[];
@@ -258,6 +262,7 @@ export namespace RuntimeDependencyPrebuild {
           depCacheDir: path.join(props.runDir, "deps"),
           emitDir: path.join(props.runDir, "prebuild"),
           emittedSources: {},
+          orphanCacheDir: props.orphanCacheDir,
           projectRoot: props.projectRoot,
           systemProjectRoots: props.systemProjectRoots,
           rootDir: props.projectRoot,

@@ -142,6 +142,7 @@ async function run(
     dependencies.stop = RuntimeDependencyPrebuild.start({
       runDir: run.processDir,
       store,
+      orphanCacheDir: run.orphanCacheDir,
       tsconfig: run.tsconfig,
       projectRoot: run.projectRoot,
       systemProjectRoots: run.systemProjectRoots,
