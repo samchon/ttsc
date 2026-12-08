@@ -692,6 +692,7 @@
     "core.BuildOptions": "Build options are caller-owned configuration data that can be allocated through the exported type alias.",
     "core.ParsedOptions": "SetParsedOptions is an upstream mutation hook on ParsedCommandLine; shim consumers obtain populated commands from the exported parse operations instead.",
     "core.WatchOptions": "Watch options are caller-owned configuration data that can be allocated through the exported type alias.",
+    "execute/incremental.Program": "NewIncrementalProgram accepts a nil previous wrapper and produces the first generation; each later generation is the wrapper the previous call returned.",
     "lsp.ServerOptions": "Server options are caller-owned configuration data that can be allocated through the exported type alias.",
     "lsp/lsproto.FileSystemWatcher": "WatchFiles receives protocol payloads owned by the LSP host; plugin callers do not construct the internal transport type.",
     "lsp/lsproto.PublishDiagnosticsParams": "PublishDiagnostics receives protocol payloads owned by the LSP host; plugin callers do not construct the internal transport type.",
