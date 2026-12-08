@@ -485,34 +485,30 @@ function analyze(watch, measures) {
   // Both hosts acknowledge their Program's complete TypeScript report (#1869).
   assert("no recovery check", live.every((event) => event.kind !== "recovery"), "");
 
-  // Startup: one listing per project before its first check, then the check's
-  // reported Program files instead of another listing (#2016, #2012).
+  // Startup: no listing at all. Each project's first check reports its
+  // Program files, which answer the project's membership instead of a
+  // compiler listing beforehand (#2016, #2012).
   const startup = cycleWindow(watch, 0, measures.startupEnd);
   const roots = new Set([path.join(project, CONFIG), fs.realpathSync(path.join(project, CONFIG))]);
   const listings = countBy(startup.events.filter((event) => event.kind === "listing").map((event) => event.data));
-  const root = [...listings.keys()].find((file) => roots.has(file));
   measures.listings = Object.fromEntries([...listings].map(([file, count]) => [path.relative(automovie, file), count]));
-  const delegated = [...listings.keys()].filter((file) => !roots.has(file));
+  const reported = new Set(startup.events.filter((e) => e.kind === "membership").map((e) => e.data.project));
+  const delegated = [...reported].filter((file) => !roots.has(file));
   measures.delegated = delegated.map((file) => path.relative(automovie, file));
   assert("startup: one build", startup.markers.length === 1 && startup.events.filter((e) => e.kind === "rebuilding").length === 1,
     `${startup.markers.length} markers`);
-  assert("startup: root project listed exactly once", root !== undefined && listings.get(root) === 1,
-    `${root === undefined ? 0 : listings.get(root)} listings`);
-  assert("startup: each project listed at most once", [...listings.values()].every((count) => count === 1),
-    JSON.stringify(measures.listings));
+  assert("startup: no project listed", listings.size === 0, JSON.stringify(measures.listings));
+  assert("startup: root project's membership came from its check", [...reported].some((file) => roots.has(file)),
+    [...reported].map((file) => path.relative(automovie, file)).join(", "));
   assert("startup: delegated workspace projects reached", delegated.length !== 0, measures.delegated.join(", "));
-  const reported = new Set(startup.events.filter((e) => e.kind === "membership").map((e) => e.data.project));
-  assert("startup: every listed project's membership came from its check",
-    [...listings.keys()].every((file) => reported.has(file)),
-    [...listings.keys()].filter((file) => !reported.has(file)).map((file) => path.relative(automovie, file)).join(", "));
   const byPid = countBy(startup.replies.map((event) => event.data.pid));
   const lintPids = new Set(startup.replies.filter((e) => e.data.plugin === LINT).map((e) => e.data.pid));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
   assert("startup: each resident host checked once", [...byPid.values()].every((count) => count === 1),
     JSON.stringify(Object.fromEntries(byPid)));
-  assert("startup: one lint host per listed project", lintPids.size === listings.size,
-    `${lintPids.size} lint hosts, ${listings.size} projects`);
+  assert("startup: one lint host per reported project", lintPids.size === reported.size,
+    `${lintPids.size} lint hosts, ${reported.size} projects`);
   assert("startup: one typia host", typiaPids.size === 1, `${typiaPids.size}`);
   assert("startup: each host loaded its Program once",
     startup.replies.every((event) => event.data.programLoads === 1 && event.data.reused === false), "");
