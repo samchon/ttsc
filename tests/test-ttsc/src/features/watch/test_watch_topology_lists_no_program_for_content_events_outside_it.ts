@@ -117,7 +117,11 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();
     assert.equal(listings, afterDirectory, "a member's read lists nothing");
-    assert.deepEqual(changes, [], "and reports nothing");
+    assert.equal(
+      changes.length,
+      0,
+      `and reports nothing: ${JSON.stringify(changes)}`,
+    );
 
     // 4. Events that can move membership still list.
     fs.writeFileSync(manifest, JSON.stringify({ name: "fixture", types: "x" }));
