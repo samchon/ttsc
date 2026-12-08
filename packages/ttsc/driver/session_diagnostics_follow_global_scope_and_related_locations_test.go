@@ -220,12 +220,10 @@ func containsCode(diagnostics []Diagnostic, code int32) bool {
   return false
 }
 
-// assertMatchesCold requires resident, program's one report for this
+// assertMatchesCold requires resident, program's report for this
 // generation, to equal a cold load's, including each raw diagnostic's related
 // locations, and requires every location to name program's current
-// SourceFile. A Program answers once per generation, as a host asks: upstream
-// skips the semantic stage when asked again after it found a global
-// diagnostic.
+// SourceFile.
 func assertMatchesCold(t *testing.T, root, label string, program *Program, resident []Diagnostic) {
   t.Helper()
   cold, _, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{ForceNoEmit: true})
