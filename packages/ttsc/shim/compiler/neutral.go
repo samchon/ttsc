@@ -3,6 +3,7 @@ package compiler
 import (
   "os"
   "sync"
+  "sync/atomic"
 
   innerast "github.com/microsoft/typescript-go/internal/ast"
   innercompiler "github.com/microsoft/typescript-go/internal/compiler"
@@ -124,6 +125,48 @@ func (h *ProjectHosts) Close() error {
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new Program may share data with the old one; the caller owns releasing the old Program's checkers.
 func UpdateProgram(program *innercompiler.Program, changed innertspath.Path, host innercompiler.CompilerHost) (*innercompiler.Program, *innerast.SourceFile, bool) {
   return program.UpdateProgram(changed, host, nil)
+}
+
+// LendParsedFiles wraps host so a Program built over it takes each file that
+// program already parsed, instead of parsing it again, when the file still
+// reads the same text under the same parse options. This is how tsc's watch
+// builds its next Program from the files it parsed: a Program whose imports
+// moved, or a reload after files were added or removed, parses only what
+// changed. Files that program lacked, or that now read differently, are parsed
+// by host. Release ends the lending, after which the wrapper is host itself;
+// the built Program may keep the wrapper but never keeps program reachable
+// through it. program must not have had its ASTs changed in place, since only
+// its text is compared.
+//
+// @evidence contracts/common.md#principled-implementation A lent file is the one the compiler parsed from the same text under the same parse options, as tsc's watch reuses a parsed file whose content did not change; a changed or new file goes to the host unchanged.
+// @evidence contracts/common.md#clear-and-simple-design One host wrapper keeps reuse beside the compiler's own GetSourceFile, and the release bounds it to one construction.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Every lent file is proven by its current text, not by an event, a time or the caller's report.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is lent, what is parsed, the release and the in-place mutation precondition.
+// @evidence contracts/portability.md#os-neutral-implementation The text is read through host's own filesystem, the read the compiler's host makes, and paths are the compiler's own keys.
+// @evidence contracts/performance.md#efficient-algorithms Each requested file costs one indexed lookup and one read of its text; only a file whose text or options changed is parsed.
+// @evidence contracts/performance.md#reuse-equivalent-work Every unchanged file parsed once serves each later generation, so incremental diagnostics keep the same files too.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Release drops program, so no generation keeps its predecessor reachable through its host; the files lent are shared with program.
+func LendParsedFiles(program *innercompiler.Program, host innercompiler.CompilerHost) (innercompiler.CompilerHost, func()) {
+  lending := &lendingHost{CompilerHost: host}
+  lending.program.Store(program)
+  return lending, func() { lending.program.Store(nil) }
+}
+
+// lendingHost answers GetSourceFile from the Program it lends while lending.
+type lendingHost struct {
+  innercompiler.CompilerHost
+  program atomic.Pointer[innercompiler.Program]
+}
+
+func (h *lendingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+  if program := h.program.Load(); program != nil {
+    if file := program.GetSourceFileByPath(opts.Path); file != nil && file.ParseOptions() == opts {
+      if text, ok := h.FS().ReadFile(opts.FileName); ok && text == file.Text() {
+        return file
+      }
+    }
+  }
+  return h.CompilerHost.GetSourceFile(opts)
 }
 
 // ProgramCaseSensitivity reports the case policy the Program compares file

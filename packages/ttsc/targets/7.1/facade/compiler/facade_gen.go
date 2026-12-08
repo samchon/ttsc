@@ -103,6 +103,10 @@ func HandleNoEmitOptions(p0 context.Context, p1 tsccompiler.ProgramLike, p2 []*t
 
 type IncrementalProgram = tsccompiler.IncrementalProgram
 
+func LendParsedFiles(p0 *tsccompiler.Program, p1 tsccompiler.CompilerHost) (tsccompiler.CompilerHost, func()) {
+  return tsccompiler.LendParsedFiles(p0, p1)
+}
+
 type LibFile = tsccompiler.LibFile
 
 // NewCachedFSCompilerHost holds the bridge function: its signature uses a type no bridge

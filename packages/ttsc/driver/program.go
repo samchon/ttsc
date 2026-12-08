@@ -436,6 +436,29 @@ type LoadProgramOptions struct {
   // Program forward through Session.Apply benefits; a one-shot load leaves it
   // false. A Program whose linked plugins mutated its ASTs never reuses.
   IncrementalDiagnostics bool
+
+  // LendFrom is a resident host's previous Program, whose parsed files this
+  // load takes wherever they still read the same text, as tsc's watch builds
+  // its next Program from the files it parsed. A Program whose linked plugins
+  // may have changed its ASTs lends nothing. The load does not close it.
+  LendFrom *Program
+}
+
+// lend wraps host so a Program built over it takes the files p parsed that
+// still read the same text. The returned release ends the lending; a nil p,
+// or one whose linked plugins may have changed its ASTs in place, lends
+// nothing: a check plugin that answers by mutation, or any applied
+// ProgramPlugin.
+func (p *Program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHost, func()) {
+  if !p.lends() {
+    return host, func() {}
+  }
+  return shimcompiler.LendParsedFiles(p.TSProgram, host)
+}
+
+// lends reports whether p's parsed files can serve another Program.
+func (p *Program) lends() bool {
+  return p != nil && p.TSProgram != nil && !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
 }
 
 // Close releases the checker pool lease acquired by LoadProgram and, on the
@@ -819,7 +842,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if allowBatch {
     onProgramBound = beginBatchOnce()
   }
-  tsProgram, _, _ := createProgramFromConfig(parsed, host, pooled)
+  constructionHost, endLending := options.LendFrom.lend(host)
+  tsProgram, _, _ := createProgramFromConfig(parsed, constructionHost, pooled)
+  endLending()
   if onProgramBound != nil && tsProgram != nil {
     tsProgram.BindSourceFiles()
     onProgramBound()
@@ -846,6 +871,11 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     incrementalDiagnostics: options.IncrementalDiagnostics,
   }
   prog.plugins = pluginState
+  // The lent files keep their per-file diagnostics, as a generation that
+  // Session.Apply moves forward keeps them.
+  if options.LendFrom.lends() && prog.IncrementalDiagnostics() && options.LendFrom.IncrementalDiagnostics() {
+    prog.incremental = options.LendFrom.incremental
+  }
   e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", false, tsProgram)
   loaded = true
   if programFiles != "" {

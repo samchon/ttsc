@@ -61,6 +61,9 @@ type hostOptions struct {
   // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
   // IncrementalDiagnostics; resident check-serve sets it (#2011).
   incrementalDiagnostics bool
+  // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
+  // dropped Program, whose unchanged files its reload takes.
+  lendFrom *driver.Program
 }
 
 // transformResult is the JSON envelope written to stdout by RunTransform.
@@ -690,6 +693,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     FS:                     opts.fs,
     OnFailureInputs:        opts.failureInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
+    LendFrom:               opts.lendFrom,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)

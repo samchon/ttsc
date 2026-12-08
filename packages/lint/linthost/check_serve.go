@@ -75,6 +75,11 @@ type serveCheckResponse struct {
 // reporter state leaks between watch cycles.
 type residentCheckState struct {
   program          *program
+  // retired is the Program apply dropped. The next load takes its unchanged
+  // files, as tsc's watch builds a new Program after files were added or
+  // removed, and then closes it; the per-file lint cache keyed by those files
+  // stays with them.
+  retired          *program
   programLoads     int
   programUpdates   int
   rules            residentRuleCache
@@ -91,7 +96,26 @@ func (s *residentCheckState) close() {
     s.program.close()
     s.program = nil
   }
+  s.closeRetired()
   s.fileCache.clear()
+}
+
+// retire drops the resident Program for a fresh load that may still take its
+// unchanged files.
+func (s *residentCheckState) retire() {
+  if s.program == nil {
+    return
+  }
+  s.closeRetired()
+  s.retired = s.program
+  s.program = nil
+}
+
+func (s *residentCheckState) closeRetired() {
+  if s.retired != nil {
+    s.retired.close()
+    s.retired = nil
+  }
 }
 
 func (s *residentCheckState) resetEngine() {
@@ -139,7 +163,7 @@ func (s *residentCheckState) acquireEngine(opts *subcommandOpts) (*Engine, error
 // notifications for one source share the first update in the request.
 func (s *residentCheckState) apply(req serveCheckRequest) bool {
   if req.Invalidate {
-    s.close()
+    s.retire()
     return false
   }
   if s.program == nil {
@@ -158,14 +182,14 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   for _, location := range req.Changed {
     resolved, ok := residentCheckPath(location)
     if !ok {
-      s.close()
+      s.retire()
       return false
     }
     paths = append(paths, resolved)
   }
   updates, loads, ok := s.program.applyChangedSources(paths, external)
   if !ok {
-    s.close()
+    s.retire()
     return false
   }
   s.programUpdates += updates
@@ -319,9 +343,10 @@ func (s *residentCheckState) run(
 
   if s.program == nil || (engine.needsStandalone && s.program.checker == nil) {
     if s.program != nil {
-      s.close()
+      s.retire()
       reused = false
     }
+    retired := s.retired
     prog, parseDiags, err := loadProgram(
       opts.cwd,
       opts.tsconfig,
@@ -334,8 +359,19 @@ func (s *residentCheckState) run(
         tsgoArgs:           opts.tsgoArgs,
         tsgoArgsCwd:        opts.tsgoArgsCwd,
         projectIdentity:    opts.projectIdentity,
+        lendFrom:           retired,
       },
     )
+    if err == nil && len(parseDiags) == 0 && prog != nil && retired != nil {
+      // The lent files keep their per-file diagnostics, as a generation that
+      // an update moves forward keeps them.
+      prog.incremental = retired.incremental
+    }
+    s.closeRetired()
+    if err != nil || len(parseDiags) > 0 || prog == nil {
+      // The cached findings name files no Program holds any more.
+      s.fileCache.clear()
+    }
     if err != nil {
       fmt.Fprintf(&stderr, "@ttsc/lint: %v\n", err)
       return s.response(2, stdout, stderr, false)

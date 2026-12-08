@@ -73,6 +73,10 @@ type checkServeResponse struct {
 type checkServeState struct {
   base    hostOptions
   session *driver.Session
+  // retired is the session apply dropped. The next load takes its unchanged
+  // files, as tsc's watch builds a new Program after files were added or
+  // removed, and then closes it.
+  retired *driver.Session
   loads   int
   updates int
 }
@@ -136,6 +140,25 @@ func (s *checkServeState) close() {
     _ = s.session.Close()
     s.session = nil
   }
+  s.closeRetired()
+}
+
+// retire drops the resident Program for a fresh load that may still take its
+// unchanged files.
+func (s *checkServeState) retire() {
+  if s.session == nil {
+    return
+  }
+  s.closeRetired()
+  s.retired = s.session
+  s.session = nil
+}
+
+func (s *checkServeState) closeRetired() {
+  if s.retired != nil {
+    _ = s.retired.Close()
+    s.retired = nil
+  }
 }
 
 // handle answers one request line; a panic drops the resident Program.
@@ -165,9 +188,11 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
 // apply moves the resident Program to the request's filesystem state, or drops
 // it when only a fresh load can: an invalidation, a path that is not a Program
 // member and not a declared external input, or a change that cannot be read.
+// The fresh load still takes every file the dropped Program parsed that reads
+// the same.
 func (s *checkServeState) apply(req checkServeRequest) bool {
   if req.Invalidate {
-    s.close()
+    s.retire()
     return false
   }
   if s.session == nil {
@@ -183,7 +208,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
     if err != nil {
-      s.close()
+      s.retire()
       return false
     }
     resolved = filepath.Clean(resolved)
@@ -191,12 +216,12 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       if _, declared := external[resolved]; declared {
         continue
       }
-      s.close()
+      s.retire()
       return false
     }
     content, err := os.ReadFile(resolved)
     if err != nil {
-      s.close()
+      s.retire()
       return false
     }
     if s.session.Apply(resolved, string(content)) {
@@ -225,7 +250,11 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   if s.session == nil {
     overlay := driver.NewOverlayFS(driver.DefaultFS())
     opts.fs = overlay
+    if s.retired != nil {
+      opts.lendFrom = s.retired.Program()
+    }
     loaded, _, loadDiags, ok := loadUtilityProgramWithDiagnostics(opts)
+    s.closeRetired()
     if !ok || loaded == nil {
       driver.WritePrettyDiagnostics(&stderr, loadDiags, opts.cwd)
       return checkServeResponse{Status: 2, Stdout: stdout.String(), Stderr: stderr.String()}
