@@ -3124,16 +3124,49 @@ function resolveWatchTopology(
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
   const roots: string[] = [];
-  if (options.files.length !== 0) {
-    const project = selection.project;
-    mapped = contentMapperSuffixes([project]);
+  // A positional file is emitted by building its whole project, so the
+  // project's Program and references are its inputs as in project mode, as
+  // tsc's watch of a file follows its imports.
+  const projects = readReferencedProjects(selection.project, identities);
+  const memberships = projects.map((project) => {
     const inspected = watchCompilerOptions(selection, options);
-    analysisOnly = watchTopologyAnalysisOnly(options, project);
-    addPaths(files, inspected.responseFiles, identities);
-    addPaths(reloadFiles, inspected.responseFiles, identities);
+    const compilerInputs = getCompilerInputs(project, options);
+    CompilerProjectSelection.assertCurrent(selection);
+    return { compilerInputs, inspected, project };
+  });
+  mapped = contentMapperSuffixes(projects);
+  basis = JSON.stringify([options, memberships, mapped]);
+  if (previous?.basis === basis) return previous;
+  for (const { compilerInputs, inspected, project } of memberships) {
+    if (project === projects[0]) {
+      analysisOnly = watchTopologyAnalysisOnly(inspected.options, project);
+    }
     roots.push(project.root);
     addPaths(files, project.configPaths, identities);
     addPaths(reloadFiles, project.configPaths, identities);
+    addPaths(files, inspected.responseFiles, identities);
+    addPaths(reloadFiles, inspected.responseFiles, identities);
+    addPaths(files, compilerInputs, identities);
+    // A positional build writes into a private directory and copies out one
+    // file, so the project's own outputs are not its products.
+    if (options.files.length !== 0) continue;
+    const compilerOutputs = resolveCompilerOutputs(project, inspected.options);
+    addPaths(fixedOutputFiles, compilerOutputs.files, identities);
+    addPaths(outputFiles, compilerOutputs.files, identities);
+    addPaths(
+      outputFiles,
+      inferPerSourceCompilerOutputs(
+        project,
+        inspected.options,
+        compilerInputs,
+        identities,
+      ),
+      identities,
+    );
+    addPaths(outputs, compilerOutputs.directories, identities);
+  }
+  if (options.files.length !== 0) {
+    const project = selection.project;
     const positionalInputs = options.files.map((file) =>
       path.resolve(options.cwd, file),
     );
@@ -3141,64 +3174,20 @@ function resolveWatchTopology(
       positionalInputs.length === 1 &&
       (options.emit ?? project.compilerOptions.noEmit !== true)
     ) {
-      addPaths(
-        fixedOutputFiles,
-        [
-          resolveSingleFileOutput(
-            {
-              cliOutDir: options.outDir,
-              cwd: options.cwd,
-              file: positionalInputs[0]!,
-              passthrough: options.passthrough,
-              tsconfig: options.tsconfig,
-            },
-            project,
-          ),
-        ],
-        identities,
+      const output = resolveSingleFileOutput(
+        {
+          cliOutDir: options.outDir,
+          cwd: options.cwd,
+          file: positionalInputs[0]!,
+          passthrough: options.passthrough,
+          tsconfig: options.tsconfig,
+        },
+        project,
       );
-      for (const [key, file] of fixedOutputFiles) outputFiles.set(key, file);
+      addPaths(fixedOutputFiles, [output], identities);
+      addPaths(outputFiles, [output], identities);
     }
     addPaths(files, positionalInputs, identities);
-  } else {
-    const projects = readReferencedProjects(selection.project, identities);
-    const memberships = projects.map((project) => {
-      const inspected = watchCompilerOptions(selection, options);
-      const compilerInputs = getCompilerInputs(project, options);
-      CompilerProjectSelection.assertCurrent(selection);
-      return { compilerInputs, inspected, project };
-    });
-    mapped = contentMapperSuffixes(projects);
-    basis = JSON.stringify([options, memberships, mapped]);
-    if (previous?.basis === basis) return previous;
-    for (const { compilerInputs, inspected, project } of memberships) {
-      if (project === projects[0]) {
-        analysisOnly = watchTopologyAnalysisOnly(inspected.options, project);
-      }
-      roots.push(project.root);
-      addPaths(files, project.configPaths, identities);
-      addPaths(reloadFiles, project.configPaths, identities);
-      addPaths(files, inspected.responseFiles, identities);
-      addPaths(reloadFiles, inspected.responseFiles, identities);
-      const compilerOutputs = resolveCompilerOutputs(
-        project,
-        inspected.options,
-      );
-      addPaths(fixedOutputFiles, compilerOutputs.files, identities);
-      addPaths(outputFiles, compilerOutputs.files, identities);
-      addPaths(
-        outputFiles,
-        inferPerSourceCompilerOutputs(
-          project,
-          inspected.options,
-          compilerInputs,
-          identities,
-        ),
-        identities,
-      );
-      addPaths(outputs, compilerOutputs.directories, identities);
-      addPaths(files, compilerInputs, identities);
-    }
   }
   CompilerProjectSelection.assertCurrent(selection);
   return {

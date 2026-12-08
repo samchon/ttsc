@@ -1356,8 +1356,9 @@ export namespace BuildExecution {
    * Required provenance observes this same selected executable before and after
    * its single emitting run; unsupported or unstable relations stay unknown. A
    * watch cycle's run also answers `--listFiles`, reported as the result's
-   * `programFiles` and hidden unless the user's own options list files
-   * (#1865).
+   * `programFiles` and hidden unless the user's own options list files (#1865);
+   * a provenance run lists its sources anyway, and reports them when the caller
+   * asked for the Program's files.
    */
   function runTsgoBuild(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -1488,6 +1489,7 @@ export namespace BuildExecution {
             ],
             env,
             pipe: execution.tsgo.packageJson !== "",
+            reportProgramFiles: options.reportProgramFiles,
             run,
           })
         : run(args).result;

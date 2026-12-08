@@ -93,7 +93,7 @@ export async function test_watch_topology_rebinds_retargeted_plugin_source(): Pr
     openDirectoryWatch,
     openWatch,
     readDirectory,
-    () => assert.fail("a positional build does not need a compiler listing"),
+    () => [source],
   );
   const watchAt = (directory: string, from = 0) => {
     const matches = watchers

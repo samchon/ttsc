@@ -587,16 +587,25 @@ function printCacheHelp(): void {
  */
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<TtscSingleFileEmitOptions, "onProjectInputs" | "onWatchInputs">,
+    Pick<
+      TtscSingleFileEmitOptions,
+      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+    >,
 ): number;
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<TtscSingleFileEmitOptions, "onProjectInputs" | "onWatchInputs">,
+    Pick<
+      TtscSingleFileEmitOptions,
+      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+    >,
   execute: typeof runSingleFileEmit.async,
 ): Promise<number>;
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<TtscSingleFileEmitOptions, "onProjectInputs" | "onWatchInputs">,
+    Pick<
+      TtscSingleFileEmitOptions,
+      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+    >,
   execute:
     | typeof runSingleFileEmit
     | typeof runSingleFileEmit.async = runSingleFileEmit,
@@ -733,7 +742,17 @@ function runWatch(
       // rebuild reports a clear failure and the watcher keeps running instead
       // of crashing the process with an uncaught exception.
       const status = await (invocation.files.length !== 0
-        ? runSingleFile(invocation, runSingleFileEmit.async)
+        ? runSingleFile(
+            {
+              ...invocation,
+              // The project build's Program answers the watch's membership,
+              // as it does in project mode.
+              onProgramFiles: (files) => {
+                programFiles = files;
+              },
+            },
+            runSingleFileEmit.async,
+          )
         : (async () => {
             const buildOptions = {
               ...(checkOnly ? { ...invocation, emit: false } : invocation),
@@ -783,8 +802,10 @@ function runWatch(
       process.stdout.write(`[ttsc] watch build failed\n`);
       ++completedBuilds;
     } finally {
+      // A single-file build that failed after loading its Program still
+      // reported it.
       if (
-        completed &&
+        (completed || programFiles !== undefined) &&
         !closed &&
         watch.membershipRevision === membershipRevision
       ) {

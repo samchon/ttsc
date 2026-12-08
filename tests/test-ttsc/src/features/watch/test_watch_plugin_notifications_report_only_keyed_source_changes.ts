@@ -29,7 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology classifies config and plugin changes, suppresses unchanged/pruned notifications and discovers new package files. Provisional module/package publication retains pre-read byte baselines through linked/executable narrowing and repeated publication; a new selection and recreated source remain observable. Clearing closes plugin registrations and suppresses their queued work while the selected TypeScript input still reports compiler changes. Each topology closes its recorded handles.
  * @evidence contracts/testing.md#independent-expectations Literal authored byte transitions and the declared config/plugin roles establish expected event kinds and paths. Notifications are supplied as stimuli, never as expected topology output.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged root attention, pruned-directory attention, module/source edits and populated newly created directories distinguish attention from keyed source movement. Fresh initial bytes stay quiet. Six independent publication cases contrast retained package versus module baselines, same-root repetition, a new selected root, a removed/recreated package and successful empty selection. The clear case queues an event before withdrawing its real registration, then contrasts suppressed plugin work with a surviving selected compiler input; it does not require a recursive ancestor to deliver through retired scopes. Loader metadata ordering and actual native delivery belong to maintained Metro/esbuild boundary callers.
- * @evidence contracts/testing.md#execution-ownership The source unit calls actual WatchTopology, source digest and directory adapter operations with explicitly recorded subscriptions. A positional source requires no compiler-list process; no native subscription, installation or build runs here. The retained native watcher E2E population owns actual delivery.
+ * @evidence contracts/testing.md#execution-ownership The source unit calls actual WatchTopology, source digest and directory adapter operations with explicitly recorded subscriptions. A stub compiler listing answers each project's one source; no native subscription, installation or build runs here. The retained native watcher E2E population owns actual delivery.
  */
 export async function test_watch_plugin_notifications_report_only_keyed_source_changes(): Promise<void> {
   const failures: unknown[] = [];
@@ -89,6 +89,8 @@ async function verifySourceNotifications(): Promise<void> {
     },
     observed.openDirectoryWatch,
     observed.openFileWatch,
+    fs.readdirSync,
+    () => [source],
   );
   try {
     topology.refresh(false);
@@ -179,6 +181,8 @@ async function verifySourceNotifications(): Promise<void> {
     },
     freshObserved.openDirectoryWatch,
     freshObserved.openFileWatch,
+    fs.readdirSync,
+    () => [source],
   );
   try {
     fresh.refresh(false);
@@ -239,6 +243,8 @@ async function verifyPublicationHandoffs(): Promise<void> {
       },
       observed.openDirectoryWatch,
       observed.openFileWatch,
+      fs.readdirSync,
+      () => [source],
     );
     try {
       topology.refresh(false);

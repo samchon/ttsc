@@ -198,10 +198,10 @@ export type RunBuildOptions = TtscBuildOptions & {
   privateEmitRootDir?: string;
 
   /**
-   * Ask a native plugin host's build or check to report the files of the
-   * Program it loaded, so a watch cycle reads membership from the build instead
-   * of listing the whole Program again (#1865). Only the watch coordinator sets
-   * it.
+   * Ask a native plugin host's build or check, or a provenance-requiring
+   * compiler run, to report the files of the Program it loaded, so a watch
+   * cycle reads membership from the build instead of listing the whole Program
+   * again (#1865). Only a watch owner sets it.
    */
   reportProgramFiles?: boolean;
 

@@ -33,6 +33,22 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
 
   /** Receive project-rule filesystem inputs when a watch owns this invocation. */
   onProjectInputs?: TtscProjectInputsHandler;
+
+  /**
+   * Receive the files of the Program the project build loaded, when it reported
+   * them, before the build's status decides the emission; a watch owner reads
+   * them as the project's membership. Supplying it asks the build to report.
+   *
+   * @evidence contracts/common.md#principled-implementation The files are the Program the emitting build itself loaded, so the watch follows what the output depends on.
+   * @evidence contracts/common.md#clear-and-simple-design One optional hook both requests the report and receives it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a build's own report reaches it; nothing is inferred from imports or filenames.
+   * @evidence contracts/common.md#meaningful-documentation The comment states when it is called and what supplying it requests.
+   * @evidence contracts/portability.md#os-neutral-implementation It receives absolute native paths the compiler reported.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A callback type chooses no processing strategy.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A callback type computes nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller's handler.
+   */
+  onProgramFiles?: (files: readonly string[]) => void;
 }
 
 /**

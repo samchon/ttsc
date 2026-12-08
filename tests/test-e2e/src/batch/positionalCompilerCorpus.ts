@@ -20,16 +20,16 @@ import { BatchWorkspace } from "./BatchWorkspace";
  * 1. Contrast response B, a later visible A and missing initial configuration.
  * 2. Require actual public copies and successful quiet/verbose presentations,
  *    explicit-root containment, failed-copy refusal and warm cache adoption.
- * 3. Reuse one installed watch for source and response edits, then join its actual
- *    nonce-bound close before restoring any shared input bytes.
+ * 3. Reuse one installed watch for source, import and response edits, then join
+ *    its actual nonce-bound close before restoring any shared input bytes.
  *
- * @evidence contracts/testing.md#behavioral-verification Real installed ttsc commands require selected B summaries, transformed marker100 and the single public JSX path, contrast default/explicit quiet with verbose, and retain analysis and failed-copy absence. Actual binary bytes/mtime and absent competing compiled-plugin cache distinguish preserved relative cache selection from a discarded field. Independent nested ttsx invocations may use inherited TTSC_CACHE_DIR for transient runtime generations. One installed watch retains native transformation after a source edit and stops public emission after response selection returns to A.
+ * @evidence contracts/testing.md#behavioral-verification Real installed ttsc commands require selected B summaries, transformed marker100 and the single public JSX path, contrast default/explicit quiet with verbose, and retain analysis and failed-copy absence. Actual binary bytes/mtime and absent competing compiled-plugin cache distinguish preserved relative cache selection from a discarded field. Independent nested ttsx invocations may use inherited TTSC_CACHE_DIR for transient runtime generations. One installed watch retains native transformation after a source edit, rebuilds when only a file the entry newly imports changes, and stops public emission after response selection returns to A.
  * @evidence contracts/testing.md#independent-expectations Static A/B configurations independently set noEmit and products-a/products-b; the authored marker0 must become the existing native probe's literal100. Relative/absolute explicit roots name view.jsx directly, and the failed string-to-number assignment requires TS2322 without a public copy. No product result supplies another request's expected output.
  * @evidence contracts/testing.md#distinguishing-cases Safe later B supersedes missing A; later visible A supersedes B. Default/true quiet contrast with verbose/false quiet; emitting and analysis requests share the same private native pipeline. Parent-cwd source paths contrast with contained roots, and successful copies contrast with real type-check failure. Response and source edits share one immutable watch argv.
- * @evidence contracts/testing.md#execution-ownership The selected Runtime batch calls this corpus after its existing receipt assertions. It uses that batch's installed SDK, upfront static island and existing native source/cache. Eleven one-shot requests and one watch with source/response transitions are real additional work; nested native checks, showConfig queries and cache validation are not counted as one Program or zero preparation.
+ * @evidence contracts/testing.md#execution-ownership The selected Runtime batch calls this corpus after its existing receipt assertions. It uses that batch's installed SDK, upfront static island and existing native source/cache. Eleven one-shot requests and one watch with source/import/response transitions are real additional work; nested native checks, showConfig queries and cache validation are not counted as one Program or zero preparation.
  * @evidence contracts/e2e.md#necessary-boundary Pure selector, path-planner and recorded subscription units cannot establish installed CLI request construction, native provenance, actual public copying/reporting, selected cache adoption or IPC watch reload and shutdown.
  * @evidence contracts/e2e.md#shared-execution One installation and the original complete contributor set serve every request. The source/tool/cache owner decides actual reuse; byte/mtime and build-log controls require adoption rather than assuming it. Different visible arguments require separate CLI lifetimes, while source and response transitions share one watch. Portable environment/default selector tables remain in direct units rather than new cold native preparations.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Copied A/B/source/response inputs and the automatic package reporting fields are restored only after original command retirement and nonce-bound actual watch close. Reporting paths are isolated, while automatic native context rows remain in the original ledger after earlier actor assertions. Unknown closure retains the shared workspace and blocks restoration. Exact owned product/telemetry directories are removed only after join; the shared cache is neither copied nor deleted.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Copied A/B/source/response inputs and the automatic package reporting fields are restored, and the added import removed, only after original command retirement and nonce-bound actual watch close. Reporting paths are isolated, while automatic native context rows remain in the original ledger after earlier actor assertions. Unknown closure retains the shared workspace and blocks restoration. Exact owned product/telemetry directories are removed only after join; the shared cache is neither copied nor deleted.
  * @evidence contracts/e2e.md#preserved-coverage Transfers the new legacy positional selection/summary/containment/failed-copy and explicit-cache adoption connections into the actually selected Runtime owner. The original inactive legacy corpus is not claimed as normal CI enrollment. Detailed aliases, encodings, resets, multiple parents, module suffixes, links and cross-volume geometry retain their maintained source-unit owners; env/default selector policy does not require duplicate native hosts here.
  */
 export async function positionalCompilerCorpus(
@@ -38,6 +38,7 @@ export async function positionalCompilerCorpus(
   const root = path.join(workspace.root, "tools/positional-compiler");
   const driver = path.join(root, "driver");
   const source = path.join(root, "src/view.tsx");
+  const imported = path.join(root, "src/imported.ts");
   const response = path.join(root, "selector.rsp");
   const configurations = ["selected-a.json", "selected-b.json"].map((name) =>
     path.join(root, name),
@@ -342,6 +343,36 @@ export async function positionalCompilerCorpus(
           );
         });
         await capture(
+          "installed positional watch follows an import",
+          async () => {
+            if (!initialReady)
+              throw new Error(
+                "import tracking blocked by initial publication failure",
+              );
+            // The positional file is emitted by building its project, whose
+            // Program follows the entry's imports, as tsc's watch of a file does.
+            fs.writeFileSync(imported, "export const imported = 1;\n");
+            let completed = count();
+            fs.appendFileSync(
+              source,
+              '\nexport { imported } from "./imported";\n',
+            );
+            await watch.waitForBuilds(completed + 1);
+            await watch.waitForSettled();
+            await watch.waitForQuiet();
+            assert.match(fs.readFileSync(copied, "utf8"), /\.\/imported/);
+            completed = count();
+            const beforeImport = watch.transcript().length;
+            fs.writeFileSync(imported, "export const imported = 2;\n");
+            await watch.waitForBuilds(completed + 1);
+            await watch.waitForSettled();
+            assert.match(
+              watch.transcript().slice(beforeImport),
+              /\[ttsc\] watch build complete/,
+            );
+          },
+        );
+        await capture(
           "installed positional watch response reload to analysis A",
           async () => {
             if (!initialReady)
@@ -396,6 +427,15 @@ export async function positionalCompilerCorpus(
             throw cause;
           }
         });
+      await capture("remove positional import " + imported, () => {
+        try {
+          fs.rmSync(imported, { force: true });
+          assert.equal(fs.existsSync(imported), false);
+        } catch (cause) {
+          BatchWorkspace.retain("positional input restoration failed");
+          throw cause;
+        }
+      });
       for (const directory of outputRoots)
         await capture("remove joined positional products " + directory, () => {
           const relative = path.relative(root, directory);

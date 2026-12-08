@@ -576,9 +576,7 @@ export async function test_watch_topology_preserves_response_file_output_options
     positionalWatchers.openDirectoryWatch,
     positionalWatchers.openFileWatch,
     fs.readdirSync,
-    () => {
-      throw new Error("positional lane requested project membership");
-    },
+    () => [source],
   );
   try {
     positionalTopology.refresh(false);

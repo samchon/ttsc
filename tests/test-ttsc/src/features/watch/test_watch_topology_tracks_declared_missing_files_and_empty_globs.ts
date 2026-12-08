@@ -21,8 +21,9 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * live.
  *
  * Recorded source-adapter events drive actual config, glob, fingerprint and
- * subscription ownership decisions. The positional compiler source uses no
- * native reader; existing physical E2E boundaries own uncontrolled delivery.
+ * subscription ownership decisions. A stub compiler listing answers the
+ * project's one source without a native reader; existing physical E2E
+ * boundaries own uncontrolled delivery.
  *
  * 1. Stage ancestor/descendant declarations and require promotion after removal.
  * 2. Create, edit and replace missing exact/glob inputs and reject unrelated
@@ -33,7 +34,7 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * @evidence contracts/testing.md#behavioral-verification This case drives the real WatchTopology: declared project inputs stay live before any matching file exists. 1. Stage nested external roots and prove only their ancestor stays active. 2. Remove the ancestor declaration and prove the retained child is promoted. 3. Create and edit missing exact and glob inputs. 4. Replace the snapshot and prove removed and unrelated paths stay quiet.
  * @evidence contracts/testing.md#independent-expectations Authored declared input paths, glob roots and file lifecycle steps establish which events must be reported and which must stay quiet; literal project-lane counts, independently expected watcher-root paths and quiet negative twins (removed declarations, unrelated products, retired paths) enforce those roles rather than snapshotting topology output. Exact notification-path attribution is owned by the separate reconciled-project-change unit.
  * @evidence contracts/testing.md#distinguishing-cases Contrasts: a covered descendant stays under its ancestor watcher until the ancestor declaration is removed, then is promoted; a missing exact file and an empty glob wake only once a matching file appears, while README.md, an unrelated .tmp file and the declared path under the compiler outDir stay quiet; a same-bytes event stays quiet while changed declared content wakes; after the declaration is replaced, the removed missing.md and the renamed directory's retired watcher stay quiet while the new next.md wakes.
- * @evidence contracts/testing.md#execution-ownership Actual source topology, literal-glob roots, active directory planning and event predicates execute with recorded source subscriptions. The positional compiler-input provider throws if reached. Every original root, lifecycle, quiet, event-lane and cleanup assertion remains; no compiler or native observer runs.
+ * @evidence contracts/testing.md#execution-ownership Actual source topology, literal-glob roots, active directory planning and event predicates execute with recorded source subscriptions. The compiler-input provider answers the project's one source. Every original root, lifecycle, quiet, event-lane and cleanup assertion remains; no compiler or native observer runs.
  */
 export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
   async (): Promise<void> => {
@@ -100,11 +101,7 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
       observed.openDirectoryWatch,
       observed.openFileWatch,
       fs.readdirSync,
-      () => {
-        throw new Error(
-          "positional input units must not list compiler members",
-        );
-      },
+      () => [source],
     );
     try {
       topology.refresh(false);

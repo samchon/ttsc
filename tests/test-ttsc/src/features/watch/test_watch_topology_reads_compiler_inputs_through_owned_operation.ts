@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * The reader supplies membership, while the topology still resolves actual
  * inherited configurations, references and native file identities. A failed
- * listing must leave the previously acquired coverage live, and positional
- * source selection must not ask a project-membership reader at all.
+ * listing must leave the previously acquired coverage live, and a positional
+ * source, emitted by building its project, follows that project's membership.
  *
  * 1. Read root and referenced project membership through one explicit reader,
  *    preserving its arrays and the original request within selected context.
@@ -26,11 +26,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    listing and preserve old handles.
  * 3. Publish a build's new membership after a config edit and require a reload
  *    before the config notification arrives.
- * 4. Refresh a positional source without invoking the membership operation.
+ * 4. Refresh a positional source whose project imports another file: the reader,
+ *    or the first build's report in its place, admits the import, and editing
+ *    it notifies.
  *
- * @evidence contracts/testing.md#behavioral-verification WatchTopology resolves inherited configs and references and requests membership with the selected cwd and guard policy, retaining original env and argv. Source edits report only for admitted members. A membership replacement invalidates the Program, a failed listing keeps live handles, and a replacement accompanied by a config edit reloads selection before any separate native delivery. Positional inputs skip the reader and close retires all handles.
+ * @evidence contracts/testing.md#behavioral-verification WatchTopology resolves inherited configs and references and requests membership with the selected cwd and guard policy, retaining original env and argv. Source edits report only for admitted members. A membership replacement invalidates the Program, a failed listing keeps live handles, and a replacement accompanied by a config edit reloads selection before any separate native delivery. A positional entry's project membership admits its import, through the reader or a following report, and close retires all handles.
  * @evidence contracts/testing.md#independent-expectations Authored config inheritance, reference paths and explicit absolute member arrays establish expected input notifications; a deliberate reader error and actual byte transitions establish failure preservation independently of topology state. Directory coverage may observe omitted names, but does not admit them as compiler inputs.
- * @evidence contracts/testing.md#distinguishing-cases Root and referenced projects, admitted and omitted files, caller-owned arrays, listing failure and recovery, and positional selection distinguish acquisition from policy. A second membership replacement comes with changed config bytes under the same path, size, and mtime. E2E owns native listing and observer delivery.
+ * @evidence contracts/testing.md#distinguishing-cases Root and referenced projects, admitted and omitted files, caller-owned arrays, listing failure and recovery, and a positional entry answered by the reader versus by a report distinguish acquisition from policy. A second membership replacement comes with changed config bytes under the same path, size, and mtime. E2E owns native listing and observer delivery.
  * @evidence contracts/testing.md#execution-ownership This source unit calls WatchTopology with the shared recorder's supported operations and an explicit compiler-input reader. It reads real temporary configs and source files, but invokes no native compiler, artifact build, product host or OS subscription.
  */
 export async function test_watch_topology_reads_compiler_inputs_through_owned_operation(): Promise<void> {
@@ -218,41 +220,92 @@ async function verifyPositionalSelection(): Promise<void> {
     TestProject.tmpdir("ttsc-owned-compiler-positional-"),
   );
   const source = path.join(root, "entry.ts");
-  fs.writeFileSync(source, "export const value = 1;\n");
+  const imported = path.join(root, "lib", "imported.ts");
+  fs.mkdirSync(path.dirname(imported), { recursive: true });
   fs.writeFileSync(
-    path.join(root, "tsconfig.json"),
+    source,
+    'import { value } from "./lib/imported";\nexport const copy = value;\n',
+  );
+  fs.writeFileSync(imported, "export const value = 1;\n");
+  const config = path.join(root, "tsconfig.json");
+  fs.writeFileSync(
+    config,
     JSON.stringify({ compilerOptions: { noEmit: true }, files: ["entry.ts"] }),
   );
-  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
-  const changes: WatchInputChange[] = [];
-  const topology = new WatchTopology(
-    { cwd: root, files: [source], tsconfig: path.join(root, "tsconfig.json") },
-    {
-      onError: (_location, error) => {
-        throw error;
+  // The positional file is emitted by building its project, whose Program
+  // follows the entry's import, as the compiler would list it.
+  const requests: string[] = [];
+  const open = () => {
+    const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+    const changes: WatchInputChange[] = [];
+    const topology = new WatchTopology(
+      { cwd: root, files: [source], tsconfig: config },
+      {
+        onError: (_location, error) => {
+          throw error;
+        },
+        onInputChange: (change) => changes.push(change),
+        onTopologyChange: () => {
+          throw new Error("unchanged positional topology notified");
+        },
       },
-      onInputChange: (change) => changes.push(change),
-      onTopologyChange: () => {
-        throw new Error("unchanged positional topology notified");
+      recorder.openDirectoryWatch,
+      recorder.openFileWatch,
+      fs.readdirSync,
+      (project) => {
+        requests.push(project.path);
+        return [source, imported];
       },
-    },
-    recorder.openDirectoryWatch,
-    recorder.openFileWatch,
-    fs.readdirSync,
-    () => {
-      throw new Error("positional inputs requested project membership");
-    },
-  );
+    );
+    return { changes, recorder, topology };
+  };
+  const edit = async (
+    opened: ReturnType<typeof open>,
+    file: string,
+    text: string,
+  ): Promise<void> => {
+    fs.writeFileSync(file, text);
+    deliverWatchEvent(opened.recorder.watchers, file, "change");
+    await settleWatchEvents();
+  };
+
+  // 1. A refresh nothing reports asks the reader for the selected project.
+  const listed = open();
   try {
-    topology.refresh(false);
+    listed.topology.refresh(false);
     await settleWatchEvents();
-    assert.deepEqual(changes, []);
-    fs.writeFileSync(source, "export const value = 2;\n");
-    deliverWatchEvent(recorder.watchers, source, "change");
-    await settleWatchEvents();
-    assert.deepEqual(changes, [{ kind: "compiler", path: source }]);
+    assert.deepEqual(requests, [config]);
+    assert.deepEqual(listed.changes, []);
+    await edit(listed, source, "export const copy = 2;\n");
+    await edit(listed, imported, "export const value = 2;\n");
+    assert.deepEqual(listed.changes, [
+      { kind: "compiler", path: source },
+      { kind: "compiler", path: imported },
+    ]);
   } finally {
-    topology.close();
+    listed.topology.close();
   }
-  assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+  assert.ok(listed.recorder.watchers.every((watcher) => !watcher.active));
+
+  // 2. The first build's report answers that membership without the reader.
+  requests.length = 0;
+  const reported = open();
+  try {
+    reported.topology.refresh(false, undefined, "reportFollows");
+    // A build that began after the fixture's writes read them.
+    reported.topology.refresh(
+      true,
+      [source, imported],
+      undefined,
+      Date.now() + 5_000,
+    );
+    await settleWatchEvents();
+    assert.deepEqual(requests, []);
+    assert.deepEqual(reported.changes, []);
+    await edit(reported, imported, "export const value = 3;\n");
+    assert.deepEqual(reported.changes, [{ kind: "compiler", path: imported }]);
+  } finally {
+    reported.topology.close();
+  }
+  assert.ok(reported.recorder.watchers.every((watcher) => !watcher.active));
 }

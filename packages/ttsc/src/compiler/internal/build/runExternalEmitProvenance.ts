@@ -20,14 +20,16 @@ import { PassthroughFlags } from "./PassthroughFlags";
  * A reporting producer names, in that one run, every source of its Program
  * (`--listFiles`) and every file it wrote (`--listEmittedFiles`); its own list
  * is the selection, so no second compiler run lists it beforehand
- * (samchon/ttsc#1859). Each written JavaScript file or relocated JSON project
- * marker is owned by the one listed source whose output the effective layout
- * predicts at that name, resolved to its physical path once per directory. A
- * marker must be a regular file distinct from its source. Response files and
- * the selected executable bytes must be unchanged across the run. The layout is
- * the one read before the run; the runtime builds that require provenance pin
- * their output directory and root on the command line, and an output whose name
- * the layout cannot predict stays unowned rather than guessed.
+ * (samchon/ttsc#1859). Asked, it also returns that list as the Program's files,
+ * which a watch owner reads as membership. Each written JavaScript file or
+ * relocated JSON project marker is owned by the one listed source whose output
+ * the effective layout predicts at that name, resolved to its physical path
+ * once per directory. A marker must be a regular file distinct from its source.
+ * Response files and the selected executable bytes must be unchanged across the
+ * run. The layout is the one read before the run; the runtime builds that
+ * require provenance pin their output directory and root on the command line,
+ * and an output whose name the layout cannot predict stays unowned rather than
+ * guessed.
  *
  * An observed host, which cannot report, is listed and resolved before it runs
  * and inspected again after: its effective options and physical source paths
@@ -112,6 +114,13 @@ export function runExternalEmitProvenance(options: {
    * metadata moved across the run.
    */
   writes?: "reported" | "observed";
+
+  /**
+   * Return a reporting producer's own source list as the result's
+   * `programFiles`: the files of the Program it loaded, which a watch owner
+   * reads as membership instead of listing the project again.
+   */
+  reportProgramFiles?: boolean;
 
   /**
    * Execute the single emitting command, preserving raw output and whether the
@@ -306,8 +315,17 @@ export function runExternalEmitProvenance(options: {
   }
   if (!stable)
     for (const output of written) emittedSourceProofFailures[output] = failure!;
+  // The compiler prints `--explainFiles` in place of that list.
+  const programFiles =
+    options.reportProgramFiles === true &&
+    !observed &&
+    listed.length !== 0 &&
+    probe.config.compilerOptions.explainFiles !== true
+      ? listed.map((file) => path.resolve(file))
+      : undefined;
   return {
     ...result,
+    ...(programFiles === undefined ? {} : { programFiles }),
     ...(written.length > 0 || stable ? { emittedSources } : {}),
     emittedSourceProofFailures:
       Object.keys(emittedSourceProofFailures).length === 0
