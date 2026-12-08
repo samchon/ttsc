@@ -320,6 +320,11 @@ export class RuntimeEmitBundle {
    * Create the artifact in `root`, from `fill` or by copying `source`, unless
    * an output's first component is the artifact itself under this host's alias
    * rules; then reserve each output's parent directory.
+   *
+   * Only a name starting with a dot can fold to the artifact's own, whose first
+   * character has no other case or normalization form, and only a name with a
+   * tilde can be a short-name alias of it. Those names alone are asked of the
+   * filesystem, rather than every output of a large build.
    */
   private static place(
     root: string,
@@ -343,7 +348,9 @@ export class RuntimeEmitBundle {
     try {
       const own = fs.fstatSync(fd, { bigint: true });
       for (const name of new Set(
-        outputs.map(([name]) => name.split(path.sep)[0]!),
+        outputs
+          .map(([name]) => name.split(path.sep)[0]!)
+          .filter((name) => name.startsWith(".") || name.includes("~")),
       )) {
         try {
           const stat = fs.lstatSync(path.join(root, name), { bigint: true });
