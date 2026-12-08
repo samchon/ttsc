@@ -12,7 +12,14 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
+
+// newAnswerMemoryReleaser returns what releases an answer's garbage while the
+// host idles (#2017); a test observes the releases through it.
+var newAnswerMemoryReleaser = func() *residentmemory.Releaser {
+  return residentmemory.New(nil)
+}
 
 // checkServeRequest is one analysis watch cycle: the filesystem transitions
 // since the previous cycle. Project, plugin and compiler options are fixed by
@@ -82,7 +89,7 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read with os.ReadFile; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. After each written answer a residentmemory.Releaser returns that answer's garbage to the OS while the host idles (#2017), and the loop joins it before returning. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   base, ok := parseHostOptions("check-serve", args, io.Discard, os.Stderr)
   if !ok {
@@ -91,6 +98,8 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   base.noEmit = true
   state := &checkServeState{base: base}
   defer state.close()
+  memory := newAnswerMemoryReleaser()
+  defer memory.Wait()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
@@ -100,6 +109,7 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
         fmt.Fprintf(os.Stderr, "ttsc utility check-serve: write error: %v\n", err)
         return 2
       }
+      memory.AfterAnswer()
     }
     if readErr != nil {
       if readErr != io.EOF {
