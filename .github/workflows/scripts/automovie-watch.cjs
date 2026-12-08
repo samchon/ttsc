@@ -5,11 +5,9 @@
 //
 // Usage: node automovie-watch.cjs <automovie checkout> <log directory>
 //
-// The scope is `packages/human` without `src/executable`: the only automovie
-// package that loads typia, beside `@ttsc/lint`. Its one executable entry
-// imports `@automovie/render`, which would delegate render, ingest and their
-// dependencies as well; without it the session delegates `engine` and
-// `interface` (#2012) and fits the runner's memory.
+// `packages/human` is the only automovie package that loads typia, beside
+// `@ttsc/lint`, and it delegates other workspace projects (#2012). A root
+// watch of automovie needs about 26 GB; this one fits the runner's memory.
 //
 // Every expectation below is derived from the launcher's code on the branch it
 // tests: `runTtsc.ts` (cycle, marker and settle protocol),
@@ -24,7 +22,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const PROJECT = "packages/human";
-const CONFIG = "tsconfig.watch.json";
+const CONFIG = "tsconfig.json";
 const EDIT_TARGET = "src/index.ts";
 const LINT = "@ttsc/lint";
 const TYPIA = "typia";
@@ -44,9 +42,12 @@ const RSS_BUDGET_KIB = 12 * 1024 * 1024;
 /**
  * An edit cycle's host time over that host's first, cold cycle. The cold
  * cycle loads and checks the whole Program; an edit re-checks only what the
- * edit affects (#2011), so a host that re-checks everything exceeds these.
+ * edit affects (#2011). The first runs measured 0.20 to 0.23 for lint, and a
+ * whole re-check costs about twice that. typia's resident host is typia's own
+ * `check-serve`, which re-diagnoses its whole Program each cycle, so no ratio
+ * bounds it.
  */
-const MAX_EDIT_RATIO = { [LINT]: 0.5, [TYPIA]: 0.5 };
+const MAX_EDIT_RATIO = { [LINT]: 0.35 };
 
 const [automovieArgument, logArgument] = process.argv.slice(2);
 if (!automovieArgument || !logArgument) {
@@ -83,7 +84,8 @@ main().then(
 );
 
 async function main() {
-  const config = writeScopedConfig();
+  const config = path.join(project, CONFIG);
+  if (!fs.existsSync(target)) throw new Error(`edit target is missing: ${target}`);
   const ttsc = verifyCandidate();
   const original = fs.readFileSync(target, "utf8");
   const measures = {};
@@ -103,34 +105,6 @@ async function main() {
   if (watch !== undefined) analyze(watch, measures);
   report(watch, measures);
   return assertions.every((assertion) => assertion.pass) ? 0 : 1;
-}
-
-/**
- * The scoped project: human's own config without `src/executable`. `exclude`
- * replaces the inherited list, so the shared config's test exclusions are
- * restated relative to this directory.
- */
-function writeScopedConfig() {
-  const file = path.join(project, CONFIG);
-  fs.writeFileSync(
-    file,
-    `${JSON.stringify(
-      {
-        extends: "./tsconfig.json",
-        exclude: [
-          "src/executable",
-          "src/**/*.test.ts",
-          "src/**/*.test.tsx",
-          "src/internal/test/**/*.ts",
-          "src/internal/test/**/*.tsx",
-        ],
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  if (!fs.existsSync(target)) throw new Error(`edit target is missing: ${target}`);
-  return file;
 }
 
 /** Resolve the installed launcher and prove it and the lint host are this checkout's. */
@@ -333,7 +307,9 @@ function classify(text) {
   if (/\[ttsc\] rebuilding at /.test(text)) return { kind: "rebuilding" };
   const marker = /\[ttsc\] watch build (complete|failed)$/.exec(text);
   if (marker) return { kind: "marker", status: marker[1] };
-  if (/\[ttsc\] (watch error on |project-input watch unavailable on )/.test(text)) return { kind: "watchError" };
+  if (text.startsWith("[ttsc] watch error on ")) return { kind: "watchError" };
+  const unavailable = /^\[ttsc\] project-input watch unavailable on (.+); changes under this root are not being observed$/.exec(text);
+  if (unavailable) return { kind: "unavailable", root: unavailable[1] };
   if (!text.startsWith("[ttsc:debug] ")) return { kind: "output" };
   const body = text.slice("[ttsc:debug] ".length);
   if (body === "recovery check") return { kind: "recovery" };
@@ -492,7 +468,16 @@ function analyze(watch, measures) {
   if (measures.startupEnd === undefined) return;
   const before = watch.stoppedAt ?? watch.events.length;
   const live = watch.events.slice(0, before);
-  assert("no watch error", live.every((event) => event.kind !== "watchError"), "");
+  assert("no watch error", live.every((event) => event.kind !== "watchError"),
+    live.filter((event) => event.kind === "watchError").map((event) => event.text).join("; "));
+  // A project-input root never strictly contains the project
+  // (`projectInputAvailableWatchDirectory`), so inputs published above it,
+  // such as the workspace manifest ownership consulted, are reported unobserved.
+  const unavailable = live.filter((event) => event.kind === "unavailable").map((event) => path.resolve(project, event.root));
+  measures.unavailable = unavailable.map((root) => path.relative(automovie, root) || ".");
+  assert("unobserved project-input roots only contain the project",
+    unavailable.every((root) => root !== project && !path.relative(root, project).startsWith("..")),
+    measures.unavailable.join(", "));
   assert("no malformed debug line", live.every((event) => event.kind !== "malformed"), "");
   assert("no resident reset before stop", live.every((event) => event.kind !== "reset"),
     live.filter((event) => event.kind === "reset").map((event) => JSON.stringify(event.data)).join("; "));
@@ -619,7 +604,7 @@ function report(watch, measures) {
   const lines = [
     "## automovie watch experiment",
     "",
-    `Scope: \`${PROJECT}/${CONFIG}\` (\`${PROJECT}\` without \`src/executable\`), \`ttsc --watch --noEmit\`.`,
+    `Scope: \`${PROJECT}/${CONFIG}\`, \`ttsc --watch --noEmit\`.`,
     `Edit target: \`${PROJECT}/${EDIT_TARGET}\`.`,
     "",
     "| Measure | Value |",
@@ -635,6 +620,7 @@ function report(watch, measures) {
     `| RSS when quiet after startup | ${gib(measures.idleAfterStartupKiB)} |`,
     `| RSS when quiet after the edits | ${gib(measures.idleAfterEditsKiB)} |`,
     `| Delegated projects | ${(measures.delegated ?? []).join(", ") || "n/a"} |`,
+    `| Unobserved project-input roots | ${(measures.unavailable ?? []).join(", ") || "none"} |`,
     `| Startup listings per project | ${JSON.stringify(measures.listings ?? {})} |`,
     `| Startup resident hosts | ${JSON.stringify(measures.startupReplies ?? {})} |`,
     "",
