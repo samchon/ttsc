@@ -257,7 +257,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs never subtract from compiler-reported inputs; failed registration cannot claim complete replacement coverage.
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
-   * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, pairwise Windows directory pruning and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
+   * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
    * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work while actual compiler membership is refreshed rather than inferred from quiet notifications.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
@@ -897,22 +897,13 @@ export class WatchTopology {
       for (const key of [...desired.keys()])
         if (!this.outermost.keys.has(key)) desired.delete(key);
     } else {
-      for (const [key, location] of desired) {
-        if (
-          [...desired].some(
-            ([candidateKey, candidate]) =>
-              candidateKey !== key &&
-              WatchPaths.isPathWithin(
-                candidate,
-                location,
-                this.lexicalIdentities,
-              ),
-          )
-        ) {
-          desired.delete(key);
-        }
-      }
-      this.outermost = { keys: new Set(desired.keys()), population };
+      const outermost = WatchPaths.outermostDirectories(
+        desired,
+        this.lexicalIdentities,
+      );
+      for (const key of [...desired.keys()])
+        if (!outermost.has(key)) desired.delete(key);
+      this.outermost = { keys: outermost, population };
     }
     syncWatchers(
       this.directoryWatchers,
@@ -3201,6 +3192,10 @@ function collectTopologyDirectories(
   for (const root of roots) {
     directories.set(WatchPaths.pathKey(root, identities), root);
   }
+  // A directory a walk reached already holds its whole walk to its root, so a
+  // sibling's walk stops there instead of repeating it (#2013). A preset root
+  // is not a walk: a nested root does not hold the directories above it.
+  const walked = new Set<string>();
   for (const file of files) {
     const directory = path.dirname(file);
     const root = roots.find((candidate) =>
@@ -3210,14 +3205,14 @@ function collectTopologyDirectories(
       directories.set(WatchPaths.pathKey(directory, identities), directory);
       continue;
     }
+    const rootKey = WatchPaths.pathKey(root, identities);
     let current = directory;
     while (true) {
-      directories.set(WatchPaths.pathKey(current, identities), current);
-      if (
-        WatchPaths.pathKey(current, identities) ===
-        WatchPaths.pathKey(root, identities)
-      )
-        break;
+      const key = WatchPaths.pathKey(current, identities);
+      if (walked.has(key)) break;
+      walked.add(key);
+      directories.set(key, current);
+      if (key === rootKey) break;
       const parent = path.dirname(current);
       if (parent === current) break;
       current = parent;
