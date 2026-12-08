@@ -31,11 +31,12 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * delivered once it returns rather than lost.
  *
  * An asynchronous cycle registers a newly reached project's watch before the
- * project's resident check, as the consumer's own watch does. That check
- * publishes its plugin and project inputs through the watch before reading
- * them, and stale workspace-ownership inputs mark the project and start a
- * cycle. The watch then takes the check's Program files instead of listing the
- * project again, and no second check follows (samchon/ttsc#2012).
+ * project's resident check, as the consumer's own watch does. Every resident
+ * check of a listed project publishes its plugin and project inputs through the
+ * watch before reading them, and stale workspace-ownership inputs mark the
+ * project and start a cycle. The watch then takes the check's Program files
+ * instead of listing the project again, and no second check follows
+ * (samchon/ttsc#2012).
  *
  * Any other project first reached in a cycle is checked before its watchers
  * exist, so an edit between that check's reads and the registration would go
@@ -180,6 +181,7 @@ export class WorkspaceProjectWatch {
         if (fresh) {
           await topology.refresh(false);
           if (this.closed) return;
+          unit.listed = true;
         }
         const republished = await this.publish(unit, captured);
         if (this.closed) return;
@@ -334,10 +336,12 @@ export class WorkspaceProjectWatch {
     const change = unit.pending.take();
     const revision = unit.topology?.membershipRevision;
     unit.revision = revision;
-    const observed = this.observe(
-      config,
-      registration === "watched" ? unit : undefined,
-    );
+    // Every resident check of a listed project publishes through its watch,
+    // not only the first: a captured publication would reach `settle`, whose
+    // key comparison can start a reloading verification per cycle (#2012).
+    const direct =
+      this.operations.createSession !== undefined && unit.listed === true;
+    const observed = this.observe(config, direct ? unit : undefined);
     let result: TtscBuildResult;
     try {
       result = await this.runUnitCheck(unit, observed.options, change);
@@ -359,10 +363,7 @@ export class WorkspaceProjectWatch {
       unit.captured = undefined;
       unit.dirty = true;
       unit.pending.push(undefined, true);
-    } else if (
-      registration === "watched" &&
-      unit.topology!.membershipRevision === revision
-    ) {
+    } else if (direct && unit.topology!.membershipRevision === revision) {
       // The check's own Program stands in for a second listing (#1865); the
       // worker applies it only at the revision the check saw, and a membership
       // change since then already marked the project.
@@ -394,6 +395,7 @@ export class WorkspaceProjectWatch {
   ): Promise<"refused" | "watched"> {
     try {
       await this.createTopology(config, unit).refresh(false);
+      unit.listed = true;
       return "watched";
     } catch (error) {
       if (!this.closed) this.callbacks.onError(config, error);
@@ -802,6 +804,8 @@ interface Unit {
   captured?: Captured;
   delegated: readonly string[];
   dirty: boolean;
+  /** The watch's listing succeeded, so a resident check publishes through it. */
+  listed?: boolean;
   owner?: string;
   pending: PendingResidentCheckWatchChanges;
   programFiles?: readonly string[];

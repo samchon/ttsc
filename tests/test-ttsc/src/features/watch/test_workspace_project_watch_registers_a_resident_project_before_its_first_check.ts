@@ -25,7 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    with the check's `programFiles`; settle and replay add nothing.
  * 2. Report an input edit, a stale workspace-ownership input and a membership
  *    change during three first checks; require a cycle request for each and
- *    exactly one recheck with the expected delta.
+ *    exactly one recheck with the expected delta, which also publishes through
+ *    its watch and runs no verifying check.
  * 3. Refuse one registration and fail one post-check refresh; require the error,
  *    no publication to the refused watch and a reload next cycle.
  * 4. Close while a registration lists; require no check, a closed watch and no
@@ -200,6 +201,8 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     revision: number,
   ): string[] => [
     `run ${JSON.stringify(change)}`,
+    "setExtraInputs plugin.cjs",
+    "setProjectInputs",
     "read",
     `refresh:true@${revision} ${source(target)}`,
   ];
@@ -215,7 +218,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   assert.deepEqual(
     log(moved).slice(5),
     recheck(moved, { reload: true }, 1),
-    "unchanged inputs are not republished and need no verifying check",
+    "a recheck publishes through its watch and needs no verifying check",
   );
   assert.equal(changes.length, 3, "the rechecks found nothing new");
 
@@ -231,7 +234,13 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   assert.equal(log(refused).length, 3, "settle publishes to no refused watch");
   await cycle([refused, failing]);
   assert.deepEqual(log(refused).slice(3, 5), ['run {"reload":true}', "read"]);
-  assert.deepEqual(log(failing).slice(6, 8), ['run {"reload":true}', "read"]);
+  assert.deepEqual(log(failing).slice(6), [
+    'run {"reload":true}',
+    "setExtraInputs plugin.cjs",
+    "setProjectInputs",
+    "read",
+    `refresh:true@0 ${source(failing)}`,
+  ]);
 
   // 4. Closing during a registration starts no check and no later registration.
   const closingCycle = watch.checksAsync()(consumer, [closing, queued]);
