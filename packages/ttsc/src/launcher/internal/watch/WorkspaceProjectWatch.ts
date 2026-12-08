@@ -49,7 +49,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A project registered only after its check, or republished, is checked again instead of being assumed unchanged; a project whose watch cannot register is checked on every cycle.
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state reuse, replay, closing, the registration order of resident checks and the registration window the second check closes for the others.
  * @evidence contracts/portability.md#os-neutral-implementation Each project's watch is an AsyncWatchTopology, which owns native identity and backend policy; this owner handles config paths as the checks report them.
- * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one listing of its root project and one resident check, while a project it references lists at registration and again when the check's report is applied (#2016); elsewhere a project's second check runs once per registration or changed publication.
+ * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one resident check, whose report answers its root project's first membership, while a project it references lists once at registration, and again only when the registered directories hold an entry its listing never read (#2016); elsewhere a project's second check runs once per registration or changed publication.
  * @evidence contracts/performance.md#reuse-equivalent-work A stored result stands for a project until its own inputs change, which is the one-shot check's result for unchanged inputs. A resident check's reported Program files stand in for the topology's post-check listing.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Results, delegations, resident sessions and topologies are held per reached project and released once no cycle reaches it; close awaits every topology's and resident session's closure.
  */
@@ -116,12 +116,12 @@ export class WorkspaceProjectWatch {
    *
    * @returns An async hook that checks a new or changed project through its
    *   resident session and replays unchanged projects.
-   * @evidence contracts/common.md#principled-implementation Shares the cycle-claiming queue with `checks` while running each dirty project through its own resident session with the coalesced watch changes it observed. A new project's watch lists its inputs before the session reads them and receives each publication before the read it covers, as the consumer's `runWatch` orders its own topology and build.
+   * @evidence contracts/common.md#principled-implementation Shares the cycle-claiming queue with `checks` while running each dirty project through its own resident session with the coalesced watch changes it observed. A new project's watch registers before the session reads its inputs and receives each publication before the read it covers, as the consumer's `runWatch` orders its own topology and build.
    * @evidence contracts/common.md#clear-and-simple-design Reuses `createWorkspaceProjectChecks.async`, `ResidentCheckWatchSession` and `PendingResidentCheckWatchChanges` instead of duplicating residency logic; the session already proves workspace-ownership inputs through `onStaleWatchInputs`.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unregistered or dirty projects always run their real check; a refused registration leaves the project marked for a reload instead of trusting the check; resident sessions close when a project leaves delegation or the watch closes.
    * @evidence contracts/common.md#meaningful-documentation Native prose states resident per-project sessions, registration before a new project's check, refusal handling and unchanged replay.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and process lifecycles remain owned by `ResidentCheckWatchSession` and `AsyncWatchTopology`.
-   * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh. A new project costs one listing of its root project and one resident check (a referenced project lists again when the report is applied), where registering after the check cost a listing, a second plugin resolution and a second Program load, check and lint.
+   * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh. A new project costs one resident check, whose report answers its root project's first membership (a referenced project lists at registration, and again only when the registered directories hold an entry its listing never read), where registering after the check cost a listing, a second plugin resolution and a second Program load, check and lint.
    * @evidence contracts/performance.md#reuse-equivalent-work Retains one resident session and cached result per reached delegated project until its own inputs move or it leaves the delegation graph. The first check's `programFiles` replace the post-check listing only while the topology's membership revision still equals the one the check saw.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Evicted units close both their topology and resident session; `close()` awaits all topologies and sessions, including a topology registered before a check that `close()` interrupted.
    */
@@ -402,7 +402,7 @@ export class WorkspaceProjectWatch {
     });
     if (registration === "refused") {
       // Without a registered watch, only a fresh reload can stand for it, and
-      // settle publishes nothing to a topology whose listing failed. The next
+      // settle publishes nothing to a topology whose registration failed. The next
       // cycle runs that reload; the refused watch is not registered again.
       unit.captured = undefined;
       unit.dirty = true;
@@ -419,9 +419,10 @@ export class WorkspaceProjectWatch {
   }
 
   /**
-   * Create a new project's watch and list its inputs before its first check.
+   * Create a new project's watch and register it before its first check, whose
+   * report answers the project's first membership.
    *
-   * @returns Whether the listing registered; a refusal is reported here and
+   * @returns Whether the watch registered; a refusal is reported here and
    *   leaves the topology for later cycles to publish to.
    */
   private async register(
@@ -430,8 +431,8 @@ export class WorkspaceProjectWatch {
   ): Promise<"refused" | "watched"> {
     try {
       // The check that follows reads every directory after this registration
-      // and reports its membership, which re-resolves it in place of a second
-      // listing (#2016).
+      // and reports its membership, which answers the root project in place of
+      // a listing before and after it (#2016).
       await this.createTopology(config, unit).refresh(
         false,
         undefined,
@@ -849,7 +850,7 @@ interface Unit {
   captured?: Captured;
   delegated: readonly string[];
   dirty: boolean;
-  /** The watch's listing succeeded, so a resident check publishes through it. */
+  /** The watch registered, so a resident check publishes through it. */
   listed?: boolean;
   /**
    * What a check reported for `settle` to hand the watch: its Program files at

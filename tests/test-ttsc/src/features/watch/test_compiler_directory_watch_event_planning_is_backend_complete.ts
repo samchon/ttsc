@@ -29,7 +29,7 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change, rearm and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
- * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform keeping the name rules, a read versus a write of every source kind on each platform, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
+ * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform keeping the name rules, a read versus a write of every source kind on each platform, and a package.json changed before, after or within the slack of the listing's start, whole-second times keeping FAT's slack and sub-second times a clock lag's (or with no time known), separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
  * @evidence contracts/testing.md#execution-ownership Executes planner and identity policy in one source-unit process with supplied virtual filesystem operations; no native watch, filesystem case query, compiler or child process is needed.
  */
 export const test_compiler_directory_watch_event_planning_is_backend_complete =
@@ -275,7 +275,8 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       readSince?: number;
       event?: string;
     }) => timed({ changed: manifest, ...props });
-    // Two seconds of slack cover FAT's file-time granularity.
+    // A whole-second time may come from FAT's two-second granularity, so two
+    // seconds of slack cover it; a sub-second time proves a finer one.
     assert.equal(
       json({ changedAt: listedAt - 60_000, readSince: listedAt }),
       false,
@@ -287,9 +288,19 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       "a package.json written after the listing started lists",
     );
     assert.equal(
-      json({ changedAt: listedAt - 1_500, readSince: listedAt }),
+      json({ changedAt: listedAt - 1_000, readSince: listedAt }),
       true,
-      "a write within the file-time slack of the listing lists",
+      "a whole-second write within FAT's slack of the listing lists",
+    );
+    assert.equal(
+      json({ changedAt: listedAt - 1_500, readSince: listedAt }),
+      false,
+      "a sub-second write well before the listing lists nothing",
+    );
+    assert.equal(
+      json({ changedAt: listedAt - 50.5, readSince: listedAt }),
+      true,
+      "a sub-second write within a coarse clock's lag of the listing lists",
     );
     assert.equal(
       json({ changedAt: listedAt - 60_000 }),

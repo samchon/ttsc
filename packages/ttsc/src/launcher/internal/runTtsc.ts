@@ -804,9 +804,10 @@ function runWatch(
         }
       } else if (!completed && !closed) {
         try {
-          // A build that threw reported no membership, so a registration
-          // waiting for that report lists (#2016). Otherwise the next build
-          // reads whatever this one missed, and its report re-resolves.
+          // A build that threw reported no membership, so a registration or a
+          // first membership waiting for that report lists (#2016). Otherwise
+          // the next build reads whatever this one missed, and its report
+          // re-resolves.
           await watch.refresh(
             true,
             undefined,
@@ -1080,8 +1081,9 @@ function runWatch(
   });
   const start = async (): Promise<void> => {
     // The first build reads every directory after this registration and
-    // reports its membership, which re-resolves it in place of a second
-    // listing (#2016).
+    // reports its membership, which answers the root project in place of a
+    // listing before and after it, as tsc's watch reads its first Program
+    // (#2016).
     await topology!.refresh(false, undefined, undefined, "reportFollows");
     if (closed) return;
     process.stdout.write(`[ttsc] watching ${watchMessagePath(cwd, root)}\n`);

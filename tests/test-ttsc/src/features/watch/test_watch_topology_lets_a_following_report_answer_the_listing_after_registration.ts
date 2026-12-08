@@ -13,33 +13,39 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a refresh a reporting build follows lists each project once, and
- * that the build's report still re-resolves what the registration window can
- * hide (samchon/ttsc#2016).
+ * Verifies a watch a reporting build follows lists only what no report answers,
+ * and still re-resolves what the registration window can hide
+ * (samchon/ttsc#2016).
  *
- * After registering its watchers, a topology listed the whole Program a second
- * time, so that a file created between the listing and the registration was not
- * stranded. The build that starts right after the refresh reads every directory
- * after the registration, so its report answers the same question. In a
- * monorepo the second listing cost one more compiler run per project at
- * startup.
+ * The root project was listed before the first build and every project again
+ * after registration, so that a file created between the listing and the
+ * registration was not stranded. The build that follows reads every directory
+ * itself and reports its Program, as tsc's watch reads its first Program, and
+ * an entry the registration window hid is still on disk, so the registered
+ * directories are inspected for one instead. In a monorepo each listing cost
+ * one more compiler run per project.
  *
- * 1. Refresh before a build over a project referencing a library, create an app
- *    source with no event, and apply the build's report naming it: assert one
- *    listing each before the report, the library alone listed again at it, no
- *    rebuild since the build compiled the source, the source's edit heard, and
- *    no listing at the next report.
- * 2. Apply reports adding a source in a directory nothing watched, and a source
- *    the referenced library gained: assert each rebuilds, except the first
- *    under the recursive Windows backend, whose watcher heard the directory.
- * 3. A refresh with no following build lists each project twice, as before.
- * 4. Refresh before a build that throws, then after another that throws: assert
- *    the first refresh after a throw lists both projects, and the second, with
- *    no registration waiting, lists nothing.
+ * 1. Start a project referencing a library before a build, create an app source
+ *    with no event, and apply the build's report, begun after every write:
+ *    assert only the library listed, nothing listed at the report, no rebuild,
+ *    the created source's edit heard, and nothing listed at the next report.
+ * 2. Apply the same report as begun before the created source's write, and a later
+ *    report adding a source in a new directory, begun before or after its
+ *    write: assert the first rebuilds, and the later one only when begun
+ *    before, except under the recursive Windows backend, whose watcher heard
+ *    it.
+ * 3. Create a library source between its listing and the registration: assert the
+ *    registration's inspection, which waits for the report, lists both projects
+ *    again and rebuilds for it.
+ * 4. Refresh with no following build: assert each project lists once, and twice
+ *    when a source appeared between the listing and the registration.
+ * 5. Start before a build that throws, then after another that throws: assert the
+ *    first refresh after a throw lists both projects, and the second, with
+ *    nothing waiting, lists nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
- * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root) and which file appeared without an event, so listing counts and the heard edit are authored from the issue's contract.
- * @evidence contracts/testing.md#distinguishing-cases A following report versus none separates one listing from two; the awaited report lists the referenced project while a later report lists nothing; a missing report falls back to listing both, and a throwing build lists only while a registration waits; the awaited report announces nothing unless a referenced project it does not cover moved or it adds a member no watcher heard, and the created source's edit is heard only if the report was applied.
+ * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.
+ * @evidence contracts/testing.md#distinguishing-cases A report begun after a write versus before it separates no rebuild from a rebuild; a registration window with versus without a new entry separates a kept listing from a second one; a missing report falls back to listing, and a throwing build lists only while something waits for a report; the created source's edit is heard only if the report was applied.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lets_a_following_report_answer_the_listing_after_registration(): Promise<void> {
@@ -65,8 +71,20 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       references: [{ path: "../lib" }],
     }),
   );
+  // A build begun after every write so far, or before the next one: the file
+  // times are compared against it with two seconds of slack.
+  const after = () => Date.now() + 5_000;
+  const before = () => Date.now() - 5_000;
 
-  const open = (library: string[] = [shared]) => {
+  const open = (
+    options: {
+      library?: string[];
+      /** Runs once after the library's next listing answered. */
+      afterLibraryListing?: () => void;
+    } = {},
+  ) => {
+    const library = options.library ?? [shared];
+    let afterLibraryListing = options.afterLibraryListing;
     const listed: string[] = [];
     const changes: WatchInputChange[] = [];
     const recorder = recordWatchers(watchDirectoryThroughFsWatch);
@@ -91,40 +109,51 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       (project) => {
         const name = path.basename(path.dirname(project.path));
         listed.push(name);
-        return name === "lib" ? [...library] : [main];
+        if (name !== "lib") return [main];
+        const answer = [...library];
+        afterLibraryListing?.();
+        afterLibraryListing = undefined;
+        return answer;
       },
     );
-    return { changes, listed, recorder, topology };
+    return { changes, library, listed, recorder, topology };
   };
   const settled = async () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     await settleWatchEvents();
   };
+  const rebuilds = (changes: WatchInputChange[]) =>
+    changes.some(
+      (change) =>
+        change.kind === "compiler" &&
+        "invalidate" in change &&
+        change.invalidate === true,
+    );
 
-  // 1. One listing per project before a reporting build; the build's report
-  // answers a source created in a watched directory.
+  // 1. The build's report answers the root project's first membership, and a
+  // library nothing new reached keeps its listing.
   const watch = open();
   try {
     watch.topology.refresh(false, undefined, "reportFollows");
     await settled();
-    assert.deepEqual(watch.listed.sort(), ["app", "lib"]);
+    assert.deepEqual(
+      watch.listed,
+      ["lib"],
+      "the app's first membership waits for the report",
+    );
     watch.listed.length = 0;
 
     // A source created before the build read the directories, without an
     // event, reaches the watch through the build's report.
     const created = write("app/src/created.ts", "export const created = 1;\n");
-    watch.topology.refresh(true, [main, created]);
+    watch.topology.refresh(true, [main, created], undefined, after());
     await settled();
-    assert.deepEqual(
-      watch.listed,
-      ["lib"],
-      "the report answers the app; the library lists as it would have",
-    );
+    assert.deepEqual(watch.listed, [], "the report lists no project");
     // The build compiled the created source itself, so its report starts no
     // rebuild; the source's next edit does.
-    assert.equal(
-      watch.changes.length,
-      0,
+    assert.deepEqual(
+      watch.changes,
+      [],
       `the build's own report starts no rebuild: ${JSON.stringify(watch.changes)}`,
     );
     fs.appendFileSync(created, "export const more = 1;\n");
@@ -142,7 +171,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     watch.listed.length = 0;
 
     // Later reports list nothing.
-    watch.topology.refresh(true, [main, created]);
+    watch.topology.refresh(true, [main, created], undefined, after());
     await settled();
     assert.deepEqual(watch.listed, []);
     fs.rmSync(created);
@@ -150,68 +179,109 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     watch.topology.close();
   }
 
-  // 2. A member no watcher heard was not the build's own: an edit after the
-  // build read it reached nothing, so its report rebuilds. A referenced
-  // project the report does not cover lists anew, and a source it gained was
-  // never compiled by that build.
-  const rebuilds = (changes: WatchInputChange[]) =>
-    changes.some(
-      (change) =>
-        change.kind === "compiler" &&
-        "invalidate" in change &&
-        change.invalidate === true,
-    );
-  const unwatched = open();
+  // 2. A member that changed after its build began was perhaps read before
+  // the change, so it rebuilds unless a watcher heard its directory.
+  const late = open();
   try {
-    unwatched.topology.refresh(false, undefined, "reportFollows");
+    late.topology.refresh(false, undefined, "reportFollows");
     await settled();
+    const begun = before();
+    const created = write("app/src/created.ts", "export const created = 1;\n");
+    late.topology.refresh(true, [main, created], undefined, begun);
+    await settled();
+    assert.ok(
+      rebuilds(late.changes),
+      `a first report's member written after its build began rebuilds: ${JSON.stringify(late.changes)}`,
+    );
+    late.changes.length = 0;
+
     const nested = write(
       "app/src/nested/nested.ts",
       "export const nested = 1;\n",
     );
-    unwatched.changes.length = 0;
-    unwatched.topology.refresh(true, [main, nested]);
+    late.topology.refresh(true, [main, created, nested], undefined, after());
+    await settled();
+    assert.deepEqual(
+      late.changes,
+      [],
+      `a member written before its build began needs no rebuild: ${JSON.stringify(late.changes)}`,
+    );
+    const deeper = write(
+      "app/src/nested/deeper/deeper.ts",
+      "export const deeper = 1;\n",
+    );
+    late.topology.refresh(
+      true,
+      [main, created, nested, deeper],
+      undefined,
+      before(),
+    );
     await settled();
     assert.equal(
-      rebuilds(unwatched.changes),
+      rebuilds(late.changes),
       process.platform !== "win32",
-      `a member in an unwatched directory rebuilds unless a recursive watcher heard it: ${JSON.stringify(unwatched.changes)}`,
+      `a member written after its build began, in a directory nothing watched, rebuilds unless a recursive watcher heard it: ${JSON.stringify(late.changes)}`,
     );
+    fs.rmSync(created);
     fs.rmSync(path.dirname(nested), { recursive: true });
   } finally {
-    unwatched.topology.close();
+    late.topology.close();
   }
-  const library = [shared];
-  const referenced = open(library);
+
+  // 3. A library source created between the library's listing and the
+  // registration announced itself to nothing. The registration's inspection
+  // waits for the report, which names the app's members, then finds it and
+  // lists again.
+  let gained: string | undefined;
+  const referenced = open({
+    afterLibraryListing: () => {
+      gained = write("lib/src/gained.ts", "export const gained = 1;\n");
+    },
+  });
   try {
     referenced.topology.refresh(false, undefined, "reportFollows");
     await settled();
-    const gained = write("lib/src/gained.ts", "export const gained = 1;\n");
-    library.push(gained);
-    referenced.changes.length = 0;
-    referenced.topology.refresh(true, [main]);
+    referenced.library.push(gained!);
+    referenced.listed.length = 0;
+    referenced.topology.refresh(true, [main], undefined, after());
     await settled();
+    assert.deepEqual(referenced.listed.sort(), ["app", "lib"]);
     assert.ok(
       rebuilds(referenced.changes),
-      `a referenced project's new source rebuilds: ${JSON.stringify(referenced.changes)}`,
+      `a referenced project's hidden source rebuilds: ${JSON.stringify(referenced.changes)}`,
     );
-    fs.rmSync(gained);
+    fs.rmSync(gained!);
   } finally {
     referenced.topology.close();
   }
 
-  // 3. Without a following build the registration lists again.
+  // 4. Without a following build the registration lists again only when its
+  // directories hold an entry no listing read.
   const plain = open();
   try {
     plain.topology.refresh(false);
     await settled();
-    assert.deepEqual(plain.listed.sort(), ["app", "app", "lib", "lib"]);
+    assert.deepEqual(plain.listed.sort(), ["app", "lib"]);
   } finally {
     plain.topology.close();
   }
+  let hidden: string | undefined;
+  const window = open({
+    afterLibraryListing: () => {
+      hidden = write("lib/src/hidden.ts", "export const hidden = 1;\n");
+    },
+  });
+  try {
+    window.topology.refresh(false);
+    await settled();
+    assert.deepEqual(window.listed.sort(), ["app", "app", "lib", "lib"]);
+    fs.rmSync(hidden!);
+  } finally {
+    window.topology.close();
+  }
 
-  // 4. A build that throws reports nothing, so the refresh after it lists
-  // while the registration waits; later throwing builds leave the next
+  // 5. A build that throws reports nothing, so the refresh after it lists
+  // while anything waits for a report; later throwing builds leave the next
   // build's report to re-resolve.
   const failed = open();
   try {

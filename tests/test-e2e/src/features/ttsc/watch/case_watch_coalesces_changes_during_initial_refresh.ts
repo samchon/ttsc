@@ -8,21 +8,24 @@ import {
 import { WatchSession } from "../../../internal/ttsc/internal/watch";
 
 /**
- * Verifies one startup build consumes a source added during the first listing.
+ * Verifies a watch starts without listing its root project, and consumes a
+ * source its first build missed with one listing and one more build.
  *
- * The first build reads every directory after the watchers register, so its
- * report brings the source the listing missed into the watch without a second
- * listing or a second build (samchon/ttsc#2016).
+ * The first build reads every directory and reports its Program, so it answers
+ * the root project's first membership as tsc's watch reads it from its first
+ * Program; a startup listing cost one more whole compiler run
+ * (samchon/ttsc#2016). A source created after that build read its directory is
+ * in no report, so the directories the report registers are inspected for it.
  *
- * 1. List only the original source while adding a second source to the project.
- * 2. Require one listing and one startup build that saw both sources, and no
- *    delayed duplicate.
+ * 1. Start a watch whose compiler creates a second source after reading the first.
+ * 2. Require no listing before the first build, which saw one source, then one
+ *    listing and one more build that saw both, and no delayed duplicate.
  * 3. Edit the added source and require it to start the next build, which names it
  *    without invalidating membership.
  *
- * @evidence contracts/testing.md#behavioral-verification A real CLI and its topology worker consume a scripted compiler's membership. The launcher acknowledges one successful build with both sources after one listing, whose report starts no further build, and the added source's edit starts the next as a named change. The quiet interval gives an untracked debounce callback time to fire.
- * @evidence contracts/testing.md#independent-expectations The script creates the second source during the first listing, records each listing it runs and returns both paths thereafter. It must record one listing; the transcript must show exactly one startup build start and completion that saw both sources, then a cycle naming exactly the added source.
- * @evidence contracts/testing.md#distinguishing-cases Owns a source the first listing missed and startup batching: a second listing adds a recorded listing, a rebuild for the report adds a build, and an added source the watch never tracked reaches the next cycle as an invalidation or a reload instead of a named change. The resident check corpus separately exercises later source edits, membership changes and configuration reloads.
+ * @evidence contracts/testing.md#behavioral-verification A real CLI and its topology worker consume a scripted compiler's membership. The launcher starts its first build without a listing, lists once after that build's report, rebuilds once with both sources, and the added source's edit starts the next as a named change. The quiet interval gives an untracked debounce callback time to fire.
+ * @evidence contracts/testing.md#independent-expectations The script creates the second source after its first build reads, records each listing it runs and reports only the sources that existed when it read. It must record one listing, after the first build; the transcript must show exactly two builds before the edit, the first seeing one source and the second both, then a cycle naming exactly the added source.
+ * @evidence contracts/testing.md#distinguishing-cases Owns startup without a listing and a source the first build missed: a startup listing logs a listing before the first build completes, a report that strands the source leaves no second build, a listing per registration records more listings, and an added source the watch never tracked reaches the next cycle as an invalidation or a reload instead of a named change. The resident check corpus separately exercises later source edits, membership changes and configuration reloads.
  * @evidence contracts/testing.md#execution-ownership The Linux arm64 watch-startup-coalescing receipt runs this case against the built launcher and the executable scripted compiler. WatchSession joins the launcher on exit.
  * @evidence contracts/e2e.md#necessary-boundary The launcher's startup refresh, first build and the worker's application of that build's report cross the worker IPC boundary in order; direct topology calls do not exercise that ordering.
  * @evidence contracts/e2e.md#shared-execution One watch and project use the script launcher fixture's shared native executable preparation. The script controls membership timing without building plugin artifacts.
@@ -47,10 +50,12 @@ if (args.includes("--listFilesOnly")) {
   fs.appendFileSync(path.join(process.cwd(), "listings.log"), "listing;");
   console.log(source);
   if (fs.existsSync(added)) console.log(added);
-  else fs.writeFileSync(added, "export const added = true;\\n");
 } else {
-  console.log("compiler saw " + (fs.existsSync(added) ? "both sources" : "one source"));
-  if (args.includes("--listFiles")) console.log(source + "\\n" + added);
+  const saw = fs.existsSync(added);
+  console.log("compiler saw " + (saw ? "both sources" : "one source"));
+  if (args.includes("--listFiles"))
+    console.log(saw ? source + "\\n" + added : source);
+  if (!saw) fs.writeFileSync(added, "export const added = true;\\n");
 }
 `,
   );
@@ -67,34 +72,45 @@ if (args.includes("--listFilesOnly")) {
     env: { TTSC_WATCH_DEBUG_INPUTS: "1" },
   });
   try {
-    await session.waitForBuilds(1);
+    await session.waitForBuilds(2);
     await session.waitForIdle();
     await session.waitForSettled();
     const transcript = session.transcript();
     assert.equal(
       transcript.match(/\[ttsc\] rebuilding at/g)?.length,
-      1,
+      2,
       transcript,
     );
     assert.equal(
       transcript.match(/\[ttsc\] watch build complete/g)?.length,
-      1,
+      2,
       transcript,
     );
-    assert.match(transcript, /compiler saw both sources/);
-    // The startup refresh listed once; the build's report stood for the
-    // re-resolution after registration.
+    assert.deepEqual(
+      [...transcript.matchAll(/compiler saw (one source|both sources)/g)].map(
+        (match) => match[1],
+      ),
+      ["one source", "both sources"],
+      transcript,
+    );
+    // No listing ran before the first build completed; the inspection after
+    // its report found the source it missed and listed once.
+    assert.ok(
+      transcript.indexOf("[ttsc:debug] compiler listing") >
+        transcript.indexOf("[ttsc] watch build complete"),
+      transcript,
+    );
     assert.equal(
       fs.readFileSync(path.join(root, "listings.log"), "utf8"),
       "listing;",
     );
-    // The build's report brought the added source into the watch, so its edit
-    // names it rather than invalidating membership.
+    // The listing brought the added source into the watch, so its edit names
+    // it rather than invalidating membership.
     fs.appendFileSync(
       path.join(root, "src", "added.ts"),
       "export const more = true;\n",
     );
-    await session.waitForBuilds(2);
+    await session.waitForBuilds(3);
     const cycles = [
       ...session.transcript().matchAll(/\[ttsc:debug\] cycle (\{.*\})/g),
     ].map((match) => JSON.parse(match[1]!) as unknown);

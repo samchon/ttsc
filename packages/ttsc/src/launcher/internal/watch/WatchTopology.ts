@@ -34,7 +34,10 @@ import type { WatchInputChange } from "./WatchInputChange";
 import { WatchPaths } from "./WatchPaths";
 import { inspectCreatedDirectory } from "./inspectCreatedDirectory";
 import { literalGlobRoot } from "./literalGlobRoot";
-import { planCompilerDirectoryWatchEvent } from "./planCompilerDirectoryWatchEvent";
+import {
+  changedBeforeRead,
+  planCompilerDirectoryWatchEvent,
+} from "./planCompilerDirectoryWatchEvent";
 import { projectInputActiveWatchDirectories } from "./projectInputActiveWatchDirectories";
 import { projectInputAvailableWatchDirectory } from "./projectInputAvailableWatchDirectory";
 import { projectInputCompilerOutputContains } from "./projectInputCompilerOutputContains";
@@ -43,6 +46,7 @@ import { projectInputMembershipInvalidatesProgram } from "./projectInputMembersh
 import { projectInputReloadEventShouldNotify } from "./projectInputReloadEventShouldNotify";
 import { projectInputReplacementStrandsWatchers } from "./projectInputReplacementStrandsWatchers";
 import { projectInputTopologyMayAffect } from "./projectInputTopologyMayAffect";
+import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHoldInputs";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { syncWatchers } from "./syncWatchers";
 import { watchDirectory } from "./watchDirectory";
@@ -73,13 +77,36 @@ import { watchDirectory } from "./watchDirectory";
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
  * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
- * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files. Notifications delivered in one poll iteration share reconciliation in the check phase. Project-input attribution borrows one scan's deltas and identity transaction.
+ * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Project-input attribution borrows one scan's deltas and identity transaction.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
  */
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
-  private compilerPostRegistrationMembershipRefresh = false;
+  /**
+   * Directories a registration newly covered, by key, whose entries the next
+   * post-registration reconciliation inspects (#2016).
+   */
+  private compilerPostRegistrationDirectories = new Map<string, string>();
+  /**
+   * The directory watchers before the first registration the pending
+   * reconciliation covers, or undefined when none of them heard anything: a
+   * build's first report replaces a root project nothing listed.
+   */
+  private compilerPostRegistrationHeard:
+    | ReadonlyMap<string, unknown>
+    | undefined;
+  /**
+   * A registration's directories whose inspection waits for the report that
+   * re-resolves membership: before it, nothing knows the root project's
+   * members, so every source of theirs would look new.
+   */
+  private awaitedRegistration:
+    | {
+        directories: Map<string, string>;
+        heard: ReadonlyMap<string, unknown> | undefined;
+      }
+    | undefined;
   private compilerPostRegistrationReconciliationScheduled = false;
   private compilerPostRegistrationSkipUnobservedProjectInputWatchRoots = true;
   private compilerPostRegistrationReuseListings = true;
@@ -88,8 +115,9 @@ export class WatchTopology {
    * report instead of a listing (#2016). A refresh made just before a build
    * registers its watchers before that build reads the directories, so the
    * build's Program already answers what a listing after registration would.
-   * The report answers the root project; every other project lists when it is
-   * applied, and any refresh that lists settles it too.
+   * The report answers the root project; every other project keeps its listing
+   * unless the registration's inspection found an entry its listing never read,
+   * and any refresh that lists settles it too.
    */
   private membershipAwaitsReport = false;
   private directories = new Map<string, string>();
@@ -267,11 +295,23 @@ export class WatchTopology {
    * A caller that starts a build right after this refresh, and reports that
    * build's membership, passes the `"reportFollows"` mode. Membership
    * re-resolution after this refresh's watcher registration then waits for that
-   * report instead of listing the whole Program a second time (#2016). A build
-   * that completes without a report leaves the caller to refresh without
+   * report instead of listing the whole Program a second time (#2016), and a
+   * root project nothing listed yet is not listed at all: the build's report
+   * answers its first membership, as tsc's watch reads it from its first
+   * Program. Until then, events below the root project wait for that report. A
+   * build that completes without a report leaves the caller to refresh without
    * `programFiles`, which lists. A build that throws passes the
    * `"reportFailed"` mode, which lists only while a registration still waits
-   * for a report: the next build reads whatever a throwing one missed.
+   * for a report or the root project was never listed: the next build reads
+   * whatever a throwing one missed.
+   *
+   * A report's `readSince` is a time at or before the build's first read, such
+   * as when the caller's membership revision last moved. A member the report
+   * adds in a directory no watcher heard rebuilds only when it changed at or
+   * after that time, since an earlier edit is one the build read; the
+   * directories the report registers are inspected for an entry the build never
+   * read in place of a second listing. Without it, every such member rebuilds
+   * and every registration lists.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -279,22 +319,26 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
-   * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work while actual compiler membership is refreshed rather than inferred from quiet notifications; a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing (#2016).
+   * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
   public refresh(
     notify: boolean,
     programFiles?: readonly string[],
     mode?: "reportFailed" | "reportFollows",
+    readSince?: number,
   ): void {
-    if (mode === "reportFailed" && !this.membershipAwaitsReport) return;
-    this.refreshCompilerInputs(
-      notify,
-      false,
-      false,
-      programFiles,
-      mode === "reportFollows",
-    );
+    if (
+      mode === "reportFailed" &&
+      !this.membershipAwaitsReport &&
+      !this.rootListingPending()
+    )
+      return;
+    this.refreshCompilerInputs(notify, false, false, programFiles, {
+      listPending: mode !== "reportFollows",
+      readSince,
+      reportFollows: mode === "reportFollows",
+    });
   }
 
   /**
@@ -339,8 +383,13 @@ export class WatchTopology {
    *   loaded its Program reported it, with the same project, arguments and
    *   argument directory a listing would use. It answers the root project in
    *   place of a second compiler run (#1865); referenced projects still list.
-   * @param reportFollows A build starts after this refresh and reports its
-   *   membership, so re-resolution after this registration waits for it.
+   * @param report.reportFollows A build starts after this refresh and reports
+   *   its membership, so re-resolution after this registration waits for it,
+   *   and a root project nothing listed yet waits for it too.
+   * @param report.listPending List a root project whose first membership still
+   *   waits for a report. Only a caller that no report will answer passes it.
+   * @param report.readSince When the build behind `programFiles` began, at the
+   *   latest.
    * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
@@ -348,8 +397,13 @@ export class WatchTopology {
     skipUnobservedProjectInputWatchRoots: boolean,
     reuseListings: boolean = false,
     programFiles?: readonly string[],
-    reportFollows: boolean = false,
+    report: {
+      listPending?: boolean;
+      readSince?: number;
+      reportFollows?: boolean;
+    } = {},
   ): Set<string> | undefined {
+    const reportFollows = report.reportFollows === true;
     this.beginLexicalTransaction();
     const listings = new Map<string, CompilerListing>();
     // resolveWatchTopology asks for the selected root project first.
@@ -358,9 +412,10 @@ export class WatchTopology {
         ? undefined
         : [...programFiles];
     const built = reported !== undefined;
-    // A report that stands for the re-resolution after registration covers
-    // the root project only; every other project lists as it would have.
-    const awaited = built && this.membershipAwaitsReport;
+    let rootProject = true;
+    // Whether the report answers a root project nothing listed: its first
+    // membership, which the build that read it needs no rebuild for.
+    let firstReport = false;
     let moved = false;
     // Whether a project the report does not cover listed other inputs than
     // before: the build that reported never compiled those.
@@ -377,13 +432,37 @@ export class WatchTopology {
         moved ||= last?.selection !== selection;
         const root = reported;
         reported = undefined;
+        const isRoot = rootProject;
+        rootProject = false;
+        if (root !== undefined && last?.pending === true) firstReport = true;
+        // The root project of a refresh a reporting build follows waits for
+        // that report when nothing listed it yet, and keeps waiting through
+        // every refresh no report or listing caller asked for: the report
+        // answers what the events meanwhile could have moved.
+        const pending =
+          isRoot &&
+          root === undefined &&
+          ((last === undefined && reportFollows) ||
+            (last?.pending === true && report.listPending !== true));
+        if (pending) {
+          listings.set(project.path, {
+            inputs: [],
+            pending: true,
+            question,
+            selection,
+            stale: false,
+          });
+          return [];
+        }
         // A build's report answers for the root project. A referenced project
         // keeps its listing until one of its own files or its selection moved:
         // a created or deleted file reaches the refresh its own event starts
-        // (samchon/ttsc#1974).
+        // (samchon/ttsc#1974), and one created before the registration reaches
+        // the registration's inspection.
         const reuse =
           last?.question === question &&
-          (reuseListings || (built && !awaited && !moved && !last.stale));
+          last.pending !== true &&
+          (reuseListings || (built && !moved && !last.stale));
         if (
           process.env.TTSC_WATCH_DEBUG_INPUTS &&
           (root !== undefined || !reuse)
@@ -394,7 +473,12 @@ export class WatchTopology {
               : `[ttsc:debug] compiler listing ${JSON.stringify(project.path)}\n`,
           );
         const listed = root === undefined && !reuse;
-        const since = listed ? Date.now() : last?.since;
+        const since =
+          root !== undefined
+            ? (report.readSince ?? last?.since)
+            : listed
+              ? Date.now()
+              : last?.since;
         const inputs =
           root !== undefined
             ? root
@@ -425,8 +509,14 @@ export class WatchTopology {
     this.resolved = next;
     this.compilerListings = listings;
     // Every project was just listed or answered by a report read after the
-    // registration, so no re-resolution waits any longer.
-    if (!reuseListings) this.membershipAwaitsReport = false;
+    // registration, so no re-resolution waits any longer, unless the root
+    // project still waits for its first report.
+    const rootPending = [...listings.values()][0]?.pending === true;
+    const awaitedRegistration = this.awaitedRegistration;
+    if (!reuseListings && !rootPending) {
+      this.membershipAwaitsReport = false;
+      this.awaitedRegistration = undefined;
+    }
     const selectionChanged =
       this.analysisOnly !== next.analysisOnly ||
       !WatchPaths.mapsEqual(this.reloadFiles, next.reloadFiles) ||
@@ -478,17 +568,19 @@ export class WatchTopology {
     for (const key of [...this.compilerFileSnapshots.keys()]) {
       if (!next.files.has(key)) this.compilerFileSnapshots.delete(key);
     }
+    // When each file a report added last changed, to tell an edit its build
+    // read from one after it.
+    const addedChangedAt = new Map<string, number | undefined>();
     for (const [key, file] of next.files) {
       // Only a file with no stamp yet is seeded. Restamping one that already
       // has a baseline would advance it past a change nobody reported, and the
       // next unnamed event would then read that change as no change at all.
       if (!this.compilerFileSnapshots.has(key)) {
+        const stats = readWatchFileStat(file);
+        if (built) addedChangedAt.set(key, statsChangedAt(stats));
         this.compilerFileSnapshots.set(
           key,
-          compilerFileSnapshot(
-            readWatchFileStat(file),
-            fingerprintProjectInputFile(file),
-          ),
+          compilerFileSnapshot(stats, fingerprintProjectInputFile(file)),
         );
       }
     }
@@ -505,46 +597,81 @@ export class WatchTopology {
         : this.acknowledgeProjectInputCompilerMembership(
             projectInputProgramOverlap,
           );
+    const watchedBefore = new Map(this.directoryWatchers);
     const fileWatcherRegistered = this.syncFileWatchers();
     const directoryWatcherRegistered = this.syncDirectoryWatchers();
     this.syncExtraWatchers();
     this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
-    if (fileWatcherRegistered || directoryWatcherRegistered) {
+    // The report that re-resolves membership inspects what the registration
+    // it answers covered; a listing in its place read those directories.
+    const inspectAwaited =
+      built &&
+      awaitedRegistration !== undefined &&
+      !this.membershipAwaitsReport;
+    if (
+      fileWatcherRegistered ||
+      directoryWatcherRegistered ||
+      firstReport ||
+      inspectAwaited
+    ) {
       // The build that follows reads the directories after this registration,
       // so its report re-resolves membership in place of a second listing.
       if (directoryWatcherRegistered && reportFollows)
         this.membershipAwaitsReport = true;
+      if (inspectAwaited && !firstReport)
+        this.scheduleCompilerPostRegistrationReconciliation(
+          awaitedRegistration.directories,
+          awaitedRegistration.heard,
+          skipUnobservedProjectInputWatchRoots,
+          reuseListings,
+        );
+      // Nothing heard the directories of a first report: events below the
+      // root project waited for it.
       this.scheduleCompilerPostRegistrationReconciliation(
-        directoryWatcherRegistered && !reportFollows,
+        directoryWatcherRegistered || firstReport
+          ? this.newlyCoveredDirectories(
+              firstReport ? undefined : watchedBefore,
+            )
+          : new Map(),
+        firstReport ? undefined : watchedBefore,
         skipUnobservedProjectInputWatchRoots,
         reuseListings,
       );
     }
     let reportedReloads: Set<string> | undefined;
-    // The report a registration waited for is the membership the build itself
-    // compiled, read after the watchers registered: a member it adds needs no
-    // rebuild, and a later edit of one reaches those watchers (#2016). A
-    // referenced project listed anew is not that build's, so its move still
-    // rebuilds, and so does a member it adds in a directory nothing watched:
-    // an edit after the build read it reached no watcher.
+    // A report is the membership the build itself compiled, so a member it
+    // adds needs no rebuild unless an edit after the build read it reached no
+    // watcher: the member lies in a directory nothing heard and changed at or
+    // after the build began (#2016). A first report's directories were heard by
+    // nothing. A referenced project listed anew is not that build's, so its move
+    // still rebuilds, and so does a selection or project-input change, except
+    // on a first report, which the build read as it is.
+    const reportSince = listings.values().next().value?.since;
+    const heard = firstReport ? undefined : this.heardBy(heardDirectories);
     const ownMembership =
-      awaited &&
+      built &&
       !referencedMoved &&
       !selectionChanged &&
-      projectInputProgramOverlap.length === 0 &&
-      compilerProgramMembershipChange.every(
-        (file) =>
-          !next.files.has(this.pathKey(file)) ||
-          this.wasWatched(path.dirname(file), heardDirectories),
-      );
-    if (notify && changed && !ownMembership) {
+      (firstReport || projectInputProgramOverlap.length === 0) &&
+      compilerProgramMembershipChange.every((file) => {
+        const key = this.pathKey(file);
+        if (!next.files.has(key)) return true;
+        if (heard?.(path.dirname(file)) === true) return true;
+        return (
+          reportSince !== undefined &&
+          changedBeforeRead(addedChangedAt.get(key), reportSince)
+        );
+      });
+    if (notify && changed) {
       if (compilerProgramMembershipChange.length !== 0) {
         // The list can arrive ahead of the config or response-file event.
         // Unchanged paths and metadata alone cannot authorize selection reuse.
         reportedReloads = this.reconcileCompilerReloadFiles(true);
         if (reportedReloads.size !== 0) return reportedReloads;
       }
-      if (projectInputProgramChange !== undefined) {
+      if (ownMembership) {
+        // The build compiled this membership itself.
+      } else if (projectInputProgramChange !== undefined) {
         const changedPath =
           projectInputProgramChange.length === 1
             ? projectInputProgramChange[0]
@@ -1178,14 +1305,113 @@ export class WatchTopology {
     return false;
   }
 
+  /** Whether the root project's first membership still waits for a report. */
+  private rootListingPending(): boolean {
+    return this.compilerListings.values().next().value?.pending === true;
+  }
+
   /**
-   * When the earliest compiler listing behind the current membership started,
-   * or undefined when some project's membership has no listing of this topology
-   * behind it (#2018).
+   * The directories of the current topology no watcher in `watchedBefore`
+   * heard, or all of them when nothing heard any.
    */
-  private compilerMembershipReadSince(): number | undefined {
+  private newlyCoveredDirectories(
+    watchedBefore: ReadonlyMap<string, unknown> | undefined,
+  ): Map<string, string> {
+    const covered = new Map<string, string>();
+    const heard =
+      watchedBefore === undefined ? undefined : this.heardBy(watchedBefore);
+    for (const [key, directory] of this.directories)
+      if (heard === undefined || !heard(directory, key))
+        covered.set(key, directory);
+    return covered;
+  }
+
+  /**
+   * `wasWatched` for many directories at once: each ancestor's answer is kept,
+   * so directories sharing a chain walk it once (#2013).
+   */
+  private heardBy(
+    watched: ReadonlyMap<string, unknown>,
+  ): (directory: string, key?: string) => boolean {
+    const answers = new Map<string, boolean>();
+    const heard = (
+      directory: string,
+      key = this.pathKey(directory),
+    ): boolean => {
+      const known = answers.get(key);
+      if (known !== undefined) return known;
+      let answer = watched.has(key);
+      if (!answer && process.platform === "win32") {
+        const parent = path.dirname(directory);
+        answer = parent !== directory && heard(parent);
+      }
+      answers.set(key, answer);
+      return answer;
+    };
+    return heard;
+  }
+
+  /**
+   * Whether the directories a registration newly covered may hold a compiler
+   * input the membership behind the watch never read (#2016).
+   */
+  private registrationMayHideInputs(
+    directories: ReadonlyMap<string, string>,
+    heardBefore: ReadonlyMap<string, unknown> | undefined,
+  ): boolean {
+    const extensions = new Set(
+      [...this.files.values()].map((file) => path.extname(file).toLowerCase()),
+    );
+    const mapped = this.resolved?.mapped ?? [];
+    const heard =
+      heardBefore === undefined ? undefined : this.heardBy(heardBefore);
+    const ownWrites = this.ownWriteDirectories();
+    return registeredDirectoriesMayHoldInputs({
+      changedAt: compilerContentChangedAt,
+      directories: directories.values(),
+      // Outputs and ttsc's own build cache hold nothing the compiler reads,
+      // however recently a build wrote there.
+      settled: (directory) => {
+        const key = this.pathKey(directory);
+        return (
+          directories.has(key) ||
+          this.isCompilerOutputDirectory(directory) ||
+          ownWrites.some((owned) =>
+            WatchPaths.isPathWithin(owned, directory, this.lexicalIdentities),
+          ) ||
+          (heard !== undefined && heard(directory, key))
+        );
+      },
+      known: (file) => {
+        const key = this.pathKey(file);
+        return this.files.has(key) || this.outputFiles.has(key);
+      },
+      readable: (file) => {
+        const name = path.basename(file).toLowerCase();
+        return (
+          ProjectInputWatchRules.projectInputPathMayAffectProgram(file) ||
+          extensions.has(path.extname(name)) ||
+          mapped.some((suffix) => name.endsWith(suffix))
+        );
+      },
+      since: this.compilerMembershipReadSince(true),
+    });
+  }
+
+  /**
+   * When the earliest compiler read behind the current membership started, or
+   * undefined when some project's membership has no read of a known start
+   * behind it (#2018).
+   *
+   * @param skipPending Leave out a root project whose first membership waits
+   *   for a report, which answers it anyway.
+   */
+  private compilerMembershipReadSince(
+    skipPending: boolean = false,
+  ): number | undefined {
     let since: number | undefined;
     for (const listing of this.compilerListings.values()) {
+      if (skipPending && listing.pending === true) continue;
       if (listing.since === undefined) return undefined;
       since =
         since === undefined ? listing.since : Math.min(since, listing.since);
@@ -1199,7 +1425,7 @@ export class WatchTopology {
    */
   private wasWatched(
     directory: string,
-    watched: ReadonlyMap<string, string>,
+    watched: ReadonlyMap<string, unknown>,
   ): boolean {
     for (let current = directory; ; ) {
       if (watched.has(this.pathKey(current))) return true;
@@ -1281,20 +1507,42 @@ export class WatchTopology {
    * handoff window. A real event updates the same stamp first and makes this
    * bounded scan a no-op.
    *
+   * Directory watchers own files not present in the current Program, and an
+   * entry created in a newly covered directory between the membership read and
+   * the registration announced itself to nothing. The directories are inspected
+   * for one (`registeredDirectoriesMayHoldInputs`), and only then is membership
+   * listed again; a whole listing after every registration cost a second
+   * compiler run per project whenever a refresh or a build's report brought a
+   * new directory (#2016). While a report is awaited, the inspection waits for
+   * it: before it, nothing knows the root project's members.
+   *
    * A registration caused only by published plugin inputs answers membership
    * from the last listing as its refresh did: plugin inputs join the watched
    * directories, never the Program, and asking the compiler again for each
    * plugin publication cost a whole-Program listing per publication while a
    * watch started (#1865).
+   *
+   * @param directories The directories the registration newly covered.
+   * @param heardBefore The directory watchers before it, or undefined when
+   *   nothing heard the directories' entries.
    */
   private scheduleCompilerPostRegistrationReconciliation(
-    refreshMembership: boolean,
+    directories: ReadonlyMap<string, string>,
+    heardBefore: ReadonlyMap<string, unknown> | undefined,
     skipUnobservedProjectInputWatchRoots: boolean,
     reuseListings: boolean,
   ): void {
     if (this.closed) return;
-    if (refreshMembership) {
-      this.compilerPostRegistrationMembershipRefresh = true;
+    if (directories.size !== 0) {
+      // The earliest registration's watchers bound what was heard; a later
+      // one's directories are inspected themselves.
+      if (
+        this.compilerPostRegistrationDirectories.size === 0 ||
+        heardBefore === undefined
+      )
+        this.compilerPostRegistrationHeard = heardBefore;
+      for (const [key, directory] of directories)
+        this.compilerPostRegistrationDirectories.set(key, directory);
       this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots =
         this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots &&
         skipUnobservedProjectInputWatchRoots;
@@ -1307,12 +1555,13 @@ export class WatchTopology {
       this.compilerPostRegistrationReconciliationScheduled = false;
       if (this.closed) return;
       this.beginLexicalTransaction();
-      const refreshCompilerMembership =
-        this.compilerPostRegistrationMembershipRefresh;
+      const directories = this.compilerPostRegistrationDirectories;
+      const heardBefore = this.compilerPostRegistrationHeard;
       const skipUnobservedProjectInputWatchRoots =
         this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots;
       const reuseListings = this.compilerPostRegistrationReuseListings;
-      this.compilerPostRegistrationMembershipRefresh = false;
+      this.compilerPostRegistrationDirectories = new Map();
+      this.compilerPostRegistrationHeard = undefined;
       this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots = true;
       this.compilerPostRegistrationReuseListings = true;
 
@@ -1331,11 +1580,23 @@ export class WatchTopology {
       for (const file of changed) {
         this.reportCompilerFileChange(file);
       }
-      if (!refreshCompilerMembership) return;
+      if (directories.size === 0) return;
+      if (this.membershipAwaitsReport) {
+        // The report inspects these once it names the root project's members.
+        const awaited = this.awaitedRegistration;
+        if (awaited === undefined)
+          this.awaitedRegistration = { directories, heard: heardBefore };
+        else {
+          for (const [key, directory] of directories)
+            awaited.directories.set(key, directory);
+          if (heardBefore === undefined) awaited.heard = undefined;
+        }
+        return;
+      }
+      if (!this.registrationMayHideInputs(directories, heardBefore)) return;
       try {
-        // Directory watchers own files not present in the current Program.
-        // Re-resolve even when every tracked stamp is unchanged so a swallowed
-        // startup event cannot strand a newly included source.
+        // An entry no watcher announced may be a newly included source, so
+        // re-resolve even when every tracked stamp is unchanged.
         this.refreshCompilerInputs(
           true,
           skipUnobservedProjectInputWatchRoots,
@@ -1451,7 +1712,12 @@ export class WatchTopology {
       this.fileWatchers.delete(key);
     }
     if (this.syncFileWatchers(skipMissing)) {
-      this.scheduleCompilerPostRegistrationReconciliation(false, true, true);
+      this.scheduleCompilerPostRegistrationReconciliation(
+        new Map(),
+        undefined,
+        true,
+        true,
+      );
     }
   }
 
@@ -2759,10 +3025,18 @@ type DirectoryRefresh = {
  * last-access time moves neither (#2018).
  */
 function compilerContentChangedAt(location: string): number | undefined {
-  const stats = readWatchFileStat(location);
+  return statsChangedAt(readWatchFileStat(location));
+}
+
+/**
+ * The later of a stat's modification and change times, in milliseconds with the
+ * microseconds as a fraction, so a time keeps the granularity its filesystem
+ * recorded it with.
+ */
+function statsChangedAt(stats: fs.BigIntStats | undefined): number | undefined {
   if (stats === undefined) return undefined;
   const latest = stats.mtimeNs > stats.ctimeNs ? stats.mtimeNs : stats.ctimeNs;
-  return Number(latest / 1_000_000n);
+  return Number(latest / 1_000n) / 1_000;
 }
 
 /** Whether two listings name the same inputs in the same order. */
@@ -2783,12 +3057,19 @@ type CompilerListing = {
   /** The parsed config the listing was asked under. */
   selection: string;
   /**
-   * When the compiler listing behind these inputs started, in epoch
-   * milliseconds. A build's report keeps the time of the most recent listing,
-   * which precedes the build's reads unless a listing ran during the build;
-   * then a report that differs from that listing notifies and rebuilds, and a
-   * matching one only makes the time more conservative. Absent when no listing
-   * of this topology ran.
+   * Whether these inputs stand in for a root project nothing listed yet: a
+   * reporting build follows the refresh that registered its watchers, and its
+   * report answers the first membership in place of a startup listing.
+   */
+  pending?: true;
+  /**
+   * When the compiler read behind these inputs started, in epoch milliseconds.
+   * A build's report carries the time the caller's membership revision last
+   * moved, which precedes the build's reads. A report without that time keeps
+   * the time of the most recent listing, which precedes the build's reads
+   * unless a listing ran during the build; then a report that differs from that
+   * listing notifies and rebuilds, and a matching one only makes the time more
+   * conservative. Absent when no read of this topology has a known start.
    */
   since?: number;
   /** Whether one of its files or a config changed since the compiler answered. */

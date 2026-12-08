@@ -47,7 +47,7 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * missing key conservatively routes eligible lexical aliases without merging
  * stored members. `platform` controls rearming, not filesystem case policy.
  *
- * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content event of an untracked file refreshes only when its modification or change time is at or after, or within two seconds of file-time slack before, the start of the listing behind the current membership, since a read moves neither time and every write moves the change time; a Windows directory's content event lists nothing because its recursive backend reports the entries; macOS can report a copy as change, so other platforms keep the name rules.
+ * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content event of an untracked file refreshes only when its modification or change time is at or after, or within the file time's granularity slack before (`changedBeforeRead`), the start of the listing behind the current membership, since a read moves neither time and every write moves the change time; a Windows directory's content event lists nothing because its recursive backend reports the entries; macOS can report a copy as change, so other platforms keep the name rules.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
@@ -282,11 +282,9 @@ function belowMemberFreeOutput(
  * Windows updates a file's last-access time when a process reads it and reports
  * that as `change`, so the first compiler to read the `package.json` files
  * below `node_modules` made the watch list its whole Program again. A write
- * moves the modification and change times; a read moves neither. The slack
- * covers the coarsest file-time granularity in use, FAT's two seconds, so a
- * write just before the listing still lists. The listing time and the file
- * times come from the same clock, which a filesystem served by another machine
- * with a skewed clock does not guarantee.
+ * moves the modification and change times; a read moves neither. The comparison
+ * keeps the slack of the file time's granularity (`changedBeforeRead`), so a
+ * write just before the listing still lists.
  */
 function listedAsItIs(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
@@ -294,11 +292,44 @@ function listedAsItIs(
 ): boolean {
   if (input.readSince === undefined || input.contentChangedAt === undefined)
     return false;
-  const changedAt = input.contentChangedAt(location);
-  return (
-    changedAt !== undefined && changedAt < input.readSince - FILE_TIME_SLACK_MS
-  );
+  return changedBeforeRead(input.contentChangedAt(location), input.readSince);
+}
+
+/**
+ * Whether a path whose content or metadata last changed at `changedAt` was read
+ * as it is by a read that started at `since`, both in epoch milliseconds.
+ *
+ * File times are as coarse as their filesystem records them, so a write just
+ * after the read started can carry an earlier time. A time of whole seconds may
+ * come from FAT's two-second or another filesystem's one-second granularity,
+ * and keeps two seconds of slack. A time with a sub-second part proves a finer
+ * one; its slack covers only the coarse kernel clock some filesystems stamp
+ * with. Both times come from the same clock, which a filesystem served by
+ * another machine with a skewed clock does not guarantee.
+ *
+ * @evidence contracts/common.md#principled-implementation The slack follows the granularity the file time itself shows; every time that cannot prove the read saw it answers that it changed.
+ * @evidence contracts/common.md#clear-and-simple-design One comparison serves every caller deciding from a read's start.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No platform or filesystem name decides the slack; a time that cannot prove the read saw the write keeps the coarse slack.
+ * @evidence contracts/common.md#meaningful-documentation The comment states both slacks, what selects them and the shared-clock assumption.
+ * @evidence contracts/portability.md#os-neutral-implementation Granularity is read from the time, not assumed from the platform.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms A constant comparison.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant comparison.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+ */
+export function changedBeforeRead(
+  changedAt: number | undefined,
+  since: number,
+): boolean {
+  if (changedAt === undefined) return false;
+  const slack =
+    changedAt % 1_000 === 0
+      ? COARSE_FILE_TIME_SLACK_MS
+      : FINE_FILE_TIME_SLACK_MS;
+  return changedAt < since - slack;
 }
 
 /** The coarsest file-time granularity a supported filesystem records (FAT). */
-const FILE_TIME_SLACK_MS = 2_000;
+const COARSE_FILE_TIME_SLACK_MS = 2_000;
+
+/** How far a coarse kernel clock can lag the one a read's start comes from. */
+const FINE_FILE_TIME_SLACK_MS = 100;
