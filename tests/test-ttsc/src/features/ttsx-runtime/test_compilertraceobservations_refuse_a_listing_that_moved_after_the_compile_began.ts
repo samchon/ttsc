@@ -64,6 +64,7 @@ export function test_compilertraceobservations_refuse_a_listing_that_moved_after
           output: `${source}\n`,
           configPaths: [config],
           configInputs: [],
+          compilerArgs: [],
           contents,
         });
       } finally {

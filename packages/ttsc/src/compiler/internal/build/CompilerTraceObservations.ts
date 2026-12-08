@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -30,18 +29,21 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *   entry added or removed there is a changed answer. A listing is taken after
  *   the compile, so a directory whose entries moved after the clock reference
  *   minted before the compile leaves nothing recorded: its listing may hold an
- *   entry that compile never read. Descent skips what the compiler's wildcards
- *   never enter: names starting with a dot, and the implicitly excluded package
- *   directories when no config of the chain declares `exclude`.
+ *   entry that compile never read. Descent skips only what the compiler's
+ *   matcher never enters below a wildcard: hidden and package directories,
+ *   unless a later literal of an include names one, and directories a literal
+ *   `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
  *   ancestor `package.json`, present or absent, is recorded.
- * - Automatic type inclusion: when no config of the chain declares `types`, the
- *   compiler lists every ancestor `node_modules/@types`, so those listings, or
- *   their absence, are recorded.
+ * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
+ *   type root, the declared `typeRoots` or else every ancestor
+ *   `node_modules/@types`, and reads the manifest of each package there, so
+ *   those listings and manifests, or their absence, are recorded. Any other
+ *   `types` value names its packages, whose resolution the trace reports.
  *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, and directory listings are recorded whole rather than filtered by a guessed pattern.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the query output; one listing per directory below the include bases; one content witness per read file through the shared session, which reuses rows of unchanged files.
@@ -57,6 +59,8 @@ export namespace CompilerTraceObservations {
    *   --listFiles --traceResolution` run with the build's own arguments.
    * @param props.configPaths The project's config chain, base configs first.
    * @param props.configInputs Further files the config chain read.
+   * @param props.compilerArgs The build's compiler arguments; restating the
+   *   type options leaves the population unrecorded.
    * @param props.contents The content session hashing files as compiler text.
    * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
@@ -71,6 +75,7 @@ export namespace CompilerTraceObservations {
     output: string;
     configPaths: readonly string[];
     configInputs: readonly string[];
+    compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
   }):
     | Record<string, ITtscCompilerTransformation.IInputObservation>
@@ -100,6 +105,7 @@ export namespace CompilerTraceObservations {
     output: string;
     configPaths: readonly string[];
     configInputs: readonly string[];
+    compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
   }): Generator<
     void,
@@ -147,6 +153,8 @@ export namespace CompilerTraceObservations {
         listed.push(path.resolve(line));
     }
     if (listed.length === 0) return undefined;
+    const project = declarations(props.configPaths, props.compilerArgs);
+    if (project === undefined) return undefined;
 
     // The files the Program read, the config chain and every package.json the
     // compiler found carry their content and physical path.
@@ -170,6 +178,13 @@ export namespace CompilerTraceObservations {
         if (parent === directory) break;
         directory = parent;
       }
+    // Automatic type inclusion lists each type root and reads the manifest of
+    // every package there, which can withdraw it.
+    for (const root of project.typeRoots) {
+      list(root, undefined, at, props.contents);
+      for (const name of at(root).accessibleEntries?.directories ?? [])
+        read.add(path.join(root, name, "package.json"));
+    }
     const members = new Set(listed);
     const population = [...read];
     for (let start = 0; start < population.length; start += 256) {
@@ -193,64 +208,156 @@ export namespace CompilerTraceObservations {
       }
     }
 
-    // Root membership and automatic type inclusion are directory listings.
-    const declared = props.configPaths
-      .map((config) => {
-        try {
-          return readJsoncFile(config) as {
-            include?: unknown;
-            exclude?: unknown;
-            files?: unknown;
-            compilerOptions?: { types?: unknown; typeRoots?: unknown };
-          };
-        } catch {
-          return {};
-        }
-      })
-      .reverse();
-    const configIndex = declared.findIndex(
-      (config) => config.include !== undefined || config.files !== undefined,
-    );
-    const owner =
-      configIndex === -1
-        ? path.resolve(props.configPaths.at(-1)!)
-        : path.resolve([...props.configPaths].reverse()[configIndex]!);
-    const include =
-      configIndex === -1
-        ? ["**/*"]
-        : Array.isArray(declared[configIndex]!.include)
-          ? (declared[configIndex]!.include as unknown[]).filter(
-              (entry): entry is string => typeof entry === "string",
-            )
-          : declared[configIndex]!.files === undefined
-            ? ["**/*"]
-            : [];
-    const excluding = declared.some((config) => config.exclude !== undefined);
-    for (const pattern of include) {
-      const segments = pattern.split(/[\\/]/);
-      const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
-      const base = path.resolve(
-        path.dirname(owner),
-        ...(wildcard === -1 ? segments : segments.slice(0, wildcard)),
-      );
-      list(base, wildcard !== -1, excluding, at, props.contents);
-    }
-    if (
-      !declared.some(
-        (config) =>
-          config.compilerOptions?.types !== undefined ||
-          config.compilerOptions?.typeRoots !== undefined,
-      )
-    )
-      for (let directory = path.dirname(owner); ; ) {
-        const types = path.join(directory, "node_modules", "@types");
-        if (fs.existsSync(types)) list(types, false, true, at, props.contents);
-        else at(types).directoryExists = false;
-        const parent = path.dirname(directory);
-        if (parent === directory) break;
-        directory = parent;
-      }
+    // Root membership is a directory listing.
+    for (const { base, recursive } of project.includes)
+      list(base, recursive ? project.descends : undefined, at, props.contents);
     return observations;
+  }
+
+  /** The package directories no include wildcard enters. */
+  const PACKAGE_FOLDERS = new Set([
+    "node_modules",
+    "bower_components",
+    "jspm_packages",
+  ]);
+
+  /**
+   * The directories the compiler lists for a project, as its config chain
+   * declares them, or undefined when the compiler arguments restate the type
+   * options, whose values only a compiler query could tell.
+   *
+   * Each declaration is taken from the config nearest the project that declares
+   * it, with its paths resolved against that config's directory, or against the
+   * project's own one for a `${configDir}` template, as the compiler resolves
+   * them. An include base is listed, and below a wildcard, or below a directory
+   * an include names, every directory the compiler's matcher could enter: it
+   * never enters a hidden or package directory there unless a later literal
+   * names one, nor a directory a literal `exclude` names. A default `exclude`
+   * is not applied: it consists of the output directories, which the runtime
+   * build moves out of the project. Type roots are listed only when `types`
+   * holds `"*"`, the only value that makes the compiler list them.
+   */
+  function declarations(
+    configPaths: readonly string[],
+    compilerArgs: readonly string[],
+  ):
+    | {
+        includes: { base: string; recursive: boolean }[];
+        descends: (directory: string, name: string) => boolean;
+        typeRoots: string[];
+      }
+    | undefined {
+    if (
+      configPaths.length === 0 ||
+      compilerArgs.some((arg) => /^--?(?:types|typeRoots)(?:=|$)/i.test(arg))
+    )
+      return undefined;
+    const chain = [...configPaths].reverse().map((file) => {
+      let config: unknown;
+      try {
+        config = readJsoncFile(file);
+      } catch {
+        config = undefined;
+      }
+      const declared = (
+        typeof config === "object" && config !== null ? config : {}
+      ) as {
+        include?: unknown;
+        exclude?: unknown;
+        files?: unknown;
+        compilerOptions?: unknown;
+      };
+      const options = (
+        typeof declared.compilerOptions === "object" &&
+        declared.compilerOptions !== null
+          ? declared.compilerOptions
+          : {}
+      ) as { types?: unknown; typeRoots?: unknown };
+      return { directory: path.dirname(path.resolve(file)), declared, options };
+    });
+    const configDir = chain[0]!.directory;
+    const resolve = (spec: string, directory: string): string =>
+      spec.toLowerCase().startsWith("${configdir}")
+        ? path.resolve(configDir, spec.replace("${configDir}", "./"))
+        : path.resolve(directory, spec);
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.filter((entry): entry is string => typeof entry === "string")
+        : [];
+
+    const includeOwner = chain.find(({ declared }) =>
+      Array.isArray(declared.include),
+    );
+    const specs =
+      includeOwner !== undefined
+        ? strings(includeOwner.declared.include)
+        : chain.some(({ declared }) => declared.files !== undefined)
+          ? []
+          : ["**/*"];
+    const includes = specs.map((spec) => {
+      const segments = spec.split(/[\\/]/);
+      const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
+      if (wildcard !== -1)
+        return {
+          base: resolve(
+            segments.slice(0, wildcard).join("/") || ".",
+            (includeOwner ?? chain[0]!).directory,
+          ),
+          recursive: true,
+          afterWildcard: segments.slice(wildcard),
+        };
+      // A path whose last name has no extension is a directory and matches
+      // as `<path>/**/*`.
+      const base = resolve(spec, (includeOwner ?? chain[0]!).directory);
+      return {
+        base,
+        recursive: !path.basename(base).includes("."),
+        afterWildcard: [],
+      };
+    });
+    const afterWildcard = includes.flatMap((include) => include.afterWildcard);
+    const hidden = !afterWildcard.some((segment) => segment.startsWith("."));
+    const packages = !afterWildcard.some(
+      (segment) =>
+        !/[*?]/.test(segment) && PACKAGE_FOLDERS.has(segment.toLowerCase()),
+    );
+    const excludeOwner = chain.find(({ declared }) =>
+      Array.isArray(declared.exclude),
+    );
+    const excluded = new Set(
+      excludeOwner === undefined
+        ? []
+        : strings(excludeOwner.declared.exclude)
+            .map((spec) => spec.replace(/(?:[\\/]\*\*)+[\\/]?$/, ""))
+            .filter((spec) => !/[*?]/.test(spec))
+            .map((spec) => resolve(spec, excludeOwner.directory)),
+    );
+
+    const typesOwner = chain.find(({ options }) => options.types !== undefined);
+    const rootsOwner = chain.find(
+      ({ options }) => options.typeRoots !== undefined,
+    );
+    const typeRoots: string[] = [];
+    if (strings(typesOwner?.options.types).includes("*"))
+      if (Array.isArray(rootsOwner?.options.typeRoots))
+        for (const root of strings(rootsOwner.options.typeRoots))
+          typeRoots.push(resolve(root, rootsOwner.directory));
+      else
+        for (let directory = configDir; ; ) {
+          typeRoots.push(path.join(directory, "node_modules", "@types"));
+          const parent = path.dirname(directory);
+          if (parent === directory) break;
+          directory = parent;
+        }
+
+    return {
+      includes,
+      descends: (directory, name) =>
+        !(hidden && name.startsWith(".")) &&
+        !(packages && PACKAGE_FOLDERS.has(name.toLowerCase())) &&
+        !excluded.has(path.join(directory, name)),
+      typeRoots,
+    };
   }
 
   /**
@@ -370,15 +477,14 @@ export namespace CompilerTraceObservations {
   );
 
   /**
-   * Record the listing of `root`, and of every directory below it that a
-   * wildcard could enter when `recursive`. Each listing must be the one the
-   * compile read: its directory's entries must not have moved since the clock
-   * reference, which `contents` checks after the listing is taken.
+   * Record the listing of `root`, and of every directory below it that
+   * `descends` lets the walk enter, when given. Each listing must be the one
+   * the compile read: its directory's entries must not have moved since the
+   * clock reference, which `contents` checks after the listing is taken.
    */
   function list(
     root: string,
-    recursive: boolean,
-    excluding: boolean,
+    descends: ((directory: string, name: string) => boolean) | undefined,
     at: (file: string) => ITtscCompilerTransformation.IInputObservation,
     contents: RuntimeInputContents.Session,
   ): void {
@@ -392,16 +498,9 @@ export namespace CompilerTraceObservations {
         continue;
       }
       at(directory).accessibleEntries = entries;
-      if (!recursive) continue;
+      if (descends === undefined) continue;
       for (const name of entries.directories)
-        if (
-          !name.startsWith(".") &&
-          (excluding ||
-            !["node_modules", "bower_components", "jspm_packages"].includes(
-              name,
-            ))
-        )
-          pending.push(path.join(directory, name));
+        if (descends(directory, name)) pending.push(path.join(directory, name));
     }
   }
 }

@@ -345,6 +345,7 @@ export namespace RuntimeBuildInputs {
           output,
           configPaths: execution.project.configPaths,
           configInputs: execution.project.configInputs ?? [],
+          compilerArgs: inspected.args,
           contents,
         });
       } catch (error) {
