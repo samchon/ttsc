@@ -27,10 +27,12 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *
  * - Root membership: the compiler expands `include` by listing directories. The
  *   listing of every directory below each include base is recorded, so any
- *   entry added or removed there is a changed answer. Descent skips what the
- *   compiler's wildcards never enter: names starting with a dot, and the
- *   implicitly excluded package directories when no config of the chain
- *   declares `exclude`.
+ *   entry added or removed there is a changed answer. A listing is taken after
+ *   the compile, so a directory whose entries moved after the clock reference
+ *   minted before the compile leaves nothing recorded: its listing may hold an
+ *   entry that compile never read. Descent skips what the compiler's wildcards
+ *   never enter: names starting with a dot, and the implicitly excluded package
+ *   directories when no config of the chain declares `exclude`.
  * - Module format: the nearest `package.json` of every file decides it, so each
  *   ancestor `package.json`, present or absent, is recorded.
  * - Automatic type inclusion: when no config of the chain declares `types`, the
@@ -231,7 +233,7 @@ export namespace CompilerTraceObservations {
         path.dirname(owner),
         ...(wildcard === -1 ? segments : segments.slice(0, wildcard)),
       );
-      list(base, wildcard !== -1, excluding, at);
+      list(base, wildcard !== -1, excluding, at, props.contents);
     }
     if (
       !declared.some(
@@ -242,7 +244,7 @@ export namespace CompilerTraceObservations {
     )
       for (let directory = path.dirname(owner); ; ) {
         const types = path.join(directory, "node_modules", "@types");
-        if (fs.existsSync(types)) list(types, false, true, at);
+        if (fs.existsSync(types)) list(types, false, true, at, props.contents);
         else at(types).directoryExists = false;
         const parent = path.dirname(directory);
         if (parent === directory) break;
@@ -369,18 +371,22 @@ export namespace CompilerTraceObservations {
 
   /**
    * Record the listing of `root`, and of every directory below it that a
-   * wildcard could enter when `recursive`.
+   * wildcard could enter when `recursive`. Each listing must be the one the
+   * compile read: its directory's entries must not have moved since the clock
+   * reference, which `contents` checks after the listing is taken.
    */
   function list(
     root: string,
     recursive: boolean,
     excluding: boolean,
     at: (file: string) => ITtscCompilerTransformation.IInputObservation,
+    contents: RuntimeInputContents.Session,
   ): void {
     const pending = [root];
     while (pending.length !== 0) {
       const directory = pending.pop()!;
       const entries = listCompilerEntries(directory);
+      contents.settleDirectory(directory);
       if (entries === undefined) {
         at(directory).directoryExists = false;
         continue;

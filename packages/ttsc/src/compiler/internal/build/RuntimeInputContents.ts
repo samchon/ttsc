@@ -80,6 +80,25 @@ export namespace RuntimeInputContents {
     observe(inputs: readonly string[]): Row[];
 
     /**
+     * In a settled session, require `directory`'s entries to have last moved
+     * before the clock reference, so a listing taken before this call is the
+     * one a compile after the reference read. Adding, removing or renaming an
+     * entry restamps its directory; editing an entry does not. It throws
+     * {@link UnsettledInput} as a file's witness does, and asks nothing of an
+     * unsettled session or a directory that does not exist.
+     *
+     * @evidence contracts/common.md#principled-implementation A directory's stamps move with its entries, so stamps that end before the reference show its current entries are those of that instant, as a file's show its bytes are.
+     * @evidence contracts/common.md#clear-and-simple-design The same reference and refusal serve directories and files.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts An unordered listing is refused, never recorded as the compile's.
+     * @evidence contracts/common.md#meaningful-documentation The prose states what restamps a directory, the call order and the refusal.
+     * @evidence contracts/portability.md#os-neutral-implementation Native bigint stat stamps and device numbers, compared per device as files are.
+     * @evidence contracts/performance.md#efficient-algorithms One metadata request per listed directory.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check grants no reuse; the recorded listing does.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+     */
+    settleDirectory(directory: string): void;
+
+    /**
      * Publish the record when a row changed, and report the capture's content
      * reads. Call once, after the last batch. `complete` states that the
      * session witnessed its whole population, which then replaces the record;
@@ -235,6 +254,28 @@ export namespace RuntimeInputContents {
     };
 
     return {
+      settleDirectory: (location) => {
+        if (stamped === false) return;
+        let stats: fs.BigIntStats;
+        try {
+          stats = fs.statSync(location, { bigint: true });
+        } catch (error) {
+          if (missing(error)) return;
+          throw error;
+        }
+        const references =
+          stamped === true ? (store?.references ?? NO_REFERENCES) : stamped;
+        if (!references.has(stats.dev))
+          throw new UnsettledInput(
+            `No clock reference for the device of ${location}`,
+            true,
+          );
+        if (!PluginContentIdentities.separable(references, stats, true))
+          throw new UnsettledInput(
+            `Directory moved after the reference: ${location}`,
+            false,
+          );
+      },
       observe: (inputs) =>
         inputs.map((file) => {
           let row = observed.get(file);
