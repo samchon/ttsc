@@ -24,12 +24,21 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * tsc's watch passes over the files its program emitted: the build writes them,
  * and a listing after every build bought nothing (samchon/ttsc#1954).
  *
+ * A named `change` of an untracked path that still exists moves no membership
+ * unless the compiler reads it as configuration (`.json`). Every backend
+ * delivers an entry's appearance, removal or move as `rename`, and a merged
+ * notification keeps one, so a bare `change` names content or metadata of a
+ * path outside the Program. Windows updates a file's last-access time when a
+ * process reads it, which reaches the watch as `change`: one compiler reading
+ * the files a sibling project's watch covers made that watch list its whole
+ * Program again, project after project (samchon/ttsc#2015).
+ *
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
  * missing key conservatively routes eligible lexical aliases without merging
  * stored members. `platform` controls rearming, not filesystem case policy.
  *
- * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch.
+ * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. A content change of a surviving untracked path refreshes only for a `.json` configuration or a per-directory backend's directory, since every backend reports structure as rename.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
@@ -168,15 +177,28 @@ function createdDirectory(
  * directory event. A file the current program emits leaves membership as it was
  * unless it is a member, as does every other named path the compiler never
  * reads, such as a log or a lock file.
+ *
+ * A `change` of a path that still exists names its content, not its place, so
+ * it moves membership only through a `.json` the compiler reads as
+ * configuration, or through a directory of a per-directory backend, which hears
+ * its entries no other way. A recursive backend reports the entries of a
+ * member-holding directory itself.
  */
 function namedEventMayMoveMembership(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
   identities: ProjectInputPathIdentityContext,
 ): boolean {
   const changed = path.resolve(input.changed!);
+  const content =
+    input.event === "change" &&
+    input.isDirectory !== undefined &&
+    input.exists(changed);
+  if (content && input.isDirectory!(changed))
+    return input.platform !== "win32" && input.platform !== "darwin";
   for (const file of input.trackedFiles.values())
     if (identities.lexicalIsWithin(changed, path.resolve(file))) return true;
   if (input.outputFiles?.has(identities.lexicalKey(changed))) return false;
+  if (content) return path.extname(changed).toLowerCase() === ".json";
   if (input.exists(changed)) {
     // A caller that cannot tell directories apart gets the listing.
     if (input.isDirectory === undefined) return true;
