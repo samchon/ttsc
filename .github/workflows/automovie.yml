@@ -1,18 +1,9 @@
 name: automovie
 
 # A scoped `ttsc --noEmit --watch` session over automovie, asserted against
-# watch regressions. It takes about an hour, so a pull request runs it only
-# when the launcher, a resident host or this experiment changes.
+# watch regressions.
 on:
   pull_request:
-    paths:
-      - .github/workflows/automovie.yml
-      - .github/workflows/scripts/automovie-watch.cjs
-      - .github/workflows/scripts/consumer.cjs
-      - packages/lint/**
-      - packages/ttsc/**
-      - packages/ttsc-linux-x64/**
-      - packages/unplugin/**
   workflow_dispatch:
 
 concurrency:
@@ -22,7 +13,7 @@ concurrency:
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
