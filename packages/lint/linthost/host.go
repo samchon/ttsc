@@ -80,6 +80,14 @@ type program struct {
   // fileCache optionally supplies per-file AST lint caching for resident
   // check-serve cycles; nil in one-shot and LSP invocations.
   fileCache *residentFileLintCache
+  // retainIncremental makes programDiagnostics carry upstream per-file
+  // semantic diagnostics from one Program generation to the next, as
+  // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
+  // load has no next generation to serve.
+  retainIncremental bool
+  // incremental wraps the generation programDiagnostics last answered for.
+  // It holds no pointer to an earlier wrapper, so state stays one Program deep.
+  incremental *shimcompiler.IncrementalProgram
 }
 
 type loadProgramOptions struct {
@@ -551,6 +559,7 @@ func (p *program) close() {
   p.checker = nil
   p.physicalPaths = nil
   p.fileCache = nil
+  p.incremental = nil
   _ = p.hosts.Close()
   p.hosts = nil
 }
@@ -946,19 +955,36 @@ func isTypeScriptSourceFileName(fileName string) bool {
 
 // programDiagnostics returns the bind + semantic diagnostics for the
 // loaded program. Same surface tsgo's CLI prints when you run a regular
-// `tsgo --noEmit`.
+// `tsgo --noEmit`. With retainIncremental, unaffected files reuse the previous
+// generation's semantic diagnostics as `tsc --watch` reuses them (#2011).
 func (p *program) programDiagnostics() []*shimast.Diagnostic {
   if p == nil || p.tsProgram == nil {
     return nil
   }
   ctx := context.Background()
+  if !p.retainIncremental {
+    raw := shimcompiler.GetDiagnosticsOfAnyProgram(
+      ctx,
+      p.tsProgram,
+      nil,
+      false,
+      p.tsProgram.GetBindDiagnostics,
+      p.tsProgram.GetSemanticDiagnostics,
+    )
+    return shimcompiler.SortAndDeduplicateDiagnostics(raw)
+  }
+  // An updated generation re-checks only what upstream marks affected; the
+  // same generation asked twice reuses its own wrapper.
+  if p.incremental == nil || p.incremental.GetProgram() != p.tsProgram {
+    p.incremental = shimcompiler.NewIncrementalProgram(p.tsProgram, p.incremental)
+  }
   raw := shimcompiler.GetDiagnosticsOfAnyProgram(
     ctx,
-    p.tsProgram,
+    p.incremental,
     nil,
     false,
-    p.tsProgram.GetBindDiagnostics,
-    p.tsProgram.GetSemanticDiagnostics,
+    p.incremental.GetBindDiagnostics,
+    p.incremental.GetSemanticDiagnostics,
   )
   return shimcompiler.SortAndDeduplicateDiagnostics(raw)
 }

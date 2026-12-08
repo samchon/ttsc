@@ -58,6 +58,9 @@ type hostOptions struct {
 
   // failureInputs receives the loader's actual pre-Program recovery graph.
   failureInputs func(*driver.TransformGraph)
+  // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
+  // IncrementalDiagnostics; resident check-serve sets it (#2011).
+  incrementalDiagnostics bool
 }
 
 // transformResult is the JSON envelope written to stdout by RunTransform.
@@ -677,15 +680,16 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
   defer restoreEnv()
 
   prog, diags, err := driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
-    ForceEmit:          opts.emit,
-    ForceNoEmit:        opts.noEmit,
-    OutDir:             opts.outDir,
-    SemanticConfigPath: os.Getenv(driver.SemanticConfigPathEnv),
-    SingleThreaded:     opts.singleThreaded,
-    Checkers:           opts.checkers,
-    TsgoArgs:           opts.tsgoArgs,
-    FS:                 opts.fs,
-    OnFailureInputs:    opts.failureInputs,
+    ForceEmit:              opts.emit,
+    ForceNoEmit:            opts.noEmit,
+    OutDir:                 opts.outDir,
+    SemanticConfigPath:     os.Getenv(driver.SemanticConfigPathEnv),
+    SingleThreaded:         opts.singleThreaded,
+    Checkers:               opts.checkers,
+    TsgoArgs:               opts.tsgoArgs,
+    FS:                     opts.fs,
+    OnFailureInputs:        opts.failureInputs,
+    IncrementalDiagnostics: opts.incrementalDiagnostics,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)

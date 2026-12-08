@@ -74,6 +74,35 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
   return incrementalProgram.Emit(ctx, options)
 }
 
+// IncrementalProgram is upstream's incremental wrapper around one Program: the
+// per-file semantic diagnostics and reference map that `tsc --watch` carries
+// from one cycle's Program to the next.
+type IncrementalProgram = incremental.Program
+
+// NewIncrementalProgram wraps program for diagnostics, carrying previous's
+// per-file semantic diagnostics wherever upstream proves the file unaffected,
+// as `tsc --watch` does for each new Program (internal/execute/watcher.go).
+// A nil previous computes every file. A resident check host passes the wrapper
+// of its last cycle so an edit re-checks only the files the reference map and
+// declaration signatures mark affected (samchon/ttsc#2011).
+//
+// Reuse requires that each SourceFile's text is what the compiler parsed: a
+// host whose plugins mutate ASTs before checking must pass a nil previous.
+// Upstream compares the option set and file versions itself and discards
+// state that no longer applies.
+//
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options; this adapter adds no reuse rule of its own.
+// @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise and the issue that introduced the wrapper.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
+// @evidence contracts/performance.md#efficient-algorithms Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
+// @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics; it keeps no pointer to previous, so a caller retaining only the latest wrapper bounds state to one Program.
+func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *IncrementalProgram {
+  return incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
+}
+
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles
 func incrementalGetReferencedFiles(program *innercompiler.Program, file *innerast.SourceFile) *collections.Set[tspath.PathKey]
 

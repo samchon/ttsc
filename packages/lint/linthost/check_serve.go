@@ -335,6 +335,7 @@ func (s *residentCheckState) run(
       fmt.Fprintln(&stderr, "@ttsc/lint: Program load returned nil")
       return s.response(2, stdout, stderr, false)
     }
+    prog.retainIncremental = true
     s.program = prog
     s.programLoads++
   } else {

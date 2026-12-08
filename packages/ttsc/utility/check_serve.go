@@ -29,6 +29,9 @@ type checkServeTelemetry struct {
   ProgramLoads   int  `json:"programLoads"`
   ProgramUpdates int  `json:"programUpdates"`
   Reused         bool `json:"reused"`
+  // IncrementalDiagnostics reports that the resident Program carries per-file
+  // semantic diagnostics to its next generation (#2011).
+  IncrementalDiagnostics bool `json:"incrementalDiagnostics,omitempty"`
 }
 
 // checkServeResponse is one cycle's answer, the same shape `@ttsc/lint`'s
@@ -192,6 +195,8 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
 func (s *checkServeState) check(reused bool) checkServeResponse {
   var stdout, stderr bytes.Buffer
   opts := s.base
+  // A resident Program re-checks only what upstream marks affected (#2011).
+  opts.incrementalDiagnostics = true
   opts.stdout = &stdout
   opts.stderr = &stderr
   opts.diagnosticReport = diagnosticcompletion.Request{}
@@ -224,6 +229,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     TypeScriptDiagnosticsReported: true,
   }
   response.Telemetry.Reused = reused
+  response.Telemetry.IncrementalDiagnostics = s.session != nil && prog.IncrementalDiagnostics()
   driver.WritePrettyDiagnostics(&stderr, diags, opts.cwd)
   if len(diags) != 0 {
     response.Status = 2

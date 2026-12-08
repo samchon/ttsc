@@ -346,6 +346,13 @@ type Program struct {
   plugins         linkedPluginState
   pluginsApplied  bool
   pluginsApplyErr error
+
+  // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
+  incrementalDiagnostics bool
+  // incremental wraps the generation whole-Program diagnostics last answered
+  // for. It holds no pointer to an earlier wrapper, so state stays one
+  // generation deep; Close drops it.
+  incremental *shimcompiler.IncrementalProgram
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -415,6 +422,13 @@ type LoadProgramOptions struct {
   // runs synchronously once; it does not report a completed source population.
   // Successful loads expose their graph through NewTransformGraph instead.
   OnFailureInputs func(*TransformGraph)
+
+  // IncrementalDiagnostics makes whole-Program Diagnostics carry upstream
+  // per-file semantic diagnostics from one generation to the next, as
+  // `tsc --watch` does (samchon/ttsc#2011). Only a resident host that moves the
+  // Program forward through Session.Apply benefits; a one-shot load leaves it
+  // false. A Program whose linked plugins mutated its ASTs never reuses.
+  IncrementalDiagnostics bool
 }
 
 // Close releases the checker pool lease acquired by LoadProgram and, on the
@@ -430,6 +444,7 @@ type LoadProgramOptions struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Detaching publication ownership prevents repeated Close from overwriting a later stage; a clean snapshot avoids repeated serialization. This does not establish output-cache freshness.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program owns the checker lease, project hosts and one snapshot publication owner; Close detaches them once. The FS stack and caller aliases can still retain captured text and predicate maps until released; invocation storage cleanup belongs to the coordinator, and publication failure can leave staging for that cleanup.
 func (p *Program) Close() error {
+  p.incremental = nil
   if p.checkerRelease != nil {
     p.checkerRelease()
     p.checkerRelease = nil
@@ -818,6 +833,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     compilationSnapshot:    snapshot,
     inputObserver:          inputObserver,
     SourcePreamble:         options.SourcePreamble,
+    incrementalDiagnostics: options.IncrementalDiagnostics,
   }
   prog.plugins = pluginState
   e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", false, tsProgram)
@@ -1254,18 +1270,37 @@ func (p *Program) PluginObservationsIncomplete() bool {
 }
 
 // Diagnostics returns project diagnostics that must block compilation or
-// runtime execution before any JavaScript is emitted or evaluated.
+// runtime execution before any JavaScript is emitted or evaluated. Under
+// IncrementalDiagnostics, files upstream proves unaffected since the previous
+// generation keep that generation's semantic diagnostics (#2011).
 //
 // @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures without moving mutation hooks into the diagnostic query.
 // @evidence contracts/common.md#clear-and-simple-design Nil file selection delegates to the shared aggregation owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Compiler checker state owns semantic reuse without an independent accessor cache.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program, while converted diagnostics and their raw source references transfer to the caller without a result-byte cap here; no separate diagnostic cache or lease is acquired by this entry.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
+// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream incremental wrapper reuses per-file semantic diagnostics across Session generations under its version, reference and signature proof, as tsc --watch does; otherwise compiler checker state owns reuse within one generation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program, and under IncrementalDiagnostics one incremental wrapper of the latest generation holds per-file versions, references and diagnostics until the next generation or Close. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
 func (p *Program) Diagnostics() []Diagnostic {
   return p.diagnostics(nil)
+}
+
+// IncrementalDiagnostics reports whether whole-Program Diagnostics carries
+// upstream per-file semantic diagnostics from one Session generation to the
+// next (#2011): the load asked for it and no linked plugin mutated the ASTs.
+// Resident hosts report it in their telemetry.
+//
+// @evidence contracts/common.md#principled-implementation The answer is the exact condition Diagnostics uses to choose the upstream incremental wrapper, so telemetry cannot disagree with the diagnostic path.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An applied linked plugin withdraws reuse instead of trusting text versions over mutated ASTs.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the issue and the consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads two fields and performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Two field reads.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate reports reuse eligibility and shares no work itself.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
+func (p *Program) IncrementalDiagnostics() bool {
+  return p != nil && p.incrementalDiagnostics && !p.pluginsApplied
 }
 
 // DiagnosticsForFiles selects native diagnostic queries for the supplied files,
@@ -1330,7 +1365,22 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if files == nil {
+  if files == nil && p.IncrementalDiagnostics() {
+    // An updated generation re-checks only what upstream marks affected; the
+    // same generation asked twice reuses its own wrapper. Text versions are
+    // what upstream compares, so ASTs a linked plugin mutated never reuse.
+    if p.incremental == nil || p.incremental.GetProgram() != p.TSProgram {
+      p.incremental = shimcompiler.NewIncrementalProgram(p.TSProgram, p.incremental)
+    }
+    raw = shimcompiler.GetDiagnosticsOfAnyProgram(
+      ctx,
+      p.incremental,
+      nil,
+      false,
+      p.incremental.GetBindDiagnostics,
+      p.incremental.GetSemanticDiagnostics,
+    )
+  } else if files == nil {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.TSProgram,
