@@ -124,15 +124,6 @@ func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *Incr
 
 // incrementalStateReusable reports whether program may reuse previous's
 // per-file semantic diagnostics; see NewIncrementalProgram.
-//
-// @evidence contracts/common.md#principled-implementation Each refusal names a case where upstream reuse diverges from a cold check: a deferred global diagnostic only its triggering checker reports, and a re-parsed SourceFile a reused diagnostic would not point at.
-// @evidence contracts/common.md#clear-and-simple-design One predicate holds both refusals for NewIncrementalProgram.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal recomputes every file instead of patching reused diagnostics.
-// @evidence contracts/common.md#meaningful-documentation NewIncrementalProgram documents both refusals and the issue.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Identity and text comparisons perform no native operation.
-// @evidence contracts/performance.md#efficient-algorithms One pool read and one path lookup per file; text is compared only when a file's SourceFile changed, and the scan stops at the first re-parsed unchanged file.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate decides reuse and shares no work itself.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate retains nothing.
 func incrementalStateReusable(program *Program, previous *IncrementalProgram) bool {
   if len(previous.GetGlobalDiagnostics(context.Background())) != 0 {
     return false

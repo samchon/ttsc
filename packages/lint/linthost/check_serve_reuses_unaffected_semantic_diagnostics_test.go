@@ -124,7 +124,7 @@ func TestCheckServeReusesUnaffectedSemanticDiagnostics(t *testing.T) {
   cold("rebuilt Program", rebuilt)
   for name, diagnostics := range byFile() {
     for _, diagnostic := range diagnostics {
-      if state.program.tsProgram.GetSourceFileByPath(diagnostic.File().Path()) != diagnostic.File() {
+      if state.program.tsProgram.GetSourceFile(diagnostic.File().FileName()) != diagnostic.File() {
         t.Fatalf("%s diagnostic points at a previous generation's SourceFile", name)
       }
     }

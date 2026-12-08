@@ -99,7 +99,7 @@ func TestSessionDiagnosticsKeepDeferredGlobalsAndRebuiltFiles(t *testing.T) {
       continue
     }
     file := diagnostic.raw.File()
-    if rebuilt.TSProgram.GetSourceFileByPath(file.Path()) != file {
+    if rebuilt.TSProgram.GetSourceFile(file.FileName()) != file {
       t.Fatalf("diagnostic %q points at a previous generation's %s", diagnostic.Message, file.FileName())
     }
   }
