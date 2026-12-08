@@ -308,10 +308,11 @@ export class WatchTopology {
    * A report's `readSince` is a time at or before the build's first read, such
    * as when the caller's membership revision last moved. A member the report
    * adds in a directory no watcher heard rebuilds only when it changed at or
-   * after that time, since an earlier edit is one the build read; the
+   * after that time, since an earlier edit is one the build read, and then as
+   * an edit of that member, since the membership is the build's own; the
    * directories the report registers are inspected for an entry the build never
-   * read in place of a second listing. Without it, every such member rebuilds
-   * and every registration lists.
+   * read in place of a second listing. Without it, every such member reloads
+   * the Program and every registration lists.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -642,26 +643,36 @@ export class WatchTopology {
     // A report is the membership the build itself compiled, so a member it
     // adds needs no rebuild unless an edit after the build read it reached no
     // watcher: the member lies in a directory nothing heard and changed at or
-    // after the build began (#2016). A first report's directories were heard by
-    // nothing. A referenced project listed anew is not that build's, so its move
-    // still rebuilds, and so does a selection or project-input change, except
-    // on a first report, which the build read as it is.
+    // after the build began (#2016). That edit moved the member's text, not the
+    // membership, so it rebuilds as the edit tsc's watch would have heard
+    // rather than reloading the Program. A first report's directories were
+    // heard by nothing. A referenced project listed anew is not that build's,
+    // so its move still rebuilds, and so does a selection or project-input
+    // change, except on a first report, which the build read as it is. Without
+    // the build's start, no unheard member can be told from an edit.
     const reportSince = listings.values().next().value?.since;
     const heard = firstReport ? undefined : this.heardBy(heardDirectories);
+    const unheard = compilerProgramMembershipChange.filter(
+      (file) =>
+        next.files.has(this.pathKey(file)) &&
+        heard?.(path.dirname(file)) !== true,
+    );
     const ownMembership =
       built &&
       !referencedMoved &&
       !selectionChanged &&
       (firstReport || projectInputProgramOverlap.length === 0) &&
-      compilerProgramMembershipChange.every((file) => {
-        const key = this.pathKey(file);
-        if (!next.files.has(key)) return true;
-        if (heard?.(path.dirname(file)) === true) return true;
-        return (
-          reportSince !== undefined &&
-          changedBeforeRead(addedChangedAt.get(key), reportSince)
-        );
-      });
+      (reportSince !== undefined || unheard.length === 0);
+    const editedAfterRead =
+      reportSince === undefined
+        ? []
+        : unheard.filter(
+            (file) =>
+              !changedBeforeRead(
+                addedChangedAt.get(this.pathKey(file)),
+                reportSince,
+              ),
+          );
     if (notify && changed) {
       if (compilerProgramMembershipChange.length !== 0) {
         // The list can arrive ahead of the config or response-file event.
@@ -671,6 +682,13 @@ export class WatchTopology {
       }
       if (ownMembership) {
         // The build compiled this membership itself.
+        for (const file of editedAfterRead)
+          this.callbacks.onInputChange({
+            kind: projectInputProgramOverlap.includes(file)
+              ? "project"
+              : "compiler",
+            path: file,
+          });
       } else if (projectInputProgramChange !== undefined) {
         const changedPath =
           projectInputProgramChange.length === 1

@@ -31,9 +31,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the created source's edit heard, and nothing listed at the next report.
  * 2. Apply the same report as begun before the created source's write, and a later
  *    report adding a source in a new directory, begun before or after its
- *    write: assert the first rebuilds, and the later one only when begun
- *    before, except under the recursive Windows backend, whose watcher heard
- *    it.
+ *    write: assert the first rebuilds as an edit of the created source without
+ *    reloading the Program, and the later one only when begun before, except
+ *    under the recursive Windows backend, whose watcher heard it.
  * 3. Create a library source between its listing and the registration: assert the
  *    registration's inspection, which waits for the report, lists both projects
  *    again and rebuilds for it.
@@ -129,6 +129,17 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
         "invalidate" in change &&
         change.invalidate === true,
     );
+  // A member the build read before an edit it never heard rebuilds as that
+  // member's edit: the membership is the build's own, so the Program stays.
+  const edited = (changes: WatchInputChange[], file: string) =>
+    !rebuilds(changes) &&
+    changes.some(
+      (change) =>
+        change.kind === "compiler" &&
+        "path" in change &&
+        change.path === file &&
+        change.invalidate !== true,
+    );
 
   // 1. The build's report answers the root project's first membership, and a
   // library nothing new reached keeps its listing.
@@ -190,8 +201,8 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     late.topology.refresh(true, [main, created], undefined, begun);
     await settled();
     assert.ok(
-      rebuilds(late.changes),
-      `a first report's member written after its build began rebuilds: ${JSON.stringify(late.changes)}`,
+      edited(late.changes, created),
+      `a first report's member written after its build began rebuilds as its edit: ${JSON.stringify(late.changes)}`,
     );
     late.changes.length = 0;
 
@@ -218,9 +229,13 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     );
     await settled();
     assert.equal(
-      rebuilds(late.changes),
+      edited(late.changes, deeper),
       process.platform !== "win32",
-      `a member written after its build began, in a directory nothing watched, rebuilds unless a recursive watcher heard it: ${JSON.stringify(late.changes)}`,
+      `a member written after its build began, in a directory nothing watched, rebuilds as its edit unless a recursive watcher heard it: ${JSON.stringify(late.changes)}`,
+    );
+    assert.ok(
+      !rebuilds(late.changes),
+      `an edited member keeps the Program: ${JSON.stringify(late.changes)}`,
     );
     fs.rmSync(created);
     fs.rmSync(path.dirname(nested), { recursive: true });
