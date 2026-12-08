@@ -74,8 +74,10 @@ export function test_runtimebuildcache_reuses_private_bytes_and_invalidates_chan
     snapshot = "v2";
     execute("changed");
     assert.equal(builds, 2);
+    // Every stored document is corrupted; the admission lock is a directory.
     for (const file of fs.readdirSync(directory))
-      fs.writeFileSync(path.join(directory, file), "invalid JSON");
+      if (fs.statSync(path.join(directory, file)).isFile())
+        fs.writeFileSync(path.join(directory, file), "invalid JSON");
     execute("corrupt");
     assert.equal(builds, 3);
     execute("disabled", false);

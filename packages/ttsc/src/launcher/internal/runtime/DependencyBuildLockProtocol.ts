@@ -77,7 +77,10 @@ export namespace DependencyBuildLockProtocol {
    * validates spelling but does not reread or authenticate current ownership.
    * Invalid spelling, missing layout or an occupied destination returns false;
    * unexpected filesystem errors propagate. Eligible Windows refusals retry
-   * after a sibling probe without an independent retirement deadline.
+   * after a sibling probe without an independent retirement deadline. When a
+   * collector removed the emptied retired directory between its creation and
+   * the rename while `current` still holds this generation, the directory is
+   * created again and the rename retried, at most three times.
    *
    * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises rather than authenticating a supplied string.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the identifier and prepares retired before delegating one native rename boundary; polling behavior is supplied explicitly to the shared owner.
@@ -98,27 +101,38 @@ export namespace DependencyBuildLockProtocol {
       return false;
     }
     const retiredDir = path.join(lockDir, DEP_BUILD_LOCK_RETIRED_DIR);
-    try {
-      fs.mkdirSync(retiredDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        if (RuntimeFilesystem.isMissingPathError(error)) {
-          return false;
+    const currentDir = path.join(lockDir, DEP_BUILD_LOCK_CURRENT_DIR);
+    // A collector removes an emptied retired directory, which can happen
+    // between its creation here and the rename; that rename is tried again.
+    for (let attempt = 0; ; ++attempt) {
+      try {
+        fs.mkdirSync(retiredDir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          if (RuntimeFilesystem.isMissingPathError(error)) {
+            return false;
+          }
+          throw error;
         }
-        throw error;
       }
+      if (
+        retireLockDirectory(currentDir, path.join(retiredDir, generation), () =>
+          Atomics.wait(
+            new Int32Array(new SharedArrayBuffer(4)),
+            0,
+            0,
+            DEP_BUILD_LOCK_POLL_MS,
+          ),
+        )
+      )
+        return true;
+      if (
+        attempt === 2 ||
+        fs.existsSync(retiredDir) ||
+        readGeneration(currentDir) !== generation
+      )
+        return false;
     }
-    return retireLockDirectory(
-      path.join(lockDir, DEP_BUILD_LOCK_CURRENT_DIR),
-      path.join(retiredDir, generation),
-      () =>
-        Atomics.wait(
-          new Int32Array(new SharedArrayBuffer(4)),
-          0,
-          0,
-          DEP_BUILD_LOCK_POLL_MS,
-        ),
-    );
   }
 
   /**
