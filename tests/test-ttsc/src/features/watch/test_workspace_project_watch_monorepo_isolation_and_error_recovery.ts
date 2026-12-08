@@ -211,15 +211,18 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     "each delegated package must own a distinct resident session",
   );
 
-  // pkg-b registered before its check and took the check's programFiles
-  // after it; pkg-c refused its registration and queues a reload.
+  // pkg-b registered before its check and takes the check's programFiles
+  // at settle; pkg-c refused its registration and queues a reload.
   assert.equal(errors.length, 1);
   assert.ok(errors[0]!.includes(pkgC.tsconfig));
   assert.deepEqual(topologiesByConfig.get(pkgB.tsconfig)!.refreshes, [
     { notify: false, programFiles: undefined, revision: undefined },
-    { notify: true, programFiles: [pkgB.indexTs], revision: 0 },
   ]);
   await watch.settle();
+  assert.deepEqual(topologiesByConfig.get(pkgB.tsconfig)!.refreshes, [
+    { notify: false, programFiles: undefined, revision: undefined },
+    { notify: true, programFiles: [pkgB.indexTs], revision: 0 },
+  ]);
   assert.deepEqual(
     sessionsByConfig.get(pkgB.tsconfig)!.changes,
     [{}],

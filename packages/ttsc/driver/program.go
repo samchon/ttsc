@@ -350,8 +350,8 @@ type Program struct {
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
   incrementalDiagnostics bool
   // incremental wraps the generation whole-Program diagnostics last answered
-  // for. It holds no pointer to an earlier wrapper, so state stays one
-  // generation deep; Close drops it.
+  // for, and keeps that generation's Program reachable until the next answer
+  // replaces it; Close drops it.
   incremental *shimcompiler.IncrementalProgram
 }
 
@@ -1281,26 +1281,28 @@ func (p *Program) PluginObservationsIncomplete() bool {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
 // @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
 // @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream incremental wrapper reuses per-file semantic diagnostics across Session generations under its version, reference and signature proof, as tsc --watch does; otherwise compiler checker state owns reuse within one generation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program, and under IncrementalDiagnostics one incremental wrapper of the latest generation holds per-file versions, references and diagnostics until the next generation or Close. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program. Under IncrementalDiagnostics one wrapper holds per-file versions, references and diagnostics, and keeps the Program it last answered for reachable until the next answer or Close. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
 func (p *Program) Diagnostics() []Diagnostic {
   return p.diagnostics(nil)
 }
 
 // IncrementalDiagnostics reports whether whole-Program Diagnostics carries
 // upstream per-file semantic diagnostics from one Session generation to the
-// next (#2011): the load asked for it and no linked plugin mutated the ASTs.
-// Resident hosts report it in their telemetry.
+// next (#2011): the load asked for it, no linked plugin mutated the ASTs, and
+// none would when checked, since such a Program never stays resident. Resident
+// hosts report it in their telemetry.
 //
 // @evidence contracts/common.md#principled-implementation The answer is the exact condition Diagnostics uses to choose the upstream incremental wrapper, so telemetry cannot disagree with the diagnostic path.
 // @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts An applied linked plugin withdraws reuse instead of trusting text versions over mutated ASTs.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An applied or AST-mutating linked plugin withdraws reuse instead of trusting text versions over mutated ASTs, and spares a Program that never stays resident the wrapper's cost.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the issue and the consumer.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads two fields and performs no native operation.
-// @evidenceExclude contracts/performance.md#efficient-algorithms Two field reads.
+// @evidence contracts/performance.md#efficient-algorithms Two field reads and one scan of linked entries until the first mutating match.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate reports reuse eligibility and shares no work itself.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
 func (p *Program) IncrementalDiagnostics() bool {
-  return p != nil && p.incrementalDiagnostics && !p.pluginsApplied
+  return p != nil && p.incrementalDiagnostics && !p.pluginsApplied &&
+    !p.plugins.hasMutatingCheckPlugins()
 }
 
 // DiagnosticsForFiles selects native diagnostic queries for the supplied files,

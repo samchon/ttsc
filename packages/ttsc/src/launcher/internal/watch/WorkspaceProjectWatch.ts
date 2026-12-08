@@ -109,7 +109,8 @@ export class WorkspaceProjectWatch {
    * one-shot check subprocess.
    *
    * With a resident session, a project without a watch registers one before its
-   * check, and the check publishes its inputs through it; `settle` then neither
+   * check, and every check of a listed project publishes its inputs through it;
+   * `settle` then hands the watch the check's Program files and neither
    * publishes nor checks the project again. A refused registration is reported,
    * and the project is checked again with a reload next cycle.
    *
@@ -138,7 +139,8 @@ export class WorkspaceProjectWatch {
    * rest. Call after each cycle, before the next one starts.
    *
    * A project whose asynchronous check published through its registered watch
-   * has nothing left to publish or verify, and is skipped here.
+   * has nothing left to publish or verify: its watch takes the check's Program
+   * files at the membership revision the check saw, after the cycle's output.
    *
    * A cycle that threw says nothing about which projects the consumer still
    * delegates, so its unreached projects stay watched for the next cycle.
@@ -172,6 +174,31 @@ export class WorkspaceProjectWatch {
     for (const config of reached) {
       if (this.closed) return;
       const unit = this.units.get(config);
+      const membership = unit?.membership;
+      if (unit !== undefined && membership !== undefined) {
+        unit.membership = undefined;
+        // The check's own Program stands in for a second listing (#1865); the
+        // worker applies it only at the revision the check saw, and a
+        // membership change since then already marked the project.
+        const topology = unit.topology;
+        if (
+          topology !== undefined &&
+          topology.membershipRevision === membership.revision
+        )
+          try {
+            await topology.refresh(
+              true,
+              membership.programFiles,
+              membership.revision,
+            );
+          } catch (error) {
+            if (this.closed) return;
+            unit.dirty = true;
+            unit.pending.push(undefined, true);
+            this.callbacks.onError(config, error);
+          }
+        if (this.closed) return;
+      }
       const captured = unit?.captured;
       if (unit === undefined || captured === undefined) continue;
       unit.captured = undefined;
@@ -363,20 +390,10 @@ export class WorkspaceProjectWatch {
       unit.captured = undefined;
       unit.dirty = true;
       unit.pending.push(undefined, true);
-    } else if (direct && unit.topology!.membershipRevision === revision) {
-      // The check's own Program stands in for a second listing (#1865); the
-      // worker applies it only at the revision the check saw, and a membership
-      // change since then already marked the project.
-      try {
-        await unit.topology!.refresh(true, result.programFiles, revision);
-      } catch (error) {
-        if (this.closed)
-          throw new Error("ttsc: workspace project watch closed");
-        unit.dirty = true;
-        unit.pending.push(undefined, true);
-        this.callbacks.onError(config, error);
-      }
-      if (this.closed) throw new Error("ttsc: workspace project watch closed");
+    } else if (direct) {
+      // `settle` hands the watch this check's Program after the cycle's output,
+      // as the consumer's watch does, so no sibling check waits for it.
+      unit.membership = { programFiles: result.programFiles, revision };
     }
     if (unit.delegated.length !== 0)
       enqueue(config, unit.delegated, unit.owner);
@@ -806,6 +823,8 @@ interface Unit {
   dirty: boolean;
   /** The watch's listing succeeded, so a resident check publishes through it. */
   listed?: boolean;
+  /** A resident check's Program files, for `settle` to hand its watch. */
+  membership?: { programFiles?: readonly string[]; revision?: number };
   owner?: string;
   pending: PendingResidentCheckWatchChanges;
   programFiles?: readonly string[];

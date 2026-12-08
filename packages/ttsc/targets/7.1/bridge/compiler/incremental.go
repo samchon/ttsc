@@ -77,6 +77,15 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 // IncrementalProgram is upstream's incremental wrapper around one Program: the
 // per-file semantic diagnostics and reference map that `tsc --watch` carries
 // from one cycle's Program to the next.
+//
+// @evidence contracts/common.md#principled-implementation The alias names upstream's own incremental Program, so reuse semantics stay upstream's.
+// @evidence contracts/common.md#clear-and-simple-design One alias, produced only by NewIncrementalProgram.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No wrapper type re-implements upstream state.
+// @evidence contracts/common.md#meaningful-documentation Native prose names what the wrapper carries between generations.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation A type alias performs no operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A type alias performs no operation.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work NewIncrementalProgram owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources NewIncrementalProgram documents what a wrapper retains.
 type IncrementalProgram = incremental.Program
 
 // NewIncrementalProgram wraps program for diagnostics, carrying previous's
@@ -89,18 +98,52 @@ type IncrementalProgram = incremental.Program
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must pass a nil previous.
 // Upstream compares the option set and file versions itself and discards
-// state that no longer applies.
+// state that no longer applies. Two more generations compute every file, so
+// their report equals a cold check (#2011):
 //
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options; this adapter adds no reuse rule of its own.
+//   - one after a previous generation that reported a global diagnostic, such
+//     as a missing global type: only the checker that looked the type up
+//     reports it, and the file that did may not be checked again;
+//   - one that re-parsed an unchanged file, as a rebuilt Program does: a reused
+//     diagnostic would point at the previous generation's SourceFile.
+//
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options. The adapter withholds the previous wrapper where upstream reuse would diverge from a cold check: deferred global diagnostics and re-parsed SourceFiles.
 // @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise and the issue that introduced the wrapper.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
-// @evidence contracts/performance.md#efficient-algorithms Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
+// @evidence contracts/performance.md#efficient-algorithms The reuse guard reads the previous pool's global diagnostics and compares each file's SourceFile identity, reading text only for a re-parsed file. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
 // @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics; it keeps no pointer to previous, so a caller retaining only the latest wrapper bounds state to one Program.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics, and keeps no pointer to previous. A caller holding the latest wrapper keeps that wrapper's Program, checked checkers included, reachable until it builds the next wrapper.
 func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *IncrementalProgram {
+  if previous != nil && !incrementalStateReusable(program, previous) {
+    previous = nil
+  }
   return incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
+}
+
+// incrementalStateReusable reports whether program may reuse previous's
+// per-file semantic diagnostics; see NewIncrementalProgram.
+//
+// @evidence contracts/common.md#principled-implementation Each refusal names a case where upstream reuse diverges from a cold check: a deferred global diagnostic only its triggering checker reports, and a re-parsed SourceFile a reused diagnostic would not point at.
+// @evidence contracts/common.md#clear-and-simple-design One predicate holds both refusals for NewIncrementalProgram.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal recomputes every file instead of patching reused diagnostics.
+// @evidence contracts/common.md#meaningful-documentation NewIncrementalProgram documents both refusals and the issue.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Identity and text comparisons perform no native operation.
+// @evidence contracts/performance.md#efficient-algorithms One pool read and one path lookup per file; text is compared only when a file's SourceFile changed, and the scan stops at the first re-parsed unchanged file.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate decides reuse and shares no work itself.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate retains nothing.
+func incrementalStateReusable(program *Program, previous *IncrementalProgram) bool {
+  if len(previous.GetGlobalDiagnostics(context.Background())) != 0 {
+    return false
+  }
+  prior := previous.GetProgram()
+  for _, file := range program.GetSourceFiles() {
+    if old := prior.GetSourceFileByPath(file.PathKey()); old != nil && old != file && old.Text() == file.Text() {
+      return false
+    }
+  }
+  return true
 }
 
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles

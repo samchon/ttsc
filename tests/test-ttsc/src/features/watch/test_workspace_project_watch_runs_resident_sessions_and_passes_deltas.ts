@@ -97,6 +97,12 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   assert.equal(sessions.length, 2);
   assert.deepEqual(sessionsByConfig.get(a)!.changes, [{}]);
   assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}]);
+  // The cycle lists before each check; settle hands over the check's files.
+  for (const config of [a, b])
+    assert.deepEqual(topologies.get(config)!.refreshes, [
+      { notify: false, programFiles: undefined, revision: undefined },
+    ]);
+  await watch.settle();
   for (const config of [a, b])
     assert.deepEqual(topologies.get(config)!.refreshes, [
       { notify: false, programFiles: undefined, revision: undefined },
@@ -107,7 +113,6 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
       },
     ]);
 
-  await watch.settle();
   // A watch registered before the first check leaves nothing to verify.
   assert.deepEqual(sessionsByConfig.get(a)!.changes, [{}]);
   assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}]);

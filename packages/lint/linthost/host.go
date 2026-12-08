@@ -85,8 +85,9 @@ type program struct {
   // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
   // load has no next generation to serve.
   retainIncremental bool
-  // incremental wraps the generation programDiagnostics last answered for.
-  // It holds no pointer to an earlier wrapper, so state stays one Program deep.
+  // incremental wraps the generation programDiagnostics last answered for and
+  // keeps that generation's Program reachable until the next answer replaces
+  // it; close drops it.
   incremental *shimcompiler.IncrementalProgram
 }
 

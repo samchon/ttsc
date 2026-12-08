@@ -161,12 +161,17 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     `refresh:true@0 ${source(target)}`,
   ];
 
+  // The cycle itself ends at the read; settle hands the watch the files.
+  const inCycle = (target: string): string[] => firstCheck(target).slice(0, -1);
+
   // 1. Listing, one check publishing before its read, then the check's files.
   await cycle([a]);
-  assert.deepEqual(log(a), firstCheck(a));
-  assert.deepEqual(log(b), firstCheck(b), "a delegated project registers too");
+  assert.deepEqual(log(a), inCycle(a), "no sibling waits for a watch refresh");
+  assert.deepEqual(log(b), inCycle(b), "a delegated project registers too");
   assert.equal(sessions, 2);
   await watch.settle();
+  assert.deepEqual(log(a), firstCheck(a));
+  assert.deepEqual(log(b), firstCheck(b));
   await cycle([a]);
   await watch.settle();
   assert.deepEqual(log(a), firstCheck(a), "settle and replay add no work");
@@ -185,14 +190,14 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   await cycle([edited, stale, moved]);
   during.clear();
   assert.deepEqual(changes, ["change", "change", "change"]);
+  await watch.settle();
   assert.deepEqual(log(edited), firstCheck(edited));
   assert.deepEqual(log(stale), firstCheck(stale));
   assert.deepEqual(
     log(moved),
-    firstCheck(moved).slice(0, -1),
+    inCycle(moved),
     "a check's files never land at a moved membership revision",
   );
-  await watch.settle();
   await cycle([edited, stale, moved]);
   await watch.settle();
   const recheck = (
@@ -225,14 +230,16 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   // 3. A refused registration and a failed post-check refresh recover by reload.
   await cycle([refused, failing]);
   assert.deepEqual(log(refused), ["refresh:false", "run {}", "read"]);
+  assert.deepEqual(errors, ["refused: listing refused"]);
+  await watch.settle();
   assert.deepEqual(log(failing), firstCheck(failing));
   assert.deepEqual(errors, [
     "refused: listing refused",
     "failing: refresh failed",
   ]);
-  await watch.settle();
   assert.equal(log(refused).length, 3, "settle publishes to no refused watch");
   await cycle([refused, failing]);
+  await watch.settle();
   assert.deepEqual(log(refused).slice(3, 5), ['run {"reload":true}', "read"]);
   assert.deepEqual(log(failing).slice(6), [
     'run {"reload":true}',
