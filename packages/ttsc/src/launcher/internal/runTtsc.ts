@@ -697,7 +697,7 @@ function runWatch(
   const workspace =
     invocation.files.length === 0
       ? new WorkspaceProjectWatch(invocation, {
-          onChange: () => trigger(),
+          onChange: () => triggerDelegated(),
           onError: (location, error) => {
             process.stderr.write(
               `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
@@ -848,13 +848,26 @@ function runWatch(
     }
     if (rerun) {
       rerun = false;
-      trigger();
+      // The changes that asked for it are already pending; adding an unnamed
+      // one would make a delegated-only cycle a root one.
+      if (!closed) schedule();
     }
     settlement.changed();
   };
   const trigger = (change?: WatchInputChange, reload = false) => {
     if (closed) return;
     pendingChanges.push(change, reload);
+    schedule();
+  };
+  // A delegated workspace project's own watch reports its edits. Alone, they
+  // leave the root project's results standing, so the cycle runs only the
+  // delegated checks.
+  const triggerDelegated = () => {
+    if (closed) return;
+    pendingChanges.pushDelegated();
+    schedule();
+  };
+  const schedule = () => {
     settlement.changed();
     // The first build drains notifications delivered before the refresh reply.
     if (!started) return;

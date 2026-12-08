@@ -19,10 +19,12 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  *    held.
  * 3. Check that missing snapshots, external project inputs, membership
  *    invalidation, reloads and unclassified empty changes all force refresh.
+ * 4. Check that a delegated project's change alone skips it once a baseline is
+ *    held.
  *
  * @evidence contracts/testing.md#behavioral-verification Invokes shouldRefreshProjectInputTopology directly over authored plugin capability lists and watch change payloads, verifying every true/false branch.
  * @evidence contracts/testing.md#independent-expectations Expected booleans are authored literals derived from the pre-Program `ProjectInputs` contract without reading session internals.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts no plugins, transform-only plugins, check plugins without capability, capable check plugins with and without baseline, pure source edits, external edits, membership invalidation, reload and empty changes.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts no plugins, transform-only plugins, check plugins without capability, capable check plugins with and without baseline, pure source edits, external edits, membership invalidation, reload, empty changes and a delegated-only change with and without a baseline.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export directly with no process or filesystem side effects.
  */
 export function test_should_refresh_project_input_topology_skips_pure_source_edits(): void {
@@ -100,6 +102,24 @@ export function test_should_refresh_project_input_topology_skips_pure_source_edi
       plugins: [inputCheckPlugin],
       hasSnapshot: true,
       change: {},
+    }),
+    true,
+  );
+
+  // Only a delegated workspace project changed: nothing the root's rules read.
+  assert.equal(
+    shouldRefreshProjectInputTopology({
+      plugins: [inputCheckPlugin],
+      hasSnapshot: true,
+      change: { delegated: true },
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRefreshProjectInputTopology({
+      plugins: [inputCheckPlugin],
+      hasSnapshot: false,
+      change: { delegated: true },
     }),
     true,
   );

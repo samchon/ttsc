@@ -90,6 +90,24 @@ export class ResidentCheckWatchSession {
   private buildInfo: { directory: string; ownership: fs.Stats } | undefined;
 
   /**
+   * The root project's own result of the last cycle, before its delegated
+   * workspace checks, with the check report those checks follow and whether the
+   * cycle's emit wrote current outputs. Only that generation's cycle in which
+   * nothing but a delegated project changed may reuse it.
+   */
+  private root:
+    | {
+        checked: TtscBuildResult;
+        emitted: boolean;
+        generation: number;
+        result: TtscBuildResult;
+      }
+    | undefined;
+
+  /** Whether the current cycle reused {@link root} instead of checking. */
+  private replayed = false;
+
+  /**
    * Run one serialized watch cycle through the shared build/check policies.
    * Options identifying the invocation and startup environment must remain
    * stable until reload; callers must not run overlapping cycles.
@@ -103,7 +121,10 @@ export class ResidentCheckWatchSession {
    * resident process that fails is retired and its entry falls back to the
    * one-shot check for that cycle. Plugin and project watch handoffs complete
    * before checks begin; reused topology is republished through the same
-   * completion boundary.
+   * completion boundary. A cycle in which only a delegated workspace project
+   * changed reuses the root project's own result and runs only the delegated
+   * checks, as long as the root's outputs are current, the way tsc's watch does
+   * no work for a project none of whose inputs changed.
    *
    * @evidence contracts/common.md#principled-implementation Analysis and emitting cycles share one-shot diagnostic/failure policy: check-stage sidecars stay resident on both lanes, direct `tsgo` checks and emits use private upstream build info, only emitting transform hosts load a fresh native Program, and reload, missing binaries and changed normalized dependency topology cold-resolve the next execution.
    * @evidence contracts/common.md#clear-and-simple-design The cycle separates setup/reuse, topology refresh, ordered checks and final diagnostics/timing, delegating each phase to its owning shared operation.
@@ -111,7 +132,7 @@ export class ResidentCheckWatchSession {
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs document serialization, stable startup inputs, reload and failed-sidecar behavior instead of claiming arbitrary option changes are handled automatically.
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
    * @evidence contracts/performance.md#efficient-algorithms Warm cycles avoid project/plugin re-resolution until a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capability-supported check sidecars survive stable analysis and emitting cycles; change requests update resident check Programs, direct `tsgo` checks and emits carry private incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`), and only emitting transform hosts reuse selection while loading a fresh native Program. Reload/topology transitions reset selection, and effectful configured entries remain separately scheduled.
+   * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capability-supported check sidecars survive stable analysis and emitting cycles; change requests update resident check Programs, direct `tsgo` checks and emits carry private incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`), and only emitting transform hosts reuse selection while loading a fresh native Program. Reload/topology transitions reset selection, and effectful configured entries remain separately scheduled. A delegated-only change reuses the root's own result and current outputs within the same generation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The session retains active sidecars and per-entry pending changes; transport failure retires its process and awaits actual close before fallback. Reset clears active state but not unknown retiring ownership or its rejection. Unconsumed path sets have no finite bound while an earlier entry repeatedly fails; child close does not certify descendants.
    */
   public async run(
@@ -127,8 +148,11 @@ export class ResidentCheckWatchSession {
         reported?.(inputs);
       },
     };
+    this.replayed = false;
     const result = await this.runCycle(options, change);
-    await this.publishWorkspaceInputs(options, consulted);
+    // A reused root result consulted nothing this cycle; what the root
+    // consulted before stays watched.
+    if (!this.replayed) await this.publishWorkspaceInputs(options, consulted);
     return result;
   }
 
@@ -186,6 +210,27 @@ export class ResidentCheckWatchSession {
         touchPluginCacheEntryInUse(plugin.binary);
       buildOptions = BuildExecution.applyProjectNoEmit(options, execution);
     }
+    // Nothing the root project reads changed, so its own result stands; an
+    // emitting cycle also needs the outputs it describes to be current, or a
+    // check that failed before any emit.
+    const root = this.root;
+    if (
+      change.delegated === true &&
+      reusedExecution &&
+      root?.generation === generation &&
+      (buildOptions.emit === false || root.emitted || root.result.status !== 0)
+    ) {
+      this.replayed = true;
+      const withWorkspace = await BuildExecution.completeWorkspaceChecksAsync(
+        root.result,
+        root.checked,
+        buildOptions,
+        execution.tsconfig,
+      );
+      this.assertOpen(generation);
+      return BuildTiming.appendTimingOutput(withWorkspace, timing);
+    }
+    this.root = undefined;
     if (
       reusedExecution &&
       shouldRefreshProjectInputTopology({
@@ -251,6 +296,7 @@ export class ResidentCheckWatchSession {
               execution,
             );
         }
+        this.root = { checked, emitted: false, generation, result: analyzed };
         const withWorkspace = await BuildExecution.completeWorkspaceChecksAsync(
           analyzed,
           checked,
@@ -260,6 +306,8 @@ export class ResidentCheckWatchSession {
         this.assertOpen(generation);
         return BuildTiming.appendTimingOutput(withWorkspace, timing);
       }
+      const own = { checked, emitted: false, generation, result: checked };
+      this.root = own;
       const withWorkspace = await BuildExecution.completeWorkspaceChecksAsync(
         checked,
         checked,
@@ -308,6 +356,7 @@ export class ResidentCheckWatchSession {
         compilers,
         timing,
       );
+      own.emitted = emitted.status === 0;
       return BuildTiming.appendTimingOutput(emitted, timing);
     }
 
@@ -373,6 +422,7 @@ export class ResidentCheckWatchSession {
         ),
       );
     }
+    this.root = { checked, emitted: false, generation, result };
     // Delegated workspace projects follow the consumer's report, as in a
     // one-shot check, including after a consumer failure.
     result = await BuildExecution.completeWorkspaceChecksAsync(
