@@ -24,24 +24,27 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
  * tsc's watch passes over the files its program emitted: the build writes them,
  * and a listing after every build bought nothing (samchon/ttsc#1954).
  *
- * A named `change` of an untracked path that still exists moves no membership
- * unless the compiler reads it as configuration (`.json`). Every backend
- * delivers an entry's appearance, removal or move as `rename`, and a merged
- * notification keeps one, so a bare `change` names content or metadata of a
- * path outside the Program. Windows updates a file's last-access time when a
- * process reads it, which reaches the watch as `change`: one compiler reading
- * the files a sibling project's watch covers made that watch list its whole
- * Program again, project after project (samchon/ttsc#2015). A `.json` whose
- * content and metadata last changed before the listing behind the current
- * membership started was read by that listing as it is, so its last-access
- * event lists nothing either (samchon/ttsc#2018).
+ * On Windows and Linux, a named `change` of an untracked path that still exists
+ * moves no membership unless the compiler reads it as configuration (`.json`).
+ * Their backends, ReadDirectoryChangesW and inotify through `fs.watch`, deliver
+ * an entry's appearance, removal or move as `rename`, and a merged notification
+ * keeps one, so a bare `change` names content or metadata of a path outside the
+ * Program. Windows updates a file's last-access time when a process reads it,
+ * which reaches the watch as `change`: one compiler reading the files a sibling
+ * project's watch covers made that watch list its whole Program again, project
+ * after project (samchon/ttsc#2015). macOS keeps the name rules: its FSEvents
+ * stream reports a file copied in with an older birth time (`cp -p`, Finder, an
+ * extracted archive) as `change`, and other platforms' backends are not known
+ * to separate the two. A `.json` whose content and metadata last changed before
+ * the listing behind the current membership started was read by that listing as
+ * it is, so its last-access event lists nothing either (samchon/ttsc#2018).
  *
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
  * missing key conservatively routes eligible lexical aliases without merging
  * stored members. `platform` controls rearming, not filesystem case policy.
  *
- * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. A content change of a surviving untracked path refreshes only for a `.json` configuration whose content or metadata changed after the listing behind the current membership started, or a per-directory backend's directory, since every backend reports structure as rename and a read moves neither file time.
+ * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content change of a surviving untracked path refreshes only for a `.json` configuration whose content or metadata changed after, or within two seconds of file-time slack before, the start of the listing behind the current membership, or for a Linux directory, since a read moves neither file time; macOS FSEvents can report a copy as change, so other platforms keep the name rules.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
@@ -191,12 +194,13 @@ function createdDirectory(
  * unless it is a member, as does every other named path the compiler never
  * reads, such as a log or a lock file.
  *
- * A `change` of a path that still exists names its content, not its place, so
- * it moves membership only through a `.json` the compiler reads as
- * configuration, or through a directory of a per-directory backend, which hears
- * its entries no other way. A recursive backend reports the entries of a
- * member-holding directory itself. A `.json` the listing behind the current
- * membership already read as it is moves nothing either (`listedAsItIs`).
+ * On Windows and Linux, a `change` of a path that still exists names its
+ * content, not its place, so it moves membership only through a `.json` the
+ * compiler reads as configuration, or through a Linux directory, whose
+ * per-directory backend hears its entries no other way. The recursive Windows
+ * backend reports the entries of a member-holding directory itself. A `.json`
+ * the listing behind the current membership already read as it is moves nothing
+ * either (`listedAsItIs`). Other platforms keep the name rules below.
  */
 function namedEventMayMoveMembership(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
@@ -205,10 +209,10 @@ function namedEventMayMoveMembership(
   const changed = path.resolve(input.changed!);
   const content =
     input.event === "change" &&
+    (input.platform === "win32" || input.platform === "linux") &&
     input.isDirectory !== undefined &&
     input.exists(changed);
-  if (content && input.isDirectory!(changed))
-    return input.platform !== "win32" && input.platform !== "darwin";
+  if (content && input.isDirectory!(changed)) return input.platform === "linux";
   for (const file of input.trackedFiles.values())
     if (identities.lexicalIsWithin(changed, path.resolve(file))) return true;
   if (input.outputFiles?.has(identities.lexicalKey(changed))) return false;

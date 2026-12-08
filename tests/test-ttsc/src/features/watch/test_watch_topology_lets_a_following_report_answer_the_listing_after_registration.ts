@@ -29,14 +29,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Create an app source with no event, and apply the build's report naming it:
  *    assert the library is listed again, the app is not, and an edit of the
  *    created source is heard.
- * 3. Apply the next report: assert no listing.
+ * 3. Apply the next report, then refresh as a failed build would: assert no
+ *    listing either time.
  * 4. A refresh with no following build lists each project twice, as before.
- * 5. Refresh before a build that reports nothing: assert the refresh after it
- *    lists both projects.
+ * 5. Refresh before a build that reports nothing: assert the failed build's
+ *    refresh lists both projects, and a second failure lists nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root) and which file appeared without an event, so listing counts and the heard edit are authored from the issue's contract.
- * @evidence contracts/testing.md#distinguishing-cases A following report versus none separates one listing from two; the awaited report lists the referenced project while a later report lists nothing; a missing report falls back to listing both; the created source is heard only if the report was applied.
+ * @evidence contracts/testing.md#distinguishing-cases A following report versus none separates one listing from two; the awaited report lists the referenced project while a later report lists nothing; a missing report falls back to listing both once, while a failure with nothing awaited lists nothing; the created source's edit, counted after the report's own announcement, is heard only if the report was applied.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lets_a_following_report_answer_the_listing_after_registration(): Promise<void> {
@@ -101,7 +102,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
   // 1. One listing per project before a reporting build.
   const watch = open();
   try {
-    watch.topology.refresh(false, undefined, true);
+    watch.topology.refresh(false, undefined, "reportFollows");
     await settled();
     assert.deepEqual(watch.listed.sort(), ["app", "lib"]);
     watch.listed.length = 0;
@@ -116,21 +117,34 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       ["lib"],
       "the report answers the app; the library lists as it would have",
     );
+    // Applying the report already announced the new member; only the edit
+    // may report it now.
+    watch.changes.length = 0;
     fs.appendFileSync(created, "export const more = 1;\n");
     deliverWatchEvent(watch.recorder.watchers, created, "change");
     await settled();
     assert.ok(
       watch.changes.some(
-        (change) => "path" in change && change.path === created,
+        (change) =>
+          "path" in change &&
+          change.path === created &&
+          (!("invalidate" in change) || change.invalidate !== true),
       ),
-      `the created source is watched: ${JSON.stringify(watch.changes)}`,
+      `the created source's edit is heard: ${JSON.stringify(watch.changes)}`,
     );
     watch.listed.length = 0;
 
-    // 3. Later reports list nothing.
+    // 3. Later reports list nothing, and nothing waits for one any more.
     watch.topology.refresh(true, [main, created]);
     await settled();
     assert.deepEqual(watch.listed, []);
+    watch.topology.refresh(true, undefined, "awaitedOnly");
+    await settled();
+    assert.deepEqual(
+      watch.listed,
+      [],
+      "a failed build after the report lists nothing",
+    );
     fs.rmSync(created);
   } finally {
     watch.topology.close();
@@ -149,12 +163,16 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
   // 5. A build that reports nothing leaves the listing to the next refresh.
   const failed = open();
   try {
-    failed.topology.refresh(false, undefined, true);
+    failed.topology.refresh(false, undefined, "reportFollows");
     await settled();
     failed.listed.length = 0;
-    failed.topology.refresh(true);
+    failed.topology.refresh(true, undefined, "awaitedOnly");
     await settled();
     assert.deepEqual(failed.listed.sort(), ["app", "lib"]);
+    failed.listed.length = 0;
+    failed.topology.refresh(true, undefined, "awaitedOnly");
+    await settled();
+    assert.deepEqual(failed.listed, [], "a second failure lists nothing");
   } finally {
     failed.topology.close();
   }

@@ -30,8 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    its watch and runs no verifying check.
  * 3. Refuse one registration and fail one post-check refresh; require the error,
  *    no publication to the refused watch and a reload next cycle.
- * 4. Throw from a first check; require settle to list the project, since no report
- *    stands for the re-resolution its registration deferred (#2016).
+ * 4. Throw from a first check; require settle to refresh in the `awaitedOnly`
+ *    mode, which lists only while the registration still waits for a report
+ *    (#2016).
  * 5. Close while a registration lists; require no check, a closed watch and no
  *    registration of the queued sibling.
  *
@@ -171,7 +172,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     assert.equal(result.status, 0);
   };
   const firstCheck = (target: string): string[] => [
-    "refresh:false+report",
+    "refresh:false+reportFollows",
     "run {}",
     "setExtraInputs plugin.cjs",
     "setProjectInputs",
@@ -247,7 +248,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
 
   // 3. A refused registration and a failed post-check refresh recover by reload.
   await cycle([refused, failing]);
-  assert.deepEqual(log(refused), ["refresh:false+report", "run {}", "read"]);
+  assert.deepEqual(log(refused), [
+    "refresh:false+reportFollows",
+    "run {}",
+    "read",
+  ]);
   assert.deepEqual(errors, ["refused: listing refused"]);
   await watch.settle();
   assert.deepEqual(log(failing), firstCheck(failing));
@@ -267,13 +272,16 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     `refresh:true@0 ${source(failing)}`,
   ]);
 
-  // 4. A check that threw reported no Program, so settle lists its project in
-  // place of the report its registration waited for (#2016).
+  // 4. A check that threw reported no Program, so settle asks the watch to
+  // list only while its registration still waits for a report (#2016).
   await watch
     .checksAsync()(consumer, [throwing])
     .catch(() => undefined);
   await watch.settle();
-  assert.deepEqual(log(throwing), [...inCycle(throwing), "refresh:true@0 "]);
+  assert.deepEqual(log(throwing), [
+    ...inCycle(throwing),
+    "refresh:true@0 +awaitedOnly",
+  ]);
   await cycle([throwing]);
   await watch.settle();
   assert.deepEqual(log(throwing).slice(6), [
@@ -292,7 +300,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   topologies.get(closing)!.gate!.resolve();
   const closed = await closingCycle;
   assert.equal(closed.stderr, "");
-  assert.deepEqual(log(closing), ["refresh:false+report"]);
+  assert.deepEqual(log(closing), ["refresh:false+reportFollows"]);
   assert.equal(topologies.get(closing)!.closed, true);
   assert.equal(topologies.has(queued), false);
   assert.equal(sessions, before);
@@ -326,14 +334,12 @@ class ScriptedTopology implements ReturnType<
     notify: boolean,
     programFiles?: readonly string[],
     revision?: number,
-    reportFollows?: boolean,
+    mode?: "awaitedOnly" | "reportFollows",
   ): Promise<void> {
     this.entries.push(
-      notify
+      (notify
         ? `refresh:true@${revision} ${(programFiles ?? []).join(",")}`
-        : reportFollows === true
-          ? "refresh:false+report"
-          : "refresh:false",
+        : "refresh:false") + (mode === undefined ? "" : `+${mode}`),
     );
     await this.gate?.promise;
     if (!notify && this.refuseListing) {

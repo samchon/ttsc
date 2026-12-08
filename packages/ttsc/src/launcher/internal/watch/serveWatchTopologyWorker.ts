@@ -65,11 +65,7 @@ async function execute(
         request.expectedMembershipRevision === undefined ||
         request.expectedMembershipRevision === readMembershipRevision()
       )
-        topology.refresh(
-          request.notify,
-          request.programFiles,
-          request.reportFollows === true,
-        );
+        topology.refresh(request.notify, request.programFiles, request.mode);
       break;
     case "setExtraInputs":
       topology.setExtraInputs(

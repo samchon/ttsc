@@ -13,31 +13,37 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a content event of a path outside the Program lists no Program,
- * while an event that can move membership still lists (samchon/ttsc#2015).
+ * Verifies a content event of a path outside the Program lists no Program on
+ * Windows and Linux, while an event that can move membership still lists
+ * (samchon/ttsc#2015, samchon/ttsc#2018).
  *
  * Windows updates a file's last-access time when a process reads it, and the
  * watch hears that as `change`. One compiler reading the files a sibling
  * project's watch covered made that watch list its whole Program again, and in
- * a monorepo the listings fed each other for the whole first cycle. Every
- * backend reports appearance, removal and moves as `rename`.
+ * a monorepo the listings fed each other for the whole first cycle. Windows and
+ * Linux report appearance, removal and moves as `rename`; macOS FSEvents can
+ * report a file copied in with an older birth time as `change`, so it keeps the
+ * name rules and lists for each of these events.
  *
  * 1. Watch a project whose listing holds `src/main.ts` beside untracked
  *    `src/sibling.ts`, `src/types.d.ts` and `src/vendor.js`.
  * 2. Deliver `change` for each untracked file after reading it, including a
- *    `package.json` written before the listing started (#2018), and for the
- *    member-holding `src` directory: assert no listing on a recursive backend
- *    (one listing for the directory on a per-directory backend).
+ *    `package.json` written before the listing started, and for the
+ *    member-holding `src` directory: assert no listing on Windows, one for the
+ *    Linux directory, and one per batch on macOS.
  * 3. Deliver `change` for an unchanged member: assert no listing and no report.
- *    Apply a build's report and read `package.json` again: assert no listing.
- * 4. Write `package.json` and deliver `change`, and deliver `rename` for the
+ * 4. Write `late.json` after the listing, wait past the slack and apply a build's
+ *    report: a read of `late.json` lists, since the report keeps the listing's
+ *    time rather than its own, while a read of `package.json` lists only on
+ *    macOS.
+ * 5. Write `package.json` and deliver `change`, and deliver `rename` for the
  *    untracked source: assert each lists the Program again.
- * 5. Edit the member and deliver `change`: assert it is reported without a
+ * 6. Edit the member and deliver `change`: assert it is reported without a
  *    listing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
- * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind separates a listing from none.
- * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while the same file written after the listing lists, and source content lists in neither case; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits recursive from per-directory backends.
+ * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
+ * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while one written after the listing lists, even once a later report applied; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits Windows from Linux and macOS, and macOS keeps the name rules throughout.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
@@ -50,6 +56,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
   const declaration = path.join(source, "types.d.ts");
   const script = path.join(source, "vendor.js");
   const manifest = path.join(root, "package.json");
+  const late = path.join(root, "late.json");
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(main, "export const a = 1;\n");
   fs.writeFileSync(sibling, "export const b = 1;\n");
@@ -61,9 +68,10 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     JSON.stringify({ files: ["src/main.ts"] }),
   );
 
-  // A file last written more than the file-time slack before the listing
-  // started was read by it as it is (#2018).
-  await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+  // Past the two seconds of file-time slack (#2018).
+  const pastSlack = () =>
+    new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+  await pastSlack();
   let listings = 0;
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
@@ -93,69 +101,73 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     await new Promise<void>((resolve) => setImmediate(resolve));
     await settleWatchEvents();
   };
-  const recursive =
-    process.platform === "win32" || process.platform === "darwin";
+  let counted = 0;
+  const listed = (expected: number, message: string) => {
+    assert.equal(listings - counted, expected, message);
+    counted = listings;
+  };
+  const narrowed = process.platform === "win32" || process.platform === "linux";
+  const read = (file: string) => {
+    fs.readFileSync(file);
+    deliverWatchEvent(recorder.watchers, file, "change");
+  };
   try {
     topology.refresh(false);
     await settleWatchEvents();
-    const listed = listings;
+    counted = listings;
 
     // 2. Content events outside the Program, as a read produces them.
-    for (const file of [sibling, declaration, script, manifest]) {
-      fs.readFileSync(file);
-      deliverWatchEvent(recorder.watchers, file, "change");
-    }
+    for (const file of [sibling, declaration, script, manifest]) read(file);
     await decided();
-    assert.equal(listings, listed, "an untracked file's content lists nothing");
+    listed(narrowed ? 0 : 1, "an untracked file's content lists nothing");
     deliverWatchEvent(recorder.watchers, source, "change");
     await decided();
-    assert.equal(
-      listings,
-      recursive ? listed : listed + 1,
-      recursive
-        ? "a recursive backend reports the directory's entries itself"
-        : "a per-directory backend lists for a directory event",
+    listed(
+      process.platform === "win32" ? 0 : 1,
+      "only the recursive Windows backend reports the directory's entries",
     );
-    const afterDirectory = listings;
 
     // 3. A member's unchanged bytes.
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();
-    assert.equal(listings, afterDirectory, "a member's read lists nothing");
+    listed(0, "a member's read lists nothing");
     assert.equal(
       changes.length,
       0,
       `and reports nothing: ${JSON.stringify(changes)}`,
     );
 
-    // A build's report keeps the time of the listing it replaced, which its
-    // reads follow, so a read after the report still lists nothing (#2018).
+    // 4. A build's report keeps the time of the listing it replaced, which its
+    // reads follow: a .json written after that listing still lists.
+    fs.writeFileSync(late, "{}");
+    await pastSlack();
     topology.refresh(true, [main]);
     await decided();
-    assert.equal(listings, afterDirectory, "a report lists nothing");
-    fs.readFileSync(manifest);
-    deliverWatchEvent(recorder.watchers, manifest, "change");
+    listed(0, "a report lists nothing");
+    read(late);
     await decided();
-    assert.equal(
-      listings,
-      afterDirectory,
-      "a read after a report lists nothing",
+    listed(1, "a .json written after the listing lists after a report");
+    read(manifest);
+    await decided();
+    listed(
+      narrowed ? 0 : 1,
+      "a .json read as the listing saw it lists nothing",
     );
 
-    // 4. Events that can move membership still list.
+    // 5. Events that can move membership still list.
     fs.writeFileSync(manifest, JSON.stringify({ name: "fixture", types: "x" }));
     deliverWatchEvent(recorder.watchers, manifest, "change");
     await decided();
-    assert.equal(listings, afterDirectory + 1, "package.json content lists");
+    listed(1, "package.json content lists");
     deliverWatchEvent(recorder.watchers, sibling, "rename");
     await decided();
-    assert.equal(listings, afterDirectory + 2, "a source moved in lists");
+    listed(1, "a source moved in lists");
 
-    // 5. A member's edit is still reported, without a listing.
+    // 6. A member's edit is still reported, without a listing.
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();
-    assert.equal(listings, afterDirectory + 2, "a member's edit lists nothing");
+    listed(0, "a member's edit lists nothing");
     assert.ok(
       changes.some(
         (change) =>

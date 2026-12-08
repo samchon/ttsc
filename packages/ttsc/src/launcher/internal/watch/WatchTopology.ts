@@ -262,10 +262,12 @@ export class WatchTopology {
    * no listing of its own (#1865).
    *
    * A caller that starts a build right after this refresh, and reports that
-   * build's membership, passes `reportFollows`. Membership re-resolution after
-   * this refresh's watcher registration then waits for that report instead of
-   * listing the whole Program a second time (#2016). The caller refreshes
-   * without `programFiles` when the build reports nothing.
+   * build's membership, passes the `"reportFollows"` mode. Membership
+   * re-resolution after this refresh's watcher registration then waits for that
+   * report instead of listing the whole Program a second time (#2016). When the
+   * build reports nothing, the caller refreshes in the `"awaitedOnly"` mode,
+   * which lists only while a registration still waits and otherwise does
+   * nothing, so a failing build pays no listing per cycle.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -279,14 +281,15 @@ export class WatchTopology {
   public refresh(
     notify: boolean,
     programFiles?: readonly string[],
-    reportFollows: boolean = false,
+    mode?: "awaitedOnly" | "reportFollows",
   ): void {
+    if (mode === "awaitedOnly" && !this.membershipAwaitsReport) return;
     this.refreshCompilerInputs(
       notify,
       false,
       false,
-      programFiles,
-      reportFollows,
+      mode === "awaitedOnly" ? undefined : programFiles,
+      mode === "reportFollows",
     );
   }
 

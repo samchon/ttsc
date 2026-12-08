@@ -24,13 +24,14 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  * 5. For named untracked paths, refresh only for compiler-readable names,
  *    member-holding paths, member-proven mapper extensions and directories a
  *    backend may not descend into (#1865).
- * 6. For a content change of a surviving untracked path, refresh only for a
- *    `.json` and a per-directory backend's directory (#2015), and only for a
- *    `.json` whose times do not precede the listing's start (#2018).
+ * 6. On Windows and Linux, for a content change of a surviving untracked path,
+ *    refresh only for a `.json` and a Linux directory (#2015), and only for a
+ *    `.json` whose times do not precede the listing's start (#2018). On macOS,
+ *    whose FSEvents stream can report a copy as change, keep the name rules.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change, rearm and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
- * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on every backend, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on recursive versus per-directory backends, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
+ * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, and a package.json changed before, after or within the slack of the listing's start (or with no time known) separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
  * @evidence contracts/testing.md#execution-ownership Executes planner and identity policy in one source-unit process with supplied virtual filesystem operations; no native watch, filesystem case query, compiler or child process is needed.
  */
 export const test_compiler_directory_watch_event_planning_is_backend_complete =
@@ -206,16 +207,19 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       true,
       "a declaration moved in can become a member",
     );
-    // Content events of a surviving path outside the Program, such as the
-    // last-access updates Windows reports when a compiler reads a file
-    // (#2015), cannot move membership; every backend reports structure as
-    // rename.
+    // On Windows and Linux, content events of a surviving path outside the
+    // Program, such as the last-access updates Windows reports when a
+    // compiler reads a file (#2015), cannot move membership: their backends
+    // report structure as rename. macOS FSEvents reports a file copied in
+    // with an older birth time as change, so there the name decides.
     for (const platform of ["win32", "darwin", "linux"] as const) {
       for (const name of ["types.d.ts", "sibling.ts", "vendor.js"])
         assert.equal(
           plan({ changed: path.join(root, name), platform }),
-          false,
-          `${platform}: ${name}'s content cannot make it a member`,
+          platform === "darwin",
+          platform === "darwin"
+            ? `darwin: ${name} may have been copied in`
+            : `${platform}: ${name}'s content cannot make it a member`,
         );
       assert.equal(
         plan({ changed: path.join(root, "pkg", "package.json"), platform }),
@@ -286,16 +290,32 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       true,
       "a package.json moved in lists whatever its times",
     );
+    assert.equal(
+      planCompilerDirectoryWatchEvent({
+        changed: manifest,
+        contentChangedAt: () => listedAt - 60_000,
+        event: "change",
+        exists: () => true,
+        isDirectory: () => false,
+        identities,
+        location: root,
+        platform: "darwin",
+        readSince: listedAt,
+        trackedFiles,
+      }).refresh,
+      true,
+      "darwin: a package.json copied in keeps its times and still lists",
+    );
     const holding = (location: string) => location === directory;
     assert.equal(
       plan({ changed: directory, isDirectory: holding }),
       false,
-      "a recursive backend reports a member-holding directory's entries itself",
+      "the recursive Windows backend reports a member-holding directory's entries itself",
     );
     assert.equal(
       plan({ changed: directory, isDirectory: holding, platform: "darwin" }),
-      false,
-      "and so does FSEvents",
+      true,
+      "FSEvents may report a copied-in directory as change",
     );
     assert.equal(
       plan({ changed: directory, isDirectory: holding, platform: "linux" }),
@@ -351,6 +371,11 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       plan({ changed: mapped, trackedFiles: admitted }),
       false,
       "but its content alone cannot make it a member",
+    );
+    assert.equal(
+      plan({ changed: mapped, trackedFiles: admitted, platform: "darwin" }),
+      true,
+      "unless FSEvents may have reported a copy as change",
     );
 
     const outside = path.join(path.dirname(root), "outside.ts");

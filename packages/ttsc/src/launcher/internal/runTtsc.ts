@@ -802,9 +802,14 @@ function runWatch(
         }
       } else if (!completed && !closed) {
         try {
-          // A build that threw reported no membership, so the watch lists it,
-          // including what a registration still waits for (#2016).
-          await watch.refresh(true, undefined, membershipRevision);
+          // A build that threw reported no membership, so the watch lists if
+          // its registration still waits for one (#2016).
+          await watch.refresh(
+            true,
+            undefined,
+            membershipRevision,
+            "awaitedOnly",
+          );
         } catch (error) {
           process.stderr.write(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
@@ -1074,7 +1079,7 @@ function runWatch(
     // The first build reads every directory after this registration and
     // reports its membership, which re-resolves it in place of a second
     // listing (#2016).
-    await topology!.refresh(false, undefined, undefined, true);
+    await topology!.refresh(false, undefined, undefined, "reportFollows");
     if (closed) return;
     process.stdout.write(`[ttsc] watching ${watchMessagePath(cwd, root)}\n`);
     started = true;
