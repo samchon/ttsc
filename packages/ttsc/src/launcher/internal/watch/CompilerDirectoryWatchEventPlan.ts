@@ -35,4 +35,12 @@ export type CompilerDirectoryWatchEventPlan = {
    * an input (an unnamed event, or a name that is not a tracked file).
    */
   refresh: boolean;
+
+  /**
+   * The event's kind showed it cannot move membership, although its name alone
+   * would have listed (samchon/ttsc#2015). That judgment assumes the current
+   * membership is complete; a build that throws before reporting its own leaves
+   * that unproven, so the caller lists once then (samchon/ttsc#2016).
+   */
+  skippedByKind?: true;
 };

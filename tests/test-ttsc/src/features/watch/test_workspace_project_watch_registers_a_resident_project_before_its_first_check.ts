@@ -32,13 +32,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    no publication to the refused watch and a reload next cycle.
  * 4. Throw from a first check; require settle to refresh in the `awaitedOnly`
  *    mode, which lists only while the registration still waits for a report
- *    (#2016).
+ *    (#2016), also when the membership revision moved during that check.
  * 5. Close while a registration lists; require no check, a closed watch and no
  *    registration of the queued sibling.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the production owner through `checksAsync`, `settle` and `close` with scripted session and topology operations whose calls land in one ordered log per project.
  * @evidence contracts/testing.md#independent-expectations Every expected log is authored from the issue's required order (listing, publication before reading, one check, refresh with the check's Program files) and from the coalescing contract of `PendingResidentCheckWatchChanges`, not from the implementation's output.
- * @evidence contracts/testing.md#distinguishing-cases A registration after the check, an unawaited publication, a reloading second check, a second listing, a settle-time republication, a lost mid-check edit or stale input, a refresh at a moved revision, a refused registration treated as watched, a swallowed refresh failure, a registration that lists twice instead of waiting for the report, a thrown check left unlisted and a check started after close each change a logged count or order. `test_workspace_project_watch_rechecks_across_its_registration_window` owns the synchronous verify; `test_workspace_project_watch_runs_resident_sessions_and_passes_deltas` owns later deltas and eviction.
+ * @evidence contracts/testing.md#distinguishing-cases A registration after the check, an unawaited publication, a reloading second check, a second listing, a settle-time republication, a lost mid-check edit or stale input, a refresh at a moved revision, a refused registration treated as watched, a swallowed refresh failure, a registration that lists twice instead of waiting for the report, a thrown check left unlisted, also at a moved revision, and a check started after close each change a logged count or order. `test_workspace_project_watch_rechecks_across_its_registration_window` owns the synchronous verify; `test_workspace_project_watch_runs_resident_sessions_and_passes_deltas` owns later deltas and eviction.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a TestProject consumer config; no compiler subprocess, sidecar or watcher thread starts.
  */
 export async function test_workspace_project_watch_registers_a_resident_project_before_its_first_check(): Promise<void> {
@@ -60,6 +60,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     refused,
     failing,
     throwing,
+    thrownMoved,
     closing,
     queued,
   ] = [
@@ -71,9 +72,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     "refused",
     "failing",
     "throwing",
+    "thrownMoved",
     "closing",
     "queued",
   ].map(config) as [
+    string,
     string,
     string,
     string,
@@ -138,7 +141,10 @@ export async function test_workspace_project_watch_registers_a_resident_project_
             } satisfies ITtscProjectInputSnapshot);
             entries.push("read");
             during.get(target)?.(options, topologies.get(target)!);
-            if (target === throwing && entries.length === 5)
+            if (
+              (target === throwing || target === thrownMoved) &&
+              entries.length === 5
+            )
               throw new Error("check threw");
             if (target === a) options.checkWorkspaceProjects!(target, [b]);
             return {
@@ -290,6 +296,20 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     "setProjectInputs",
     "read",
     `refresh:true@0 ${source(throwing)}`,
+  ]);
+  // A refresh after a thrown check carries no report, so a membership change
+  // during that check does not skip it (#2016).
+  during.set(thrownMoved, (_options, topology) => {
+    topology.revision = 1;
+  });
+  await watch
+    .checksAsync()(consumer, [thrownMoved])
+    .catch(() => undefined);
+  during.clear();
+  await watch.settle();
+  assert.deepEqual(log(thrownMoved), [
+    ...inCycle(thrownMoved),
+    "refresh:true@0 +awaitedOnly",
   ]);
 
   // 5. Closing during a registration starts no check and no later registration.

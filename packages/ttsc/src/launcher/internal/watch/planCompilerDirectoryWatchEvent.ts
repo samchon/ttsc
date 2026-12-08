@@ -142,10 +142,19 @@ export function planCompilerDirectoryWatchEvent(input: {
         rearm: [],
         refresh: directory.holds,
       };
+    const refresh = namedEventMayMoveMembership(input, identities);
+    const skippedByKind =
+      !refresh &&
+      input.nameRulesOnly !== true &&
+      namedEventMayMoveMembership(
+        { ...input, nameRulesOnly: true },
+        identities,
+      );
     return {
       changes: [],
       rearm: [],
-      refresh: namedEventMayMoveMembership(input, identities),
+      refresh,
+      ...(skippedByKind ? { skippedByKind: true as const } : {}),
     };
   }
   if (input.platform === "win32") {

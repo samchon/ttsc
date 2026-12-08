@@ -61,7 +61,10 @@ async function execute(
 ): Promise<void> {
   switch (request.method) {
     case "refresh":
+      // The revision guards a build's report; a refresh after a thrown build
+      // carries none and applies whatever the revision.
       if (
+        request.mode === "awaitedOnly" ||
         request.expectedMembershipRevision === undefined ||
         request.expectedMembershipRevision === readMembershipRevision()
       )

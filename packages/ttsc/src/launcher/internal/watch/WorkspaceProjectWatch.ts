@@ -181,9 +181,11 @@ export class WorkspaceProjectWatch {
         // worker applies it only at the revision the check saw, and a
         // membership change since then already marked the project.
         const topology = unit.topology;
+        // A thrown check carries no report for the revision to guard.
         if (
           topology !== undefined &&
-          topology.membershipRevision === membership.revision
+          (membership.threw === true ||
+            topology.membershipRevision === membership.revision)
         )
           try {
             await topology.refresh(

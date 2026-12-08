@@ -99,6 +99,12 @@ export class WatchTopology {
    * keeps the name rules and can list instead of being judged by its kind.
    */
   private membershipUnconfirmed = false;
+  /**
+   * Whether an untracked path's event was skipped by its kind since the last
+   * listing or report (`CompilerDirectoryWatchEventPlan.skippedByKind`). A
+   * build that throws may have imported that path, so its failure lists once.
+   */
+  private membershipEventSkipped = false;
   private directories = new Map<string, string>();
   private directoryWatchers = new Map<string, DirectoryWatcher>();
   private extraInputs: readonly string[] = [];
@@ -272,11 +278,13 @@ export class WatchTopology {
    * build's membership, passes the `"reportFollows"` mode. Membership
    * re-resolution after this refresh's watcher registration then waits for that
    * report instead of listing the whole Program a second time (#2016). When the
-   * build reports nothing, the caller refreshes in the `"awaitedOnly"` mode,
-   * which lists only while a registration still waits, so a failing build pays
-   * no listing per cycle. Otherwise it lists nothing, and until a listing or
-   * report confirms membership again, untracked paths are judged by their names
-   * alone, since the build that threw may have imported one.
+   * build throws, leaving no result, the caller refreshes in the
+   * `"awaitedOnly"` mode. It lists only while a registration still waits for a
+   * report, or when an untracked path's event was skipped by its kind since the
+   * last listing or report, which that build may have imported; so a build that
+   * keeps throwing pays no listing per cycle. Until a listing or report
+   * completes, untracked paths are judged by their names alone. A completed
+   * build without a report refreshes in the default mode, which lists.
    *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
@@ -292,9 +300,11 @@ export class WatchTopology {
     programFiles?: readonly string[],
     mode?: "awaitedOnly" | "reportFollows",
   ): void {
-    if (mode === "awaitedOnly" && !this.membershipAwaitsReport) {
+    if (mode === "awaitedOnly") {
+      // Cleared only by a listing or report that completes, so a listing that
+      // throws here leaves the name rules on.
       this.membershipUnconfirmed = true;
-      return;
+      if (!this.membershipAwaitsReport && !this.membershipEventSkipped) return;
     }
     this.refreshCompilerInputs(
       notify,
@@ -427,6 +437,7 @@ export class WatchTopology {
     // registration, so no re-resolution waits any longer.
     if (!reuseListings) {
       this.membershipAwaitsReport = false;
+      this.membershipEventSkipped = false;
       this.membershipUnconfirmed = false;
     }
     const selectionChanged =
@@ -1205,6 +1216,7 @@ export class WatchTopology {
       readSince: this.compilerMembershipReadSince(),
       trackedFiles: this.files,
     });
+    if (plan.skippedByKind === true) this.membershipEventSkipped = true;
     this.rearmFileWatchers(plan.rearm);
     for (const file of this.compilerChangesToReport(
       plan.changes,
