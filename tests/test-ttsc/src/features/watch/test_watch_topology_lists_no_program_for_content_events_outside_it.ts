@@ -37,13 +37,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    macOS.
  * 3. Write `package.json` and deliver `change`, and deliver `rename` for the
  *    untracked source: assert each lists the Program again, and the
- *    `package.json` edit rebuilds although membership stayed.
+ *    `package.json` edit rebuilds although membership stayed, while on Windows
+ *    an edit of a `package.json` above no member lists without a rebuild.
  * 4. Edit the member and deliver `change`: assert it is reported without a
  *    listing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
- * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while one written after the listing lists, even once a later report applied; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits Windows from Linux and macOS, and macOS keeps the name rules throughout.
+ * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while one written after the listing lists, even once a later report applied; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits Windows from Linux and macOS, and macOS keeps the name rules throughout; a package.json above a member rebuilds while one above none does not.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
@@ -63,6 +64,10 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
   fs.writeFileSync(declaration, "declare const c: number;\n");
   fs.writeFileSync(script, "module.exports = 1;\n");
   fs.writeFileSync(manifest, JSON.stringify({ name: "fixture" }));
+  // A manifest beside the Program rather than above a member.
+  const unrelated = path.join(root, "tools", "package.json");
+  fs.mkdirSync(path.dirname(unrelated));
+  fs.writeFileSync(unrelated, JSON.stringify({ name: "tools" }));
   fs.writeFileSync(
     path.join(root, "tsconfig.json"),
     JSON.stringify({ files: ["src/main.ts"] }),
@@ -178,6 +183,20 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     deliverWatchEvent(recorder.watchers, sibling, "rename");
     await decided();
     listed(1, "a source moved in lists");
+    // Only the recursive Windows backend hears a directory holding no member.
+    if (process.platform === "win32") {
+      changes.length = 0;
+      fs.writeFileSync(unrelated, JSON.stringify({ name: "tools", v: 2 }));
+      deliverWatchEvent(recorder.watchers, unrelated, "change");
+      await decided();
+      listed(1, "an unrelated package.json lists");
+      assert.ok(
+        changes.every(
+          (change) => !("invalidate" in change) || change.invalidate !== true,
+        ),
+        `a package.json above no member rebuilds nothing: ${JSON.stringify(changes)}`,
+      );
+    }
 
     // 4. A member's edit is still reported, without a listing.
     fs.writeFileSync(main, "export const a = 2;\n");

@@ -273,6 +273,9 @@ export class ResidentCheckWatchSession {
       const compilers = execution.nativePlugins.filter(
         (plugin) => plugin.stage === "transform",
       );
+      // The upstream emit state describes outputs only its own emit wrote, so
+      // a transforming emitter that rewrites them retires it.
+      if (compilers.length !== 0) this.discardBuildInfo("emit.tsbuildinfo");
       const emitBuildInfo =
         compilers.length === 0
           ? this.buildInfoFile(
@@ -388,6 +391,11 @@ export class ResidentCheckWatchSession {
    * owns its own, so several watches over the same sources never share compiler
    * state, and the project and its cache stay untouched (#1866). Allocation
    * failure leaves the check non-incremental.
+   *
+   * The files outlive a reload: upstream reads its build info against the
+   * compiler version, the options and every file's hash, as `tsc --incremental`
+   * does when its configuration changes, so an edited tsconfig, lint config or
+   * plugin re-checks only what moved. Close releases them.
    */
   private buildInfoFile(
     projectRoot: string,
@@ -411,6 +419,14 @@ export class ResidentCheckWatchSession {
       }
     }
     return path.join(this.buildInfo.directory, fileName);
+  }
+
+  /** Remove one build-info file of this session's directory, if any. */
+  private discardBuildInfo(
+    fileName: "check.tsbuildinfo" | "emit.tsbuildinfo",
+  ): void {
+    if (this.buildInfo === undefined) return;
+    fs.rmSync(path.join(this.buildInfo.directory, fileName), { force: true });
   }
 
   /** Remove the build-info directory if it is still the one this session made. */
@@ -453,6 +469,7 @@ export class ResidentCheckWatchSession {
   public dispose(): void {
     if (this.closed) return;
     void this.reset("dispose");
+    this.releaseBuildInfo();
   }
 
   /**
@@ -472,6 +489,7 @@ export class ResidentCheckWatchSession {
     if (!this.closed) {
       this.closed = true;
       void this.reset("close");
+      this.releaseBuildInfo();
     }
     return this.retirement;
   }
@@ -530,7 +548,6 @@ export class ResidentCheckWatchSession {
     this.execution = undefined;
     this.projectInputs = undefined;
     this.workspaceInputFiles = [];
-    this.releaseBuildInfo();
     return this.retirement;
   }
 

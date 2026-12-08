@@ -169,6 +169,9 @@ export class WatchTopology {
     | { root: string; lexical: string[]; physical: Map<string, string> }
     | undefined;
   private outputs = new Map<string, string>();
+  private memberAncestorKeys:
+    | { files: ReadonlyMap<string, string>; keys: ReadonlySet<string> }
+    | undefined;
   private projectInputFingerprints = new Map<string, string>();
 
   /**
@@ -1250,14 +1253,16 @@ export class WatchTopology {
       refreshes.push({ changed, location });
       // A package.json moves module formats, exports and type roots without
       // moving membership, so a listing alone would rebuild nothing. tsc's
-      // watch rebuilds for the package.json files it resolved through; a
-      // watched directory holds members or their ancestors, so every
-      // package.json it reports is invalidated as one of them.
+      // watch rebuilds for the package.json files it resolved through, which
+      // lie in a member's directory or above it. Another one, such as an
+      // unrelated package an install writes, reaches the Program only by
+      // moving membership, which the listing reports.
       if (
         plan.refresh &&
         changed !== undefined &&
         plan.changes.length === 0 &&
-        path.basename(changed).toLowerCase() === "package.json"
+        path.basename(changed).toLowerCase() === "package.json" &&
+        this.memberAncestors().has(this.pathKey(path.dirname(changed)))
       )
         this.callbacks.onInputChange({
           invalidate: true,
@@ -2482,6 +2487,29 @@ export class WatchTopology {
       this.reportCompilerFileChange(reload);
     }
     return reported;
+  }
+
+  /**
+   * The keys of every member's directory and its ancestors, computed once per
+   * membership.
+   */
+  private memberAncestors(): ReadonlySet<string> {
+    if (this.memberAncestorKeys?.files === this.files)
+      return this.memberAncestorKeys.keys;
+    const keys = new Set<string>();
+    const directories = new Set<string>();
+    for (const file of this.files.values()) directories.add(path.dirname(file));
+    for (const directory of directories)
+      for (let current = directory; ; ) {
+        const key = this.pathKey(current);
+        if (keys.has(key)) break;
+        keys.add(key);
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+    this.memberAncestorKeys = { files: this.files, keys };
+    return keys;
   }
 
   private isCompilerOutputDirectory(location: string): boolean {

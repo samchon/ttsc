@@ -6,8 +6,10 @@ import path from "node:path";
  *
  * The compiler prints each Program file on a line of its own as an absolute
  * path, the same shape `--listFilesOnly` prints and the watch topology already
- * reads. A diagnostic line never is a bare absolute path: it carries a
- * position, a category and a code, and its continuation lines are indented.
+ * reads. A diagnostic line is no bare path: it carries a position, a category
+ * and a code, as `file(1,2): error TS…`, and its continuation lines are
+ * indented. A diagnostic of a file on another Windows drive starts with an
+ * absolute path, so a line with that position suffix stays output.
  *
  * @evidence contracts/common.md#principled-implementation The compiler's own list is read as printed, with the same absolute-line rule the topology's listing uses, so both sources agree on membership.
  * @evidence contracts/common.md#clear-and-simple-design One pure split returns the list and the remaining text; callers decide whether the list stays displayed.
@@ -18,6 +20,9 @@ import path from "node:path";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure split of one run's text shares nothing across runs.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned arrays and text transfer to the caller; nothing is retained.
  */
+/** The `(line,column): ` that follows a non-pretty diagnostic's file name. */
+const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
+
 export namespace CompilerProgramFiles {
   /**
    * Split one run's standard output into its listed Program files and the
@@ -39,7 +44,11 @@ export namespace CompilerProgramFiles {
     const rest: string[] = [];
     for (const line of stdout.split(/(?<=\n)/)) {
       const trimmed = line.trim();
-      if (trimmed.length !== 0 && path.isAbsolute(trimmed))
+      if (
+        trimmed.length !== 0 &&
+        path.isAbsolute(trimmed) &&
+        !DIAGNOSTIC_POSITION.test(trimmed)
+      )
         files.push(path.resolve(trimmed));
       else rest.push(line);
     }

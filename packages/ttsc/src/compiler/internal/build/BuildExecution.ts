@@ -1251,6 +1251,10 @@ export namespace BuildExecution {
       effective,
       buildInfoFile,
     );
+    // The compiler prints `--explainFiles` in place of its file list, so that
+    // run reports no membership and the watch lists.
+    if (effective?.("explainFiles") === true)
+      return runTsgo(execution, ["--noEmit", ...incremental], options);
     return runTsgo(
       execution,
       ["--noEmit", "--listFiles", "true", ...incremental],
@@ -1359,10 +1363,12 @@ export namespace BuildExecution {
     const traced = options.onResolutionTrace;
     // A watch cycle's emitting compiler run also answers its Program's
     // membership, so the topology does not list the project again (#1865).
+    // The compiler prints `--explainFiles` in place of that list.
     const listsProgram =
       options.watchWriteIfChanged === true &&
       traced === undefined &&
-      options.forceEmitProvenance !== true;
+      options.forceEmitProvenance !== true &&
+      userOptions?.("explainFiles") !== true;
     const incrementalArgs =
       options.watchBuildInfoFile !== undefined &&
       traced === undefined &&
