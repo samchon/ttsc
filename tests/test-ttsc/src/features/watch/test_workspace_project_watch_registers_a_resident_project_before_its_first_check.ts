@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
+import { WorkspaceProjectWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch";
+import type { ITtscProjectInputSnapshot } from "../../../../../packages/ttsc/src/structures/internal/ITtscProjectInputSnapshot";
+import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies an asynchronous cycle registers a newly reached project's watch
+ * before its single resident check, and that an edit during that check is still
+ * reported.
+ *
+ * Registering after the check cost a second compiler listing and a reloading
+ * second check per new project (samchon/ttsc#2012). One ordered log per project
+ * counts every listing, publication, check and refresh, so a change that brings
+ * either cost back fails here.
+ *
+ * 1. Reach A, which delegates B, and require per project: listing, one `{}` check
+ *    that publishes plugin and project inputs before its read, then a refresh
+ *    with the check's `programFiles`; settle and replay add nothing.
+ * 2. Report an input edit, a stale workspace-ownership input and a membership
+ *    change during three first checks; require a cycle request for each and
+ *    exactly one recheck with the expected delta.
+ * 3. Refuse one registration and fail one post-check refresh; require the error,
+ *    no publication to the refused watch and a reload next cycle.
+ * 4. Close while a registration lists; require no check, a closed watch and no
+ *    registration of the queued sibling.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Drives the production owner through `checksAsync`, `settle` and `close` with scripted session and topology operations whose calls land in one ordered log per project.
+ * @evidence contracts/testing.md#independent-expectations Every expected log is authored from the issue's required order (listing, publication before reading, one check, refresh with the check's Program files) and from the coalescing contract of `PendingResidentCheckWatchChanges`, not from the implementation's output.
+ * @evidence contracts/testing.md#distinguishing-cases A registration after the check, an unawaited publication, a reloading second check, a second listing, a settle-time republication, a lost mid-check edit or stale input, a refresh at a moved revision, a refused registration treated as watched, a swallowed refresh failure and a check started after close each change a logged count or order. `test_workspace_project_watch_rechecks_across_its_registration_window` owns the synchronous verify; `test_workspace_project_watch_runs_resident_sessions_and_passes_deltas` owns later deltas and eviction.
+ * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a TestProject consumer config; no compiler subprocess, sidecar or watcher thread starts.
+ */
+export async function test_workspace_project_watch_registers_a_resident_project_before_its_first_check(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-workspace-watch-register-first-"),
+  );
+  const consumer = path.join(root, "tsconfig.json");
+  fs.writeFileSync(consumer, "{}");
+  const config = (name: string): string =>
+    path.join(root, "packages", name, "tsconfig.json");
+  const source = (target: string): string =>
+    path.join(path.dirname(target), "src", "index.ts");
+  const [a, b, edited, stale, moved, refused, failing, closing, queued] = [
+    "a",
+    "b",
+    "edited",
+    "stale",
+    "moved",
+    "refused",
+    "failing",
+    "closing",
+    "queued",
+  ].map(config) as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const logs = new Map<string, string[]>();
+  const log = (target: string): string[] => {
+    let entries = logs.get(target);
+    if (entries === undefined) logs.set(target, (entries = []));
+    return entries;
+  };
+  const topologies = new Map<string, ScriptedTopology>();
+  const during = new Map<
+    string,
+    (options: RunBuildOptions, topology: ScriptedTopology) => void
+  >();
+  const changes: string[] = [];
+  const errors: string[] = [];
+  let sessions = 0;
+  const watch = new WorkspaceProjectWatch(
+    {},
+    {
+      onChange: () => changes.push("change"),
+      onError: (location, error) =>
+        errors.push(
+          `${path.basename(path.dirname(location))}: ${(error as Error).message}`,
+        ),
+      onFailure: (error) => {
+        throw new Error("unexpected failure", { cause: error });
+      },
+    },
+    {
+      check: () => {
+        throw new Error("the synchronous lane is not under test");
+      },
+      checkAsync: async () => {
+        throw new Error("a resident session replaces the one-shot lane");
+      },
+      createSession: () => {
+        ++sessions;
+        return {
+          run: async (
+            options: RunBuildOptions,
+            change: ResidentCheckWatchChange = {},
+          ): Promise<TtscBuildResult> => {
+            const target = options.tsconfig!;
+            const entries = log(target);
+            entries.push(`run ${JSON.stringify(change)}`);
+            await options.onWatchInputs?.([
+              path.join(path.dirname(target), "plugin.cjs"),
+            ]);
+            await options.onProjectInputs?.({
+              files: [],
+              globs: [],
+              root: path.dirname(target),
+            } satisfies ITtscProjectInputSnapshot);
+            entries.push("read");
+            during.get(target)?.(options, topologies.get(target)!);
+            if (target === a) options.checkWorkspaceProjects!(target, [b]);
+            return {
+              diagnostics: [],
+              programFiles: [source(target)],
+              status: 0,
+              stderr: "",
+              stdout: "",
+            };
+          },
+          close: async () => {},
+        };
+      },
+      createTopology: (options, callbacks) => {
+        const topology = new ScriptedTopology(
+          callbacks,
+          log(options.tsconfig!),
+        );
+        topologies.set(options.tsconfig!, topology);
+        if (options.tsconfig === refused) topology.refuseListing = true;
+        if (options.tsconfig === failing) topology.failRefresh = true;
+        if (options.tsconfig === closing)
+          topology.gate = Promise.withResolvers<void>();
+        return topology;
+      },
+    },
+  );
+  const cycle = async (configs: readonly string[]): Promise<void> => {
+    const result = await watch.checksAsync()(consumer, configs);
+    assert.equal(result.stderr, "");
+    assert.equal(result.status, 0);
+  };
+  const firstCheck = (target: string): string[] => [
+    "refresh:false",
+    "run {}",
+    "setExtraInputs plugin.cjs",
+    "setProjectInputs",
+    "read",
+    `refresh:true@0 ${source(target)}`,
+  ];
+
+  // 1. Listing, one check publishing before its read, then the check's files.
+  await cycle([a]);
+  assert.deepEqual(log(a), firstCheck(a));
+  assert.deepEqual(log(b), firstCheck(b), "a delegated project registers too");
+  assert.equal(sessions, 2);
+  await watch.settle();
+  await cycle([a]);
+  await watch.settle();
+  assert.deepEqual(log(a), firstCheck(a), "settle and replay add no work");
+  assert.deepEqual(log(b), firstCheck(b));
+  assert.deepEqual(changes, []);
+
+  // 2. Edits made during a first check each request a cycle and one recheck.
+  during.set(edited, (_options, topology) =>
+    topology.callbacks.onInputChange({ kind: "project", path: source(edited) }),
+  );
+  during.set(stale, (options) => options.onStaleWatchInputs!());
+  during.set(moved, (_options, topology) => {
+    topology.revision = 1;
+    topology.callbacks.onTopologyChange();
+  });
+  await cycle([edited, stale, moved]);
+  during.clear();
+  assert.deepEqual(changes, ["change", "change", "change"]);
+  assert.deepEqual(log(edited), firstCheck(edited));
+  assert.deepEqual(log(stale), firstCheck(stale));
+  assert.deepEqual(
+    log(moved),
+    firstCheck(moved).slice(0, -1),
+    "a check's files never land at a moved membership revision",
+  );
+  await watch.settle();
+  await cycle([edited, stale, moved]);
+  await watch.settle();
+  const recheck = (
+    target: string,
+    change: ResidentCheckWatchChange,
+    revision: number,
+  ): string[] => [
+    `run ${JSON.stringify(change)}`,
+    "read",
+    `refresh:true@${revision} ${source(target)}`,
+  ];
+  assert.deepEqual(
+    log(edited).slice(6),
+    recheck(
+      edited,
+      { changed: [source(edited)], external: [source(edited)] },
+      0,
+    ),
+  );
+  assert.deepEqual(log(stale).slice(6), recheck(stale, {}, 0));
+  assert.deepEqual(
+    log(moved).slice(5),
+    recheck(moved, { reload: true }, 1),
+    "unchanged inputs are not republished and need no verifying check",
+  );
+  assert.equal(changes.length, 3, "the rechecks found nothing new");
+
+  // 3. A refused registration and a failed post-check refresh recover by reload.
+  await cycle([refused, failing]);
+  assert.deepEqual(log(refused), ["refresh:false", "run {}", "read"]);
+  assert.deepEqual(log(failing), firstCheck(failing));
+  assert.deepEqual(errors, [
+    "refused: listing refused",
+    "failing: refresh failed",
+  ]);
+  await watch.settle();
+  assert.equal(log(refused).length, 3, "settle publishes to no refused watch");
+  await cycle([refused, failing]);
+  assert.deepEqual(log(refused).slice(3, 5), ['run {"reload":true}', "read"]);
+  assert.deepEqual(log(failing).slice(6, 8), ['run {"reload":true}', "read"]);
+
+  // 4. Closing during a registration starts no check and no later registration.
+  const closingCycle = watch.checksAsync()(consumer, [closing, queued]);
+  await waitUntil(() => log(closing).length === 1);
+  const before = sessions;
+  await watch.close();
+  topologies.get(closing)!.gate!.resolve();
+  const closed = await closingCycle;
+  assert.equal(closed.stderr, "");
+  assert.deepEqual(log(closing), ["refresh:false"]);
+  assert.equal(topologies.get(closing)!.closed, true);
+  assert.equal(topologies.has(queued), false);
+  assert.equal(sessions, before);
+}
+
+async function waitUntil(predicate: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 1_000 && !predicate(); ++turn)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(predicate(), "the awaited state never arrived");
+}
+
+class ScriptedTopology implements ReturnType<
+  WorkspaceProjectWatch.Operations["createTopology"]
+> {
+  public revision = 0;
+  public closed = false;
+  public refuseListing = false;
+  public failRefresh = false;
+  public gate: PromiseWithResolvers<void> | undefined;
+
+  public constructor(
+    public readonly callbacks: WatchTopologyWorkerProtocol.Callbacks,
+    private readonly entries: string[],
+  ) {}
+
+  public get membershipRevision(): number {
+    return this.revision;
+  }
+
+  public async refresh(
+    notify: boolean,
+    programFiles?: readonly string[],
+    revision?: number,
+  ): Promise<void> {
+    this.entries.push(
+      notify
+        ? `refresh:true@${revision} ${(programFiles ?? []).join(",")}`
+        : "refresh:false",
+    );
+    await this.gate?.promise;
+    if (!notify && this.refuseListing) {
+      this.refuseListing = false;
+      throw new Error("listing refused");
+    }
+    if (notify && this.failRefresh) {
+      this.failRefresh = false;
+      throw new Error("refresh failed");
+    }
+  }
+
+  // Each publication settles a turn later, so an unawaited one would log
+  // after the check's read.
+  public async setExtraInputs(inputs: readonly string[]): Promise<void> {
+    await new Promise((resolve) => setImmediate(resolve));
+    this.entries.push(
+      `setExtraInputs ${inputs.map((input) => path.basename(input)).join(",")}`,
+    );
+  }
+
+  public async setProjectInputs(): Promise<void> {
+    await new Promise((resolve) => setImmediate(resolve));
+    this.entries.push("setProjectInputs");
+  }
+
+  public async whenIdle(): Promise<void> {}
+
+  public async close(): Promise<void> {
+    this.closed = true;
+  }
+}
