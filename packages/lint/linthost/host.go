@@ -15,6 +15,7 @@ import (
   "fmt"
   "os"
   "path/filepath"
+  "slices"
   "strings"
   "sync/atomic"
 
@@ -89,6 +90,12 @@ type program struct {
   // keeps that generation's Program reachable until the next answer replaces
   // it; close drops it.
   incremental *shimcompiler.IncrementalProgram
+  // diagnostics is the compiler's sorted whole-Program report for the
+  // generation diagnosticsOf names. Upstream skips the semantic stage when
+  // asked again after its checking found a global diagnostic, so a
+  // generation answers once and repeats that answer.
+  diagnostics   []*shimast.Diagnostic
+  diagnosticsOf *shimcompiler.Program
 }
 
 type loadProgramOptions struct {
@@ -561,6 +568,7 @@ func (p *program) close() {
   p.physicalPaths = nil
   p.fileCache = nil
   p.incremental = nil
+  p.diagnostics, p.diagnosticsOf = nil, nil
   _ = p.hosts.Close()
   p.hosts = nil
 }
@@ -957,11 +965,24 @@ func isTypeScriptSourceFileName(fileName string) bool {
 // programDiagnostics returns the bind + semantic diagnostics for the
 // loaded program. Same surface tsgo's CLI prints when you run a regular
 // `tsgo --noEmit`. With retainIncremental, unaffected files reuse the previous
-// generation's semantic diagnostics as `tsc --watch` reuses them (#2011).
+// generation's semantic diagnostics as `tsc --watch` reuses them (#2011). A
+// generation asked again, as a cycle without source changes asks it, repeats
+// its first answer: upstream skips the semantic stage when asked again after
+// its checking found a global diagnostic.
 func (p *program) programDiagnostics() []*shimast.Diagnostic {
   if p == nil || p.tsProgram == nil {
     return nil
   }
+  if p.diagnosticsOf != p.tsProgram {
+    p.diagnostics = p.computeProgramDiagnostics()
+    p.diagnosticsOf = p.tsProgram
+  }
+  return slices.Clone(p.diagnostics)
+}
+
+// computeProgramDiagnostics asks upstream for the current generation's
+// whole-Program report, sorted and deduplicated.
+func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
   ctx := context.Background()
   if !p.retainIncremental {
     raw := shimcompiler.GetDiagnosticsOfAnyProgram(

@@ -7,6 +7,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "slices"
   "strings"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -353,6 +354,12 @@ type Program struct {
   // for, and keeps that generation's Program reachable until the next answer
   // replaces it; Close drops it.
   incremental *shimcompiler.IncrementalProgram
+  // wholeDiagnostics is the compiler's whole-Program report for the
+  // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
+  // when asked again after its checking found a global diagnostic, so a
+  // generation answers once and repeats that answer.
+  wholeDiagnostics   []*ast.Diagnostic
+  wholeDiagnosticsOf *shimcompiler.Program
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -445,6 +452,7 @@ type LoadProgramOptions struct {
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program owns the checker lease, project hosts and one snapshot publication owner; Close detaches them once. The FS stack and caller aliases can still retain captured text and predicate maps until released; invocation storage cleanup belongs to the coordinator, and publication failure can leave staging for that cleanup.
 func (p *Program) Close() error {
   p.incremental = nil
+  p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   if p.checkerRelease != nil {
     p.checkerRelease()
     p.checkerRelease = nil
@@ -1272,7 +1280,9 @@ func (p *Program) PluginObservationsIncomplete() bool {
 // Diagnostics returns project diagnostics that must block compilation or
 // runtime execution before any JavaScript is emitted or evaluated. Under
 // IncrementalDiagnostics, files upstream proves unaffected since the previous
-// generation keep that generation's semantic diagnostics (#2011).
+// generation keep that generation's semantic diagnostics (#2011). A generation
+// asked again repeats its first answer: upstream skips the semantic stage when
+// asked again after its checking found a global diagnostic.
 //
 // @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures without moving mutation hooks into the diagnostic query.
 // @evidence contracts/common.md#clear-and-simple-design Nil file selection delegates to the shared aggregation owner.
@@ -1367,7 +1377,11 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if files == nil && p.IncrementalDiagnostics() {
+  if files == nil && p.wholeDiagnosticsOf == p.TSProgram {
+    // Asking upstream again would skip the semantic stage once its checking
+    // found a global diagnostic; the generation's answer has not moved.
+    raw = slices.Clone(p.wholeDiagnostics)
+  } else if files == nil && p.IncrementalDiagnostics() {
     // An updated generation re-checks only what upstream marks affected; the
     // same generation asked twice reuses its own wrapper. Text versions are
     // what upstream compares, so ASTs a linked plugin mutated never reuse.
@@ -1395,6 +1409,9 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     for _, file := range files {
       raw = append(raw, fileDiagnostics(ctx, p.TSProgram, file)...)
     }
+  }
+  if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
+    p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
   }
   raw = filterDiagnostics(raw)
   // filterDiagnostics runs first because it resolves a node from the position

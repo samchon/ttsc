@@ -15,9 +15,15 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
-// newAnswerMemoryReleaser returns what releases an answer's garbage while the
-// host idles (#2017); a test observes the releases through it.
-var newAnswerMemoryReleaser = func() *residentmemory.Releaser {
+// answerMemoryReleaser releases an answer's garbage while the host idles
+// (#2017); the loop calls AfterAnswer once the answer is written.
+type answerMemoryReleaser interface {
+  AfterAnswer()
+}
+
+// newAnswerMemoryReleaser returns the loop's releaser; a test observes when
+// the loop calls it.
+var newAnswerMemoryReleaser = func() answerMemoryReleaser {
   return residentmemory.New(nil)
 }
 

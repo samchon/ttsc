@@ -99,28 +99,34 @@ type IncrementalProgram = incremental.Program
 // state that no longer applies. These generations compute every file, so
 // their report equals a cold check (#2011):
 //
+//   - one under assumeChangesOnlyAffectDirectDependencies, where upstream
+//     stops at direct importers by design;
 //   - one after a previous answer that stopped at syntactic or option
-//     diagnostics, before the semantic stage: it cached no semantic
-//     diagnostics, and reading them would check its whole Program;
+//     diagnostics: reading its semantic diagnostics checks its affected files
+//     in its checker, where TypeScript-Go 7.0 finds a global diagnostic too
+//     late to report it;
 //   - one after a previous generation that reported a global diagnostic, such
 //     as a missing global type: only the checker that looked the type up
 //     reports it, and the file that did may not be checked again;
-//   - on TypeScript-Go 7.0, one in which a changed file affects the global
-//     scope before or after the edit: 7.0 invalidates the files that use its
-//     globals neither when its declarations change nor when it stops
-//     affecting the global scope, which 7.1 does;
+//   - one in which a global script is added or removed, or a file whose text
+//     changed affects the global scope before or after the edit: 7.0
+//     invalidates the files that use its globals in none of these cases,
+//     which 7.1 does;
+//   - one in which a JSON file's text changed: 7.0 signs it by its
+//     declaration, which keeps its shape through value edits, where 7.1 signs
+//     it by version;
 //   - one in which a file re-parsed with unchanged text owns a diagnostic:
 //     upstream keeps it, naming the previous SourceFile;
 //   - one in which a file that moved holds related information of another
 //     file's diagnostic: upstream reuses that diagnostic when the change left
 //     the declarations alone, and its location would name the old text.
 //
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options. The adapter withholds the previous wrapper where upstream reuse would diverge from a cold check: a previous answer that stopped before the semantic stage, deferred global diagnostics, a changed file that affects the global scope under 7.0, a re-parsed file that owns diagnostics, and related information located in a file that moved.
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options. The adapter withholds the previous wrapper where upstream reuse would diverge from a cold check: assumeChangesOnlyAffectDirectDependencies, deferred global diagnostics, a previous answer that stopped before the semantic stage, the 7.0 global-scope and JSON-signature gaps, a re-parsed file that owns diagnostics, and related information located in a file that moved.
 // @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise and the issue that introduced the wrapper.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
-// @evidence contracts/performance.md#efficient-algorithms The reuse guard reads the previous answer's cached syntactic, option and global diagnostics, compares each file's SourceFile identity, reads text and global-scope classification only for a replaced file, and, when a file was replaced, walks the previous generation's cached semantic diagnostics and their related information once; it never checks the previous Program. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
+// @evidence contracts/performance.md#efficient-algorithms The reuse guard reads the previous answer's cached syntactic, option and global diagnostics, compares each file's SourceFile identity, reads text and global-scope classification only for an added or replaced file, scans the previous files once for a deleted global script, and, when a file was replaced, walks the previous generation's semantic diagnostics and their related information once; that walk checks only files the previous answer left unchecked. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
 // @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics, and keeps no pointer to previous. A caller holding the latest wrapper keeps that wrapper's Program, checked checkers included, reachable until it builds the next wrapper.
 func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *IncrementalProgram {
@@ -133,10 +139,16 @@ func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *Incr
 // incrementalStateReusable reports whether program may reuse previous's
 // per-file semantic diagnostics; see NewIncrementalProgram.
 func incrementalStateReusable(program *Program, previous *IncrementalProgram) bool {
+  // Upstream stops at direct importers by design under this option, where a
+  // cold check does not.
+  if program.Options().AssumeChangesOnlyAffectDirectDependencies.IsTrue() {
+    return false
+  }
   ctx := context.Background()
-  // GetDiagnosticsOfAnyProgram stops before the semantic stage at syntactic or
-  // option diagnostics, so such a previous answer cached nothing to reuse, and
-  // reading its semantic diagnostics below would check its whole Program.
+  // A previous answer that stopped at syntactic or option diagnostics never
+  // checked; reading its semantic diagnostics below checks its affected files
+  // in its checker, and a global diagnostic found there comes too late for
+  // TypeScript-Go 7.0 to report.
   if len(previous.GetSyntacticDiagnostics(ctx, nil)) != 0 ||
     len(previous.GetProgramDiagnostics()) != 0 ||
     len(previous.GetGlobalDiagnostics(ctx)) != 0 {
@@ -149,17 +161,38 @@ func incrementalStateReusable(program *Program, previous *IncrementalProgram) bo
   moved := make(map[*innerast.SourceFile]bool)
   for _, file := range program.GetSourceFiles() {
     old := prior.GetSourceFileByPath(file.Path())
-    if old == nil || old == file {
+    if old == file {
       continue
     }
     // TypeScript-Go 7.0 invalidates the files that use a global script's
-    // globals neither when its declarations change (it computes the list of
-    // all files and drops it) nor when it stops affecting the global scope;
-    // 7.1 does both.
-    if FileAffectsGlobalScope(old) || FileAffectsGlobalScope(file) {
+    // globals neither when one is added or its declarations change (it
+    // computes the list of all files and drops it) nor when one stops
+    // affecting the global scope; 7.1 does.
+    if old == nil {
+      if FileAffectsGlobalScope(file) {
+        return false
+      }
+      continue
+    }
+    sameText := old.Text() == file.Text()
+    if !sameText {
+      if FileAffectsGlobalScope(old) || FileAffectsGlobalScope(file) {
+        return false
+      }
+      // 7.0 signs a JSON file by its declaration, which keeps its shape
+      // through any value edit after the first; 7.1 signs it by version.
+      if innerast.IsJsonSourceFile(old) {
+        return false
+      }
+    }
+    moved[old] = sameText
+  }
+  // 7.0 stops at the first deleted file when it invalidates for a deleted
+  // global script.
+  for _, old := range prior.GetSourceFiles() {
+    if program.GetSourceFileByPath(old.Path()) == nil && FileAffectsGlobalScope(old) {
       return false
     }
-    moved[old] = old.Text() == file.Text()
   }
   if len(moved) == 0 {
     return true

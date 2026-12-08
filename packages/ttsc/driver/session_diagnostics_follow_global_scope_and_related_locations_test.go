@@ -1,6 +1,7 @@
 package driver
 
 import (
+  "fmt"
   "os"
   "path/filepath"
   "testing"
@@ -24,13 +25,17 @@ import (
 //     cold load's, which reports the missing name. Retype the global instead,
 //     both in a global script and in a module's `declare global`: the report
 //     equals a cold load's, which reports the mismatch in `user.ts`.
-//  2. Check `a.ts`, whose error relates to `Foo` in `b.ts`; twice insert lines
+//  2. Edit a JSON module's values three times, retype a type through an
+//     intermediate under assumeChangesOnlyAffectDirectDependencies, and drop
+//     and restore a global script and a module through a rebuild: each report
+//     equals a cold load's.
+//  3. Check `a.ts`, whose error relates to `Foo` in `b.ts`; twice insert lines
 //     above `Foo`: every report equals a cold load's, and every related
 //     location names the current SourceFile at the cold position.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply generations answer Program.Diagnostics and are compared with a cold LoadProgram, including the raw related information's file and position.
 // @evidence contracts/testing.md#independent-expectations Cold loads of the same files supply every expected diagnostic, position and related location.
-// @evidence contracts/testing.md#distinguishing-cases A global script turned module and a retyped global (script and declare global) exercise the two 7.0 global-scope gaps; declaration-preserving edits above a related declaration exercise the related-information refusal, and the second edit is the one whose signature stays unchanged.
+// @evidence contracts/testing.md#distinguishing-cases A global script turned module and a retyped global (script and declare global) exercise the two 7.0 global-scope gaps; JSON value edits, an indirect dependent under assumeChangesOnlyAffectDirectDependencies and global scripts dropped or added by a rebuild exercise the JSON-signature, option and added-or-deleted refusals; declaration-preserving edits above a related declaration exercise the related-information refusal, and the second edit is the one whose signature stays unchanged.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects with in-process Sessions that the test closes; no native binary starts.
 func TestSessionDiagnosticsFollowGlobalScopeAndRelatedLocations(t *testing.T) {
   t.Run("global scope lost", func(t *testing.T) {
@@ -76,6 +81,92 @@ func TestSessionDiagnosticsFollowGlobalScopeAndRelatedLocations(t *testing.T) {
       assertMatchesCold(t, root, global.name, session.Program(), report)
     })
   }
+
+  t.Run("json values retyped", func(t *testing.T) {
+    root := t.TempDir()
+    write := residentFixtureWriter(t, root)
+    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"resolveJsonModule":true,"module":"esnext","moduleResolution":"bundler","esModuleInterop":true},"include":["src"]}`)
+    data := write("src/data.json", `{"x": 1}`)
+    write("src/user.ts", "import data from \"./data.json\";\nexport const n: number = data.x;\n")
+    session := newIncrementalSession(t, root)
+    defer session.Close()
+    assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
+    for index, text := range []string{`{"x": 3}`, `{"x": "s"}`, `{"x": 4}`} {
+      write("src/data.json", text)
+      session.Apply(data, text)
+      assertMatchesCold(t, root, fmt.Sprintf("json edit %d", index), session.Program(), session.Program().Diagnostics())
+    }
+  })
+
+  t.Run("changes assumed to affect direct dependencies only", func(t *testing.T) {
+    root := t.TempDir()
+    write := residentFixtureWriter(t, root)
+    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"assumeChangesOnlyAffectDirectDependencies":true},"include":["src"]}`)
+    a := write("src/a.ts", "export type T = number;\n")
+    write("src/b.ts", "import type { T } from \"./a\";\nexport type U = T;\n")
+    write("src/c.ts", "import type { U } from \"./b\";\nexport const x: U = 1;\n")
+    session := newIncrementalSession(t, root)
+    defer session.Close()
+    assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
+    text := "export type T = string;\n"
+    write("src/a.ts", text)
+    session.Apply(a, text)
+    report := session.Program().Diagnostics()
+    if !containsCode(report, 2322) {
+      t.Fatalf("an indirect dependent must fail: %v", report)
+    }
+    assertMatchesCold(t, root, "retyped through an intermediate", session.Program(), report)
+  })
+
+  t.Run("global scripts moved in and out by a rebuild", func(t *testing.T) {
+    root := t.TempDir()
+    write := residentFixtureWriter(t, root)
+    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"files":["src/main.ts"]}`)
+    write("src/globals.ts", "declare var shared: number;\n")
+    write("src/helper.ts", "export const helper = 1;\n")
+    write("src/user.ts", "export const x: number = shared;\n")
+    with := "import \"./helper\";\nimport \"./globals\";\nimport \"./user\";\n"
+    main := write("src/main.ts", with)
+    session := newIncrementalSession(t, root)
+    defer session.Close()
+    assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
+
+    without := "import \"./user\";\n"
+    write("src/main.ts", without)
+    session.Apply(main, without)
+    report := session.Program().Diagnostics()
+    if !containsCode(report, 2304) {
+      t.Fatalf("dropping the global script must leave its user unresolved: %v", report)
+    }
+    assertMatchesCold(t, root, "global script and module dropped", session.Program(), report)
+
+    write("src/main.ts", with)
+    session.Apply(main, with)
+    assertMatchesCold(t, root, "global script added back", session.Program(), session.Program().Diagnostics())
+  })
+
+  t.Run("global script merged in by a rebuild", func(t *testing.T) {
+    // A diagnostic-free file gains an error only through a global script the
+    // rebuild adds: the added declaration merges into its interface.
+    root := t.TempDir()
+    write := residentFixtureWriter(t, root)
+    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"files":["src/main.ts"]}`)
+    write("src/extra.ts", "interface Foo {\n  b: string;\n}\n")
+    write("src/user.ts", "export {};\ndeclare global {\n  interface Foo {\n    a: number;\n  }\n}\nexport const f: Foo = { a: 1 };\n")
+    main := write("src/main.ts", "import \"./user\";\n")
+    session := newIncrementalSession(t, root)
+    defer session.Close()
+    assertMatchesCold(t, root, "initial", session.Program(), session.Program().Diagnostics())
+
+    with := "import \"./user\";\nimport \"./extra\";\n"
+    write("src/main.ts", with)
+    session.Apply(main, with)
+    report := session.Program().Diagnostics()
+    if !containsCode(report, 2741) {
+      t.Fatalf("the merged interface must fail the user: %v", report)
+    }
+    assertMatchesCold(t, root, "global script merged in", session.Program(), report)
+  })
 
   t.Run("related locations", func(t *testing.T) {
     root := t.TempDir()
