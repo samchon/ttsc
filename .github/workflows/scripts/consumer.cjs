@@ -1,5 +1,7 @@
-// Points an upstream consumer workspace (typia, nestia) at the tarballs built
-// from this checkout, and optionally binds their Go modules to the checkout.
+// Points an upstream consumer workspace (typia, nestia, automovie) at the
+// tarballs built from this checkout, and optionally binds their Go modules to
+// the checkout. `--package=<name>` adds a packed package beyond the default
+// three, under the file name `pnpm pack --out %s.tgz` gives it.
 const cp = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -9,6 +11,7 @@ const producerRoot = path.resolve(__dirname, "../../..");
 const YAML = createRequire(path.join(producerRoot, "packages/evidence/package.json"))("yaml");
 const [consumerArgument, ...rest] = process.argv.slice(2);
 const goModules = rest.filter((argument) => argument.startsWith("--go=")).map((argument) => argument.slice(5));
+const packages = rest.filter((argument) => argument.startsWith("--package=")).map((argument) => argument.slice(10));
 const consumer = path.resolve(consumerArgument);
 const tarballs = path.join(producerRoot, "experimental", "tarballs");
 const platform = `${process.platform}-${process.arch}`;
@@ -16,6 +19,7 @@ const artifacts = {
   ttsc: "ttsc.tgz",
   "@ttsc/unplugin": "ttsc-unplugin.tgz",
   [`@ttsc/${platform}`]: `ttsc-${platform}.tgz`,
+  ...Object.fromEntries(packages.map((name) => [name, `${name.replace(/^@/, "").replace("/", "-")}.tgz`])),
 };
 const relative = (to) => path.relative(consumer, to).split(path.sep).join("/");
 
