@@ -687,6 +687,8 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if err != nil {
     return nil, nil, err
   }
+  // Selected as the caller named the project, before a wrapper replaces it.
+  programFiles := programFilesReport(cwd, tsconfigPath)
   pluginState, err := loadLinkedPluginState(cwd, tsconfigPath)
   if err != nil {
     return nil, nil, err
@@ -846,6 +848,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   prog.plugins = pluginState
   e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", false, tsProgram)
   loaded = true
+  if programFiles != "" {
+    writeProgramFiles(programFiles, tsProgram)
+  }
   return prog, nil, nil
 }
 

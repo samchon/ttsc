@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
@@ -1838,12 +1839,39 @@ export namespace BuildExecution {
     ) {
       SidecarEnvironment.write(env, "TTSC_WATCH_WRITE_IF_CHANGED", "1");
     }
-    const res = spawnNative(plugin.binary, args, {
-      additionalProjectRoots: [path.dirname(execution.tsconfig)],
-      cwd: execution.projectRoot,
+    // The driver writes the files of the Program it loaded for this project
+    // there (driver.ProgramFilesEnv); a host that writes none leaves the watch
+    // to list.
+    const programFilesReport =
+      options.reportProgramFiles === true &&
+      (label === "ttsc.build" || label === "ttsc.check")
+        ? path.join(os.tmpdir(), `ttsc-program-files-${randomUUID()}.txt`)
+        : undefined;
+    SidecarEnvironment.write(env, PROGRAM_FILES_ENV, programFilesReport);
+    SidecarEnvironment.write(
       env,
-      encoding: "utf8",
-    });
+      PROGRAM_FILES_CONFIG_ENV,
+      programFilesReport === undefined ? undefined : execution.tsconfig,
+    );
+    let res: ReturnType<typeof spawnNative>;
+    let programFiles: string[] | undefined;
+    try {
+      res = spawnNative(plugin.binary, args, {
+        additionalProjectRoots: [path.dirname(execution.tsconfig)],
+        cwd: execution.projectRoot,
+        env,
+        encoding: "utf8",
+      });
+      if (
+        programFilesReport !== undefined &&
+        res.status !== null &&
+        res.signal === null
+      )
+        programFiles = readProgramFilesReport(programFilesReport);
+    } finally {
+      if (programFilesReport !== undefined)
+        fs.rmSync(programFilesReport, { force: true });
+    }
     BuildTiming.recordTiming(timing, timingLabel, startedAt);
     if (res.error) {
       throw new Error(
@@ -1875,7 +1903,10 @@ export namespace BuildExecution {
               ].map((name) => SidecarEnvironment.read(env, name) ?? ""),
             },
           );
-    return normalizeBuildOutput(result, execution.projectRoot);
+    return normalizeBuildOutput(
+      programFiles === undefined ? result : { ...result, programFiles },
+      execution.projectRoot,
+    );
   }
 
   /**
@@ -2062,4 +2093,28 @@ export namespace BuildExecution {
       .join("\n")
       .replace(/\n+$/, "");
   }
+}
+
+/** The report path a native host writes its Program's files to. */
+const PROGRAM_FILES_ENV = "TTSC_PROGRAM_FILES";
+
+/** The project whose Program the report names. */
+const PROGRAM_FILES_CONFIG_ENV = "TTSC_PROGRAM_FILES_CONFIG";
+
+/**
+ * Read a host's Program file report, one absolute path per line, or nothing
+ * when the host wrote none.
+ */
+function readProgramFilesReport(report: string): string[] | undefined {
+  let text: string;
+  try {
+    text = fs.readFileSync(report, "utf8");
+  } catch {
+    return undefined;
+  }
+  const files = text
+    .split(/\r?\n/)
+    .filter((line) => line.length !== 0)
+    .map((line) => path.resolve(line));
+  return files.length === 0 ? undefined : files;
 }

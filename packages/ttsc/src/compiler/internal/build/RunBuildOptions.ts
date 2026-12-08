@@ -189,6 +189,14 @@ export type RunBuildOptions = TtscBuildOptions & {
   privateEmitRootDir?: string;
 
   /**
+   * Ask a native plugin host's build or check to report the files of the
+   * Program it loaded, so a watch cycle reads membership from the build instead
+   * of listing the whole Program again (#1865). Only the watch coordinator sets
+   * it.
+   */
+  reportProgramFiles?: boolean;
+
+  /**
    * Allow the native driver used by an emitting watch transform host to leave
    * byte-identical regular outputs in place. Only the watch coordinator sets
    * this for a one-shot emit cycle; other builds and check commands clear the

@@ -574,6 +574,8 @@ export class WorkspaceProjectWatch {
         emit: false,
         ...handlers,
         quiet: true,
+        // The check's Program answers its watch's membership (#1865).
+        reportProgramFiles: true,
         singleThreaded: this.options.singleThreaded,
         tsconfig: config,
       },

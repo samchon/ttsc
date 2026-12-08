@@ -737,6 +737,8 @@ function runWatch(
         : (async () => {
             const buildOptions = {
               ...(checkOnly ? { ...invocation, emit: false } : invocation),
+              // The build's Program answers the watch's membership (#1865).
+              reportProgramFiles: true,
               ...(workspace === undefined
                 ? {}
                 : {
