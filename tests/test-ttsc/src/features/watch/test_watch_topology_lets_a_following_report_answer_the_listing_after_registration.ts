@@ -161,10 +161,11 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     await settled();
     assert.deepEqual(watch.listed, [], "the report lists no project");
     // The build compiled the created source itself, so its report starts no
-    // rebuild; the source's next edit does.
-    assert.deepEqual(
-      watch.changes,
-      [],
+    // rebuild; the source's next edit does. The emptiness is compared by
+    // length: the list keeps growing, so it must not be narrowed to empty.
+    assert.equal(
+      watch.changes.length,
+      0,
       `the build's own report starts no rebuild: ${JSON.stringify(watch.changes)}`,
     );
     fs.appendFileSync(created, "export const more = 1;\n");
@@ -212,9 +213,9 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     );
     late.topology.refresh(true, [main, created, nested], undefined, after());
     await settled();
-    assert.deepEqual(
-      late.changes,
-      [],
+    assert.equal(
+      late.changes.length,
+      0,
       `a member written before its build began needs no rebuild: ${JSON.stringify(late.changes)}`,
     );
     const deeper = write(
