@@ -82,13 +82,13 @@ export namespace RuntimeBuildAdmission {
    * Take the lock of a request that missed, or wait for its producer.
    *
    * Returns the held lock when no run is producing the request; `"retry"` once
-   * the producer released it, or was found dead and its generation reclaimed,
-   * so the caller looks again; or undefined when admission is unavailable and
-   * the caller builds without it.
+   * the producer released it, another generation replaced it, or it was found
+   * dead and its generation reclaimed, so the caller looks again; or undefined
+   * when admission is unavailable and the caller builds without it.
    *
    * @param lockDir The request's lock directory in the store.
    * @param canChange The managed store's boundary, when it has one.
-   * @evidence contracts/common.md#principled-implementation Only a released or inspector-abandoned generation ends a wait with a lookup; elapsed time ends it with an ordinary build, never with a stolen lock.
+   * @evidence contracts/common.md#principled-implementation Only a released, replaced or inspector-abandoned generation ends a wait with a lookup, since each means the producer waited for is done; elapsed time ends it with an ordinary build, never with a stolen lock.
    * @evidence contracts/common.md#clear-and-simple-design One acquisition attempt, then one polling loop over the shared inspector, yields one of three outcomes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed acquisition or a refused boundary declines admission instead of being treated as a free lock.
    * @evidence contracts/common.md#meaningful-documentation Native prose names each outcome and what the caller does with it.
@@ -129,6 +129,14 @@ export namespace RuntimeBuildAdmission {
         }
         return "retry";
       }
+      // Another generation holding the lock means the producer this run waited
+      // for is done, even when this run never saw the lock free between them.
+      if (
+        registered !== undefined &&
+        registered !== "" &&
+        registered !== observed.fence.generation
+      )
+        return "retry";
       if (registered !== observed.fence.generation) {
         registered = observed.fence.generation;
         recordWaiter(lockDir, canChange);
@@ -148,17 +156,18 @@ export namespace RuntimeBuildAdmission {
   }
 
   /**
-   * Take the lock of a request without waiting, for a run that adopted a parked
-   * build and keeps it findable only once it is stored again.
+   * Take the lock of a request without waiting: for a run that adopted a parked
+   * build and keeps it findable only once it is stored again, and for a run
+   * that already waited for a producer whose build it then could not reuse.
    *
    * @param lockDir The request's lock directory in the store.
    * @param canChange The managed store's boundary, when it has one.
    * @returns The held lock, or undefined when another run holds it or admission
    *   is unavailable.
-   * @evidence contracts/common.md#principled-implementation An adopter that takes the lock makes later runs wait for the stored build; one that cannot take it leaves the holder's admission intact.
+   * @evidence contracts/common.md#principled-implementation An adopter or a builder that takes the lock makes later runs wait for its stored build; one that cannot take it leaves the holder's admission intact.
    * @evidence contracts/common.md#clear-and-simple-design One acquisition attempt with no polling.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Contention and failure both decline rather than waiting on a build this run already has.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the adoption use and both undefined cases.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Contention and failure both decline rather than waiting on a build this run already has, or a second time for a build it waited for once.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states both uses and both undefined cases.
    * @evidence contracts/portability.md#os-neutral-implementation The shared acquisition owner performs the native rename publication.
    * @evidence contracts/performance.md#efficient-algorithms One acquisition attempt.
    * @evidence contracts/performance.md#reuse-equivalent-work Holding the lock lets a concurrent run reuse the adopted build once stored instead of compiling.

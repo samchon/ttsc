@@ -6,6 +6,8 @@ const { RuntimeBuildCache } = require(process.env.CACHE_MODULE);
 const root = process.env.ROOT;
 const role = process.env.ROLE;
 const mode = process.env.MODE;
+// A failing build, as a project with a type error produces.
+const fails = process.env.FAIL === "1";
 const write = (name, value) => {
   const file = path.join(root, name);
   fs.writeFileSync(file + ".pending", JSON.stringify(value));
@@ -46,6 +48,8 @@ const result = RuntimeBuildCache.run({
     built = true;
     write(role + "-building", true);
     wait(role + "-finish");
+    if (fails)
+      return { status: 1, diagnostics: [], stdout: "", stderr: "failed" };
     const output = path.join(emitDir, "main.js");
     fs.writeFileSync(output, "built by " + role);
     return {
@@ -58,7 +62,7 @@ const result = RuntimeBuildCache.run({
   },
 });
 const served = Object.keys(result.emittedSources ?? {})[0];
-const text = fs.readFileSync(served, "utf8");
+const text = served === undefined ? "" : fs.readFileSync(served, "utf8");
 (async () => {
   if (mode === "park") publication?.park();
   else if (publication !== undefined) {

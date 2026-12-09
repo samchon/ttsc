@@ -19,10 +19,13 @@ import { fileURLToPath } from "node:url";
  *    waiting, and only then; alone it leaves a park request and no record.
  * 3. A run that adopted a parked build holds the request until it stored it again;
  *    a run that misses meanwhile reuses that record.
+ * 4. Two runs wait for a producer whose build fails, as a project with a type
+ *    error does; both must then build at once rather than one waiting for the
+ *    other, so N concurrent runs cost two builds of time, not N.
  *
  * @evidence contracts/testing.md#behavioral-verification Real processes drive RuntimeBuildCache.run against one store; each reports whether its build ran and which run's bytes it served, and the store's files show whether a record or a park request was written.
  * @evidence contracts/testing.md#independent-expectations Gates decide which run builds first and when it publishes, so "one build, the waiter serves the producer's bytes" follows from the scenario, not from the admission code.
- * @evidence contracts/testing.md#distinguishing-cases A deferred publication, a park-in producer with and without a waiter, and an adoption of a parked build each take a different admission path; a waiter that built would report its own bytes.
+ * @evidence contracts/testing.md#distinguishing-cases A deferred publication, a park-in producer with and without a waiter, an adoption of a parked build and a failed producer each take a different admission path; a waiter that built would report its own bytes, and a waiter that waited behind another would never reach its build while both are held open.
  * @evidence contracts/testing.md#execution-ownership The unit loader runs production TypeScript in each child; every gate is opened in finally so no child is left waiting, and the private root is removed once all children closed.
  */
 export async function test_runtimebuildcache_admits_one_producer_per_request(): Promise<void> {
@@ -52,7 +55,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     const gates = new Set<string>();
     const context: Context = {
       root,
-      start: (role, mode) => {
+      start: (role, mode, fail) => {
         const child = new Promise<Outcome>((resolve, reject) => {
           const spawned = childProcess.spawn(
             process.execPath,
@@ -64,6 +67,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
                 ROOT: root,
                 ROLE: role,
                 MODE: mode,
+                ...(fail === true ? { FAIL: "1" } : {}),
               },
               stdio: ["ignore", "pipe", "pipe"],
               timeout: 120_000,
@@ -105,7 +109,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
           lock !== undefined && fs.existsSync(path.join(store, lock, "current"))
         );
       },
-      waiting: () => {
+      waiting: (count = 1) => {
         const store = path.join(root, "store");
         const lock = fs.existsSync(store)
           ? fs.readdirSync(store).find((entry) => entry.endsWith(".lock"))
@@ -114,7 +118,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
         try {
           return (
             fs.readdirSync(path.join(store, lock, "current", "waiters"))
-              .length !== 0
+              .length >= count
           );
         } catch {
           return false;
@@ -142,7 +146,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     } catch (cause) {
       failures.push(new Error(name, { cause }));
     } finally {
-      for (const role of ["a", "b", "seed"])
+      for (const role of ["a", "b", "c", "seed"])
         for (const gate of ["finish", "publish"]) {
           const file = path.join(root, `${role}-${gate}`);
           if (!fs.existsSync(file)) fs.writeFileSync(file, "open\n");
@@ -241,6 +245,44 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     },
   );
 
+  await scenario(
+    "runs that waited for a failed build build together",
+    async (c) => {
+      c.start("a", "defer", true);
+      await c.wait(() => fs.existsSync(path.join(c.root, "a-building")), "a");
+      c.start("b", "defer");
+      c.start("c", "defer");
+      await c.wait(() => c.waiting(2), "b and c to wait");
+      c.open("a-finish");
+      // Neither build may finish yet, so one of them waiting for the other
+      // would never start building.
+      await c.wait(
+        () =>
+          fs.existsSync(path.join(c.root, "b-building")) &&
+          fs.existsSync(path.join(c.root, "c-building")),
+        "b and c to build at once",
+      );
+      for (const gate of ["b-finish", "b-publish", "c-finish", "c-publish"])
+        c.open(gate);
+      for (const role of ["a", "b", "c"])
+        await c.wait(
+          () => fs.existsSync(path.join(c.root, `${role}-result`)),
+          role,
+        );
+      assert.deepEqual(c.result("a"), { built: true, text: "", status: 1 });
+      assert.deepEqual(c.result("b"), {
+        built: true,
+        text: "built by b",
+        status: 0,
+      });
+      assert.deepEqual(c.result("c"), {
+        built: true,
+        text: "built by c",
+        status: 0,
+      });
+    },
+  );
+
   if (failures.length !== 0)
     throw new AggregateError(failures, "runtime build admission failed");
 }
@@ -258,11 +300,15 @@ interface RunResult {
 
 interface Context {
   root: string;
-  start(role: string, mode: "defer" | "park" | "parkIn"): Promise<Outcome>;
+  start(
+    role: string,
+    mode: "defer" | "park" | "parkIn",
+    fail?: boolean,
+  ): Promise<Outcome>;
   open(gate: string): void;
   wait(predicate: () => boolean, label: string): Promise<void>;
   result(role: string): RunResult;
   held(): boolean;
-  waiting(): boolean;
+  waiting(count?: number): boolean;
   records(): string[];
 }

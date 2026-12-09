@@ -49,7 +49,7 @@ import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes persistent storage, run-owned copies and proof ownership; run states callback stability and failure behavior, and private helper comments identify byte, path and relocation domains.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
  * @evidence contracts/performance.md#efficient-algorithms Lookup hashes snapshot text, lists the identity's registered variable sets and probes one document per set, parses the found record and reads only the bundle's index. Runtime restoration copies the bundle as the run's own, verifies its bodies once and reserves each distinct output directory; ordinary SDK restoration writes each verified output. Parking and adoption are renames independent of output count. Publication scales with output bytes and entries, read eight at a time on the thread pool when deferred; relocation scans producer paths and streams.
- * @evidence contracts/performance.md#reuse-equivalent-work Equal snapshots reuse completed emits only after independent producer admission; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait for its build to be stored or parked and reuse it, publishers cannot expose partial documents, and only one adopter can take a parked build.
+ * @evidence contracts/performance.md#reuse-equivalent-work Equal snapshots reuse completed emits only after independent producer admission; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Snapshots and output buffers are invocation-owned; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
  */
 export namespace RuntimeBuildCache {
@@ -144,10 +144,11 @@ export namespace RuntimeBuildCache {
    * A miss is produced by one run at a time. The producer holds the request's
    * admission from the miss until its build is stored or parked: inline, when
    * its publication settles, or when it parks. A run that misses meanwhile
-   * waits and looks again. A `parkIn` build, whose launcher parks it only when
-   * the program ends, publishes at once when a run is waiting for it. A run
-   * that adopts a parked build holds the admission, when free, until it is
-   * stored or parked again.
+   * waits and looks again, once: when it misses again, because the build failed
+   * or was not stored, it builds at once without waiting for another producer.
+   * A `parkIn` build, whose launcher parks it only when the program ends,
+   * publishes at once when a run is waiting for it. A run that adopts a parked
+   * build holds the admission, when free, until it is stored or parked again.
    *
    * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by an equal input snapshot or by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
    * @evidence contracts/common.md#clear-and-simple-design Snapshot, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
@@ -155,10 +156,15 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/common.md#meaningful-documentation Native prose states complete-snapshot meaning, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses aliases, path.relative checks containment and native mkdir/write/rename preserve byte payloads and host path semantics.
    * @evidence contracts/performance.md#efficient-algorithms Snapshot owners govern input work; a hit parses the record and the bundle's index, copies the bundle once and hashes its bodies once, with no text encoding of output bytes. Runtime hits place one bundle plus distinct directories instead of all output files; publication walks private fresh output and writes it once.
-   * @evidence contracts/performance.md#reuse-equivalent-work A format-and-snapshot digest, or a format-and-identity digest for a replayed proof, names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and, where used, the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second capture could protect. Every miss calls build once. and a run that missed while another produced the request looks again instead.
+   * @evidence contracts/performance.md#reuse-equivalent-work A format-and-snapshot digest, or a format-and-identity digest for a replayed proof, names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and, where used, the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second capture could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
    */
   export function run(props: RunRequest): TtscBuildResult {
+    return serve(props, false);
+  }
+
+  /** {@link run}, for a run that already waited for another producer. */
+  function serve(props: RunRequest, waited: boolean): TtscBuildResult {
     const report = (
       outcome: string,
       reason?: string,
@@ -1237,11 +1243,17 @@ export namespace RuntimeBuildCache {
     }
     if (missing) report("miss", "document-missing", key);
     // One run produces a request at a time. A run that missed while another
-    // produced it looks again once that build is stored or parked.
-    const admission = RuntimeBuildAdmission.enter(lockDir, props.canChange);
+    // produced it looks again once that build is stored or parked. A run that
+    // waited and still misses has nothing to wait for: the build was not
+    // stored, or stored for other variable values. It takes the request only
+    // when it is free and otherwise builds at once, so runs that waited
+    // together build together instead of one after another.
+    const admission = waited
+      ? RuntimeBuildAdmission.tryEnter(lockDir, props.canChange)
+      : RuntimeBuildAdmission.enter(lockDir, props.canChange);
     if (admission === "retry") {
       report("waited", undefined, key);
-      return run(props);
+      return serve(props, true);
     }
     let handed = false;
     try {
