@@ -698,6 +698,17 @@ function runWatch(
   let completedBuilds = 0;
   const resident =
     invocation.files.length === 0 ? new ResidentCheckWatchSession() : undefined;
+  // The consumer's watch and every delegated project's watch report a lost
+  // project-input root with the same line.
+  const reportUnobservedProjectInputRoots = (
+    roots: readonly string[],
+  ): void => {
+    for (const root of roots) {
+      process.stderr.write(
+        `[ttsc] project-input watch unavailable on ${watchMessagePath(cwd, root)}; changes under this root are not being observed\n`,
+      );
+    }
+  };
   // Each cycle checks the delegated workspace projects a one-shot check would,
   // and watches each one so its own edits start a cycle (#1994).
   const workspace =
@@ -715,6 +726,7 @@ function runWatch(
             process.stderr.write(`${formatError(error)}\n`);
             void finish();
           },
+          onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
         })
       : undefined;
   const pendingChanges = new PendingResidentCheckWatchChanges();
@@ -1102,13 +1114,7 @@ function runWatch(
         `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
       );
     },
-    onProjectInputWatchUnavailable: (roots) => {
-      for (const root of roots) {
-        process.stderr.write(
-          `[ttsc] project-input watch unavailable on ${watchMessagePath(cwd, root)}; changes under this root are not being observed\n`,
-        );
-      }
-    },
+    onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
     onInputChange: (change) => {
       debugWatchInputs(
         `change ${change.kind}${change.invalidate === true ? " invalidate" : ""} ${
