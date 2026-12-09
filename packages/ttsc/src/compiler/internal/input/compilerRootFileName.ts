@@ -10,7 +10,8 @@
  *
  * - `.ts`, `.tsx`, `.d.ts`, `.cts`, `.d.cts`, `.mts` and `.d.mts`, always;
  * - `.js`, `.jsx`, `.cjs` and `.mjs` while `allowJs` is in effect: `allowJs`, or
- *   `checkJs` when `allowJs` is unset;
+ *   `checkJs` when `allowJs` is unset, where a `jsconfig.json` sets `allowJs`
+ *   by default unless it writes another value;
  * - `.json` while `resolveJsonModule` is in effect and an `include` pattern
  *   itself ends in `.json`, which only such a pattern then selects.
  *
@@ -22,7 +23,8 @@
  *
  * @param fileName The file's name or path; only its ending is read.
  * @param options The effective options the selection depends on.
- * @param options.allowJs Whether `allowJs` is in effect.
+ * @param options.allowJs Whether `allowJs` is in effect, a `jsconfig.json`'s
+ *   default included.
  * @param options.json Whether `resolveJsonModule` is in effect and some
  *   `include` pattern ends in `.json`.
  * @returns Whether the expansion can select a file of this name.
