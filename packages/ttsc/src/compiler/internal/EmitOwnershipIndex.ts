@@ -80,9 +80,11 @@ export class EmitOwnershipIndex {
     // output coordinates here; captured source coordinates stay untouched.
     const outputIdentity = createFilesystemPathIdentityContext();
     this.emitDir = outputIdentity.resolve(path.resolve(props.emitDir)).path;
+    // The index reads bodies only through the bundle's own verified reads, so
+    // it needs the bundle's validated index, not another pass over its bodies.
     this.bundle =
       props.bundledOutputs === true
-        ? RuntimeEmitBundle.shared(this.emitDir)
+        ? RuntimeEmitBundle.indexed(this.emitDir)
         : undefined;
     if (props.bundledOutputs === true && this.bundle === undefined)
       throw new Error("ttsc: admitted runtime output bundle is missing");

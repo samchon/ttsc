@@ -3,12 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Run-owned completed emit bytes with an in-memory range index. Opening
- * validates every byte through bounded buffers; reading one module retains no
- * other output's body. A run owns its artifact independently of persistent
- * cache collection. The artifact is immutable until that run is released.
+ * Run-owned completed emit bytes with an in-memory range index. Admitting an
+ * artifact validates every byte through bounded buffers, and every read
+ * verifies the range it returns; reading one module retains no other output's
+ * body. A run owns its artifact independently of persistent cache collection.
+ * The artifact is immutable until that run is released.
  *
- * @evidence contracts/common.md#principled-implementation A checksummed normalized range index covers the complete bounded body without gaps; each output hash is verified at open and again when read.
+ * @evidence contracts/common.md#principled-implementation A checksummed normalized range index covers the complete bounded body without gaps; each output hash is verified when the artifact is admitted whole and again when read, and an index-only opener serves readers that read through those verified reads alone.
  * @evidence contracts/common.md#clear-and-simple-design One owner handles private byte storage; producer admission and source ownership remain with their existing owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing names never adopt authored bytes. Outputs requiring native map lookup or colliding with the private artifact retain physical restoration.
  * @evidence contracts/common.md#meaningful-documentation The prose states run ownership, immutable storage, complete validation and body retention policy.
@@ -458,6 +459,18 @@ export class RuntimeEmitBundle {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts descriptor closure; a close failure propagates without certifying release. Bounded metadata and validation buffers are temporary, while only the range index belongs to the returned owner.
    */
   public static open(root: string): RuntimeEmitBundle | undefined {
+    return this.opened(root, true);
+  }
+
+  /**
+   * {@link open}, hashing every body only when `whole`. Without it the header,
+   * the checksummed index and its contiguous ranges over exactly the body are
+   * still validated.
+   */
+  private static opened(
+    root: string,
+    whole: boolean,
+  ): RuntimeEmitBundle | undefined {
     const file = path.join(root, this.filename);
     let stat: fs.BigIntStats;
     try {
@@ -478,7 +491,7 @@ export class RuntimeEmitBundle {
     try {
       const { rows, start } = this.readIndex(fd, size);
       const buffer = Buffer.alloc(64 * 1024);
-      for (const [, offset, size, expected] of rows) {
+      for (const [, offset, size, expected] of whole ? rows : []) {
         const hash = crypto.createHash("sha256");
         for (let read = 0; read < size; ) {
           const part = buffer.subarray(0, Math.min(buffer.length, size - read));
@@ -493,6 +506,7 @@ export class RuntimeEmitBundle {
       this.validated.set(path.resolve(file), {
         signature: this.signature(stat),
         bundle,
+        whole,
       });
       return bundle;
     } finally {
@@ -519,25 +533,61 @@ export class RuntimeEmitBundle {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one index per artifact opened in the process, without eviction; run artifacts are few per process.
    */
   public static shared(root: string): RuntimeEmitBundle | undefined {
-    const file = path.join(root, this.filename);
-    const known = this.validated.get(path.resolve(file));
-    if (known !== undefined)
-      try {
-        if (
-          this.signature(fs.lstatSync(file, { bigint: true })) ===
-          known.signature
-        )
-          return known.bundle;
-      } catch {
-        /* open reports absence and failure itself. */
-      }
-    return this.open(root);
+    return this.known(root, true) ?? this.opened(root, true);
   }
 
-  /** Artifacts this process validated whole, by path, with their metadata. */
+  /**
+   * {@link shared} for a reader that reads bodies only through {@link read},
+   * which verifies the hash of each range it returns: an ownership index, which
+   * needs the inventory and the coordinates, and serves each output it is asked
+   * for through that read. Hashing every body first proves nothing that reader
+   * relies on, so an artifact this process has not admitted whole is opened by
+   * its validated index alone. A run's launcher admits its artifact whole when
+   * it restores it, and each process that serves the run then read every body
+   * twice more, a tenth of a second of a warm run on a large project.
+   *
+   * @evidence contracts/common.md#principled-implementation The header, both checksums and contiguous ranges covering exactly the body are validated as by open; every body a reader receives is hash-verified by read, so no unverified byte is served.
+   * @evidence contracts/common.md#clear-and-simple-design The same memo serves both openers, and a whole admission answers this one too; only the body pass differs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Admission of a persistent document keeps open's complete validation; this opener never marks an artifact as validated whole, so shared still validates it before answering.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the reader it serves, why the body pass proves nothing for it, and where whole admission still happens.
+   * @evidence contracts/portability.md#os-neutral-implementation Native bigint lstat supplies the same identity, size and stamps as shared.
+   * @evidence contracts/performance.md#efficient-algorithms Opening reads the header and index only; the B body bytes are read and hashed range by range as outputs are served.
+   * @evidence contracts/performance.md#reuse-equivalent-work A process reuses any index it opened for the unchanged artifact, whole or not.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one index per artifact opened in the process, as for shared; no body is retained.
+   */
+  public static indexed(root: string): RuntimeEmitBundle | undefined {
+    return this.known(root, false) ?? this.opened(root, false);
+  }
+
+  /**
+   * The index this process opened for the artifact in `root` while its file
+   * keeps the same identity, size and stamps, validated whole when `whole`.
+   */
+  private static known(
+    root: string,
+    whole: boolean,
+  ): RuntimeEmitBundle | undefined {
+    const file = path.join(root, this.filename);
+    const known = this.validated.get(path.resolve(file));
+    if (known === undefined || (whole && !known.whole)) return undefined;
+    try {
+      if (
+        this.signature(fs.lstatSync(file, { bigint: true })) === known.signature
+      )
+        return known.bundle;
+    } catch {
+      /* open reports absence and failure itself. */
+    }
+    return undefined;
+  }
+
+  /**
+   * Artifacts this process opened, by path, with their metadata and whether
+   * every body was validated.
+   */
   private static readonly validated = new Map<
     string,
-    { signature: string; bundle: RuntimeEmitBundle }
+    { signature: string; bundle: RuntimeEmitBundle; whole: boolean }
   >();
 
   /** Identity, size and both stamps of an artifact. */
