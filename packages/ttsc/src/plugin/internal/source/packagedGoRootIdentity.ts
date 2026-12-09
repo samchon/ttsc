@@ -19,8 +19,8 @@ import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOpe
  * @evidence contracts/common.md#clear-and-simple-design Package resolution supplies the candidate and the hasher owns the mutable-SDK fallback; this helper recognizes and reads the installed SDK identity only.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A bare path or VERSION file is insufficient. A different root, unreadable manifest or wrong package name leaves the work to content hashing.
  * @evidence contracts/common.md#meaningful-documentation The prose states the input provenance, the installed-package premise and the way to track editable SDKs.
- * @evidence contracts/portability.md#os-neutral-implementation Native path resolution and realpath compare the reported root with its layout after link resolution; Node reads the observed files and the Go SDK uses the same directory names across targets.
- * @evidence contracts/performance.md#efficient-algorithms A fixed number of native path and metadata lookups and two small file reads replace the SDK tree walk. JSON and VERSION processing cost their input bytes.
+ * @evidence contracts/portability.md#os-neutral-implementation Native realpath resolves both the reported root and the package's SDK path before comparing them, so links, Windows junctions and 8.3 short names in either spelling cannot hide the installed SDK; Node reads the observed files and the Go SDK uses the same directory names across targets.
+ * @evidence contracts/performance.md#efficient-algorithms A fixed number of native path and metadata lookups, two native realpaths among them, and two small file reads replace the SDK tree walk. JSON and VERSION processing cost their input bytes.
  * @evidence contracts/performance.md#reuse-equivalent-work Equivalent package name and version plus VERSION bytes contribute equal identities across install paths. The enclosing witnessed answer reuses the reading only while the observed metadata holds.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the witness and all native reads are synchronous. The helper retains no state or handle.
  */
@@ -33,7 +33,11 @@ export function packagedGoRootIdentity(
   const expected = path.join(path.dirname(packageManifest), "bin", "go");
   const versionFile = path.join(goRoot, "VERSION");
   try {
-    if (fs.realpathSync.native(goRoot) !== expected) return undefined;
+    // Both sides are physical: package resolution can hand over a spelling
+    // through a link or a Windows 8.3 short name, which Node's own realpath
+    // keeps, while the root Go reports may be spelled either way.
+    if (fs.realpathSync.native(goRoot) !== fs.realpathSync.native(expected))
+      return undefined;
     PluginBuildEnvironmentWitness.add(witness, goRoot);
     const manifestStat = fs.statSync(packageManifest, {
       bigint: true,
