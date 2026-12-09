@@ -16,6 +16,7 @@ import { toProjectKey } from "../project/toProjectKey";
 import type { TtscDeliveryFrontier } from "../tracker/TtscDeliveryFrontier";
 import { verifyGenerationLocations } from "../tracker/verifyGenerationLocations";
 import type { TtscTransformHooks } from "../watch/TtscTransformHooks";
+import { lacksProgramOutput } from "./lacksProgramOutput";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
 
 /**
@@ -197,15 +198,16 @@ export namespace TtscGenerationProof {
 
   /**
    * Whether this module's first delivery belongs to this generation's proven
-   * pass. A missing source baseline cannot acquire this permission.
+   * pass. A missing source baseline cannot acquire this permission, except for
+   * a module outside a successful program, whose bytes no output depends on.
    *
-   * @evidence contracts/common.md#principled-implementation Epoch equality, coherent snapshot or admitted local-pass state, a recorded source and an unserved identity are all required.
+   * @evidence contracts/common.md#principled-implementation Epoch equality, coherent snapshot or admitted local-pass state, a recorded source or exclusion from a successful program, and an unserved identity are all required.
    * @evidence contracts/common.md#clear-and-simple-design One predicate is shared by async preparation and synchronous source validation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An incomplete ordinary generation or absent module baseline cannot earn pass reuse.
    * @evidence contracts/common.md#meaningful-documentation Prose states the first-delivery and baseline restrictions.
    * @evidence contracts/portability.md#os-neutral-implementation Baselines use the generation's actual identity and compiler project-key policy.
-   * @evidence contracts/performance.md#efficient-algorithms Baseline and served-set lookup avoid full input population traversal.
-   * @evidence contracts/performance.md#reuse-equivalent-work Only first deliveries in the same explicitly declared pass share its proof; repeated and later-pass requests do not.
+   * @evidence contracts/performance.md#efficient-algorithms Baseline and served-set lookup avoid full input population traversal; a module without a baseline adds root-spec matching and the generation's shared output index.
+   * @evidence contracts/performance.md#reuse-equivalent-work Only first deliveries in the same explicitly declared pass share its proof, out-of-program modules included; repeated and later-pass requests do not.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows generation state without retaining another owner.
    */
   export function sharesPass(
@@ -228,7 +230,10 @@ export namespace TtscGenerationProof {
     return (
       cached.sourceHashes?.[identity] !== undefined ||
       Object.hasOwn(cached.inputHashes, key) ||
-      cached.externalInputHashes?.[identity] !== undefined
+      cached.externalInputHashes?.[identity] !== undefined ||
+      // A module outside the program depends on the program alone, which the
+      // pass already proved.
+      lacksProgramOutput(cached, file, identity)
     );
   }
 
