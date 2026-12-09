@@ -131,6 +131,13 @@ export type RunBuildOptions = TtscBuildOptions & {
   runtimePublicationRunDir?: string;
 
   /**
+   * Told when a fresh runtime build is left in `runtimePublicationRunDir` for
+   * its owner to park. Its proof runs later, against the stamps its compile was
+   * taken under, so nothing the build read may be touched until then.
+   */
+  onRuntimePublicationParkRequest?: () => void;
+
+  /**
    * Apply final compiler destination overrides for this private directory. This
    * does not sandbox arbitrary plugin, cache or external process writes.
    */

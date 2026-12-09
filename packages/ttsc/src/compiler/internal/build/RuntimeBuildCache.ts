@@ -113,6 +113,12 @@ export namespace RuntimeBuildCache {
     defer?: (publication: Publication) => void;
     /** Owned run directory whose launcher parks this process's builds. */
     parkIn?: string;
+    /**
+     * Told when a fresh build is left in `parkIn` for its run owner to park.
+     * Its proof runs later, against the stamps its compile was taken under, so
+     * the caller must not touch what the build read until then.
+     */
+    onParkRequest?: () => void;
     /** What publishing a parked build needs from this request, serializable. */
     parked?: () => unknown;
     /** `record` for a parked build, from the state `parked` returned. */
@@ -974,8 +980,10 @@ export namespace RuntimeBuildCache {
             request !== undefined &&
             saveParkRequest(props.parkIn, request, props.canChange) !==
               undefined
-          )
+          ) {
+            props.onParkRequest?.();
             return true;
+          }
         } catch {
           /* The caller can still serve its private output. */
         }

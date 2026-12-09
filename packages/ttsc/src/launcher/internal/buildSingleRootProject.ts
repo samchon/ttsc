@@ -394,9 +394,10 @@ function compile(
     SidecarEnvironment.merge(process.env, options.env),
   );
   // A kept config's use is recorded once no capture can read its stamps: at
-  // once for a stored build, or when the deferred publication finishes. A
-  // build left for parking is proven later against stamps taken before its
-  // compile, so its use is recorded by the run that restores or adopts it.
+  // once for a restored, adopted or stored build, or when the deferred
+  // publication finishes. A fresh build left for parking is proven later
+  // against stamps taken before its compile, so its use is recorded by the run
+  // that restores or adopts it.
   let deferred = false;
   const result = runBuild({
     binary: options.binary,
@@ -451,7 +452,12 @@ function compile(
           runtimeBuildRunDir: runtime.runDir,
           bundleRuntimeOutputs: true,
           ...(runtime.parkIn !== undefined
-            ? { runtimePublicationRunDir: runtime.parkIn }
+            ? {
+                runtimePublicationRunDir: runtime.parkIn,
+                onRuntimePublicationParkRequest: () => {
+                  deferred = true;
+                },
+              }
             : {
                 deferRuntimePublication: (
                   publication: RuntimeBuildCache.Publication,
@@ -470,12 +476,7 @@ function compile(
               }),
         }),
   });
-  if (
-    runtime !== undefined &&
-    runtime.parkIn === undefined &&
-    !deferred &&
-    result.status === 0
-  )
+  if (runtime !== undefined && !deferred && result.status === 0)
     recordCacheFileUse(tsconfig);
   // An emit-only build reports its diagnostics through the exit status even
   // though it wrote the JavaScript, so only an empty output fails it — the
