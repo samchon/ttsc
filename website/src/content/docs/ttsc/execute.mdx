@@ -63,11 +63,15 @@ tsconfig.json
 
 `paths` applies to the type-check as it does for `src`, but aliases still need runtime module resolution. The entry is type-checked, and the project is built first: an error in either `clear.ts` or the project's sources stops the run.
 
+The entry's build is stored like the project's. Every run still checks the project first: it restores the project's stored build, which holds only for a passing check, or compiles the project. A type error in a project source the entry never imports therefore stops a cached run too. The entry's build follows, restored from the store while its inputs hold and compiled again otherwise. Its config is a [kept compiler config](/docs/ttsc/compile#kept-compiler-configs), on TypeScript 7.1 as well. When no location can keep it, the entry compiles through a temporary config and its build is not stored. Once `include` covers the entry, the project's build serves it.
+
 A project needs no explicit `rootDir` when its source imports stay on the same filesystem volume. For its private output, `ttsx` uses the volume root when the project declares neither `rootDir` nor `composite`; its check plugins use that same layout, including when the project has `noEmit: true`. An explicit `rootDir` is used as written, and a composite project retains its config-directory root. Imports outside either declared root must be included by changing that project configuration.
 
 Positional `ttsc <file.ts>` resolves the same source root but accepts only a file included by its project. Otherwise it reports the file and tsconfig rather than assigning another file's output to that entry.
 
 Every build `ttsx` starts writes all of its output into the run's private directory: JavaScript, source maps, and build information alike. It writes no declarations, because nothing executes them; a composite project and one that sets `isolatedDeclarations` keep them, since the compiler requires them there. Diagnostics that only a declaration emit reports, such as an exported type that cannot be named, belong to `ttsc build`. A `declarationDir`, `tsBuildInfoFile`, or `outFile` in your config, and an output location forwarded on the command line such as `ttsx --outDir dist src/index.ts`, still take part in the type-check, but they never write into your tree. This holds for the entry project, an out-of-`include` entry, dependencies built through their own `tsconfig.json`, and `ttsc/register`.
+
+Moving `outDir` also moves TypeScript-Go's default `exclude`, which leaves out the output directories in effect when a config sets none. When the project's config sets no `exclude`, such a build compiles through a [kept compiler config](/docs/ttsc/compile#kept-compiler-configs) that excludes the project's own `outDir` and `declarationDir`. Stale declarations or emitted JavaScript there stay out of the run's Program, and writes there leave the stored build valid.
 
 The runtime links source neighbors and dependencies beside that output. Its ancestor walk stops before a filesystem root, the active temporary directory, or any parent containing that temporary directory, so a project-local `TEMP`, `TMP`, or `TMPDIR` cannot cause shared system files to be copied into the runtime layout.
 
@@ -101,7 +105,7 @@ The up-front build covers what the compiler can see: the entry and everything it
 - Inside `node_modules`, the root is emitted without the type gate, the same way the rest of that package is served. A workspace package linked into `node_modules` is your own tree, because its files live outside it.
 - While `ttsc` evaluates a plugin descriptor, a root the descriptor reaches is emitted without the type gate too. A descriptor is tooling the compiler runs, and your project's `types`, `lib`, and strictness were never chosen for it.
 
-A diagnostic never withholds an emit-only build's JavaScript, so a `noEmitOnError` in that project's config is switched off for it. A root is compiled through a tsconfig that extends the project's and lists only that root.
+A diagnostic never withholds an emit-only build's JavaScript, so a `noEmitOnError` in that project's config is switched off for it. An emit-only build also runs the compiler with `--noCheck`, which reports syntax and emit diagnostics only. A root is compiled through a tsconfig that extends the project's and lists only that root.
 
 With TypeScript 7.1 or later, that tsconfig exists only in memory. `ttsx` hands it to the project's own compiler through TypeScript's API as if it sat beside your `tsconfig.json`, so `${configDir}`, `types`, and the default `typeRoots` resolve exactly as your config sees them, and nothing is written to your project. A build that runs native plugins, selects a custom compiler with `TTSC_TSGO_BINARY`, or forwards a response file still uses the temporary file described next, because those reach the compiler only through its command line.
 
