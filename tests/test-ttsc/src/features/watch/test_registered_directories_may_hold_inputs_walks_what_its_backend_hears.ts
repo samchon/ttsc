@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { registeredDirectoriesMayHoldInputs } from "../../../../../packages/ttsc/src/launcher/internal/watch/registeredDirectoriesMayHoldInputs";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies a registration's inspection walks what its watch backend hears, and
+ * nothing more (samchon/ttsc#2016, samchon/ttsc#2065).
+ *
+ * A recursive backend hears an entry at any depth, and a directory's time moves
+ * only for its direct entries, so a source created in `a/b/c` is found only by
+ * walking unchanged `a` and `a/b`. A per-directory backend hears a subdirectory
+ * only when it appears, so the walk that entered every unchanged subdirectory
+ * there counted a `node_modules` installed before the watch toward its bound
+ * and answered that a listing was needed by its size alone. A watch's first
+ * build in a workspace then listed its root project again (automovie run
+ * 48231151118).
+ *
+ * 1. Under a recursive backend, create a source or only an unreadable file below
+ *    subdirectories older than the read: assert only the source needs a
+ *    listing.
+ * 2. Under a recursive backend, put more older readable files there than the walk
+ *    visits, or as many unreadable ones: assert only the readable crowd needs a
+ *    listing, as a doubt.
+ * 3. Under a per-directory backend, put the older readable crowd and a new source
+ *    below unchanged subdirectories: assert no listing; install a package
+ *    beside them after the read: assert a listing.
+ * 4. Register a directory holding an older link to a directory of sources: assert
+ *    no listing under either backend; add a link after the read: assert one.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The actual inspection walks real temporary trees with native directory reads and entry times; its boolean answer is the observed behavior.
+ * @evidence contracts/testing.md#independent-expectations Which entries were created after the read, which names are readable, how many entries lie below each subdirectory and which backend is asked are authored, so each answer follows from the fixture alone.
+ * @evidence contracts/testing.md#distinguishing-cases The same unchanged tree answers differently by backend reach; a readable versus an unreadable file and an over-cap readable versus unreadable crowd separate a needed listing from none; an older versus a newer link separates a link read as it is from one that may name anything.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary trees and supplies the membership, readability, settledness and backend reach the topology would; no watcher or compiler starts.
+ */
+export function test_registered_directories_may_hold_inputs_walks_what_its_backend_hears(): void {
+  const inspect = (root: string, since: number, recursive: boolean): boolean =>
+    registeredDirectoriesMayHoldInputs({
+      changedAt: (location) => {
+        try {
+          return fs.lstatSync(location).mtimeMs;
+        } catch {
+          return undefined;
+        }
+      },
+      directories: [root],
+      known: () => false,
+      readable: (file) => file.endsWith(".ts"),
+      recursive,
+      settled: (directory) => directory === root,
+      since,
+    });
+  const old = new Date(Date.now() - 60_000);
+  // A tree older than the read: every directory's time predates it.
+  const tree = (prefix: string) => {
+    const root = TestProject.physicalPath(TestProject.tmpdir(prefix));
+    const deepest = path.join(root, "a", "b", "c");
+    fs.mkdirSync(deepest, { recursive: true });
+    for (const directory of [
+      path.join(root, "a"),
+      path.join(root, "a", "b"),
+      deepest,
+    ])
+      fs.utimesSync(directory, old, old);
+    return { deepest, root };
+  };
+  const crowd = (prefix: string, extension: string) => {
+    const crowded = tree(prefix);
+    for (let index = 0; index < 1_100; ++index) {
+      const file = path.join(crowded.deepest, `${index}${extension}`);
+      fs.writeFileSync(file, "");
+      fs.utimesSync(file, old, old);
+    }
+    fs.utimesSync(crowded.deepest, old, old);
+    return crowded;
+  };
+
+  // 1. A deep source or an unreadable file under a recursive backend.
+  const created = tree("ttsc-registered-deep-");
+  const since = Date.now();
+  fs.writeFileSync(
+    path.join(created.deepest, "created.ts"),
+    "export const created = 1;\n",
+  );
+  assert.equal(
+    inspect(created.root, since, true),
+    true,
+    "a source created below a subdirectory whose own time stayed put needs a listing",
+  );
+  const unreadable = tree("ttsc-registered-unreadable-");
+  const before = Date.now();
+  fs.writeFileSync(path.join(unreadable.deepest, "notes.md"), "notes\n");
+  assert.equal(inspect(unreadable.root, before, true), false);
+
+  // 2. More older files than the walk visits, under a recursive backend.
+  assert.equal(
+    inspect(crowd("ttsc-registered-crowded-", ".ts").root, Date.now(), true),
+    true,
+    "a walk that cannot see every readable file answers that a listing is needed",
+  );
+  assert.equal(
+    inspect(crowd("ttsc-registered-unselected-", ".md").root, Date.now(), true),
+    false,
+    "files no listing selects neither count nor need a listing",
+  );
+
+  // 3. A per-directory backend hears a subdirectory only when it appears.
+  const installed = crowd("ttsc-registered-per-directory-", ".ts");
+  const since3 = Date.now();
+  fs.writeFileSync(path.join(installed.deepest, "created.ts"), "export {};\n");
+  assert.equal(
+    inspect(installed.root, since3, false),
+    false,
+    "nothing below an unchanged subdirectory reaches a per-directory backend",
+  );
+  const modules = path.join(installed.root, "node_modules", "pkg");
+  fs.mkdirSync(modules, { recursive: true });
+  fs.writeFileSync(path.join(modules, "index.d.ts"), "export {};\n");
+  assert.equal(
+    inspect(installed.root, since3, false),
+    true,
+    "a package installed after the read appeared where the backend hears it",
+  );
+
+  // 4. Links are judged by their own time, never by their target.
+  const linked = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-registered-link-"),
+  );
+  const target = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-registered-link-target-"),
+  );
+  fs.writeFileSync(path.join(target, "member.ts"), "export {};\n");
+  fs.symlinkSync(target, path.join(linked, "older"), "junction");
+  fs.lutimesSync(path.join(linked, "older"), old, old);
+  const since4 = Date.now();
+  for (const recursive of [true, false])
+    assert.equal(
+      inspect(linked, since4, recursive),
+      false,
+      "a link older than the read was read as it is",
+    );
+  fs.symlinkSync(target, path.join(linked, "newer"), "junction");
+  assert.equal(
+    inspect(linked, since4, false),
+    true,
+    "a link added after the read may name anything",
+  );
+}

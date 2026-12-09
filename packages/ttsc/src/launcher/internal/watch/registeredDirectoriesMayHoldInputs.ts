@@ -18,28 +18,44 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * at or after the read started. A file older than the read was read as it is,
  * and an excluded file stays excluded until something else moves.
  *
- * A subdirectory no watcher heard is walked whatever its own time or name: a
- * directory's time moves only for its direct entries, so a source created in
- * `a/b/c` leaves `a` and `a/b` as they were, and a resolution can reach a
- * directory no include enters, such as a package below `node_modules`. Anything
- * the walk cannot establish answers that the directories may hold an input: an
- * unknown read start, an unreadable directory, an entry that is neither file
- * nor directory, or more than 1,024 subdirectories and readable files below
- * unwatched subdirectories. Files the compiler cannot read cost nothing toward
- * that bound.
+ * The walk enters what the registered watchers hear, so the window admits what
+ * the steady watch admits and no more (samchon/ttsc#2065). A recursive backend
+ * hears every entry below a registered directory, so every subdirectory no
+ * watcher heard is walked whatever its own time or name: a directory's time
+ * moves only for its direct entries, so a source created in `a/b/c` leaves `a`
+ * and `a/b` as they were. A per-directory backend hears only a registered
+ * directory's direct entries, and a subdirectory reaches it only by appearing,
+ * when the watch inspects what it brought (`inspectCreatedDirectory`). Such a
+ * subdirectory, or one an entry was added to, changed at or after the read, so
+ * only a subdirectory that did is walked there. An older one, such as a
+ * `node_modules` installed before the watch started, holds nothing that backend
+ * would ever hear, so its size costs nothing.
  *
- * @evidence contracts/common.md#principled-implementation The names a watch event would admit, tracked membership and file times decide, so the window admits what the steady watch admits; every doubt answers that a listing is needed.
- * @evidence contracts/common.md#clear-and-simple-design One walk over the registered directories answers whether a listing is needed; the caller supplies the watch's name rule.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names decide nothing; an untracked readable file changed since the read always answers that a listing is needed.
- * @evidence contracts/common.md#meaningful-documentation The comment states the registration window, which entries matter and which doubts answer conservatively.
- * @evidence contracts/portability.md#os-neutral-implementation Directory entries and file times come from Node's native calls on every platform; links and unknown kinds are never followed or assumed.
- * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and every unwatched subdirectory below it once, and stats only untracked readable entries; below unwatched subdirectories it stops at 1,024 subdirectories and readable files.
+ * Anything the walk cannot establish answers that the directories may hold an
+ * input: an unknown read start, an unreadable directory, or more than 1,024
+ * subdirectories, readable files and other entries below unwatched
+ * subdirectories. An entry that is neither file nor directory, such as a link,
+ * is judged by its own time, since its target is never walked: one that changed
+ * at or after the read may name anything, and an older one was read as it is.
+ * Files the compiler cannot read cost nothing toward that bound.
+ *
+ * @evidence contracts/common.md#principled-implementation The backend's reach, the names a watch event would admit, tracked membership and entry times decide, so the window admits what the steady watch admits; every doubt answers that a listing is needed.
+ * @evidence contracts/common.md#clear-and-simple-design One walk over the registered directories answers whether a listing is needed; the caller supplies the watch's name rule and backend reach.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names decide nothing; an untracked readable file or a link changed since the read always answers that a listing is needed.
+ * @evidence contracts/common.md#meaningful-documentation The comment states the registration window, which subdirectories each backend reaches, which entries matter and which doubts answer conservatively.
+ * @evidence contracts/portability.md#os-neutral-implementation Directory entries and entry times come from Node's native calls on every platform; links and unknown kinds are judged by their own time and never followed.
+ * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and each subdirectory it enters once, and stats only readable files, links and, under a per-directory backend, the subdirectories it may enter; that backend enters only subdirectories changed since the read, and below unwatched subdirectories the walk stops at 1,024 entries.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each registration inspects the entries on disk after it, which no earlier answer describes.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The answer is a boolean; enumeration handles close inside each native call.
  */
 export function registeredDirectoriesMayHoldInputs(input: {
   /** The directories whose watchers were just registered. */
   directories: Iterable<string>;
+  /**
+   * Whether a registered directory's watcher hears entries at every depth below
+   * it, as a recursive backend does, rather than only its direct entries.
+   */
+  recursive: boolean;
   /**
    * Whether entries below `directory` need no inspection: a watcher heard them,
    * it is inspected itself, or nothing there is a compiler input.
@@ -49,7 +65,10 @@ export function registeredDirectoriesMayHoldInputs(input: {
   known: (file: string) => boolean;
   /** Whether a file of this name may join the Program (`compilerMayReadName`). */
   readable: (file: string) => boolean;
-  /** When `location` last changed, or undefined when it vanished. */
+  /**
+   * When the entry at `location` itself last changed, not a link's target, or
+   * undefined when it vanished.
+   */
   changedAt: (location: string) => number | undefined;
   /** When the read behind the current membership started, if known. */
   since: number | undefined;
@@ -82,7 +101,8 @@ export function registeredDirectoriesMayHoldInputs(input: {
       if (entry.isDirectory()) {
         if (input.settled(location)) continue;
         if (current.unwatched && ++walked > MAX_UNWATCHED_ENTRIES) return true;
-        pending.push({ directory: location, unwatched: true });
+        if (input.recursive || changedSinceRead(location))
+          pending.push({ directory: location, unwatched: true });
         continue;
       }
       if (entry.isFile() && !input.readable(location)) continue;

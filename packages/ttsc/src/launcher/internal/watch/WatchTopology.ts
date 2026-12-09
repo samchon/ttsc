@@ -1421,7 +1421,9 @@ export class WatchTopology {
    * Whether the directories a registration newly covered may hold a compiler
    * input the membership behind the watch never read (#2016). An entry counts
    * when its name is one a watch event for it would list for
-   * (`compilerMayReadName`), so the window admits what the steady watch does.
+   * (`compilerMayReadName`), and the walk enters what the registered watchers
+   * hear (`syncDirectoryWatchers` registers recursively on Windows only), so
+   * the window admits what the steady watch does (#2065).
    */
   private registrationMayHideInputs(
     directories: ReadonlyMap<string, string>,
@@ -1435,8 +1437,9 @@ export class WatchTopology {
       heardBefore === undefined ? undefined : this.heardBy(heardBefore);
     const ownWrites = this.ownWriteDirectories();
     return registeredDirectoriesMayHoldInputs({
-      changedAt: compilerContentChangedAt,
+      changedAt: compilerEntryChangedAt,
       directories: directories.values(),
+      recursive: process.platform === "win32",
       // Outputs and ttsc's own build cache hold nothing the compiler reads,
       // however recently a build wrote there.
       settled: (directory) => {
@@ -3092,6 +3095,21 @@ type DirectoryRefresh = {
  */
 function compilerContentChangedAt(location: string): number | undefined {
   return statsChangedAt(readWatchFileStat(location));
+}
+
+/**
+ * When the entry at `location` itself last changed, as
+ * `compilerContentChangedAt` reads it, without following a link: a link's
+ * parent watcher hears the link appear or move, never its target change.
+ */
+function compilerEntryChangedAt(location: string): number | undefined {
+  try {
+    return statsChangedAt(
+      fs.lstatSync(location, { bigint: true, throwIfNoEntry: false }),
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 /**

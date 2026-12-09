@@ -18,11 +18,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * `include`. An inspection that admitted only what the include expansion
  * selects missed a JSON file an import names, a source outside every include
  * base and a package's declarations, all of which a watch event lists for, so
- * an entry created in the registration window stayed out of membership.
+ * an entry created in the registration window stayed out of membership. The
+ * inspection walks no further than the watch hears, either: a per-directory
+ * backend hears nothing below a `node_modules` installed before the watch, and
+ * walking it whole listed a workspace's root project again at every start
+ * (automovie run 48231151118).
  *
- * 1. Start a project and, between its listing and the registration, write names
- *    the compiler never reads, beside an older tree of such names larger than
- *    the walk's bound: assert it lists once.
+ * 1. Start a project whose `node_modules` holds more older declarations than the
+ *    walk's bound: assert it lists once, and twice under the recursive Windows
+ *    backend, which hears below it. Write names the compiler never reads in the
+ *    window instead, beside an older tree of them: assert it lists once.
  * 2. Write a JSON file a member imports under `resolveJsonModule`, a source a
  *    member imports from outside `include`, or a package a member imports into
  *    `node_modules` there instead: assert each lists twice.
@@ -31,7 +36,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over real projects with recorded watchers; listings counted through its supplied compiler-input operation are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations Each config, each member's imports and which entry appears in the registration window are authored, so whether the compiler could read it follows from its documented resolution and include rules alone.
- * @evidence contracts/testing.md#distinguishing-cases Unreadable names versus a resolved JSON file, a source outside include, a package's declarations, a deep source and a jsconfig script separate no second listing from one.
+ * @evidence contracts/testing.md#distinguishing-cases An older package tree under a per-directory versus a recursive backend separates a walk the watch's reach bounds from a bounded doubt; unreadable names versus a resolved JSON file, a source outside include, a package's declarations, a deep source and a jsconfig script separate no second listing from one.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_inspects_the_registration_window_as_its_watch_hears(): Promise<void> {
@@ -101,7 +106,27 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
     }
   };
 
-  // 1. Names the compiler never reads, written in the window and before it.
+  // 1. A package tree installed before the watch, larger than the walk's bound.
+  const installedBefore = project("ttsc-watch-window-installed-before-", {
+    text: { compilerOptions: { noEmit: true } },
+  });
+  for (let index = 0; index < 1_100; ++index) {
+    const file = installedBefore.write(
+      `node_modules/pkg${index % 10}/${index}.d.ts`,
+      "export {};\n",
+    );
+    fs.utimesSync(file, old, old);
+  }
+  // Writing moved each change time, which no call sets back: let the read
+  // start past the slack it keeps for the file time's granularity.
+  await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  assert.equal(
+    await listings(installedBefore),
+    process.platform === "win32" ? 2 : 1,
+    "an unchanged package tree costs a listing only where the backend hears below it",
+  );
+
+  // Names the compiler never reads, written in the window and before it.
   const quiet = project("ttsc-watch-window-quiet-", {
     text: { compilerOptions: { noEmit: true } },
   });
