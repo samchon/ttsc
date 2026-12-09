@@ -26,7 +26,8 @@
   "publishConfig": {
     "access": "public",
     "executableFiles": [
-      "./bin/ttscgraph"
+      "./bin/ttscgraph",
+      "./bin/ttscgraph-7.1"
     ]
   },
   "devDependencies": {
