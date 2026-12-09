@@ -24,14 +24,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    guessing.
  * 4. Put as many unreadable files there: assert none counts and no listing is
  *    needed.
- * 5. Write sources after the read into a `node_modules` below `a/b/c`, more than
- *    the walk may visit: assert the directory no listing enters is never
- *    walked.
+ * 5. Write declarations after the read into a `node_modules` below `a/b/c`: assert
+ *    the inspection answers that a listing is needed, since a module resolution
+ *    reaches a directory no include enters.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual inspection walks a real temporary tree with native directory reads and file times; its boolean answer is the observed behavior.
- * @evidence contracts/testing.md#independent-expectations Which file was created after the read, which names are readable, which directory a listing enters and how many entries lie below the subdirectory are authored, so each answer follows from the fixture alone.
- * @evidence contracts/testing.md#distinguishing-cases A readable source versus an unreadable file below unchanged subdirectories separates a needed listing from none; an over-cap tree of readable files versus one of unreadable files separates a bounded doubt from entries that never count; new sources in an entered versus a skipped directory separate a found entry from a pruned one.
- * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary tree and supplies the membership, readability, descent and settledness the topology would; no watcher or compiler starts.
+ * @evidence contracts/testing.md#independent-expectations Which file was created after the read, which names are readable and how many entries lie below the subdirectory are authored, so each answer follows from the fixture alone.
+ * @evidence contracts/testing.md#distinguishing-cases A readable source versus an unreadable file below unchanged subdirectories separates a needed listing from none; an over-cap tree of readable files versus one of unreadable files separates a bounded doubt from entries that never count; a package directory is walked like any other.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary tree and supplies the membership, readability and settledness the topology would; no watcher or compiler starts.
  */
 export function test_registered_directories_may_hold_inputs_walks_unchanged_subdirectories(): void {
   const inspect = (root: string, since: number): boolean =>
@@ -44,7 +44,6 @@ export function test_registered_directories_may_hold_inputs_walks_unchanged_subd
         }
       },
       directories: [root],
-      enters: (_directory, name) => name !== "node_modules",
       known: () => false,
       readable: (file) => file.endsWith(".ts"),
       settled: (directory) => directory === root,
@@ -110,16 +109,15 @@ export function test_registered_directories_may_hold_inputs_walks_unchanged_subd
     "files no listing selects neither count nor need a listing",
   );
 
-  // 5. A source written into a directory no listing enters, beside more
-  // entries there than the walk visits.
+  // 5. A package installed after the read, where only a resolution reaches.
   const packaged = tree("ttsc-registered-packaged-");
+  const since5 = Date.now();
   const modules = path.join(packaged.deepest, "node_modules", "pkg");
   fs.mkdirSync(modules, { recursive: true });
-  for (let index = 0; index < 1_100; ++index)
-    fs.writeFileSync(path.join(modules, `${index}.d.ts`), "");
+  fs.writeFileSync(path.join(modules, "index.d.ts"), "export {};\n");
   assert.equal(
-    inspect(packaged.root, Date.now() - 60_000),
-    false,
-    "a directory no listing enters is never walked",
+    inspect(packaged.root, since5),
+    true,
+    "a package directory is walked like any other",
   );
 }

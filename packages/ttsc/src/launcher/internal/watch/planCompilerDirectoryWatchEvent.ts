@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
 import type { CompilerDirectoryWatchEventPlan } from "./CompilerDirectoryWatchEventPlan";
-import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
+import { compilerMayReadName } from "./compilerMayReadName";
 
 /**
  * Plan one compiler-directory event without relying on backend timing.
@@ -239,15 +239,15 @@ function namedEventMayMoveMembership(
         (input.platform !== "win32" && input.platform !== "darwin")
       );
   }
-  if (ProjectInputWatchRules.projectInputPathMayAffectProgram(changed))
-    return true;
-  const name = path.basename(changed).toLowerCase();
-  if (input.mapped?.some((suffix) => name.endsWith(suffix))) return true;
-  const extension = path.extname(changed).toLowerCase();
-  if (extension === "") return false;
-  for (const file of input.trackedFiles.values())
-    if (path.extname(file).toLowerCase() === extension) return true;
-  return false;
+  return compilerMayReadName(
+    changed,
+    (extension) => {
+      for (const file of input.trackedFiles.values())
+        if (path.extname(file).toLowerCase() === extension) return true;
+      return false;
+    },
+    input.mapped,
+  );
 }
 
 /**

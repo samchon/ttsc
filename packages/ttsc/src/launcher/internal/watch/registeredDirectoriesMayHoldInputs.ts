@@ -12,27 +12,28 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * watcher. A whole listing after every registration closed that window, at the
  * cost of a second compiler run per project whenever a refresh or a build's
  * report brought a new directory. The entries a listing could add are already
- * on disk, though: a compiler-readable file that is neither a member, a config,
- * nor an output the program emits, and that changed at or after the read
- * started. A file older than the read was read as it is, and an excluded file
- * stays excluded until something else moves.
+ * on disk, though: a file whose name the watch would hear as one that can move
+ * membership, through `include` or through a module resolution alike, that is
+ * neither a member, a config, nor an output the program emits, and that changed
+ * at or after the read started. A file older than the read was read as it is,
+ * and an excluded file stays excluded until something else moves.
  *
- * A subdirectory no watcher heard is walked whatever its own time: a
+ * A subdirectory no watcher heard is walked whatever its own time or name: a
  * directory's time moves only for its direct entries, so a source created in
- * `a/b/c` leaves `a` and `a/b` as they were. The walk enters only the
- * subdirectories a listing could enter, so a package or hidden directory the
- * compiler's matcher skips costs nothing however large it is. Anything the walk
- * cannot establish answers that the directories may hold an input: an unknown
- * read start, an unreadable directory, an entry that is neither file nor
- * directory, or more than 1,024 subdirectories and readable files below
- * unwatched subdirectories.
+ * `a/b/c` leaves `a` and `a/b` as they were, and a resolution can reach a
+ * directory no include enters, such as a package below `node_modules`. Anything
+ * the walk cannot establish answers that the directories may hold an input: an
+ * unknown read start, an unreadable directory, an entry that is neither file
+ * nor directory, or more than 1,024 subdirectories and readable files below
+ * unwatched subdirectories. Files the compiler cannot read cost nothing toward
+ * that bound.
  *
- * @evidence contracts/common.md#principled-implementation The compiler's selectable names and the directories its listing enters, tracked membership and file times decide; every doubt answers that a listing is needed.
- * @evidence contracts/common.md#clear-and-simple-design One walk over the registered directories answers whether a listing is needed; the caller supplies the compiler's rules.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names decide only through the caller's rule for what a listing enters; an untracked readable file changed since the read always answers that a listing is needed.
+ * @evidence contracts/common.md#principled-implementation The names a watch event would admit, tracked membership and file times decide, so the window admits what the steady watch admits; every doubt answers that a listing is needed.
+ * @evidence contracts/common.md#clear-and-simple-design One walk over the registered directories answers whether a listing is needed; the caller supplies the watch's name rule.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names decide nothing; an untracked readable file changed since the read always answers that a listing is needed.
  * @evidence contracts/common.md#meaningful-documentation The comment states the registration window, which entries matter and which doubts answer conservatively.
  * @evidence contracts/portability.md#os-neutral-implementation Directory entries and file times come from Node's native calls on every platform; links and unknown kinds are never followed or assumed.
- * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and every unwatched subdirectory a listing could enter once, and stats only untracked readable entries; below unwatched subdirectories it stops at 1,024 entered subdirectories and readable files.
+ * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and every unwatched subdirectory below it once, and stats only untracked readable entries; below unwatched subdirectories it stops at 1,024 subdirectories and readable files.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each registration inspects the entries on disk after it, which no earlier answer describes.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The answer is a boolean; enumeration handles close inside each native call.
  */
@@ -46,10 +47,8 @@ export function registeredDirectoriesMayHoldInputs(input: {
   settled: (directory: string) => boolean;
   /** Whether `file` is a member, a config or an output the program emits. */
   known: (file: string) => boolean;
-  /** Whether a listing could select a file of this name. */
+  /** Whether a file of this name may join the Program (`compilerMayReadName`). */
   readable: (file: string) => boolean;
-  /** Whether a listing could enter the subdirectory `name` of `directory`. */
-  enters: (directory: string, name: string) => boolean;
   /** When `location` last changed, or undefined when it vanished. */
   changedAt: (location: string) => number | undefined;
   /** When the read behind the current membership started, if known. */
@@ -81,11 +80,7 @@ export function registeredDirectoriesMayHoldInputs(input: {
     for (const entry of entries) {
       const location = path.join(current.directory, entry.name);
       if (entry.isDirectory()) {
-        if (
-          input.settled(location) ||
-          !input.enters(current.directory, entry.name)
-        )
-          continue;
+        if (input.settled(location)) continue;
         if (current.unwatched && ++walked > MAX_UNWATCHED_ENTRIES) return true;
         pending.push({ directory: location, unwatched: true });
         continue;

@@ -2,8 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
-import { isCompilerRootFileName } from "../../../compiler/internal/input/compilerRootFileName";
 import { outputText } from "../../../compiler/internal/outputText";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
@@ -34,6 +32,7 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchPaths } from "./WatchPaths";
+import { compilerMayReadName } from "./compilerMayReadName";
 import { inspectCreatedDirectory } from "./inspectCreatedDirectory";
 import { literalGlobRoot } from "./literalGlobRoot";
 import {
@@ -169,12 +168,6 @@ export class WatchTopology {
   private compilerListings = new Map<string, CompilerListing>();
   /** The last resolved topology, with the selection and membership behind it. */
   private resolved: ResolvedWatchTopology | undefined;
-  /**
-   * What a listing of the resolved projects could add, read from their config
-   * chains when a registration is first inspected after a refresh, which reads
-   * them again.
-   */
-  private listingReach: CompilerListingReach | undefined;
 
   /**
    * Notifications the current poll iteration delivered, decided together in the
@@ -533,7 +526,6 @@ export class WatchTopology {
       built ? this.resolved : undefined,
     );
     this.resolved = next;
-    this.listingReach = undefined;
     this.compilerListings = listings;
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer, unless the root
@@ -1400,18 +1392,18 @@ export class WatchTopology {
 
   /**
    * Whether the directories a registration newly covered may hold a compiler
-   * input the membership behind the watch never read (#2016).
+   * input the membership behind the watch never read (#2016). An entry counts
+   * when its name is one a watch event for it would list for
+   * (`compilerMayReadName`), so the window admits what the steady watch does.
    */
   private registrationMayHideInputs(
     directories: ReadonlyMap<string, string>,
     heardBefore: ReadonlyMap<string, unknown> | undefined,
   ): boolean {
-    const resolved = this.resolved;
-    if (resolved === undefined) return true;
-    const reach = (this.listingReach ??= compilerListingReach(
-      resolved.selections,
-      this.lexicalIdentities,
-    ));
+    const extensions = new Set(
+      [...this.files.values()].map((file) => path.extname(file).toLowerCase()),
+    );
+    const mapped = this.resolved?.mapped ?? [];
     const heard =
       heardBefore === undefined ? undefined : this.heardBy(heardBefore);
     const ownWrites = this.ownWriteDirectories();
@@ -1435,15 +1427,12 @@ export class WatchTopology {
         const key = this.pathKey(file);
         return this.files.has(key) || this.outputFiles.has(key);
       },
-      // A content mapper's suffix joins the names the compiler selects.
-      readable: (file) => {
-        const name = path.basename(file).toLowerCase();
-        return (
-          reach.selects(file) ||
-          resolved.mapped.some((suffix) => name.endsWith(suffix))
-        );
-      },
-      enters: reach.enters,
+      readable: (file) =>
+        compilerMayReadName(
+          file,
+          (extension) => extensions.has(extension),
+          mapped,
+        ),
       since: this.compilerMembershipReadSince(true),
     });
   }
@@ -3038,8 +3027,6 @@ type ResolvedWatchTopology = {
   basis: string | undefined;
   /** Suffixes the selected configs' content mappers admit, in lower case. */
   mapped: string[];
-  /** What each project's listing is asked with, for what it could select. */
-  selections: CompilerListingSelection[];
   directories: Map<string, string>;
   files: Map<string, string>;
   /**
@@ -3149,103 +3136,6 @@ function listingQuestion(
   ]);
 }
 
-type CompilerListingSelection = {
-  configPaths: readonly string[];
-  compilerArgs: readonly string[];
-  /** Whether `allowJs` is in effect: `allowJs`, else `checkJs`. */
-  allowJs: boolean;
-  /** `resolveJsonModule` as the arguments or the config chain set it. */
-  resolveJsonModule: boolean | undefined;
-};
-
-/** What a listing of `project` is asked with that decides what it selects. */
-function compilerListingSelection(
-  project: ITtscParsedProjectConfig,
-  options: WatchTopologyOptions,
-): CompilerListingSelection {
-  const passthrough = readCompilerOptionValues(options.passthrough).values;
-  const flag = (name: string): boolean | undefined => {
-    const configured = project.compilerOptions[name];
-    return (
-      passthroughBooleanOption(passthrough, `--${name}`) ??
-      (typeof configured === "boolean" ? configured : undefined)
-    );
-  };
-  return {
-    configPaths: project.configPaths,
-    compilerArgs: options.passthrough ?? [],
-    allowJs: flag("allowJs") ?? flag("checkJs") ?? false,
-    resolveJsonModule: flag("resolveJsonModule"),
-  };
-}
-
-type CompilerListingReach = {
-  /** Whether a listing could select a file of this name. */
-  selects: (file: string) => boolean;
-  /** Whether a listing could enter the subdirectory `name` of `directory`. */
-  enters: (directory: string, name: string) => boolean;
-};
-
-/**
- * What a listing of any of `selections` could add, from each config chain as it
- * is now (samchon/ttsc#2016).
- *
- * The compiler's include expansion selects a file only by a name it supports
- * (`isCompilerRootFileName`), and enters only the directories its matcher can
- * reach (`compilerIncludeDirectories`): each include base and the directories
- * leading to it, the descent below a recursive base, and, when `types` holds
- * `"*"`, each type root, the directories leading to it and the packages in it.
- * An unset `resolveJsonModule` counts as in effect, as the compiler's default
- * makes it under most module settings, so a doubt costs a listing rather than a
- * missed input. A project whose arguments restate the type options may list
- * anything, so its listing enters every directory.
- */
-function compilerListingReach(
-  selections: readonly CompilerListingSelection[],
-  identities: ProjectInputPathIdentityContext,
-): CompilerListingReach {
-  const within = (ancestor: string, location: string): boolean =>
-    WatchPaths.isPathWithin(ancestor, location, identities);
-  const same = (left: string, right: string): boolean =>
-    WatchPaths.pathKey(left, identities) ===
-    WatchPaths.pathKey(right, identities);
-  const projects = selections.map((selection) => {
-    const listed = compilerIncludeDirectories(
-      selection.configPaths,
-      selection.compilerArgs,
-    );
-    return {
-      names: {
-        allowJs: selection.allowJs,
-        json: (listed?.json ?? true) && selection.resolveJsonModule !== false,
-      },
-      listed,
-    };
-  });
-  return {
-    selects: (file) =>
-      projects.some(({ names }) => isCompilerRootFileName(file, names)),
-    enters: (directory, name) => {
-      const location = path.join(directory, name);
-      return projects.some(({ listed }) => {
-        if (listed === undefined) return true;
-        return (
-          listed.includes.some(
-            ({ base, recursive }) =>
-              within(location, base) ||
-              (recursive &&
-                within(base, location) &&
-                listed.descends(directory, name)),
-          ) ||
-          listed.typeRoots.some(
-            (root) => within(location, root) || same(directory, root),
-          )
-        );
-      });
-    },
-  };
-}
-
 type CompilerFileMovement = {
   content: boolean;
   owner: boolean;
@@ -3273,7 +3163,6 @@ function resolveWatchTopology(
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
   const roots: string[] = [];
-  const selections: CompilerListingSelection[] = [];
   // A positional file is emitted by building its whole project, so the
   // project's Program and references are its inputs as in project mode, as
   // tsc's watch of a file follows its imports.
@@ -3292,7 +3181,6 @@ function resolveWatchTopology(
       analysisOnly = watchTopologyAnalysisOnly(inspected.options, project);
     }
     roots.push(project.root);
-    selections.push(compilerListingSelection(project, inspected.options));
     addPaths(files, project.configPaths, identities);
     addPaths(reloadFiles, project.configPaths, identities);
     addPaths(files, inspected.responseFiles, identities);
@@ -3345,7 +3233,6 @@ function resolveWatchTopology(
     analysisOnly,
     basis,
     mapped,
-    selections,
     directories: collectTopologyDirectories(files.values(), roots, identities),
     files,
     fixedOutputFiles,
