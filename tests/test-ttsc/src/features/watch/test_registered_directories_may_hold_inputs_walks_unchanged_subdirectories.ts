@@ -19,13 +19,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    is needed.
  * 2. Inspect the same tree with only a file the compiler cannot read added: assert
  *    no listing is needed.
- * 3. Put more entries below `a` than the walk may visit: assert the inspection
- *    answers that a listing is needed rather than guessing.
+ * 3. Put more readable files below `a` than the walk may visit, all older than the
+ *    read: assert the inspection answers that a listing is needed rather than
+ *    guessing.
+ * 4. Put as many unreadable files there: assert none counts and no listing is
+ *    needed.
+ * 5. Write sources after the read into a `node_modules` below `a/b/c`, more than
+ *    the walk may visit: assert the directory no listing enters is never
+ *    walked.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual inspection walks a real temporary tree with native directory reads and file times; its boolean answer is the observed behavior.
- * @evidence contracts/testing.md#independent-expectations Which file was created after the read, which names are readable and how many entries lie below the subdirectory are authored, so each answer follows from the fixture alone.
- * @evidence contracts/testing.md#distinguishing-cases A readable source versus an unreadable file below unchanged subdirectories separates a needed listing from none; an over-cap tree separates a bounded doubt from a found entry.
- * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary tree and supplies the membership, readability and settledness the topology would; no watcher or compiler starts.
+ * @evidence contracts/testing.md#independent-expectations Which file was created after the read, which names are readable, which directory a listing enters and how many entries lie below the subdirectory are authored, so each answer follows from the fixture alone.
+ * @evidence contracts/testing.md#distinguishing-cases A readable source versus an unreadable file below unchanged subdirectories separates a needed listing from none; an over-cap tree of readable files versus one of unreadable files separates a bounded doubt from entries that never count; new sources in an entered versus a skipped directory separate a found entry from a pruned one.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary tree and supplies the membership, readability, descent and settledness the topology would; no watcher or compiler starts.
  */
 export function test_registered_directories_may_hold_inputs_walks_unchanged_subdirectories(): void {
   const inspect = (root: string, since: number): boolean =>
@@ -38,6 +44,7 @@ export function test_registered_directories_may_hold_inputs_walks_unchanged_subd
         }
       },
       directories: [root],
+      enters: (_directory, name) => name !== "node_modules",
       known: () => false,
       readable: (file) => file.endsWith(".ts"),
       settled: (directory) => directory === root,
@@ -77,17 +84,42 @@ export function test_registered_directories_may_hold_inputs_walks_unchanged_subd
   fs.writeFileSync(path.join(unreadable.deepest, "notes.md"), "notes\n");
   assert.equal(inspect(unreadable.root, before), false);
 
-  // 3. More entries than the walk visits below an unwatched subdirectory.
-  const crowded = tree("ttsc-registered-crowded-");
-  for (let index = 0; index < 1_100; ++index)
-    fs.writeFileSync(path.join(crowded.deepest, `${index}.md`), "");
+  // 3. More readable files than the walk visits below an unwatched
+  // subdirectory, all older than the read.
   const old = new Date(Date.now() - 60_000);
-  for (let index = 0; index < 1_100; ++index)
-    fs.utimesSync(path.join(crowded.deepest, `${index}.md`), old, old);
-  fs.utimesSync(crowded.deepest, old, old);
+  const crowd = (prefix: string, extension: string) => {
+    const crowded = tree(prefix);
+    for (let index = 0; index < 1_100; ++index) {
+      const file = path.join(crowded.deepest, `${index}${extension}`);
+      fs.writeFileSync(file, "");
+      fs.utimesSync(file, old, old);
+    }
+    fs.utimesSync(crowded.deepest, old, old);
+    return crowded;
+  };
   assert.equal(
-    inspect(crowded.root, Date.now()),
+    inspect(crowd("ttsc-registered-crowded-", ".ts").root, Date.now()),
     true,
-    "a walk that cannot see every entry answers that a listing is needed",
+    "a walk that cannot see every readable file answers that a listing is needed",
+  );
+
+  // 4. As many files no listing selects: none counts toward the bound.
+  assert.equal(
+    inspect(crowd("ttsc-registered-unselected-", ".md").root, Date.now()),
+    false,
+    "files no listing selects neither count nor need a listing",
+  );
+
+  // 5. A source written into a directory no listing enters, beside more
+  // entries there than the walk visits.
+  const packaged = tree("ttsc-registered-packaged-");
+  const modules = path.join(packaged.deepest, "node_modules", "pkg");
+  fs.mkdirSync(modules, { recursive: true });
+  for (let index = 0; index < 1_100; ++index)
+    fs.writeFileSync(path.join(modules, `${index}.d.ts`), "");
+  assert.equal(
+    inspect(packaged.root, Date.now() - 60_000),
+    false,
+    "a directory no listing enters is never walked",
   );
 }
