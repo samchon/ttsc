@@ -120,9 +120,16 @@ export async function test_ttsx_waiting_for_another_run_ends_on_a_termination_si
       const directoryLock = `${resolvePhysicalPath(locked)}.lock`;
       const lease = acquireDependencyBuildLock(directoryLock);
       assert.ok(lease !== null, "the test holds the runtime directory lock");
+      // macOS reports changes made just before the watch began, so the test's
+      // own published candidate can arrive here too: it is not an attempt.
+      const own = `candidate-${lease.generation}`;
       const attempts: string[] = [];
       const watcher = fs.watch(directoryLock, (_event, name) => {
-        if (name?.startsWith("candidate-") && !attempts.includes(name))
+        if (
+          name?.startsWith("candidate-") &&
+          name !== own &&
+          !attempts.includes(name)
+        )
           attempts.push(name);
       });
       try {
