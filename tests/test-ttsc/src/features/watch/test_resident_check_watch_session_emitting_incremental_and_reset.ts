@@ -27,9 +27,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Introduce a type error in `src/a.ts` and assert non-zero status, preserved
  *    `dist/a.js` (`--noEmitOnError`) and non-empty `programFiles` from the
  *    single emitting compiler pass.
- * 4. Fix `src/a.ts`, reload and assert the build info survives, then reload with
- *    `outDir` moved to `dist2/` and close the session, asserting clean
- *    recovery, fresh emission into `dist2/` and the build info released.
+ * 4. Fix `src/a.ts`, run a cycle only a delegated project started and assert it
+ *    emits nothing yet reports the root's `programFiles`, reload and assert the
+ *    build info survives, then reload with `outDir` moved to `dist2/` and close
+ *    the session, asserting clean recovery, fresh emission into `dist2/` and
+ *    the build info released.
  * 5. Run a `--noEmit --listEmittedFiles` watch session and assert zero `TSFILE:`
  *    or `.tsbuildinfo` leaks; run a `quiet: false` emitting watch session and
  *    assert `emit.tsbuildinfo` is stripped from both `emittedFiles` and verbose
@@ -37,7 +39,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Drives production `ResidentCheckWatchSession` over a real temporary TypeScript project with the installed `tsgo` binary across initial emit, incremental edit, type error, recovery, reload, `--noEmit --listEmittedFiles`, `quiet: false` verbose emit and close cycles.
  * @evidence contracts/testing.md#independent-expectations Expected output paths, emitted JavaScript literals, mtime preservation on untouched outputs, TS2322 diagnostic failure, non-empty `programFiles`, zero leaked `TSFILE:` / `.tsbuildinfo` listings and absence of project-local `.tsbuildinfo` files are derived from the compiler contract.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts initial full emit, incremental single-file edit, error cycle with `--noEmitOnError` and `programFiles`, error-to-passing recovery, a `reload: true` that keeps the build info, `reload: true` after a `tsconfig.json` `outDir` change that still re-emits, release at close, `--noEmit --listEmittedFiles` suppression, and `quiet: false` private build-info filtering.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts initial full emit, incremental single-file edit, error cycle with `--noEmitOnError` and `programFiles`, error-to-passing recovery, a delegated-only replay that writes no output but reports the root's Program, a `reload: true` that keeps the build info, `reload: true` after a `tsconfig.json` `outDir` change that still re-emits, release at close, `--noEmit --listEmittedFiles` suppression, and `quiet: false` private build-info filtering.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary workspace, uses `plugins: false` to avoid Go plugin builds, and closes every session in `finally`.
  */
 export async function test_resident_check_watch_session_emitting_incremental_and_reset(): Promise<void> {
@@ -151,6 +153,23 @@ export async function test_resident_check_watch_session_emitting_incremental_and
     const cycle4 = await session.run(baseOptions, { changed: [aSource] });
     assert.equal(cycle4.status, 0, cycle4.stderr || cycle4.stdout);
     assert.ok(fs.readFileSync(distA, "utf8").includes("exports.a = 3"));
+
+    // A cycle only a delegated project's edit started replays the root's own
+    // result without emitting, and still answers the watch with the root's
+    // Program, which the launcher would otherwise list.
+    const aMtimeBefore = fs.statSync(distA).mtimeMs;
+    const replayed = await session.run(baseOptions, { delegated: true });
+    assert.equal(replayed.status, 0, replayed.stderr || replayed.stdout);
+    assert.equal(
+      fs.statSync(distA).mtimeMs,
+      aMtimeBefore,
+      "a replayed cycle emits nothing",
+    );
+    assert.ok(
+      replayed.programFiles?.includes(aSource) &&
+        replayed.programFiles?.includes(bSource),
+      `a replayed emitting cycle reports the root's Program files, got ${JSON.stringify(replayed.programFiles)}`,
+    );
 
     // 5. A reload keeps the upstream build info, which still answers a
     // changed outDir by emitting both files into dist2/.

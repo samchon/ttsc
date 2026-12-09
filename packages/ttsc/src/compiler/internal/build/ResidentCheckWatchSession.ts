@@ -92,7 +92,8 @@ export class ResidentCheckWatchSession {
   /**
    * The root project's own result of the last cycle, before its delegated
    * workspace checks, with the check report those checks follow and whether the
-   * cycle's emit wrote current outputs. Only that generation's cycle in which
+   * cycle's emit wrote current outputs. An emitting cycle's result carries the
+   * Program files its emit reported. Only that generation's cycle in which
    * nothing but a delegated project changed may reuse it.
    */
   private root:
@@ -357,6 +358,10 @@ export class ResidentCheckWatchSession {
         timing,
       );
       own.emitted = emitted.status === 0;
+      // The emit, not the check before it, reported the root's Program; a
+      // replay answers the watch with it instead of a listing.
+      if (emitted.programFiles !== undefined)
+        own.result = { ...checked, programFiles: emitted.programFiles };
       return BuildTiming.appendTimingOutput(emitted, timing);
     }
 
