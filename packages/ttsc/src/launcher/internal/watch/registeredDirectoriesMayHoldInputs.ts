@@ -17,9 +17,9 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * started. A file older than the read was read as it is, and an excluded file
  * stays excluded until something else moves.
  *
- * A subdirectory no watcher heard is walked only when it changed since the read
- * as well, since an entry appearing in it moves its time; a package folder that
- * existed before costs one metadata read. Anything the walk cannot establish
+ * A subdirectory no watcher heard is walked whatever its own time: a
+ * directory's time moves only for its direct entries, so a source created in
+ * `a/b/c` leaves `a` and `a/b` as they were. Anything the walk cannot establish
  * answers that the directories may hold an input: an unknown read start, an
  * unreadable directory, an entry that is neither file nor directory, or more
  * than 1,024 entries below unwatched subdirectories.
@@ -29,7 +29,7 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names decide nothing; an untracked readable file changed since the read always answers that a listing is needed.
  * @evidence contracts/common.md#meaningful-documentation The comment states the registration window, which entries matter and which doubts answer conservatively.
  * @evidence contracts/portability.md#os-neutral-implementation Directory entries and file times come from Node's native calls on every platform; links and unknown kinds are never followed or assumed.
- * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory once and stats only untracked readable entries and unwatched subdirectories; walks below unwatched subdirectories stop at 1,024 entries.
+ * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and every unwatched subdirectory below it once and stats only untracked readable entries; walks below unwatched subdirectories stop at 1,024 entries.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each registration inspects the entries on disk after it, which no earlier answer describes.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The answer is a boolean; enumeration handles close inside each native call.
  */
@@ -77,7 +77,7 @@ export function registeredDirectoriesMayHoldInputs(input: {
       if (current.unwatched && ++walked > MAX_UNWATCHED_ENTRIES) return true;
       const location = path.join(current.directory, entry.name);
       if (entry.isDirectory()) {
-        if (!input.settled(location) && changedSinceRead(location))
+        if (!input.settled(location))
           pending.push({ directory: location, unwatched: true });
       } else if (
         (!entry.isFile() || input.readable(location)) &&
