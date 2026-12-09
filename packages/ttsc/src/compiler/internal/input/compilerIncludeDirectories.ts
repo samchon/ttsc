@@ -15,11 +15,10 @@ import { readJsoncFile } from "../project/readJsoncFile";
  * listed, and below a wildcard, or below a directory an include names, every
  * directory the compiler's matcher could enter: it never enters a hidden or
  * package directory there unless a later literal names one, nor a directory a
- * literal `exclude` names. The default `exclude`, the output directories in
- * effect, is not applied: listing them only over-approximates, and a build that
- * moves its outputs compiles through a config that states the project's default
- * as a literal one (`defaultExcludeOverlay`). Type roots are listed only when
- * `types` holds `"*"`, the only value that makes the compiler list them.
+ * literal `exclude` names. A default `exclude` is not applied: it consists of
+ * the output directories, which the runtime build moves out of the project.
+ * Type roots are listed only when `types` holds `"*"`, the only value that
+ * makes the compiler list them.
  *
  * @param configPaths The project's config chain, base configs first.
  * @param compilerArgs The compiler arguments the project is compiled with.

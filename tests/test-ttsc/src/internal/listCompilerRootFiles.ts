@@ -11,17 +11,12 @@ import { TestProject } from "../../../utils/src/TestProject";
  * The project is listed with `--listFilesOnly` and without the default library,
  * so the listing holds the root files the config's `files` and `include`
  * select, and what they import. A fixture whose files import nothing therefore
- * gets exactly the compiler's own root-file selection. `args` are forwarded
- * after the config, as a build's command-line options are.
+ * gets exactly the compiler's own root-file selection.
  */
-export function listCompilerRootFiles(
-  root: string,
-  config: string,
-  args: readonly string[] = [],
-): string[] {
+export function listCompilerRootFiles(root: string, config: string): string[] {
   const listed = spawnSync(
     TestProject.TSGO_BINARY,
-    ["-p", config, ...args, "--listFilesOnly", "true", "--noLib", "true"],
+    ["-p", config, "--listFilesOnly", "true", "--noLib", "true"],
     { cwd: root, encoding: "utf8", windowsHide: true },
   );
   assert.equal(listed.error, undefined);

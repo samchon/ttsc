@@ -164,14 +164,9 @@ An experimental publisher package cache can provide exact Go package actions dur
 
 ## Kept compiler configs
 
-Some builds compile through a config that ttsc writes for your `tsconfig.json` and keeps between runs, so a stored build can be proven against the same file. Each extends your config:
+A `ttsx` entry outside your `include` compiles through a config that ttsc writes for your `tsconfig.json` and keeps between runs, so its stored build can be proven against the same file. The config, `.ttsx-entry.<hash>.tsconfig.json`, extends yours and lists only that entry. See [Scripts your tsconfig does not include](/docs/ttsc/execute#scripts-your-tsconfig-does-not-include).
 
-- `.ttsx-entry.<hash>.tsconfig.json` lists only a `ttsx` entry outside your `include`. See [Scripts your tsconfig does not include](/docs/ttsc/execute#scripts-your-tsconfig-does-not-include).
-- `.ttsc-outputs.<hash>.tsconfig.json` excludes your `outDir` and `declarationDir`. It serves a build that writes into a private directory instead of your `outDir`: a `ttsx` run, a positional `ttsc <file>` build, or `TtscCompiler.compile` on a project with plugins.
-
-TypeScript-Go leaves out the output directories in effect when a config sets no `exclude`. A build that moves `outDir` would therefore take your own `dist` and `declarationDir` into its Program. The second config states them as a literal `exclude`, so the build selects the files `ttsc build` selects. ttsc writes it only when your config sets no `exclude`, selects files through `include`, and has an output directory below an include base. The build's `rootDir` must also be fixed, by your config, a forwarded flag or the build itself; otherwise the build uses your config unchanged.
-
-The configs live in `node_modules/.cache/ttsc/ttsx-configs` below the directory of the config they extend. When that directory has no `node_modules`, they live in the workspace's cache root if both locations search the same dependency installations. `--cache-dir` and `TTSC_CACHE_DIR` do not move them, because the compiler searches `@types` from the config's own location. Where no such location exists, the build uses a temporary config or your own, and a `ttsx` entry's build is not stored. A config is rewritten only when its text changes. A build that keeps one removes the configs there that no build used for 30 days, and `ttsc clean` removes the directory of the project it cleans.
+The configs live in `node_modules/.cache/ttsc/ttsx-configs` below the directory of the config they extend, with no other `node_modules` in between, so the compiler searches the same `@types` as your config. `--cache-dir` and `TTSC_CACHE_DIR` do not move them for that reason. Where no such location exists, such as a workspace member without its own `node_modules`, the entry compiles through a temporary config and its build is not stored. A config is rewritten only when its text changes. A build that keeps one removes the configs there that no build used for 30 days, and `ttsc clean` removes the directory of the project it cleans.
 
 ## See also
 
