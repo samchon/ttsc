@@ -20,9 +20,8 @@ import { readJsoncFile } from "../project/readJsoncFile";
  *
  * @param configPaths The project's config chain, base configs first.
  * @param compilerArgs The compiler arguments the project is compiled with.
- * @returns The include bases with the descent below them, the listed type
- *   roots, and whether an include pattern ends in `.json`, which alone lets the
- *   expansion select a JSON file (`isCompilerRootFileName`).
+ * @returns The include bases with the descent below them, and the listed type
+ *   roots.
  * @evidence contracts/common.md#principled-implementation Include, exclude, types and typeRoots are read from the config that declares each, resolved as the compiler resolves them; descent is refused only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#clear-and-simple-design One reader of the declarations behind the compiler's directory listing, shared by the build's recorded observations and the watch's registration inspection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
@@ -40,7 +39,6 @@ export function compilerIncludeDirectories(
       includes: { base: string; recursive: boolean }[];
       descends: (directory: string, name: string) => boolean;
       typeRoots: string[];
-      json: boolean;
     }
   | undefined {
   if (
@@ -153,7 +151,6 @@ export function compilerIncludeDirectories(
       !(packages && PACKAGE_FOLDERS.has(name.toLowerCase())) &&
       !excluded.has(path.join(directory, name)),
     typeRoots,
-    json: specs.some((spec) => spec.endsWith(".json")),
   };
 }
 

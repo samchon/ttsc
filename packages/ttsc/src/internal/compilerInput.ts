@@ -4,7 +4,6 @@
  */
 export * from "../compiler/internal/input/compilerIncludeDirectories";
 export * from "../compiler/internal/input/compilerInputTextHash";
-export * from "../compiler/internal/input/compilerRootFileName";
 export * from "../compiler/internal/input/listCompilerEntries";
 export * from "../compiler/internal/input/nativeInputPredicateState";
 export * from "../compiler/internal/input/nativeCompilerInputFilesystem";
