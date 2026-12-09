@@ -666,6 +666,8 @@ export class WorkspaceProjectWatch {
       onError: (location, error) => this.callbacks.onError(location, error),
       onFailure: (error) => this.callbacks.onFailure(error),
       onInputChange: (change) => this.changed(unit, change, false),
+      onProjectInputWatchUnavailable: (roots) =>
+        this.callbacks.onProjectInputWatchUnavailable?.(roots),
       onTopologyChange: () => this.changed(unit, undefined, true),
     };
   }
@@ -735,6 +737,21 @@ export namespace WorkspaceProjectWatch {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource.
      */
     onFailure(error: unknown): void;
+    /**
+     * A delegated project's watch can no longer observe some project-input
+     * roots.
+     *
+     * @param roots The roots that became unobserved.
+     * @evidence contracts/common.md#principled-implementation An observation loss in a delegated project is reported as the consumer's own topology reports it.
+     * @evidence contracts/common.md#clear-and-simple-design The launcher prints it with the same line as its own topology's loss.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost lane is reported instead of left silent.
+     * @evidence contracts/common.md#meaningful-documentation The summary states when it is called and the parameter what it names.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature performs no native operation.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature grants no reuse.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource.
+     */
+    onProjectInputWatchUnavailable?(roots: readonly string[]): void;
   }
 
   /**
