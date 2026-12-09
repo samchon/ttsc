@@ -565,11 +565,15 @@ function analyze(watch, measures) {
     edit.listings = listed.length;
     edit.unnamedRefreshes = unnamed.length;
     // Linux has no access-time events, and a content edit of a member moves no
-    // membership; only an unnamed event may refresh, and only it may list.
+    // membership; only an unnamed event may refresh, and only it may list. The
+    // refreshes one decision gathers share one listing of each project, so no
+    // project is listed more often than unnamed refreshes arrived.
     assert(`${label}: no named directory refresh`, refreshes.length === unnamed.length,
       refreshes.filter((event) => event.data.changed !== null).map((event) => JSON.stringify(event.data)).join("; "));
-    assert(`${label}: no listing`, listed.length === 0 || unnamed.length !== 0,
-      listed.map((event) => JSON.stringify(event.data)).join("; "));
+    const listedPerProject = countBy(listed.map((event) => event.data));
+    assert(`${label}: no listing beyond one per project per unnamed refresh`,
+      [...listedPerProject.values()].every((count) => count <= unnamed.length),
+      `${unnamed.length} unnamed refreshes; ${JSON.stringify(Object.fromEntries(listedPerProject))}`);
     const probes = cycle.output.filter((text) => /\berror TS2322\b/.test(stripAnsi(text)));
     if (edit.expect === "TS2322") {
       assert(`${label}: build failed`, cycle.firstMarker?.status === "failed", cycle.firstMarker?.status);
