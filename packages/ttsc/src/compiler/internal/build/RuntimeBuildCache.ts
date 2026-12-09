@@ -53,7 +53,7 @@ import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
  * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Snapshots and output buffers are invocation-owned; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
  */
 export namespace RuntimeBuildCache {
-  const FORMAT = "ttsx-runtime-build-v2";
+  const FORMAT = "ttsx-runtime-build-v3";
   const MAX_BYTES = 128 * 1024 * 1024;
 
   /**
@@ -457,14 +457,14 @@ export namespace RuntimeBuildCache {
         operation = "document-validation";
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES)
           throw new Error("unusable runtime cache document");
-        const record = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (
-          record.format !== FORMAT ||
-          typeof record.payload !== "string" ||
-          record.hash !== digest(record.payload)
-        )
+        const text = fs.readFileSync(file, "utf8");
+        const headerEnd = text.indexOf("\n");
+        if (headerEnd === -1) throw new Error("invalid runtime cache checksum");
+        const record = JSON.parse(text.slice(0, headerEnd));
+        const payload = text.slice(headerEnd + 1);
+        if (record?.format !== FORMAT || record.hash !== digest(payload))
           throw new Error("invalid runtime cache checksum");
-        const entry = JSON.parse(record.payload);
+        const entry = JSON.parse(payload);
         if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
           throw new Error("aliased runtime cache outputs");
         const document = RuntimeEmitBundle.inspect(bodies);
@@ -669,13 +669,20 @@ export namespace RuntimeBuildCache {
         report("not-recorded", "no-emitted-outputs", key);
         return false;
       }
+      // The compiler's emitted-file listing repeats outputs the provenance and
+      // the bundle already name, and nothing that restores a build reads it,
+      // so the record does not carry every output path a second time.
+      const { emittedFiles: _listed, ...recorded } = result;
       const payload = JSON.stringify({
         [proof!.field]: proof!.value,
         emitDir,
-        result,
+        result: recorded,
       });
       const hash = digest(payload);
-      const text = JSON.stringify({ format: FORMAT, hash, payload });
+      // The header line carries the format and the payload's hash, so a lookup
+      // hashes the payload's exact text and parses it once, rather than
+      // parsing it as an escaped string first.
+      const text = `${JSON.stringify({ format: FORMAT, hash })}\n${payload}`;
       // The index adds a path and a hash per output to the bodies.
       if (
         Buffer.byteLength(text) > MAX_BYTES ||
