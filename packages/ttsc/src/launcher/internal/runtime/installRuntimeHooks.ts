@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
+import type { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
@@ -148,7 +149,24 @@ export namespace installRuntimeHooks {
     runtimeBuildPath().RuntimeBuildExplanation.speculative();
     ensureProjectBuilt(tsconfig);
   }
+
+  /**
+   * Store the builds the last {@link prebuild} produced or adopted, so a later
+   * run restores them instead of adopting a parked build again. A build the
+   * worker is stopped before storing stays with the run owner, which parks it.
+   */
+  export async function publishPrebuilt(): Promise<void> {
+    for (const publication of prebuiltPublications.splice(0))
+      for (;;) {
+        const progress = publication.step();
+        if (progress === true) break;
+        if (progress !== false) await progress;
+      }
+  }
 }
+
+/** Publications of this prebuild worker's builds, stored after building. */
+const prebuiltPublications: RuntimeBuildCache.Publication[] = [];
 
 let buildPath: typeof import("./RuntimeBuildPath") | undefined;
 
@@ -2603,6 +2621,10 @@ function buildDependency(
   const publicationRun = privateFallback
     ? undefined
     : dependencyPublicationRunDir();
+  const parkIn =
+    system === undefined || publicationRun === system.run
+      ? publicationRun
+      : undefined;
   const generation = DependencyBuildGeneration.newDependencyGeneration();
   const emitDir = DependencyBuildGeneration.dependencyGenerationDir(
     cacheDir,
@@ -2692,9 +2714,11 @@ function buildDependency(
       tsconfig,
       // Storing the build would read its outputs back while the program
       // waits for this module (samchon/ttsc#1859); it is left to the launcher.
-      runtimePublicationRunDir:
-        system === undefined || publicationRun === system.run
-          ? publicationRun
+      // A prebuild worker, which nobody waits for once it built, stores it.
+      runtimePublicationRunDir: parkIn,
+      deferRuntimePublication:
+        prebuilding && parkIn !== undefined
+          ? (publication) => prebuiltPublications.push(publication)
           : undefined,
       runtimeBuildRunDir: system?.run ?? publicationRun,
       canChangeRuntimeBuild,

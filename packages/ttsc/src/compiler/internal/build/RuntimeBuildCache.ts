@@ -749,6 +749,10 @@ export namespace RuntimeBuildCache {
         job?: unknown;
         /** Native receipt proof for an adopted launcher directory. */
         launcherAdoption?: ParkRequest["launcherAdoption"];
+        /** The park receipt this process saved before taking the directory. */
+        receipt?: string;
+        /** The carried directory's native identity when it was taken. */
+        identity?: string;
       },
       prior?: NonNullable<ParkRequest["replacement"]>["prior"],
       markerProofs?: RuntimeProjectMarker.Proofs,
@@ -769,12 +773,18 @@ export namespace RuntimeBuildCache {
         markerProofs,
       });
       let settled = false;
+      // A publishing park-in process leaves the build to its run owner until
+      // it is stored, and then takes that back (`withdraw`).
+      const publishing =
+        props.parkIn !== undefined && props.defer !== undefined;
+      let withdraw: (() => void) | undefined;
       const pending: Publication = {
         step: () => {
           if (settled) return true;
           try {
             const next = steps.next();
             if (next.done === true) {
+              if (next.value === true) withdraw?.();
               if (
                 next.value === true &&
                 carried?.launcherAdoption !== undefined
@@ -822,46 +832,15 @@ export namespace RuntimeBuildCache {
             finish(result, steps);
             return undefined;
           }
-          // Parked under the values of the variables it read and registered
-          // now, so a request with other values neither finds nor discards it.
-          const reads = readNames(result);
-          const key = keyOf(reads);
-          register(reads);
-          report("parked", undefined, key);
-          const parked = parkDestination(key);
-          const sameVariant = prior?.filter(
-            (candidate) =>
-              path.dirname(candidate.directory) === path.dirname(parked),
-          );
-          const outputIdentity =
-            sameVariant === undefined
-              ? undefined
-              : parkedIdentity(props.emitDir);
-          return carried !== undefined
-            ? {
-                outputs: props.emitDir,
-                parked,
-                carried: carried.directory,
-                job: carried.job,
-              }
-            : {
-                outputs: props.emitDir,
-                parked,
-                replacement:
-                  outputIdentity === undefined || sameVariant === undefined
-                    ? undefined
-                    : { outputIdentity, prior: sameVariant },
-                job: {
-                  format: PARKED_FORMAT,
-                  [proof!.field]: proof!.value,
-                  emitDir: props.emitDir,
-                  result,
-                  recorded,
-                  state,
-                },
-              };
+          return plan(true);
         },
         park() {
+          if (publishing) {
+            // The saved request already leaves the build to the run owner.
+            settled = true;
+            admission?.release();
+            return;
+          }
           try {
             const request = this.request();
             if (
@@ -879,7 +858,85 @@ export namespace RuntimeBuildCache {
           }
         },
       };
+      /** What parking this build moves, as it stands now. */
+      function plan(parking: boolean): ParkRequest {
+        // Parked under the values of the variables it read and registered
+        // now, so a request with other values neither finds nor discards it.
+        const reads = readNames(result);
+        const key = keyOf(reads);
+        register(reads);
+        if (parking) report("parked", undefined, key);
+        const parked = parkDestination(key);
+        const sameVariant = prior?.filter(
+          (candidate) =>
+            path.dirname(candidate.directory) === path.dirname(parked),
+        );
+        const outputIdentity =
+          sameVariant === undefined ? undefined : parkedIdentity(props.emitDir);
+        return carried !== undefined
+          ? {
+              outputs: props.emitDir,
+              parked,
+              carried: carried.directory,
+              job: carried.job,
+            }
+          : {
+              outputs: props.emitDir,
+              parked,
+              replacement:
+                outputIdentity === undefined || sameVariant === undefined
+                  ? undefined
+                  : { outputIdentity, prior: sameVariant },
+              job: {
+                format: PARKED_FORMAT,
+                [proof!.field]: proof!.value,
+                emitDir: props.emitDir,
+                result,
+                recorded,
+                state,
+              },
+            };
+      }
       if (props.parkIn === undefined) {
+        props.defer!(pending);
+        return true;
+      }
+      if (publishing && markerProofs === undefined) {
+        // A prebuild worker stores its builds after building them. Until a
+        // build is stored, the request saved for it, or the receipt its
+        // adoption saved, leaves it to the run owner, so a worker stopped
+        // first loses nothing. A stored build takes that back: an ordinary
+        // store forgets it, and a system store keeps an adopted directory as
+        // the fallback a torn record needs.
+        let receipt = carried?.receipt;
+        if (carried === undefined)
+          try {
+            receipt = saveParkRequest(
+              props.parkIn,
+              plan(false),
+              props.canChange,
+            );
+          } catch {
+            /* Stopped before it is stored, this build is lost to later runs. */
+          }
+        withdraw = () => {
+          try {
+            if (props.canChange === undefined) {
+              if (receipt !== undefined) fs.unlinkSync(receipt);
+            } else if (
+              carried?.identity !== undefined &&
+              props.canChange(carried.directory) &&
+              parkedIdentity(carried.directory) === carried.identity
+            )
+              fs.writeFileSync(
+                path.join(carried.directory, PUBLISHED_FALLBACK),
+                "",
+                { flag: "wx" },
+              );
+          } catch {
+            /* Parked again, the build is adopted and stored by a later run. */
+          }
+        };
         props.defer!(pending);
         return true;
       }
@@ -899,7 +956,8 @@ export namespace RuntimeBuildCache {
           const request = pending.request();
           if (
             request !== undefined &&
-            saveParkRequest(props.parkIn, request, props.canChange)
+            saveParkRequest(props.parkIn, request, props.canChange) !==
+              undefined
           )
             return true;
         } catch {
@@ -1064,6 +1122,7 @@ export namespace RuntimeBuildCache {
             const relocated = relocate(result, job.emitDir, props.emitDir);
             if (!fs.lstatSync(outputs).isDirectory()) continue;
             let launcherAdoption: ParkRequest["launcherAdoption"];
+            let receipt: string | undefined;
             if (launcherAdopts) {
               if (!isParkedAddress(directory, parked)) continue;
               const carriedIdentity = parkedIdentity(parked);
@@ -1081,7 +1140,7 @@ export namespace RuntimeBuildCache {
               // run owner must be able to return it even before outputs move.
               let saved = false;
               try {
-                saved = saveParkRequest(
+                receipt = saveParkRequest(
                   parkReceiptRun,
                   {
                     outputs: props.emitDir,
@@ -1092,6 +1151,7 @@ export namespace RuntimeBuildCache {
                   },
                   props.canChange,
                 );
+                saved = receipt !== undefined;
               } catch {
                 /* An unreadable receipt directory must leave the build parked. */
               }
@@ -1115,7 +1175,12 @@ export namespace RuntimeBuildCache {
             fs.rmdirSync(props.emitDir);
             fs.renameSync(parked, moved);
             fs.renameSync(path.join(moved, "outputs"), props.emitDir);
-            carried = { ...carry, launcherAdoption };
+            carried = {
+              ...carry,
+              launcherAdoption,
+              receipt,
+              identity: parkedIdentity(moved),
+            };
             adopted = relocated;
             report("reused", "parked", key);
             if (props.parkIn !== undefined) report("parked", undefined, key);
@@ -1130,7 +1195,7 @@ export namespace RuntimeBuildCache {
       if (adopted !== undefined) {
         // The adopted build left the store; a run that misses it meanwhile
         // waits until it is stored or parked again rather than compiling.
-        if (props.parkIn === undefined)
+        if (props.parkIn === undefined || props.defer !== undefined)
           defer(
             adopted,
             lift,
@@ -1357,18 +1422,15 @@ export namespace RuntimeBuildCache {
     runDir: string,
     request: ParkRequest,
     canChange?: (directory: string) => boolean,
-  ): boolean {
+  ): string | undefined {
     const parks = path.join(runDir, PARKS_DIRNAME);
-    if (canChange?.(parks) === false) return false;
+    if (canChange?.(parks) === false) return undefined;
     fs.mkdirSync(parks, { recursive: true });
     // The owner reads requests only after this process stops. A torn write
     // leaves the store untouched because adoption requires this write first.
-    fs.writeFileSync(
-      path.join(parks, `${process.pid}-${crypto.randomUUID()}.json`),
-      JSON.stringify(request),
-      { flag: "wx" },
-    );
-    return true;
+    const file = path.join(parks, `${process.pid}-${crypto.randomUUID()}.json`);
+    fs.writeFileSync(file, JSON.stringify(request), { flag: "wx" });
+    return file;
   }
 
   /**
