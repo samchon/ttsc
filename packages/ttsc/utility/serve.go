@@ -79,7 +79,7 @@ type serveUpdateResponse struct {
 // @evidence contracts/portability.md#os-neutral-implementation Overlay keys use the compiler's native cwd resolution and actual filesystem case policy; input and output are explicit stream boundaries.
 // @evidence contracts/performance.md#efficient-algorithms File requests use one current-text map lookup after request-line reading, JSON decoding and lexical path/key processing; response encoding and stream work grow with returned text bytes. Updates load and diagnose a fresh whole program, parsing only files whose text no lending Program holds, apply generation-latched hooks and print all resident source files, including upstream trivia/handler work, because program hooks can mutate resident ASTs. This is not constant request work or compilation limited to the edited file.
 // @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed cache until an update replaces it. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory.
 func RunServe(in io.Reader, out io.Writer, args []string) int {
   opts, ok := parseHostOptions("serve", args, out, os.Stderr)
   if !ok {
@@ -179,6 +179,9 @@ func (s *serveState) build() bool {
     return false
   }
   s.close()
+  // The Program stays only to lend, and the next rebuild opens its own content
+  // mappers, so this one's stop with the build that started them.
+  _ = prog.ReleaseContentMappers()
   s.cache, s.lender = cache, prog
   return true
 }

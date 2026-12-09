@@ -5,6 +5,7 @@ import path from "node:path";
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { SingleRootConfigPlacement } from "../../../../../packages/ttsc/src/launcher/internal/SingleRootConfigPlacement";
 import { buildSingleRootProject } from "../../../../../packages/ttsc/src/launcher/internal/buildSingleRootProject";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -25,8 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. A register run restores the stored build and records the use.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual buildSingleRootProject with the project's installed TypeScript-Go, parks through RuntimeBuildCache.parkRequested as the run owner does, and observes the kept config's modification time and the run directories' park requests.
- * @evidence contracts/testing.md#independent-expectations The config is set ten days back, inside the thirty-day entry age so collection keeps it, and a recorded use moves it past that by construction.
- * @evidence contracts/testing.md#distinguishing-cases A fresh build left for parking must keep the old time and its adoption must still be proven, while an adoption and a restore must each move it; a saved park request or receipt tells the three routes apart.
+ * @evidence contracts/testing.md#independent-expectations The config is set ten days back, inside the thirty-day entry age so collection keeps it, and a recorded use moves it past that by construction. Each aging settles before the next build mints its clock reference, as a use ten days old has, so no build is judged by a change in its reference's tick on any filesystem clock.
+ * @evidence contracts/testing.md#distinguishing-cases A fresh build left for parking must keep the old time and its adoption must still be proven, while an adoption and a restore must each move it; a fresh park request carries no adopted directory, an adoption's receipt carries one and a restore saves none, which tells the three routes apart. The restore reads the build the first run stored right after writing the kept config, which that write's settling lets it store.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary project, stores and run directories, and links the workspace compiler into the project, as an installation does.
  */
 export async function test_single_root_kept_config_use_is_recorded_on_every_proven_reuse(): Promise<void> {
@@ -74,12 +75,20 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
     // A restored build is placed as its bundle, the others as files.
     assert.notDeepEqual(fs.readdirSync(emitDir), [], `${name} places a build`);
   };
-  const parks = (runDir: string): string[] => {
+  const parks = (runDir: string): RuntimeBuildCache.ParkRequest[] => {
+    const directory = path.join(runDir, "parks");
+    let names: string[];
     try {
-      return fs.readdirSync(path.join(runDir, "parks"));
+      names = fs.readdirSync(directory);
     } catch {
       return [];
     }
+    return names.map(
+      (name) =>
+        JSON.parse(
+          fs.readFileSync(path.join(directory, name), "utf8"),
+        ) as RuntimeBuildCache.ParkRequest,
+    );
   };
   const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
   const kept = (): string => {
@@ -90,7 +99,17 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
     assert.equal(files.length, 1, "one config is kept for the root");
     return path.join(directory, files[0]!);
   };
-  const age = (): void => fs.utimesSync(kept(), tenDaysAgo, tenDaysAgo);
+  // Aged as a config last used ten days ago, whose change has settled as such
+  // a change has: the next build's clock reference is minted after it.
+  const age = (): void => {
+    const file = kept();
+    fs.utimesSync(file, tenDaysAgo, tenDaysAgo);
+    assert.equal(
+      PluginContentIdentities.settle(file, path.dirname(file)),
+      true,
+      "the aged config settles",
+    );
+  };
   const used = (): boolean =>
     fs.statSync(kept()).mtimeMs > tenDaysAgo.getTime() + 24 * 60 * 60 * 1000;
 
@@ -114,14 +133,22 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
   const parked = path.join(root, "parked");
   const fresh = path.join(root, "fresh-run");
   build("fresh", { directory: parked, runDir: fresh, parkIn: fresh });
-  assert.equal(parks(fresh).length, 1, "the fresh build is left for parking");
+  const left = parks(fresh);
+  assert.equal(left.length, 1, "the fresh build is left for parking");
+  assert.equal(left[0]!.carried, undefined, "the build is fresh");
   assert.equal(used(), false, "the unproven build leaves the config as it was");
 
   // 3. Its adoption is proven and records the use.
   RuntimeBuildCache.parkRequested(fresh, parked);
   const adopting = path.join(root, "adopting-run");
   build("adopt", { directory: parked, runDir: adopting, parkIn: adopting });
-  assert.equal(parks(adopting).length, 1, "the parked build is adopted");
+  const adopted = parks(adopting);
+  assert.equal(adopted.length, 1, "the adoption saves its receipt");
+  assert.equal(
+    typeof adopted[0]!.carried,
+    "string",
+    "the parked build is adopted, not built again",
+  );
   assert.equal(used(), true, "the adoption records the use");
 
   // 4. A restore records the use.

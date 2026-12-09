@@ -47,7 +47,21 @@ export namespace DiscoveryManifestProjection {
     "type",
   ]);
 
-  /** The discovery projection of manifest bytes, or `undefined`. */
+  /**
+   * The discovery projection of manifest bytes, or `undefined`.
+   *
+   * @param bytes The manifest's raw bytes.
+   * @returns The projection of the members discovery reads, or `undefined`
+   *   when the shared parser cannot project the text.
+   * @evidence contracts/common.md#principled-implementation The shared manifest projection keeps each occurrence of the discovery members verbatim.
+   * @evidence contracts/common.md#clear-and-simple-design One call to the shared projection with this owner's member set and version label.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Text the shared parser cannot project yields `undefined`, so the caller keeps its whole-text proof.
+   * @evidence contracts/common.md#meaningful-documentation The parameter and both results are stated.
+   * @evidence contracts/portability.md#os-neutral-implementation It reads only the given bytes.
+   * @evidence contracts/performance.md#efficient-algorithms One parse of the manifest text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A projection is a pure function of its bytes; callers keep its result.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the projection string escapes.
+   */
   export function of(bytes: Buffer): string | undefined {
     return manifestMemberProjection(
       bytes,
@@ -59,6 +73,19 @@ export namespace DiscoveryManifestProjection {
   /**
    * The projection of `file` as it is now, when its bytes still hash to `hash`,
    * the raw-content SHA-256 a load recorded for it.
+   *
+   * @param file The manifest path.
+   * @param hash The raw-content SHA-256 a load recorded for it.
+   * @returns The projection, or `undefined` when the file cannot be read, its
+   *   bytes no longer hash to `hash`, or the text cannot be projected.
+   * @evidence contracts/common.md#principled-implementation The projection is taken from the very bytes whose hash is the recorded one, so it stands beside that hash.
+   * @evidence contracts/common.md#clear-and-simple-design One read, one hash comparison and one projection.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable file or a changed hash yields `undefined` rather than a projection of other bytes.
+   * @evidence contracts/common.md#meaningful-documentation Parameters and each `undefined` case are stated.
+   * @evidence contracts/portability.md#os-neutral-implementation A native read of one path.
+   * @evidence contracts/performance.md#efficient-algorithms One read, one SHA-256 and at most one parse.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the manifest as it is now; callers decide when.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The bytes are call-local and no handle is kept.
    */
   export function observe(file: string, hash: string): string | undefined {
     let bytes: Buffer;
@@ -72,7 +99,21 @@ export namespace DiscoveryManifestProjection {
       : undefined;
   }
 
-  /** Whether `file` as it is now has the recorded discovery projection. */
+  /**
+   * Whether `file` as it is now has the recorded discovery projection.
+   *
+   * @param file The manifest path.
+   * @param projection The projection a load recorded for it.
+   * @returns `true` when the file's current projection equals `projection`.
+   * @evidence contracts/common.md#principled-implementation The current bytes are projected by the same member set the load recorded under.
+   * @evidence contracts/common.md#clear-and-simple-design One read, one projection and one comparison.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable or unprojectable file does not hold, so the load is redone.
+   * @evidence contracts/common.md#meaningful-documentation Parameters and result are stated.
+   * @evidence contracts/portability.md#os-neutral-implementation A native read of one path.
+   * @evidence contracts/performance.md#efficient-algorithms One read and one parse.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the manifest as it is now; callers decide when.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The bytes are call-local and no handle is kept.
+   */
   export function holds(file: string, projection: string): boolean {
     try {
       return of(fs.readFileSync(file)) === projection;

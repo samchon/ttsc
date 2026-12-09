@@ -6,7 +6,6 @@ import path from "node:path";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
-import { packageManifestProjection } from "../../../../../packages/ttsc/src/compiler/internal/input/packageManifestProjection";
 import { resolveTsgo } from "../../../../../packages/ttsc/src/compiler/internal/resolveTsgo";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -19,16 +18,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * run (11.5 s for 6000 modules).
  *
  * 1. Record a project that imports a dependency from the workspace tsc's own
- *    trace, with the projections of the manifests it read.
+ *    trace, with whatever the recorder keeps of the manifests it read.
  * 2. Edit `scripts` of the project's manifest and `description` of the
- *    dependency's: the replay holds, and without the projections it moves.
+ *    dependency's: the replay holds, and without that record it moves.
  * 3. Edit the project's `type` and the dependency's `exports`: the replay moves
  *    and names that manifest.
  * 4. Edit the project's `typescript`: the replay moves only when the workspace
  *    compiler is a 7.1 one, the only line whose decoder reads it.
  *
- * @evidence contracts/testing.md#behavioral-verification The real installed compiler produces the trace, and the production recorder and replay judge real edits on disk.
- * @evidence contracts/testing.md#independent-expectations Which members matter follows the pinned compiler's manifest fields for the workspace compiler's own line, written literally; the recorded projection is compared with the projection of the bytes the test wrote.
+ * @evidence contracts/testing.md#behavioral-verification The real installed compiler produces the trace, and the production recorder and replay judge real edits on disk; only their verdicts are asserted, so a recorder that keeps whole texts fails on the first unread edit.
+ * @evidence contracts/testing.md#independent-expectations Which members matter follows the pinned compiler's manifest fields for the workspace compiler's own line, written literally.
  * @evidence contracts/testing.md#distinguishing-cases Unread members in the project's and in a dependency's manifest hold, the same edits without projections move, read members in each move, and a member only the other line reads holds.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project below the checkout's ignored `.cache` and runs the workspace's TypeScript-Go compiler; no ttsc host or plugin runs.
  */
@@ -110,14 +109,8 @@ export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler
       }
     })();
     assert.ok(observations !== undefined);
-    for (const file of [manifest, dependency]) {
+    for (const file of [manifest, dependency])
       assert.equal(observations[file]?.readFile?.ok, true, file);
-      assert.equal(
-        manifests[file],
-        packageManifestProjection(fs.readFileSync(file), line),
-        file,
-      );
-    }
 
     const replay = (withManifests: boolean): string | undefined => {
       const contents = session();

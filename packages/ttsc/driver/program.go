@@ -485,6 +485,29 @@ func (p *Program) CanLend() bool {
   return p.lends()
 }
 
+// ReleaseContentMappers stops the project's content-mapper processes, as
+// Close does, and keeps the rest of the Program. A resident host calls it on a
+// Program it keeps only to lend (LoadProgramOptions.LendFrom) once the
+// invocation that loaded it has answered. Such a Program loads no file again,
+// lending never takes a content-mapped file, and every load opens its own
+// mapper project, so its mappers serve nobody after that answer. They were
+// started for that invocation and stop when it ends, as a one-shot run's Close
+// stops them, rather than when the host ends, which can be much later.
+//
+// @evidence contracts/common.md#principled-implementation The mapper project and host are released exactly as Close releases them; the parsed files, checker lease and incremental diagnostics a later load borrows are untouched, and no later use of the Program reaches a mapper.
+// @evidence contracts/common.md#clear-and-simple-design One method detaches the one field Close would release for mappers, so Close later releases only the rest.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Mapper shutdown is the upstream project's and host's own Close, not a killed process, so each mapper receives closeProject as it does at the end of a one-shot run.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the caller, why the mappers have no later use and when they stop.
+// @evidence contracts/portability.md#os-neutral-implementation Mapper shutdown uses the shim's os/exec boundary.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Release closes two handles and chooses no algorithm.
+// @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Every mapper process of the Program stops before the call returns; Close afterwards releases the checker lease and snapshot owner only. TypeScript 7.0 has no mappers, so the call releases nothing there.
+func (p *Program) ReleaseContentMappers() error {
+  hosts := p.hosts
+  p.hosts = nil
+  return hosts.Close()
+}
+
 // Close releases the checker pool lease acquired by LoadProgram and, on the
 // TypeScript 7.1 target, stops the project's content-mapper processes. Its
 // error joins content-mapper shutdown and compilation-snapshot publication errors.

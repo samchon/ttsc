@@ -8,6 +8,7 @@ import {
   resolveCapabilityPluginResolution,
 } from "ttsc";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
 
 import { GraphProcessTrace } from "../internal/GraphProcessTrace";
 import { ArtifactFileStates } from "./ArtifactFileStates";
@@ -206,30 +207,34 @@ function runVerb(
   verb: string,
   options: { cwd: string; tsconfig: string; environment: NodeJS.ProcessEnv },
 ): string | null {
-  const result = GraphProcessTrace.spawnSync(
-    plugin.binary,
-    [
-      verb,
-      "--cwd",
-      options.cwd,
-      "--tsconfig",
-      options.tsconfig,
-      // The sidecar finds its own configured entry in this manifest. Without
-      // it, it loads an empty rule configuration and answers as though the
-      // project declared nothing — an empty answer indistinguishable from a
-      // project that genuinely publishes none.
-      `--plugins-json=${plugin.manifest}`,
-      ...projectContextArgs(plugin),
-    ],
-    {
-      // The set is one entry per document section, model field, and operation —
-      // bounded by the project's own documentation, not by its source — so the
-      // default pipe ceiling is raised rather than removed.
-      maxBuffer: 256 * 1024 * 1024,
-      env: options.environment,
-      encoding: "utf8",
-      windowsHide: true,
-    },
+  // A plugin build wait before it may have set a caller's held termination
+  // listeners aside; the verb runs with them back, as every child wait does.
+  const result = HeldTerminationSignals.whileChildRuns(() =>
+    GraphProcessTrace.spawnSync(
+      plugin.binary,
+      [
+        verb,
+        "--cwd",
+        options.cwd,
+        "--tsconfig",
+        options.tsconfig,
+        // The sidecar finds its own configured entry in this manifest. Without
+        // it, it loads an empty rule configuration and answers as though the
+        // project declared nothing — an empty answer indistinguishable from a
+        // project that genuinely publishes none.
+        `--plugins-json=${plugin.manifest}`,
+        ...projectContextArgs(plugin),
+      ],
+      {
+        // The set is one entry per document section, model field, and
+        // operation — bounded by the project's own documentation, not by its
+        // source — so the default pipe ceiling is raised rather than removed.
+        maxBuffer: 256 * 1024 * 1024,
+        env: options.environment,
+        encoding: "utf8",
+        windowsHide: true,
+      },
+    ),
   );
   // A plugin that cannot answer is not a broken graph. The verb is new, so a
   // plugin built from an older source rejects the command outright, and a

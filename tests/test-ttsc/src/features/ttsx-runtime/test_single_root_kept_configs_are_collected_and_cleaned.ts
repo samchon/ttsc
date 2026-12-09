@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
-import { SingleRootConfigPlacement } from "../../../../../packages/ttsc/src/launcher/internal/SingleRootConfigPlacement";
 import { buildSingleRootProject } from "../../../../../packages/ttsc/src/launcher/internal/buildSingleRootProject";
 import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCacheCommand";
 
@@ -19,14 +18,14 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * and `ttsc clean` removes: every new script name added a file there that
  * nothing ever removed.
  *
- * 1. The kept configs of a package with its own `node_modules` lie in its
+ * 1. Leave a config unused past the entry age in the package's
  *    `node_modules/.cache/ttsc/ttsx-configs`.
- * 2. A build that keeps a config there collects the part: a config unused past the
- *    entry age goes, and the build's own config is kept.
+ * 2. A checked build of a script outside `include` keeps its own config there and
+ *    collects the stale one.
  * 3. `ttsc clean` in the package removes the part, and so does
  *    `TtscCompiler.clean`, even with `TTSC_CACHE_DIR` naming another root.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual buildSingleRootProject, runTtsc clean and TtscCompiler.clean on a real workspace layout and observes the files left in the package's cache.
+ * @evidence contracts/testing.md#behavioral-verification Calls the actual buildSingleRootProject, runTtsc clean and TtscCompiler.clean on a real workspace layout and observes only the files left in the package's cache.
  * @evidence contracts/testing.md#independent-expectations The expected directory is spelled from the package path and the documented layout names, and a forty-day-old modification time is past the thirty-day entry age by construction.
  * @evidence contracts/testing.md#distinguishing-cases A stale config and the build's own fresh one separate collection from wiping; the CLI and the API, with the default and another cache root, are each clean's own lane.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary workspace; the build is given a compiler path that does not exist, so it stops after keeping its config without starting a compiler, and the root is removed in finally.
@@ -52,7 +51,8 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
     const script = path.join(pkg, "scripts", "run.ts");
     fs.writeFileSync(script, "export {};\n");
 
-    // 1. The package's own default cache root holds them.
+    // 1. The package's own default cache root holds them, and 2. keeping a
+    //    config there collects the part.
     const kept = path.join(
       pkg,
       "node_modules",
@@ -60,9 +60,6 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
       "ttsc",
       "ttsx-configs",
     );
-    assert.equal(SingleRootConfigPlacement.keptDirectory(pkg), kept);
-
-    // 2. Keeping a config collects the part.
     fs.mkdirSync(kept, { recursive: true });
     const stale = path.join(kept, ".ttsx-entry.stale.tsconfig.json");
     fs.writeFileSync(stale, "{}\n");
@@ -85,12 +82,13 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
         },
       }),
     );
-    assert.equal(fs.existsSync(stale), false, "the stale config is collected");
-    assert.equal(
-      fs.readdirSync(kept).filter((name) => name.endsWith(".tsconfig.json"))
-        .length,
-      1,
-      "the build's own config is kept",
+    assert.deepEqual(
+      fs
+        .readdirSync(kept)
+        .filter((name) => name.endsWith(".tsconfig.json"))
+        .map((name) => name === path.basename(stale)),
+      [false],
+      "the build keeps its own config there and collects the stale one",
     );
 
     // 3. Both clean lanes remove the part.

@@ -15,6 +15,7 @@ import { createCanonicalTempDirectory } from "../../internal/createCanonicalTemp
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
+import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
 import { pruneCacheFileRoot } from "../../plugin/internal/source/pruneCacheFileRoot";
@@ -302,8 +303,10 @@ export function buildSingleRootProject(props: {
  * A stored build is proven by replaying what its compiler read, the config it
  * was given included, so every run of the same root must give the same file:
  * one named by the owning config and the root, in the cache root's
- * `ttsx-configs` part, rewritten only when its bytes would change. Removing it
- * after the build, as a per-run config is, would make every later run miss. Its
+ * `ttsx-configs` part, rewritten only when its bytes would change. A rewrite
+ * waits until its stamps predate a fresh clock reference, so the build that
+ * reads it at once can still be stored. Removing it after the build, as a
+ * per-run config is, would make every later run miss. Its
  * use is recorded only once no capture of the build can still read its stamps
  * (`compile`), since a capture refuses an input that moved after the store's
  * clock reference. That part lies below the owning config whatever the run's
@@ -338,6 +341,10 @@ function keepConfig(
       fs.rmSync(staging, { force: true });
       throw error;
     }
+    // The build proves this config against a clock reference it mints next;
+    // stamps in that reference's tick are refused, which would leave the run's
+    // build unstored on a coarse metadata clock.
+    PluginContentIdentities.settle(file, directory);
     return file;
   } catch {
     // An unwritable cache keeps the build to a per-run config.

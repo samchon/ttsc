@@ -35,6 +35,20 @@ export interface ILSPPluginSelectionInputs {
   descriptorFiles: Record<string, Record<string, string>>;
 
   /**
+   * The descriptor files plugin discovery alone read, the project manifest,
+   * each standing while its {@link discoveryManifestMembers} keep their text
+   * though its digest moves, as a plugin load holds it
+   * (`DiscoveryManifestProjection`).
+   */
+  discoveryManifests?: readonly string[];
+
+  /**
+   * The top-level members, lower-cased, that plugin discovery reads from
+   * {@link discoveryManifests} (`DiscoveryManifestProjection.MEMBERS`).
+   */
+  discoveryManifestMembers?: readonly string[];
+
+  /**
    * Fingerprints of POSIX descriptor entries whose paths contain non-UTF-8
    * bytes, keyed by the base64 encoding of each absolute native path.
    */

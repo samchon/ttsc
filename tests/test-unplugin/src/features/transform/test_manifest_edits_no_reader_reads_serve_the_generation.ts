@@ -53,13 +53,18 @@ export function test_manifest_edits_no_reader_reads_serve_the_generation(): void
     scripts: { build: "vite build" },
   };
   const source = 'export { dep } from "dep";\n';
-  const root = TestProject.createProject({
-    "tsconfig.json": '{"include":["src"]}',
-    "package.json": JSON.stringify(manifest, null, 2),
-    "src/mod0.ts": source,
-    "node_modules/dep/package.json": '{"name":"dep","types":"index.d.ts"}',
-    "node_modules/dep/index.d.ts": "export declare const dep: number;\n",
-  });
+  // The loader names inputs under the project's physical root, which a linked
+  // or short-name temporary directory (macOS /var, a Windows 8.3 TEMP) spells
+  // differently.
+  const root = TestProject.physicalPath(
+    TestProject.createProject({
+      "tsconfig.json": '{"include":["src"]}',
+      "package.json": JSON.stringify(manifest, null, 2),
+      "src/mod0.ts": source,
+      "node_modules/dep/package.json": '{"name":"dep","types":"index.d.ts"}',
+      "node_modules/dep/index.d.ts": "export declare const dep: number;\n",
+    }),
+  );
   const tsconfig = path.join(root, "tsconfig.json");
   const file = path.join(root, "src", "mod0.ts");
   const manifestFile = path.join(root, "package.json");

@@ -1,8 +1,13 @@
 package lspserver
 
 import (
+  "bytes"
+  "crypto/sha256"
   "encoding/base64"
+  "encoding/hex"
+  "encoding/json"
   "fmt"
+  "io"
   "os"
   "path/filepath"
   "runtime"
@@ -23,9 +28,12 @@ import (
 // well, counted by the build's own rule, which the launcher hands over as data
 // rather than the host keeping a copy of it.
 // Workspace inputs travel separately as native metadata and do not add editor
-// watch directories.
+// watch directories. The project manifest that plugin discovery alone read is
+// named with the members discovery reads, which travel as data like the
+// build's rules, so an edit of any other member, such as `scripts`, keeps the
+// session as it keeps a `ttsc` plugin load.
 //
-// @evidence contracts/common.md#principled-implementation Directory-grouped filename/digest maps distinguish descriptor candidates from source populations. Workspace entries preserve native metadata and are admitted to the periodic check.
+// @evidence contracts/common.md#principled-implementation Directory-grouped filename/digest maps distinguish descriptor candidates from source populations. Workspace entries preserve native metadata and are admitted to the periodic check. A discovery manifest's projection is taken from the bytes its recorded digest names and keeps every occurrence of a discovery member, so it moves whenever what discovery reads may move.
 // @evidence contracts/common.md#clear-and-simple-design Build-owned omission and pruning rules travel as data rather than duplicated host build policy.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Launcher-observed inputs and source rules supply the baseline instead of a fixed package-specific list. The wire shape does not prove producer completeness or capture freshness; host normalization and comparisons own its admission.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory grouping, missing candidates and listing ownership, with separated member prose under the documentation skill.
@@ -40,6 +48,15 @@ type NativePluginSelectionInputs struct {
   // what they resolved. Only those files count; the rest of the directory is
   // not an input.
   DescriptorFiles map[string]map[string]string `json:"descriptorFiles,omitempty"`
+
+  // DiscoveryManifests are the descriptor files plugin discovery alone read,
+  // the project manifest: each stands while the members of
+  // DiscoveryManifestMembers keep their text, though its digest moves.
+  DiscoveryManifests []string `json:"discoveryManifests,omitempty"`
+
+  // DiscoveryManifestMembers are the top-level members, lower-cased, that
+  // plugin discovery reads from DiscoveryManifests.
+  DiscoveryManifestMembers []string `json:"discoveryManifestMembers,omitempty"`
 
   // RawDescriptorFiles maps base64-encoded POSIX paths that contain non-UTF-8
   // bytes to their entry fingerprints.
@@ -73,6 +90,9 @@ type pluginSelectionInputs struct {
   omittedNames    []string
   omittedSuffixes []string
   prunedNames     []string
+
+  // discoveryMembers are the members a discovery manifest's projection keeps.
+  discoveryMembers map[string]bool
 }
 
 type pluginSelectionDirectory struct {
@@ -80,6 +100,10 @@ type pluginSelectionDirectory struct {
 
   // files are the recorded digests by name.
   files map[string]string
+
+  // projections are the discovery projections of the files plugin discovery
+  // alone read, taken at construction from the bytes their digest names.
+  projections map[string]string
 
   // listing marks a plugin source directory, whose entries are an input by
   // the build's rule, beside the recorded files.
@@ -145,6 +169,9 @@ func newPluginSelectionInputs(
     return pluginSelectionInputs{}, err
   }
   if err := add(inputs.SourceFiles, true); err != nil {
+    return pluginSelectionInputs{}, err
+  }
+  if err := out.holdDiscoveryManifests(inputs); err != nil {
     return pluginSelectionInputs{}, err
   }
   if len(inputs.RawDescriptorFiles) != 0 {
@@ -256,10 +283,18 @@ func (inputs pluginSelectionInputs) directoryCurrent(
   directory *pluginSelectionDirectory,
 ) bool {
   for name, digest := range directory.files {
-    if projectInputReloadFileDigest(filepath.Join(directory.path, name)) !=
-      digest {
-      return false
+    location := filepath.Join(directory.path, name)
+    if projectInputReloadFileDigest(location) == digest {
+      continue
     }
+    // A manifest discovery alone read stands while what discovery reads holds.
+    if projection, ok := directory.projections[name]; ok {
+      if current, ok := inputs.discoveryManifestProjection(location, ""); ok &&
+        current == projection {
+        continue
+      }
+    }
+    return false
   }
   if !directory.listing {
     return true
@@ -301,6 +336,129 @@ func (inputs pluginSelectionInputs) directoryCurrent(
     }
   }
   return true
+}
+
+// holdDiscoveryManifests records the discovery projection of each descriptor
+// file plugin discovery alone read, from bytes whose digest is still the one
+// the launcher recorded. A manifest whose bytes moved before construction, a
+// link, or text that has no projection keeps its whole digest, so its next
+// change ends the session as any input's does.
+func (inputs *pluginSelectionInputs) holdDiscoveryManifests(
+  wire NativePluginSelectionInputs,
+) error {
+  if len(wire.DiscoveryManifests) == 0 {
+    return nil
+  }
+  if len(wire.DiscoveryManifestMembers) == 0 {
+    return fmt.Errorf("discovery manifests arrived without their members")
+  }
+  inputs.discoveryMembers = make(map[string]bool, len(wire.DiscoveryManifestMembers))
+  for _, member := range wire.DiscoveryManifestMembers {
+    inputs.discoveryMembers[strings.ToLower(member)] = true
+  }
+  for _, manifest := range wire.DiscoveryManifests {
+    if strings.TrimSpace(manifest) == "" ||
+      !isAbsoluteLocalLSPProjectInputPath(manifest, runtime.GOOS) {
+      return fmt.Errorf(
+        "discovery manifest %q is not an absolute local path",
+        manifest,
+      )
+    }
+    directory := inputs.directories[projectInputPathKey(
+      realProjectInputPath(filepath.Dir(manifest)),
+    )]
+    name := filepath.Base(manifest)
+    if directory == nil {
+      continue
+    }
+    digest, ok := directory.files[name]
+    if !ok {
+      continue
+    }
+    projection, ok := inputs.discoveryManifestProjection(
+      filepath.Join(directory.path, name),
+      digest,
+    )
+    if !ok {
+      continue
+    }
+    if directory.projections == nil {
+      directory.projections = map[string]string{}
+    }
+    directory.projections[name] = projection
+  }
+  return nil
+}
+
+// discoveryManifestProjection is the discovery projection of the regular file
+// at location, or false when it is missing, a link or not projectable, or when
+// digest is given and its bytes no longer have it (projectInputReloadFileDigest
+// of a regular file).
+func (inputs pluginSelectionInputs) discoveryManifestProjection(
+  location string,
+  digest string,
+) (string, bool) {
+  native := projectInputFilesystemPath(location)
+  info, err := os.Lstat(native)
+  if err != nil || !info.Mode().IsRegular() ||
+    projectInputEntryIsLink(native, info.Mode()) {
+    return "", false
+  }
+  content, err := os.ReadFile(native)
+  if err != nil {
+    return "", false
+  }
+  if digest != "" {
+    whole := sha256.New()
+    whole.Write([]byte("file\x00"))
+    whole.Write(content)
+    if hex.EncodeToString(whole.Sum(nil)) != digest {
+      return "", false
+    }
+  }
+  return projectDiscoveryManifest(content, inputs.discoveryMembers)
+}
+
+// projectDiscoveryManifest hashes the text of every top-level member of a JSON
+// object whose name, lower-cased, is one of members, in source order with
+// duplicates kept, or reports false for text that is not exactly one JSON
+// object. Any edit inside such a member changes it, under any letter case,
+// escape or duplicate rule its reader applies, so only a member the reader
+// never reads can change without changing it.
+func projectDiscoveryManifest(
+  content []byte,
+  members map[string]bool,
+) (string, bool) {
+  decoder := json.NewDecoder(bytes.NewReader(content))
+  if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+    return "", false
+  }
+  digest := sha256.New()
+  for decoder.More() {
+    token, err := decoder.Token()
+    if err != nil {
+      return "", false
+    }
+    name, ok := token.(string)
+    if !ok {
+      return "", false
+    }
+    var value json.RawMessage
+    if err := decoder.Decode(&value); err != nil {
+      return "", false
+    }
+    if members[strings.ToLower(name)] {
+      fmt.Fprintf(digest, "%d:%s%d:", len(name), name, len(value))
+      digest.Write(value)
+    }
+  }
+  if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+    return "", false
+  }
+  if _, err := decoder.Token(); err != io.EOF {
+    return "", false
+  }
+  return hex.EncodeToString(digest.Sum(nil)), true
 }
 
 // knownSource reports whether location is one of the source directories.

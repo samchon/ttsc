@@ -63,7 +63,9 @@ func transformServeStderrFrame(nonce string) string {
 // only the files an edit affects (#2011). A Program whose linked plugins may
 // have changed its ASTs lends nothing, so such a project parses and checks
 // everything per request, as a one-shot run does, and the host retains no
-// Program between its requests.
+// Program between its requests. A kept Program's content-mapper processes stop
+// before its request is answered, as a one-shot run's do before it exits:
+// lending never takes a mapped file, and the next load opens its own mappers.
 //
 // Plugin state that a linked plugin keeps in package variables lives as long
 // as the host, as it does in the resident serve and check-serve hosts; a
@@ -81,7 +83,7 @@ func transformServeStderrFrame(nonce string) string {
 // @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules.
 // @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
 // @evidence contracts/performance.md#reuse-equivalent-work The kept Program lends its unchanged parsed files and per-file diagnostics to the next request under the driver's and upstream's proofs; nothing else is shared between requests.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; each request's snapshot document is published before its answer, the replaced Program is closed when the next commits, and EOF closes the last.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; each request's snapshot document is published and its content mappers stop before its answer, the replaced Program is closed when the next commits, and EOF closes the last.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
   if len(args) != 0 {
     fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
@@ -163,10 +165,13 @@ func (s *transformServeState) transform(args []string, errOut io.Writer) (int, s
 
 // commit makes prog the Program the next request borrows from, or closes it
 // when no load would. A generation that loaded no Program keeps the last one,
-// whose files are still lent only where their text is unchanged.
+// whose files are still lent only where their text is unchanged. A kept
+// Program's content mappers stop before the answer, as a one-shot run's Close
+// stops them before it exits: the next load opens its own.
 func (s *transformServeState) commit(prog *driver.Program) {
   s.close()
   if prog.CanLend() {
+    _ = prog.ReleaseContentMappers()
     s.committed = prog
     return
   }

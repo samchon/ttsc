@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { DiscoveryManifestProjection } from "../../../plugin/internal/load/DiscoveryManifestProjection";
 import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
 import { hashHostInputPaths } from "../../../plugin/internal/load/hashHostInputPaths";
 import { pluginInputAliasEntries } from "../../../plugin/internal/load/pluginInputAliasEntries";
@@ -32,6 +33,10 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * reads. A change there is a selection change, as `ttsc --watch` treats it,
  * rather than only a Program refresh. Left out is a plugin's `configFile` that
  * no descriptor read, which its plugin declares among its own project inputs.
+ * The project manifest that discovery alone read changes the selection only
+ * when a member discovery reads changes, as a plugin load holds it
+ * (`DiscoveryManifestProjection`): this capture accepts it so, and names it
+ * with those members for the native host to hold the same way.
  *
  * Non-deferred inputs are fingerprinted, then recorded content/target proofs
  * and plugin-source states are checked again. Only paths with a recorded proof
@@ -43,7 +48,7 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  *   cache proves its plugin sources from records.
  * @returns The inputs, or `undefined` when the load no longer describes the
  *   filesystem and the selection has to be loaded again.
- * @evidence contracts/common.md#principled-implementation The manifest groups ordinary candidate and source-file digests by directory and carries POSIX byte paths separately. Workspace metadata is projected separately and published only while the original witness holds. Recorded content and physical-target proofs and all plugin-source states are compared again before return.
+ * @evidence contracts/common.md#principled-implementation The manifest groups ordinary candidate and source-file digests by directory and carries POSIX byte paths separately. Workspace metadata is projected separately and published only while the original witness holds. Recorded content and physical-target proofs and all plugin-source states are compared again before return; a manifest the load recorded a discovery projection for holds by that projection, the load's own rule, and travels with the discovery member set.
  * @evidence contracts/common.md#clear-and-simple-design Candidate filtering, source enumeration and proof comparison remain separate; the private recorder owns basename insertion into prototype-free maps, including names such as __proto__.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Source omission rules come from the binary builder's shared constants; stale proofs return undefined instead of replacing a loaded selection with guessed current evidence.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain selection versus program refresh, deferred config inputs and the startup race; parameter/result documentation and separated tags follow the documentation skill.
@@ -55,6 +60,7 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  */
 export function captureLSPPluginSelectionInputs(loaded: {
   deferredHostInputs: readonly string[];
+  discoveryManifestProjections?: Readonly<Record<string, string>>;
   hostInputHashes: Readonly<Record<string, string | null>>;
   hostInputRealpaths: Readonly<Record<string, string | null>>;
   hostInputs: readonly string[];
@@ -111,7 +117,22 @@ export function captureLSPPluginSelectionInputs(loaded: {
     Object.prototype.hasOwnProperty.call(loaded.hostInputHashes, file),
   );
   const current = hashHostInputPaths(proven, observationPhase);
-  if (proven.some((file) => current[file] !== loaded.hostInputHashes[file]))
+  // A manifest discovery alone read holds while what discovery reads does.
+  const projections = loaded.discoveryManifestProjections ?? {};
+  const discoveryManifests = descriptorInputs.filter((file) =>
+    Object.prototype.hasOwnProperty.call(projections, file),
+  );
+  if (
+    proven.some(
+      (file) =>
+        current[file] !== loaded.hostInputHashes[file] &&
+        !(
+          typeof current[file] === "string" &&
+          Object.prototype.hasOwnProperty.call(projections, file) &&
+          DiscoveryManifestProjection.holds(file, projections[file]!)
+        ),
+    )
+  )
     return undefined;
   const physicalInputs = descriptorInputs.filter((file) =>
     Object.prototype.hasOwnProperty.call(loaded.hostInputRealpaths, file),
@@ -142,6 +163,10 @@ export function captureLSPPluginSelectionInputs(loaded: {
     omittedSuffixes: GoSourceInputs.OMITTED_SOURCE_FILE_SUFFIXES,
     prunedDirectoryNames: GoSourceInputs.PRUNED_SOURCE_DIRECTORY_NAMES,
     descriptorFiles,
+    ...(discoveryManifests.length !== 0 && {
+      discoveryManifests,
+      discoveryManifestMembers: [...DiscoveryManifestProjection.MEMBERS],
+    }),
     ...(Object.keys(rawDescriptorFiles).length !== 0 && { rawDescriptorFiles }),
     ...(workspaceFiles.length !== 0 && { workspaceFiles }),
     sourceFiles,

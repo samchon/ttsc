@@ -14,8 +14,9 @@ import { createRealNativeEnvelopeFixture } from "../real-native-envelope/createR
  * produce an ordinary `"success"` and the scenario would assert nothing.
  *
  * Native type errors retain a structured failure envelope and its dependency
- * graph. The adapter bounds repeated attempts by the delivery pass for both
- * these diagnostics and opaque host exceptions.
+ * graph. The adapter proves such a failed generation again on later
+ * deliveries, as it proves a success, and bounds the replay of its verdict by
+ * the delivery pass.
  */
 export async function startFailingCompile(
   broken = true,

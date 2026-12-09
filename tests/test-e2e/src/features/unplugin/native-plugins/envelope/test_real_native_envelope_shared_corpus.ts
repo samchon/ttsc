@@ -30,7 +30,7 @@ import { startFailingCompile } from "../../../../internal/unplugin/internal/tran
  * 1. Capture one persistent Program and invalidate it by declaration, candidate,
  *    file-kind and automatic-type changes while sibling deliveries reuse it.
  * 2. Check build-scoped reuse, native configuration/declaration races and
- *    diagnostic eviction, replay, replacement and recovery.
+ *    diagnostic reproof, replay, per-pass verdicts and recovery.
  * 3. Exercise Vite invalidation and esbuild watch recovery on that same corpus.
  *
  * Private race, terminal-verdict and esbuild scenarios retain their eight
@@ -647,27 +647,34 @@ async function test_real_native_envelope_input_race_stabilizes_within_shared_gen
  * lifetimes.
  *
  * Four linked native contributors and one broken program distinguish no-pass
- * eviction, same-pass replay, next-pass retry and corrected-project recovery.
- * Repeating the initial failing capture in three independent projects added no
- * boundary; the already retained verdict supplies the next positive scenario's
- * baseline.
+ * reproof, same-pass replay, next-pass reproof and corrected-project recovery.
+ * A type error is a function of the inputs its generation recorded, as a
+ * success is, so like `tsc --watch` the adapter compiles the unchanged broken
+ * project once and proves that generation again on later deliveries and
+ * passes; only a changed input compiles again (samchon/ttsc#2053). Repeating
+ * the initial failing capture in three independent projects added no boundary;
+ * the already retained verdict supplies the next positive scenario's baseline.
  *
- * 1. Deliver two modules without a pass and assert failure is evicted each time.
+ * 1. Deliver every module without a pass and assert each proves the one failed
+ *    generation instead of compiling again.
  * 2. Open a pass and assert every remaining module replays its one verdict.
- * 3. Open another pass and assert a new verdict then replay across modules.
+ * 3. Open another pass and assert the same generation settles a new verdict,
+ *    which the remaining modules replay.
  * 4. Fix the type error, open a new pass and assert actual transformed output.
  *
  * Behavioral verification: Actual built public adapter and linked native
- * compiler diagnose the broken program, evict without a pass, replay one exact
- * Promise within a pass, replace it on a new pass and transform after a real
+ * compiler diagnose the broken program, keep and prove its one generation
+ * without a pass, replay one exact verdict within a pass, prove the same
+ * generation again with a new verdict on a new pass and transform after a real
  * source correction. Independent expectations: Literal number-versus-string
- * source and assignability diagnostic, zero cache sizes and exact
- * same/different Promise identities specify the independent lifetime oracle;
- * corrected numeric source must actually return transformed output.
- * Distinguishing cases: Persistent no-pass eviction contrasts with per-pass
- * retention; sibling modules repeat the same verdict, a new pass repeats
- * capture with a different Promise, and changed source recovers on the next
- * pass. Execution ownership: The private terminal-verdict scenario in the
+ * source and assignability diagnostic, one cache entry and exact same/different
+ * Promise and verdict identities specify the independent lifetime oracle; a
+ * recompile would replace the cached Promise, and corrected numeric source
+ * must actually return transformed output. Distinguishing cases: Persistent
+ * no-pass reproof contrasts with per-pass verdict retention; sibling modules
+ * repeat the same verdict, a new pass settles a different verdict over the
+ * same generation, and changed source recovers on the next pass. Execution
+ * ownership: The private terminal-verdict scenario in the
  * shared corpus owns all four former terminal-verdict entries and their
  * original assertions; each phase records its failure identity and later
  * independent phases still execute. The real Go contributor and compiler are
@@ -677,18 +684,20 @@ async function test_real_native_envelope_input_race_stabilizes_within_shared_gen
  * fixture cannot stand in because it does not type-check. Real successful
  * recovery confirms the changed source reaches that same connection. Shared
  * execution: The common experiment fixture root and contributor are reused; one
- * local options/cache pair serves the diagnostic phases. The no-pass negative
- * requires two actual attempts, two failed pass captures establish different
- * verdicts, and one corrected capture establishes recovery; repeated initial
- * seeds are replaced by actual retained verdicts. State isolation and reuse
- * validity: The broken source and options remain fixed until the recovery
- * phase; reset after the no-pass phase clears any failed residual state before
- * opening a pass. Positive phases intentionally share the exact retained
- * verdict; only explicit new-pass boundaries request another capture, and
- * finally releases the cache after success or failure. Preserved coverage:
- * Every original rejection, cache-empty, exact cached-Promise
- * replay/replacement and recovered-result assertion remains in its
- * corresponding phase. No-pass behavior stays actual E2E, and phase errors are
+ * local options/cache pair serves the diagnostic phases. The no-pass phase
+ * needs one actual failed capture that every module proves, the pass phases
+ * one more capture whose generation two passes prove with different verdicts,
+ * and one corrected capture establishes recovery; repeated initial seeds are
+ * replaced by actual retained verdicts. State isolation and reuse validity:
+ * The broken source and options remain fixed until the recovery phase; reset
+ * after the no-pass phase clears its retained generation before opening a
+ * pass. Positive phases intentionally share the exact retained generation;
+ * only the corrected source requests another capture, and finally releases
+ * the cache after success or failure. Preserved coverage: Every original
+ * rejection, exact cached-Promise replay and recovered-result assertion
+ * remains in its corresponding phase; the former no-pass cache-empty and
+ * next-pass replacement assertions now assert the reproof samchon/ttsc#2053
+ * made the contract. No-pass behavior stays actual E2E, and phase errors are
  * aggregated rather than allowing the first assertion failure to hide later
  * independent cases.
  */
@@ -708,17 +717,34 @@ async function test_real_native_envelope_terminal_verdict_batch(
       failures.push(new Error(label, { cause: error }));
     }
   };
+  const rejection = async (file: string): Promise<unknown> => {
+    try {
+      await deliver(file);
+    } catch (error) {
+      assert.match(String(error), /is not assignable/);
+      return error;
+    }
+    assert.fail(`${path.basename(file)} must reject with the type error`);
+  };
   try {
-    await phase("no-pass eviction", async () => {
+    await phase("no-pass reproof", async () => {
       try {
-        await assert.rejects(() => deliver(modules[0]!), /is not assignable/);
+        await rejection(modules[0]!);
         assert.equal(
           cache.size,
-          0,
-          "without a delivery pass a failed compile must not stay cached",
+          1,
+          "without a delivery pass a failed compile must stay cached for admission to prove",
         );
-        await assert.rejects(() => deliver(modules[1]!), /is not assignable/);
-        assert.equal(cache.size, 0);
+        const failed = cachedGeneration(cache);
+
+        for (const file of modules.slice(1)) {
+          await rejection(file);
+          assert.equal(
+            cachedGeneration(cache),
+            failed,
+            `delivering ${path.basename(file)} must prove the unchanged failed generation rather than recompile it`,
+          );
+        }
       } finally {
         api.resetTtscTransformCache(cache);
       }
@@ -737,26 +763,30 @@ async function test_real_native_envelope_terminal_verdict_batch(
         );
       }
     });
-    await phase("next-pass replacement", async () => {
-      await assert.rejects(() => deliver(modules[0]!), /is not assignable/);
-      const first = cachedGeneration(cache);
+    await phase("next-pass reproof", async () => {
+      const first = await rejection(modules[0]!);
+      const generation = cachedGeneration(cache);
 
       api.beginTtscTransformBuild(cache);
-      await assert.rejects(() => deliver(modules[0]!), /is not assignable/);
-      const second = cachedGeneration(cache);
+      const second = await rejection(modules[0]!);
+      assert.equal(
+        cachedGeneration(cache),
+        generation,
+        "a new pass must prove the unchanged failed generation again rather than recompile it",
+      );
       assert.notEqual(
         second,
         first,
-        "a new pass must attempt the compile again rather than replay the previous pass's verdict",
+        "a new pass must settle its own verdict rather than replay the previous pass's",
       );
 
       for (const file of modules.slice(1)) {
-        await assert.rejects(() => deliver(file), /is not assignable/);
         assert.equal(
-          cachedGeneration(cache),
+          await rejection(file),
           second,
           "the rest of the second pass must replay that pass's own verdict",
         );
+        assert.equal(cachedGeneration(cache), generation);
       }
     });
     await phase("corrected next-pass recovery", async () => {
