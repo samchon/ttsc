@@ -28,6 +28,7 @@ import type { ITtscCompilerTransformation } from "../../structures/ITtscCompiler
 import type { ITtscProjectInputSnapshot } from "../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import { PendingResidentCheckWatchChanges } from "./PendingResidentCheckWatchChanges";
+import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
 import type { TtscBuildMode } from "./TtscBuildMode";
 import { createWorkspaceProjectChecks } from "./createWorkspaceProjectChecks";
 import { getCompilerVersionText } from "./getCompilerVersionText";
@@ -233,12 +234,16 @@ function runCleanWithContext(
         explicitCacheDir,
         path.join(projectRoot, "node_modules", ".ttsc"),
         path.join(projectRoot, ".ttsc"),
+        // ttsx keeps single-root configs below the project's config whatever
+        // the cache directory is.
+        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
       ]
     : // Default / TTSC_CACHE_DIR: remove only ttsc-owned subdirectories (a
       // possibly-shared root is never deleted) plus the pre-0.17 machine-global
       // cache so upgraders reclaim that disk.
       [
         ...resolveCleanTargets(projectRoot),
+        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
         ...runtime.targets,
         ...legacyGlobalCacheTargets(),
       ];

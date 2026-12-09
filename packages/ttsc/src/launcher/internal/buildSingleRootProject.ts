@@ -17,10 +17,11 @@ import { systemTempOutsideProject } from "../../internal/systemTempOutsideProjec
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
+import { pruneCacheFileRoot } from "../../plugin/internal/source/pruneCacheFileRoot";
 import { recordCacheFileUse } from "../../plugin/internal/source/recordCacheFileUse";
-import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
+import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
 import { buildSingleRootInMemory } from "./buildSingleRootInMemory";
 import { DependencyBuildGeneration } from "./runtime/DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
@@ -205,7 +206,9 @@ export function buildSingleRootProject(props: {
   let placement: ReturnType<typeof acquire> | undefined;
   let attemptedDirectory = privateDirectory;
   try {
-    if (props.checked) attemptedDirectory = checkedConfigDirectory(configDir);
+    if (props.checked)
+      attemptedDirectory =
+        SingleRootConfigPlacement.checkedDirectory(configDir);
     if (
       !props.checked ||
       preservesConfigTypeSearch(attemptedDirectory, configDir)
@@ -303,7 +306,9 @@ export function buildSingleRootProject(props: {
  * after the build, as a per-run config is, would make every later run miss. Its
  * use is recorded only once no capture of the build can still read its stamps
  * (`compile`), since a capture refuses an input that moved after the store's
- * clock reference.
+ * clock reference. That part lies below the owning config whatever the run's
+ * cache root is (`SingleRootConfigPlacement`), so it is collected here, where
+ * configs are kept, as the run collects its own root.
  */
 function keepConfig(
   props: Parameters<typeof buildSingleRootProject>[0],
@@ -314,6 +319,7 @@ function keepConfig(
     const file = keptConfigFile(props, readOriginal());
     if (file === undefined) return undefined;
     const directory = path.dirname(file);
+    pruneCacheFileRoot(directory);
     const text = overlay();
     let held: string | undefined;
     try {
@@ -349,10 +355,7 @@ function keptConfigFile(
   original: ReturnType<typeof readProjectConfig>,
 ): string | undefined {
   const configDir = path.dirname(original.path);
-  const directory = path.join(
-    checkedConfigDirectory(configDir),
-    SourceBuildCacheLayout.RUNTIME_CONFIG_CACHE_DIRNAME,
-  );
+  const directory = SingleRootConfigPlacement.keptDirectory(configDir);
   if (!preservesConfigTypeSearch(directory, configDir)) return undefined;
   return path.join(
     directory,
@@ -560,17 +563,6 @@ function overlayText(
     null,
     2,
   );
-}
-
-/** The cache root a checked config is placed in, below the owning config. */
-function checkedConfigDirectory(configDir: string): string {
-  return fs.lstatSync(path.join(configDir, "node_modules"), {
-    throwIfNoEntry: false,
-  }) === undefined
-    ? resolveSourceBuildCachePaths(configDir, undefined, {}).root
-    : SourceBuildCacheLayout.defaultWorkspaceCachePath(
-        path.join(configDir, "node_modules", ".cache", "ttsc"),
-      );
 }
 
 /** Keep the original dependency search when placing a wrapper on disk. */

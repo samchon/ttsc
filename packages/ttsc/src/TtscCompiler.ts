@@ -18,6 +18,7 @@ import {
 import { type SafeCacheCleanupTarget } from "./internal/SafeCacheCleanupTarget";
 import { cacheEntryExists } from "./internal/cacheEntryExists";
 import { resolveSafeCacheCleanupTargets } from "./internal/resolveSafeCacheCleanupTargets";
+import { SingleRootConfigPlacement } from "./launcher/internal/SingleRootConfigPlacement";
 import { resolveRuntimeCleanTargets } from "./launcher/internal/runtime/resolveRuntimeCleanTargets";
 import { withRuntimeDirectoryLock } from "./launcher/internal/runtime/withRuntimeDirectoryLock";
 import { loadProjectPlugins } from "./plugin/internal/load/loadProjectPlugins";
@@ -163,6 +164,9 @@ export class TtscCompiler {
     const legacyTargets = [
       path.join(projectRoot, "node_modules", ".ttsc"),
       path.join(projectRoot, ".ttsc"),
+      // ttsx keeps single-root configs below the project's config whatever the
+      // cache directory is.
+      ...SingleRootConfigPlacement.cleanTargets(projectRoot),
     ];
     const explicitCacheDir = this.resolveCacheDir();
     if (explicitCacheDir === undefined) {
@@ -222,6 +226,7 @@ export class TtscCompiler {
       const env = this.resolveEffectiveEnv();
       targets = [
         ...resolveCleanTargets(projectRoot, this.resolvePluginCacheDir(), env),
+        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
         // The runtime directories of runs no process still owns.
         ...(includeRuntime
           ? resolveRuntimeCleanTargets(
