@@ -303,11 +303,11 @@ export function buildSingleRootProject(props: {
  * A stored build is proven by replaying what its compiler read, the config it
  * was given included, so every run of the same root must give the same file:
  * one named by the owning config and the root, in the cache root's
- * `ttsx-configs` part, rewritten only when its bytes would change. A rewrite
- * waits until its stamps predate a fresh clock reference, so the build that
- * reads it at once can still be stored. Removing it after the build, as a
- * per-run config is, would make every later run miss. Its
- * use is recorded only once no capture of the build can still read its stamps
+ * `ttsx-configs` part, rewritten only when its bytes would change. Its stamps
+ * are waited on until they predate a fresh clock reference, whichever run last
+ * wrote or used it, so the build that reads it at once can still be stored.
+ * Removing it after the build, as a per-run config is, would make every later
+ * run miss. Its use is recorded only once no capture of the build can still read its stamps
  * (`compile`), since a capture refuses an input that moved after the store's
  * clock reference. That part lies below the owning config whatever the run's
  * cache root is (`SingleRootConfigPlacement`), so it is collected here, where
@@ -330,20 +330,22 @@ function keepConfig(
     } catch (error) {
       if (!RuntimeFilesystem.isMissingPathError(error)) return undefined;
     }
-    if (held === text) return file;
-    fs.mkdirSync(directory, { recursive: true });
-    // Published by a rename, so a concurrent run reads one whole config.
-    const staging = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-    fs.writeFileSync(staging, text, { encoding: "utf8", flag: "wx" });
-    try {
-      fs.renameSync(staging, file);
-    } catch (error) {
-      fs.rmSync(staging, { force: true });
-      throw error;
+    if (held !== text) {
+      fs.mkdirSync(directory, { recursive: true });
+      // Published by a rename, so a concurrent run reads one whole config.
+      const staging = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+      fs.writeFileSync(staging, text, { encoding: "utf8", flag: "wx" });
+      try {
+        fs.renameSync(staging, file);
+      } catch (error) {
+        fs.rmSync(staging, { force: true });
+        throw error;
+      }
     }
     // The build proves this config against a clock reference it mints next;
     // stamps in that reference's tick are refused, which would leave the run's
-    // build unstored on a coarse metadata clock.
+    // build unstored on a coarse metadata clock. That holds for this run's
+    // rewrite and for another run's write or recorded use just before it.
     PluginContentIdentities.settle(file, directory);
     return file;
   } catch {

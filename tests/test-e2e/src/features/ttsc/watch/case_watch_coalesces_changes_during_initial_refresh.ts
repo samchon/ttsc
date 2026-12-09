@@ -93,11 +93,13 @@ if (args.includes("--listFilesOnly")) {
       ["one source", "both sources"],
       transcript,
     );
-    // No listing ran before the first build completed; the inspection after
-    // its report found the source it missed and listed once.
+    // No listing ran before the first build's compile; the inspection after
+    // its report found the source it missed and listed once, before the build
+    // that saw both.
+    const listing = transcript.indexOf("[ttsc:debug] compiler listing");
     assert.ok(
-      transcript.indexOf("[ttsc:debug] compiler listing") >
-        transcript.indexOf("[ttsc] watch build complete"),
+      listing > transcript.indexOf("compiler saw one source") &&
+        listing < transcript.indexOf("compiler saw both sources"),
       transcript,
     );
     assert.equal(

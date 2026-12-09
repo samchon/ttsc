@@ -28,10 +28,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls the actual buildSingleRootProject with the project's installed TypeScript-Go, parks through RuntimeBuildCache.parkRequested as the run owner does, and observes the kept config's modification time and the run directories' park requests.
  * @evidence contracts/testing.md#independent-expectations The config is set ten days back, inside the thirty-day entry age so collection keeps it, and a recorded use moves it past that by construction. Each aging settles before the next build mints its clock reference, as a use ten days old has, so no build is judged by a change in its reference's tick on any filesystem clock.
  * @evidence contracts/testing.md#distinguishing-cases A fresh build left for parking must keep the old time and its adoption must still be proven, while an adoption and a restore must each move it; a fresh park request carries no adopted directory, an adoption's receipt carries one and a restore saves none, which tells the three routes apart. The restore reads the build the first run stored right after writing the kept config, which that write's settling lets it store.
- * @evidence contracts/testing.md#execution-ownership The test owns its temporary project, stores and run directories, and links the workspace compiler into the project, as an installation does.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary project, stores, run and probe directories below the checkout's ignored `.cache`, on the workspace compiler's volume, and links that compiler into the project, as an installation does.
  */
 export async function test_single_root_kept_config_use_is_recorded_on_every_proven_reuse(): Promise<void> {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-kept-use-"));
+  // On the workspace compiler's volume, as an installation is: a parked build
+  // reading inputs on a volume with no clock reference of its own is refused
+  // once by design, and this test is about the kept config's use.
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir(
+      "ttsx-kept-use-",
+      path.join(TestProject.WORKSPACE_ROOT, ".cache"),
+    ),
+  );
   const project = path.join(root, "project");
   fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
   fs.mkdirSync(path.join(project, "src"));
@@ -100,15 +108,25 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
     return path.join(directory, files[0]!);
   };
   // Aged as a config last used ten days ago, whose change has settled as such
-  // a change has: the next build's clock reference is minted after it.
+  // a change has: a clock reference minted now is newer than both its stamps,
+  // so the next build's reference is too.
   const age = (): void => {
     const file = kept();
     fs.utimesSync(file, tenDaysAgo, tenDaysAgo);
-    assert.equal(
-      PluginContentIdentities.settle(file, path.dirname(file)),
-      true,
-      "the aged config settles",
-    );
+    const probes = path.join(root, "probes");
+    for (const deadline = Date.now() + 10_000; ; ) {
+      const stats = fs.lstatSync(file, { bigint: true });
+      if (
+        PluginContentIdentities.separable(
+          PluginContentIdentities.mintReference(probes),
+          stats,
+          true,
+        )
+      )
+        return;
+      assert.ok(Date.now() < deadline, "the aged config settles");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+    }
   };
   const used = (): boolean =>
     fs.statSync(kept()).mtimeMs > tenDaysAgo.getTime() + 24 * 60 * 60 * 1000;

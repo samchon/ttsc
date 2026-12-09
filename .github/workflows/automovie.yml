@@ -42,8 +42,9 @@ jobs:
           printf 'GOCACHE=%s\n' "$(go env GOCACHE)" >> "$GITHUB_ENV"
           printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
           printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
-      - name: Cache Go modules and objects
-        uses: actions/cache@v4
+      # A host-only build restores the shared snapshot; only a full build saves it.
+      - name: Restore Go modules and objects
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ steps.go-cache.outputs.modules }}

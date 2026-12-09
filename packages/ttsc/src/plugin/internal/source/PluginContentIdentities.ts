@@ -606,9 +606,10 @@ export namespace PluginContentIdentities {
    * clock is coarser than the time between the write and the build's reference:
    * about fifteen milliseconds on Windows. Waiting for the tick to end lets the
    * build that reads the file be stored or adopted. The wait gives up after
-   * `limit` milliseconds, leaving the file unseparated, so a clock that does not
-   * advance only costs what it cost before, and at once when no probe can be
-   * minted on the file's device.
+   * `limit` milliseconds, leaving the file unseparated: a clock coarser than
+   * that, such as FAT's two seconds, costs the wait as well as the store it
+   * cost before. It gives up at once when no probe can be minted on the file's
+   * device.
    *
    * @param file The file the caller wrote.
    * @param directory A cache-owned directory on the file's device for the probe.

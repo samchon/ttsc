@@ -178,9 +178,9 @@ func newPluginSelectionInputs(
     out.rawFiles = make(map[string]string, len(inputs.RawDescriptorFiles))
   }
   for encoded, digest := range inputs.RawDescriptorFiles {
-    bytes, err := base64.StdEncoding.DecodeString(encoded)
-    location := string(bytes)
-    if err != nil || base64.StdEncoding.EncodeToString(bytes) != encoded ||
+    decoded, err := base64.StdEncoding.DecodeString(encoded)
+    location := string(decoded)
+    if err != nil || base64.StdEncoding.EncodeToString(decoded) != encoded ||
       runtime.GOOS == "windows" || utf8.ValidString(location) ||
       !isAbsoluteLocalLSPProjectInputPath(location, runtime.GOOS) ||
       filepath.Clean(location) != location || !validProjectInputFingerprint(digest) {
@@ -393,7 +393,9 @@ func (inputs *pluginSelectionInputs) holdDiscoveryManifests(
 // discoveryManifestProjection is the discovery projection of the regular file
 // at location, or false when it is missing, a link or not projectable, or when
 // digest is given and its bytes no longer have it (projectInputReloadFileDigest
-// of a regular file).
+// of a regular file). The digest and the projection come from one read of one
+// opened file, opened as the digest opens it, so a FIFO swapped in never
+// blocks the host and a file replaced after the lstat is refused.
 func (inputs pluginSelectionInputs) discoveryManifestProjection(
   location string,
   digest string,
@@ -404,7 +406,16 @@ func (inputs pluginSelectionInputs) discoveryManifestProjection(
     projectInputEntryIsLink(native, info.Mode()) {
     return "", false
   }
-  content, err := os.ReadFile(native)
+  file, err := openProjectInputFingerprintFile(native)
+  if err != nil {
+    return "", false
+  }
+  defer file.Close()
+  opened, err := file.Stat()
+  if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+    return "", false
+  }
+  content, err := io.ReadAll(file)
   if err != nil {
     return "", false
   }
@@ -424,11 +435,17 @@ func (inputs pluginSelectionInputs) discoveryManifestProjection(
 // duplicates kept, or reports false for text that is not exactly one JSON
 // object. Any edit inside such a member changes it, under any letter case,
 // escape or duplicate rule its reader applies, so only a member the reader
-// never reads can change without changing it.
+// never reads can change without changing it. A leading UTF-8 byte order mark
+// is skipped, as the launcher's projection skips it; text that is not valid
+// UTF-8, UTF-16 included, has none there and none here.
 func projectDiscoveryManifest(
   content []byte,
   members map[string]bool,
 ) (string, bool) {
+  content = bytes.TrimPrefix(content, []byte{0xEF, 0xBB, 0xBF})
+  if !utf8.Valid(content) {
+    return "", false
+  }
   decoder := json.NewDecoder(bytes.NewReader(content))
   if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
     return "", false

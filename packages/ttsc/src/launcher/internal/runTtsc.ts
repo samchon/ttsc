@@ -731,6 +731,10 @@ function runWatch(
     if (process.env.TTSC_WATCH_DEBUG_INPUTS)
       debugWatchInputs(`cycle ${JSON.stringify(change)}`);
     let completed = false;
+    // The marker that concludes the cycle. It is written only once the cycle's
+    // inputs are watched, as tsc reports "Watching for file changes" after its
+    // watchers exist: an edit made after it is never taken as a baseline.
+    let marker: string | undefined;
     // The root project's membership as this cycle's own producer reported it;
     // the post-build refresh uses it instead of listing again (#1865).
     let programFiles: readonly string[] | undefined;
@@ -793,20 +797,16 @@ function runWatch(
       lastStatus = status;
       completedBuild = true;
       completed = true;
-      process.stdout.write(
-        `[ttsc] ${status === 0 ? "watch build complete" : "watch build failed"}\n`,
-      );
-      ++completedBuilds;
+      marker = status === 0 ? "watch build complete" : "watch build failed";
     } catch (error) {
       if (closed) return;
       // Same ordered-stream rule as the build path: the failure text goes on
-      // the stream the marker below uses, so a merged reader sees them in order
+      // the stream the marker uses, so a merged reader sees them in order
       // rather than racing two pipes.
       process.stdout.write(`${formatError(error)}\n`);
       lastStatus = lastStatus === 0 ? 2 : lastStatus;
       completedBuild = true;
-      process.stdout.write(`[ttsc] watch build failed\n`);
-      ++completedBuilds;
+      marker = "watch build failed";
     } finally {
       // A single-file build that failed after loading its Program still
       // reported it.
@@ -849,8 +849,15 @@ function runWatch(
       }
       // Delegated projects register, publish and verify before the cycle ends,
       // so a change they report afterwards requests the next one.
-      if (!closed) await workspace?.settle(completed);
-      running = false;
+      try {
+        if (!closed) await workspace?.settle(completed);
+      } finally {
+        if (marker !== undefined) {
+          process.stdout.write(`[ttsc] ${marker}\n`);
+          ++completedBuilds;
+        }
+        running = false;
+      }
     }
     if (rerun) {
       rerun = false;

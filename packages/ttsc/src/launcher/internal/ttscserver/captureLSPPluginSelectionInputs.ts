@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -38,11 +39,13 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * (`DiscoveryManifestProjection`): this capture accepts it so, and names it
  * with those members for the native host to hold the same way.
  *
- * Non-deferred inputs are fingerprinted, then recorded content/target proofs
- * and plugin-source states are checked again. Only paths with a recorded proof
- * participate in that proof comparison. These sequential observations reject
- * detected drift; unavailable markers or changes between reads are not a proof
- * that the complete filesystem stayed fixed throughout capture.
+ * A regular file with a recorded content proof is read once: its digest and
+ * its proof come from the same bytes. Other non-deferred inputs are
+ * fingerprinted, then recorded content/target proofs and plugin-source states
+ * are checked again. Only paths with a recorded proof participate in that proof
+ * comparison. These sequential observations reject detected drift; unavailable
+ * markers or changes between reads are not a proof that the complete
+ * filesystem stayed fixed throughout capture.
  *
  * @param loaded The plugin load of the session, with the project whose plugin
  *   cache proves its plugin sources from records.
@@ -103,8 +106,28 @@ export function captureLSPPluginSelectionInputs(loaded: {
     rawEntry: recordRaw,
   }))
     files.add(entry);
+  const proven = descriptorInputs.filter((file) =>
+    Object.prototype.hasOwnProperty.call(loaded.hostInputHashes, file),
+  );
+  // A proven regular file is digested from the very bytes its proof below
+  // compares, so the native host's baseline is the content the load was proven
+  // against rather than another read that a change and its revert could
+  // separate from the proof.
+  const provenBytes = new Map<string, Buffer>();
+  for (const file of proven)
+    try {
+      if (!fs.lstatSync(file).isFile()) continue;
+      const bytes = RuntimeFilesystem.readObservedRegularFile(file, true);
+      if (bytes !== undefined) provenBytes.set(file, bytes);
+    } catch {
+      // Its proof and digest read it apart, as any other input's do.
+    }
   const descriptorFiles: Record<string, Record<string, string>> = {};
-  for (const file of files) record(descriptorFiles, file);
+  for (const file of files) {
+    const bytes = provenBytes.get(file);
+    if (bytes === undefined) record(descriptorFiles, file);
+    else recordDigest(descriptorFiles, file, sha256("file\0", bytes));
+  }
   const sourceFiles: Record<string, Record<string, string>> = {};
   for (const source of Object.keys(loaded.pluginSources)) {
     for (const directory of collectPluginSourceDirectories(source))
@@ -113,15 +136,22 @@ export function captureLSPPluginSelectionInputs(loaded: {
       record(sourceFiles, path.resolve(file));
   }
   const observationPhase = HostInputObservationPhase.create();
-  const proven = descriptorInputs.filter((file) =>
-    Object.prototype.hasOwnProperty.call(loaded.hostInputHashes, file),
+  const current = hashHostInputPaths(
+    proven.filter((file) => !provenBytes.has(file)),
+    observationPhase,
   );
-  const current = hashHostInputPaths(proven, observationPhase);
+  for (const [file, bytes] of provenBytes) current[file] = sha256("", bytes);
   // A manifest discovery alone read holds while what discovery reads does.
   const projections = loaded.discoveryManifestProjections ?? {};
   const discoveryManifests = descriptorInputs.filter((file) =>
     Object.prototype.hasOwnProperty.call(projections, file),
   );
+  const projectionHolds = (file: string): boolean => {
+    const bytes = provenBytes.get(file);
+    return bytes === undefined
+      ? DiscoveryManifestProjection.holds(file, projections[file]!)
+      : DiscoveryManifestProjection.of(bytes) === projections[file];
+  };
   if (
     proven.some(
       (file) =>
@@ -129,7 +159,7 @@ export function captureLSPPluginSelectionInputs(loaded: {
         !(
           typeof current[file] === "string" &&
           Object.prototype.hasOwnProperty.call(projections, file) &&
-          DiscoveryManifestProjection.holds(file, projections[file]!)
+          projectionHolds(file)
         ),
     )
   )
@@ -242,8 +272,28 @@ function record(
   directories: Record<string, Record<string, string>>,
   file: string,
 ): void {
+  recordDigest(
+    directories,
+    file,
+    LSPProjectInputDigest.lspProjectInputFileDigest(file),
+  );
+}
+
+/**
+ * The SHA-256 of `bytes` after `frame`: the host-input hash with no frame, the
+ * native host's regular-file digest with `file\0`.
+ */
+function sha256(frame: string, bytes: Buffer): string {
+  return crypto.createHash("sha256").update(frame).update(bytes).digest("hex");
+}
+
+/** Record `digest` for `file` under its directory. */
+function recordDigest(
+  directories: Record<string, Record<string, string>>,
+  file: string,
+  digest: string,
+): void {
   const name = path.basename(file);
   if (name === "") return;
-  (directories[path.dirname(file)] ??= Object.create(null))[name] =
-    LSPProjectInputDigest.lspProjectInputFileDigest(file);
+  (directories[path.dirname(file)] ??= Object.create(null))[name] = digest;
 }
