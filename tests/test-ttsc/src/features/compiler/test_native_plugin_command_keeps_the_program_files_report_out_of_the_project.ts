@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
-import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -15,15 +15,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * repository received `ttsc-program-files-*.txt` while the host ran, and kept
  * it when the build was killed, where git lists it as untracked.
  *
- * 1. Point TEMP, TMP and TMPDIR at a directory inside a marked project, and run a
- *    host build that reports its Program files: the host sees a report path
- *    outside the project, and the project's temp directory stays empty.
+ * 1. In a child process whose TEMP, TMP and TMPDIR name a directory inside a
+ *    marked project, run a host build that reports its Program files: the host
+ *    sees a report path outside the project, and that directory stays empty.
  * 2. The report still reaches the result as the build's membership.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runNativePluginCommand against a script host that records the report path it was given and lists the project's temp directory while it runs.
- * @evidence contracts/testing.md#independent-expectations The project, its marker and the redirected TEMP are authored, so whether the report path lies inside the project follows from the fixture alone.
- * @evidence contracts/testing.md#distinguishing-cases A report placed below the redirected TEMP lies inside the project and is seen by the host's listing; one the shared selector places lies outside it.
- * @evidence contracts/testing.md#execution-ownership One source unit runs a temporary script host through Node in its own temporary project and restores the process temp variables; no native compiler or Go build starts.
+ * @evidence contracts/testing.md#behavioral-verification A child Node process loads the actual BuildExecution source through the unit loader and calls runNativePluginCommand against a script host that records the report path it was given and lists the project's temp directory while it runs.
+ * @evidence contracts/testing.md#independent-expectations The project, its marker and the child's TEMP are authored, so whether the report path lies inside the project follows from the fixture alone.
+ * @evidence contracts/testing.md#distinguishing-cases A report placed below the child's TEMP lies inside the project and is seen by the host's listing; one the shared selector places lies outside it.
+ * @evidence contracts/testing.md#execution-ownership One source unit runs the coordinator in a child Node process that receives the temp variables as its environment, so this process's environment is untouched; the script host runs through Node and no native compiler or Go build starts.
  */
 export function test_native_plugin_command_keeps_the_program_files_report_out_of_the_project(): void {
   const root = fs.realpathSync.native(
@@ -49,11 +49,6 @@ export function test_native_plugin_command_keeps_the_program_files_report_out_of
   const compiler = path.join(root, "compiler", "tsc");
   fs.mkdirSync(path.dirname(compiler));
   fs.writeFileSync(compiler, "");
-  const execution = BuildExecution.resolveExecutionContext({
-    cwd: root,
-    plugins: false,
-    binary: compiler,
-  });
   const plugin: ITtscLoadedNativePlugin = {
     binary: host,
     config: { transform: "@unit/host" },
@@ -62,33 +57,44 @@ export function test_native_plugin_command_keeps_the_program_files_report_out_of
     source: root,
     stage: "transform",
   };
-
-  const names = ["TEMP", "TMP", "TMPDIR"] as const;
-  const previous = names.map((name) => process.env[name]);
-  let result: ReturnType<typeof BuildExecution.runNativePluginCommand>;
-  try {
-    for (const name of names) process.env[name] = temp;
-    result = BuildExecution.runNativePluginCommand(
-      plugin,
-      ["build"],
-      {
-        cwd: root,
-        env: { ...process.env },
-        plugins: false,
-        reportProgramFiles: true,
-      },
-      execution,
-      "ttsc.build",
-      BuildTiming.createBuildTiming({}),
-      "host time",
+  const productSource = (relative: string): string =>
+    fileURLToPath(
+      new URL(`../../../../../packages/ttsc/src/${relative}`, import.meta.url),
     );
-  } finally {
-    names.forEach((name, index) => {
-      const value = previous[index];
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    });
-  }
+  const loader = new URL(
+    "../../../../../config/register-unit-loader.mjs",
+    import.meta.url,
+  ).href;
+  // The coordinator runs in a child whose TEMP, TMP and TMPDIR are the
+  // project's directory, so its own temp selection reads them as inputs.
+  const script = [
+    `const { BuildExecution } = require(${JSON.stringify(productSource("compiler/internal/build/BuildExecution.ts"))});`,
+    `const { BuildTiming } = require(${JSON.stringify(productSource("compiler/internal/build/BuildTiming.ts"))});`,
+    `const execution = BuildExecution.resolveExecutionContext({ cwd: ${JSON.stringify(root)}, plugins: false, binary: ${JSON.stringify(compiler)} });`,
+    `const result = BuildExecution.runNativePluginCommand(${JSON.stringify(plugin)}, ["build"], { cwd: ${JSON.stringify(root)}, env: { ...process.env }, plugins: false, reportProgramFiles: true }, execution, "ttsc.build", BuildTiming.createBuildTiming({}), "host time");`,
+    "process.stdout.write(JSON.stringify({ status: result.status, stderr: result.stderr, programFiles: result.programFiles }));",
+  ].join("\n");
+  const run = childProcess.spawnSync(
+    process.execPath,
+    ["--import", loader, "-e", script],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp },
+      maxBuffer: 1024 * 1024 * 64,
+      timeout: 120_000,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+    },
+  );
+  assert.equal(run.error, undefined);
+  assert.equal(run.signal, null, run.stderr);
+  assert.equal(run.status, 0, run.stderr);
+  const result = JSON.parse(run.stdout) as {
+    status: number;
+    stderr: string;
+    programFiles?: string[];
+  };
   assert.equal(result.status, 0, result.stderr);
   const observed = JSON.parse(fs.readFileSync(seen, "utf8")) as {
     report: string | null;
