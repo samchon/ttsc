@@ -68,6 +68,10 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
         () => changes.some((change) => change.kind === "config"),
         "config deletion",
       );
+      // A POSIX per-file watcher reports the deletion as it hears it; the
+      // refresh that fails on the missing config runs with the directory
+      // notification's decision.
+      await topology.whenIdle();
       assert.ok(errors.length > 0, "the failed refresh must remain observable");
 
       const deletionCount = changes.filter(
