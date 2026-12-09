@@ -212,7 +212,7 @@ function prepareView(
     `@ttsc/graph: building the graph for ${opts.cwd} (${opts.tsconfig})...\n`,
   );
   // The dump goes to a file rather than a pipe, so no output ceiling applies.
-  const capture = captureProcessOutput();
+  const capture = captureProcessOutput(opts.cwd);
   let dump;
   let dumpStdout: string;
   let dumpStderr: string;

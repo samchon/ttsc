@@ -100,7 +100,11 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
       try {
         assert.deepEqual(verbs, ["project-inputs", "graph-nodes"]);
         assert.ok(published.file);
-        assert.equal(path.dirname(published.file), os.tmpdir());
+        // The shared selector returns the physical spelling of the system temp.
+        assert.equal(
+          path.dirname(published.file),
+          fs.realpathSync.native(os.tmpdir()),
+        );
         assert.ok(
           path
             .basename(published.file)

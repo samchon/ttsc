@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   type CapabilityPluginResolver,
@@ -8,6 +7,7 @@ import {
   type ITtscCapabilityPluginResolution,
   resolveCapabilityPluginResolution,
 } from "ttsc";
+import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import { GraphProcessTrace } from "../internal/GraphProcessTrace";
 import { ArtifactFileStates } from "./ArtifactFileStates";
@@ -353,8 +353,12 @@ function assemble<
   // reads the path it was handed — and a graph answering with another project's
   // artifacts is exactly the silently-wrong answer this channel exists to make
   // impossible.
+  //
+  // The parent is the temp directory the shared selector qualifies against the
+  // project (#1888): a TEMP inside the user's repository would leave the file
+  // there as an untracked change.
   const file = path.join(
-    os.tmpdir(),
+    systemTempOutsideProject(options.cwd),
     `ttsc-graph-artifacts-${String(process.pid)}-${projectKey(options)}.json`,
   );
   fs.writeFileSync(file, JSON.stringify(published));

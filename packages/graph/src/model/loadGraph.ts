@@ -75,7 +75,7 @@ export function loadGraph(
   // The dump goes to a file rather than a pipe, so no output ceiling applies:
   // a graph is as large as the repository is, and any limit named here would be
   // a guess about someone else's monorepo. See `captureProcessOutput`.
-  const capture = captureProcessOutput();
+  const capture = captureProcessOutput(cwd);
   let result;
   let stdout: string;
   let stderr: string;
