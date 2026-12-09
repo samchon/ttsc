@@ -89,7 +89,36 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-snapshot digest, or a format-and-identity digest for a replayed proof, names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and, where used, the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second capture could protect. Every miss calls build once. and a run that missed while another produced the request looks again instead.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
    */
-  export function run(props: {
+  export function run(props: RunRequest): TtscBuildResult {
+    return serve(props)!;
+  }
+
+  /**
+   * Serve the request from the store only: a fresh parked build, a record, or
+   * the published fallback, exactly as {@link run} finds them, or `undefined`
+   * when none holds. Nothing is built and no admission is taken, so a miss
+   * costs the lookup alone and leaves the caller to decide how to produce the
+   * build, if at all.
+   *
+   * @param props The request, without its producer.
+   * @returns The stored build, or `undefined` on a miss.
+   * @evidence contracts/common.md#principled-implementation The lookup is run's own, including its proofs and adoption of a parked build, which it then publishes as run would.
+   * @evidence contracts/common.md#clear-and-simple-design run without its producer: every point where run would build returns undefined instead.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An ineligible or unproven request answers undefined rather than a guessed result.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what is served and what a miss costs.
+   * @evidence contracts/portability.md#os-neutral-implementation See run.
+   * @evidence contracts/performance.md#efficient-algorithms A hit costs run's hit; a miss costs the lookup without admission or compilation.
+   * @evidence contracts/performance.md#reuse-equivalent-work See run.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources See run; an adopted build's admission is held until its publication settles or parks.
+   */
+  export function lookup(
+    props: Omit<RunRequest, "build">,
+  ): TtscBuildResult | undefined {
+    return serve(props);
+  }
+
+  /** A {@link run} request. */
+  type RunRequest = {
     /** Collected single-file cache root, or undefined to bypass persistence. */
     directory?: string;
     /** Current project boundary for a system build store and its run. */
@@ -155,7 +184,12 @@ export namespace RuntimeBuildCache {
      * so each value keeps its own build (samchon/ttsc#1870).
      */
     environmentValue?: (name: string) => string | undefined;
-  }): TtscBuildResult {
+  };
+
+  /** {@link run}, or {@link lookup} when the request has no producer. */
+  function serve(
+    props: Omit<RunRequest, "build"> & { build?: RunRequest["build"] },
+  ): TtscBuildResult | undefined {
     const report = (
       outcome: string,
       reason?: string,
@@ -175,7 +209,7 @@ export namespace RuntimeBuildCache {
       });
     if (props.directory === undefined) {
       report("bypassed", "persistence-disabled");
-      return props.build();
+      return props.build?.();
     }
     // A replayed proof needs no input observation to find its document; a
     // snapshot proof is the document's name. Either states what the stored
@@ -276,10 +310,10 @@ export namespace RuntimeBuildCache {
     }
     if (proof === undefined) {
       report("ineligible", "input-snapshot-unavailable");
-      return props.build();
+      return props.build?.();
     }
     const directory = props.directory;
-    if (props.canChange?.(directory) === false) return props.build();
+    if (props.canChange?.(directory) === false) return props.build?.();
     const launcherAdopts =
       props.canChange !== undefined &&
       props.parkIn === undefined &&
@@ -292,7 +326,7 @@ export namespace RuntimeBuildCache {
       (parkReceiptRun !== undefined &&
         props.canChange?.(path.join(parkReceiptRun, PARKS_DIRNAME)) === false)
     )
-      return props.build();
+      return props.build?.();
     // A plugin's environment reads are reported by its build, after the
     // request is named, so they cannot name the request's document. Each build
     // is stored and parked under the identity and the values of exactly the
@@ -1191,7 +1225,7 @@ export namespace RuntimeBuildCache {
           }
         }
       }
-      if (receiptRefused) return props.build();
+      if (receiptRefused) return props.build?.();
       if (adopted !== undefined) {
         // The adopted build left the store; a run that misses it meanwhile
         // waits until it is stored or parked again rather than compiling.
@@ -1226,12 +1260,13 @@ export namespace RuntimeBuildCache {
       if (fallback !== undefined) return fallback;
     }
     if (missing) report("miss", "document-missing", key);
+    if (props.build === undefined) return undefined;
     // One run produces a request at a time. A run that missed while another
     // produced it looks again once that build is stored or parked.
     const admission = RuntimeBuildAdmission.enter(lockDir, props.canChange);
     if (admission === "retry") {
       report("waited", undefined, key);
-      return run(props);
+      return serve(props);
     }
     let handed = false;
     try {

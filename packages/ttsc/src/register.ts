@@ -17,7 +17,7 @@ const cleanupDirectories = new Map<
     canChange?: (directory: string) => boolean;
     runtimeRoot: string;
     buildStore?: string;
-    publication?: RuntimeBuildCache.Publication;
+    publications: readonly RuntimeBuildCache.Publication[];
     systemProjectRoots?: readonly string[];
   }
 >();
@@ -55,7 +55,7 @@ function prepareEntry(filename: string): RuntimeManifest {
     canChange: execution.canChangeRuntimeRun,
     runtimeRoot: execution.runtimeCacheDir,
     buildStore: execution.runtimeBuildCacheDir,
-    publication: execution.publication,
+    publications: execution.publications,
     systemProjectRoots: execution.systemProjectRoots,
   });
   if (execution.canChangeRuntimeRun !== undefined)
@@ -80,12 +80,12 @@ function cleanupRuntimeOutputs(): void {
   RuntimeEmitBundle.release();
   for (const [
     directory,
-    { canChange, runtimeRoot, buildStore, publication, systemProjectRoots },
+    { canChange, runtimeRoot, buildStore, publications, systemProjectRoots },
   ] of cleanupDirectories) {
     try {
       const remove = () => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
-        publication?.park();
+        for (const publication of publications) publication.park();
         if (canChange !== undefined && buildStore !== undefined) {
           RuntimeBuildCache.parkRequested(directory, buildStore, canChange);
         }

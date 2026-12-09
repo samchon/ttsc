@@ -108,6 +108,12 @@ export namespace SourceBuildCacheLayout {
   export const RUNTIME_BUILD_CACHE_DIRNAME = "runtime-builds";
 
   /**
+   * The single-root configs of ttsx builds kept in the runtime build store,
+   * which a later run's proof reads again (`buildSingleRootProject`).
+   */
+  export const RUNTIME_CONFIG_CACHE_DIRNAME = "ttsx-configs";
+
+  /**
    * The parts of the cache root whose entries are single files, each collected
    * by `pruneCacheFileRoot` and removed by `ttsc clean`.
    */
@@ -118,6 +124,7 @@ export namespace SourceBuildCacheLayout {
     ANSWER_CACHE_DIRNAME,
     ORPHAN_CACHE_DIRNAME,
     RUNTIME_BUILD_CACHE_DIRNAME,
+    RUNTIME_CONFIG_CACHE_DIRNAME,
   ];
 
   /**

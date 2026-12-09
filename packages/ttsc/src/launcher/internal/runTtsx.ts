@@ -491,26 +491,28 @@ async function runPreparedEntry(
         RuntimeTrash.drain(parent, execution.canChangeRuntimeRun),
       );
     stopDrain = () => drains.forEach((stop) => stop());
-    // A fresh entry build is stored while the program runs, one bounded step
-    // per turn of the event loop, so a cache miss starts the program as soon
-    // as an uncached run would (samchon/ttsc#1859). A program that ends first
-    // parks the rest, and the next run that needs the build publishes it.
-    const publication = execution.publication;
-    let publishing = publication !== undefined;
+    // Fresh entry builds are stored while the program runs, one bounded step
+    // per turn of the event loop and one build after another, so a cache miss
+    // starts the program as soon as an uncached run would
+    // (samchon/ttsc#1859). A program that ends first parks the rest, and the
+    // next run that needs a build publishes it.
+    const publications = execution.publications;
+    let publishing = publications.length !== 0;
     const published = (async (): Promise<void> => {
-      while (publishing) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        if (!publishing) return;
-        const progress = publication!.step();
-        if (progress === true) return;
-        if (progress !== false) await progress;
-      }
+      for (const publication of publications)
+        while (publishing) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (!publishing) return;
+          const progress = publication.step();
+          if (progress === true) break;
+          if (progress !== false) await progress;
+        }
     })();
     return await runProgram(args, runtimeEnv, cwd, signals, {
       afterClose: async () => {
         publishing = false;
         await published;
-        publication?.park();
+        for (const publication of publications) publication.park();
         // Workers still building serve no one any more; they are joined
         // before the run directory goes, and this run's list is kept.
         await dependencies.stop();

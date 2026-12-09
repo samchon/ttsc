@@ -1,8 +1,11 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { BuildExecution } from "../../compiler/internal/build/BuildExecution";
 import { PassthroughFlags } from "../../compiler/internal/build/PassthroughFlags";
+import type { RunBuildOptions } from "../../compiler/internal/build/RunBuildOptions";
+import type { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffectiveCompilerOptions";
@@ -15,6 +18,7 @@ import { systemTempOutsideProject } from "../../internal/systemTempOutsideProjec
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
+import { recordCacheFileUse } from "../../plugin/internal/source/recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
@@ -114,6 +118,26 @@ export function buildSingleRootProject(props: {
 
   /** Build options forwarded to `runBuild`. */
   options?: TtscCommonOptions & { cacheDir?: string };
+
+  /**
+   * The runtime build store that keeps a checked build, with the run that asks.
+   * The build is then looked up and published as the project build is; its
+   * single-root config is kept for the next run (`keepConfig`). Without it, or
+   * where that config cannot be kept, nothing is stored.
+   */
+  runtime?: {
+    /** The runtime build store. */
+    directory: string;
+
+    /** Current directory qualification for a system store. */
+    canChange?: (directory: string) => boolean;
+
+    /** The run directory of the asking run. */
+    runDir: string;
+
+    /** Takes a fresh build's publication, which the caller steps. */
+    defer: (publication: RuntimeBuildCache.Publication) => void;
+  };
 }): {
   /** Parsed overlay project whose compiler options governed this build. */
   project: ReturnType<typeof readProjectConfig>;
@@ -126,33 +150,43 @@ export function buildSingleRootProject(props: {
 
   /** Actual output-specific proof refusal context, independent of diagnostics. */
   emittedSourceProofFailures?: TtscBuildResult["emittedSourceProofFailures"];
+
+  /** Whether the outputs are served from one bundle of a stored build. */
+  bundledOutputs?: true;
 } {
   const options = props.options ?? {};
-  // `source` already carries the one spelling the runtime decided on. tsgo
-  // compares it against `rootDir` textually — `GetCommonSourceDirectory` takes
-  // `rootDir` verbatim and `ContainsPath` is lexical — so a mismatch here is
-  // not a near miss: the file counts as outside `rootDir`, and tsgo emits it to
-  // its own source path with the extension changed instead of under `outDir`,
-  // writing a `.js` and its map beside the user's `.ts` where nothing cleans
-  // them up.
-  const volumeRoot = path.parse(
-    createFilesystemPathIdentityContext({
-      throwOnRealpathError: false,
-    }).resolve(props.source).path,
-  ).root;
+  const volumeRoot = sourceVolumeRoot(props.source);
+  const templateOptions: Record<string, unknown> = {};
+  let original: ReturnType<typeof readProjectConfig> | undefined;
+  const readOriginal = () =>
+    (original ??= readProjectConfig(
+      {
+        cwd: props.projectRoot,
+        projectRoot: options.projectRoot,
+        tsconfig: props.tsconfig,
+      },
+      templateOptions,
+    ));
+  const overlay = (): string =>
+    overlayText(props, readOriginal(), templateOptions, volumeRoot);
+  const kept =
+    props.runtime !== undefined && props.checked
+      ? keepConfig(props, readOriginal, overlay, true)
+      : undefined;
+  if (kept !== undefined)
+    return compile(
+      props,
+      options,
+      readOriginal(),
+      volumeRoot,
+      kept,
+      false,
+      props.runtime,
+      runBuild,
+    )!;
   const inMemory = buildSingleRootInMemory({ ...props, options, volumeRoot });
   if (inMemory !== undefined) return inMemory;
-  const templateOptions: Record<string, unknown> = {};
-  const original = readProjectConfig(
-    {
-      cwd: props.projectRoot,
-      projectRoot: options.projectRoot,
-      tsconfig: props.tsconfig,
-    },
-    templateOptions,
-  );
-  const configDir = path.dirname(original.path);
-  const localModules = path.join(configDir, "node_modules");
+  const configDir = path.dirname(readOriginal().path);
   const privateDirectory = path.dirname(props.emitDir);
   let fallbackDirectory: string | undefined;
   let virtualConfig = false;
@@ -167,14 +201,7 @@ export function buildSingleRootProject(props: {
   let placement: ReturnType<typeof acquire> | undefined;
   let attemptedDirectory = privateDirectory;
   try {
-    if (props.checked) {
-      attemptedDirectory =
-        fs.lstatSync(localModules, { throwIfNoEntry: false }) === undefined
-          ? resolveSourceBuildCachePaths(configDir, undefined, {}).root
-          : SourceBuildCacheLayout.defaultWorkspaceCachePath(
-              path.join(localModules, ".cache", "ttsc"),
-            );
-    }
+    if (props.checked) attemptedDirectory = checkedConfigDirectory(configDir);
     if (
       !props.checked ||
       preservesConfigTypeSearch(attemptedDirectory, configDir)
@@ -188,22 +215,26 @@ export function buildSingleRootProject(props: {
     try {
       fs.mkdirSync(privateDirectory, { recursive: true });
       const tsgo = resolveTsgo({
-        cwd: original.root,
+        cwd: readOriginal().root,
         binary: options.binary,
         env: SidecarEnvironment.merge(process.env, options.env),
       });
       virtualConfig =
-        BuildExecution.isProjectCompiler(original.root, tsgo, options.env) &&
+        BuildExecution.isProjectCompiler(
+          readOriginal().root,
+          tsgo,
+          options.env,
+        ) &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(options) &&
         !hasProjectPluginEntries(
-          original,
+          readOriginal(),
           options.plugins,
           options.pluginConfigDir,
         );
       const owners = virtualConfig ? undefined : configAncestors(configDir);
       fallbackDirectory = allocatePrivateConfigDirectory(
         privateDirectory,
-        original.root,
+        readOriginal().root,
         configDir,
         owners,
       );
@@ -221,131 +252,22 @@ export function buildSingleRootProject(props: {
   let configDescriptor: number | undefined = placement.descriptor;
   try {
     try {
-      const config = singleRootProjectConfig({
-        tsconfig: original.path,
-        source: props.source,
-        volumeRoot,
-        checked: props.checked,
-      });
-      fs.writeFileSync(
-        configDescriptor,
-        JSON.stringify(
-          {
-            ...config,
-            compilerOptions: { ...templateOptions, ...config.compilerOptions },
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
+      fs.writeFileSync(configDescriptor, overlay(), "utf8");
       fs.closeSync(configDescriptor);
       configDescriptor = undefined;
     } catch (error) {
       throw unwritableConfigDirectory(error, props, path.dirname(tsconfig));
     }
-    const project = readProjectConfig({
-      cwd: props.projectRoot,
-      projectRoot: original.root,
+    return compile(
+      props,
+      options,
+      readOriginal(),
+      volumeRoot,
       tsconfig,
-    });
-    fs.mkdirSync(props.emitDir, { recursive: true });
-    const effectiveOptions = readEffectiveCompilerOptions(
-      project,
-      options.passthrough,
-      options.binary,
-      SidecarEnvironment.merge(process.env, options.env),
-    );
-    const result = runBuild({
-      binary: options.binary,
-      checkers: options.checkers,
-      cwd: props.projectRoot,
-      emit: true,
-      env: virtualConfig
-        ? SidecarEnvironment.merge(options.env, {
-            [PRIVATE_CONFIG_OVERLAY_ENV]: JSON.stringify([
-              project.path,
-              original.path,
-            ]),
-          })
-        : options.env,
-      cacheDir: options.cacheDir,
-      outDir: props.emitDir,
-      // Every output this build writes stays in ttsx's private directory: a
-      // declared `declarationDir`, `tsBuildInfoFile`, or `outFile`, and any
-      // output location forwarded on the command line, would otherwise land in
-      // the user's tree.
-      isolateOutputsTo: props.emitDir,
-      passthrough: runtimeCompilerArgs(
-        project,
-        options.passthrough,
-        options.binary,
-        effectiveOptions,
-      ),
-      // A source map on the transient emit lets the serve path inline it under
-      // the source URL; a project that configures its own keeps it.
-      forceRuntimeSourceMap: runtimeEmitProfile(
-        project,
-        options.passthrough,
-        options.binary,
-        effectiveOptions,
-      ).forceRuntimeSourceMap,
-      forceEmitProvenance: true,
-      // Native plugins discover their config files from the tsconfig's
-      // directory, which for a private tsconfig is ttsx's cache; anchor them
-      // at the real one, as a bundler adapter's temporary overlay does.
-      pluginConfigDir: options.pluginConfigDir ?? configDir,
-      plugins: options.plugins,
-      quiet: true,
-      resolvedProject: project,
-      singleThreaded: options.singleThreaded,
-      skipDiagnosticsCheck: !props.checked,
-      tsconfig,
-    });
-    // An emit-only build reports its diagnostics through the exit status even
-    // though it wrote the JavaScript, so only an empty output fails it — the
-    // same rule the dependency lane applies to the package's other files.
-    const failed = props.checked
-      ? result.status !== 0
-      : !DependencyBuildGeneration.emittedAnything(props.emitDir);
-    if (failed) {
-      throw new Error(
-        [
-          props.checked
-            ? `ttsx: ${props.role} check failed for ${props.source}`
-            : `ttsx: ${props.role} build produced no output for ${props.source}`,
-          result.stderr ||
-            result.stdout ||
-            result.diagnostics
-              .map((diagnostic) => {
-                const code =
-                  typeof diagnostic.code === "number"
-                    ? `TS${diagnostic.code}`
-                    : diagnostic.code;
-                const position =
-                  diagnostic.file === null
-                    ? ""
-                    : `${diagnostic.file}${diagnostic.line === undefined ? "" : `(${diagnostic.line},${diagnostic.character ?? 1})`}: `;
-                return `${position}${diagnostic.category} ${code}: ${diagnostic.messageText}`;
-              })
-              .join("\n"),
-        ]
-          .filter((line) => line.trim().length !== 0)
-          .join("\n"),
-      );
-    }
-    // The root the compiler actually laid the outputs against: the one written
-    // above unless the command line forwarded another.
-    const effective = effectiveOptions?.("rootDir");
-    return {
-      emittedSources: result.emittedSources,
-      emittedSourceProofFailures: result.emittedSourceProofFailures,
-      project,
-      rootDir:
-        typeof effective === "string"
-          ? path.resolve(project.root, effective)
-          : volumeRoot,
-    };
+      virtualConfig,
+      undefined,
+      runBuild,
+    )!;
   } finally {
     if (configDescriptor !== undefined) {
       try {
@@ -364,6 +286,375 @@ export function buildSingleRootProject(props: {
       }
     }
   }
+}
+
+/**
+ * The stored side of a checked single-root build: serving it from the runtime
+ * build store without compiling, and dropping its kept config once its project
+ * selects the root itself.
+ *
+ * @evidence contracts/common.md#principled-implementation Both members use the request and kept config of buildSingleRootProject itself; lookup leaves out only the producer (runBuild.lookup), and forget removes the kept config once the project selects the root so the hint stays true.
+ * @evidence contracts/common.md#clear-and-simple-design Two members beside the build: the shared single-root setup with a lookup in place of the build, and one path computation with one removal.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither compiles or rewrites a config. A missing or different kept config answers undefined rather than being rewritten for a lookup, and a failed removal leaves a hint that costs a lookup, never a wrong build.
+ * @evidence contracts/common.md#meaningful-documentation Each member states when it is called, what must already hold and what it answers.
+ * @evidence contracts/portability.md#os-neutral-implementation The members use the build's native path, read and removal operations.
+ * @evidence contracts/performance.md#efficient-algorithms A lookup is one config projection, one kept-config read and one store lookup; forget is one config parse and one removal.
+ * @evidence contracts/performance.md#reuse-equivalent-work A lookup hit restores the stored build instead of compiling the root.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Forget releases the kept config, whose stored build then ages out of the store; a lookup retains nothing.
+ */
+export namespace buildSingleRootProject {
+  /**
+   * The stored build of a checked root. Nothing is compiled and nothing is
+   * written: the root's kept config must already hold the bytes this request
+   * would give it, since a stored build was proven against those.
+   *
+   * @param props The request, as {@link buildSingleRootProject} takes it, with
+   *   the store that keeps it.
+   * @returns `undefined` when no kept config holds those bytes, so no build of
+   *   this request was stored; otherwise the stored build, `built` undefined
+   *   when the store holds none now.
+   */
+  export function lookup(
+    props: Parameters<typeof buildSingleRootProject>[0] & {
+      runtime: NonNullable<
+        Parameters<typeof buildSingleRootProject>[0]["runtime"]
+      >;
+    },
+  ): { built?: ReturnType<typeof buildSingleRootProject> } | undefined {
+    if (!props.checked) return undefined;
+    const options = props.options ?? {};
+    const volumeRoot = sourceVolumeRoot(props.source);
+    const templateOptions: Record<string, unknown> = {};
+    let original: ReturnType<typeof readProjectConfig> | undefined;
+    const readOriginal = () =>
+      (original ??= readProjectConfig(
+        {
+          cwd: props.projectRoot,
+          projectRoot: options.projectRoot,
+          tsconfig: props.tsconfig,
+        },
+        templateOptions,
+      ));
+    const kept = keepConfig(
+      props,
+      readOriginal,
+      () => overlayText(props, readOriginal(), templateOptions, volumeRoot),
+      false,
+    );
+    return kept === undefined
+      ? undefined
+      : {
+          built: compile(
+            props,
+            options,
+            readOriginal(),
+            volumeRoot,
+            kept,
+            false,
+            props.runtime,
+            runBuild.lookup,
+          ),
+        };
+  }
+
+  /**
+   * Remove the root's kept config, once its project selects the root itself and
+   * no build of it alone is needed. A later lookup of the root then answers at
+   * once that nothing was kept, instead of failing a store lookup on every
+   * run.
+   *
+   * @param props The request whose kept config goes.
+   */
+  export function forget(
+    props: Parameters<typeof buildSingleRootProject>[0],
+  ): void {
+    try {
+      const file = keptConfigFile(
+        props,
+        readProjectConfig({
+          cwd: props.projectRoot,
+          projectRoot: props.options?.projectRoot,
+          tsconfig: props.tsconfig,
+        }),
+      );
+      if (file !== undefined) fs.rmSync(file, { force: true });
+    } catch {
+      // The hint stays; the next run's lookup of it misses.
+    }
+  }
+}
+
+/**
+ * The kept single-root config of a checked build whose result is kept in the
+ * runtime build store, or `undefined` when it cannot be kept beside the owning
+ * config's type search.
+ *
+ * A stored build is proven by replaying what its compiler read, the config it
+ * was given included, so every run of the same root must give the same file:
+ * one named by the owning config and the root, in the cache root's
+ * `ttsx-configs` part, rewritten only when its bytes would change. Removing it
+ * after the build, as a per-run config is, would make every later run miss. Its
+ * use is recorded only once no capture of the build can still read its stamps
+ * (`compile`), since a capture refuses an input that moved after the store's
+ * clock reference.
+ */
+function keepConfig(
+  props: Parameters<typeof buildSingleRootProject>[0],
+  readOriginal: () => ReturnType<typeof readProjectConfig>,
+  overlay: () => string,
+  write: boolean,
+): string | undefined {
+  try {
+    const file = keptConfigFile(props, readOriginal());
+    if (file === undefined) return undefined;
+    const directory = path.dirname(file);
+    const text = overlay();
+    let held: string | undefined;
+    try {
+      held = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      if (!RuntimeFilesystem.isMissingPathError(error)) return undefined;
+    }
+    if (held === text) return file;
+    if (!write) return undefined;
+    fs.mkdirSync(directory, { recursive: true });
+    // Published by a rename, so a concurrent run reads one whole config.
+    const staging = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+    fs.writeFileSync(staging, text, { encoding: "utf8", flag: "wx" });
+    try {
+      fs.renameSync(staging, file);
+    } catch (error) {
+      fs.rmSync(staging, { force: true });
+      throw error;
+    }
+    return file;
+  } catch {
+    // An unwritable cache keeps the build to a per-run config.
+    return undefined;
+  }
+}
+
+/**
+ * Where the root's kept config goes: named by the owning config and the root,
+ * in the `ttsx-configs` part of the cache root below the owning config, or
+ * `undefined` when that part would change the config's type search.
+ */
+function keptConfigFile(
+  props: Parameters<typeof buildSingleRootProject>[0],
+  original: ReturnType<typeof readProjectConfig>,
+): string | undefined {
+  const configDir = path.dirname(original.path);
+  const directory = path.join(
+    checkedConfigDirectory(configDir),
+    SourceBuildCacheLayout.RUNTIME_CONFIG_CACHE_DIRNAME,
+  );
+  if (!preservesConfigTypeSearch(directory, configDir)) return undefined;
+  return path.join(
+    directory,
+    `.ttsx-${props.role}.${crypto
+      .createHash("sha256")
+      .update(JSON.stringify([original.path, props.source]))
+      .digest("hex")
+      .slice(0, 32)}.tsconfig.json`,
+  );
+}
+
+/**
+ * Compile through the single-root config `tsconfig`, kept in the runtime build
+ * store when `runtime` is given, and fail as the lane requires.
+ */
+function compile(
+  props: Parameters<typeof buildSingleRootProject>[0],
+  options: NonNullable<Parameters<typeof buildSingleRootProject>[0]["options"]>,
+  original: ReturnType<typeof readProjectConfig>,
+  volumeRoot: string,
+  tsconfig: string,
+  virtualConfig: boolean,
+  runtime: Parameters<typeof buildSingleRootProject>[0]["runtime"],
+  produce: (options: RunBuildOptions) => TtscBuildResult | undefined,
+): ReturnType<typeof buildSingleRootProject> | undefined {
+  const configDir = path.dirname(original.path);
+  const project = readProjectConfig({
+    cwd: props.projectRoot,
+    projectRoot: original.root,
+    tsconfig,
+  });
+  fs.mkdirSync(props.emitDir, { recursive: true });
+  const effectiveOptions = readEffectiveCompilerOptions(
+    project,
+    options.passthrough,
+    options.binary,
+    SidecarEnvironment.merge(process.env, options.env),
+  );
+  // A kept config's use is recorded once no capture can read its stamps: at
+  // once for a stored build, or when the deferred publication finishes.
+  let deferred = false;
+  const result = produce({
+    binary: options.binary,
+    checkers: options.checkers,
+    cwd: props.projectRoot,
+    emit: true,
+    env: virtualConfig
+      ? SidecarEnvironment.merge(options.env, {
+          [PRIVATE_CONFIG_OVERLAY_ENV]: JSON.stringify([
+            project.path,
+            original.path,
+          ]),
+        })
+      : options.env,
+    cacheDir: options.cacheDir,
+    outDir: props.emitDir,
+    // Every output this build writes stays in ttsx's private directory: a
+    // declared `declarationDir`, `tsBuildInfoFile`, or `outFile`, and any
+    // output location forwarded on the command line, would otherwise land in
+    // the user's tree.
+    isolateOutputsTo: props.emitDir,
+    passthrough: runtimeCompilerArgs(
+      project,
+      options.passthrough,
+      options.binary,
+      effectiveOptions,
+    ),
+    // A source map on the transient emit lets the serve path inline it under
+    // the source URL; a project that configures its own keeps it.
+    forceRuntimeSourceMap: runtimeEmitProfile(
+      project,
+      options.passthrough,
+      options.binary,
+      effectiveOptions,
+    ).forceRuntimeSourceMap,
+    forceEmitProvenance: true,
+    // Native plugins discover their config files from the tsconfig's
+    // directory, which for a private tsconfig is ttsx's cache; anchor them
+    // at the real one, as a bundler adapter's temporary overlay does.
+    pluginConfigDir: options.pluginConfigDir ?? configDir,
+    plugins: options.plugins,
+    quiet: true,
+    resolvedProject: project,
+    singleThreaded: options.singleThreaded,
+    skipDiagnosticsCheck: !props.checked,
+    tsconfig,
+    ...(runtime === undefined
+      ? {}
+      : {
+          runtimeCacheDir: runtime.directory,
+          canChangeRuntimeBuild: runtime.canChange,
+          runtimeBuildRunDir: runtime.runDir,
+          bundleRuntimeOutputs: true,
+          deferRuntimePublication: (publication) => {
+            deferred = true;
+            runtime.defer({
+              step: () => {
+                const progress = publication.step();
+                if (progress === true) recordCacheFileUse(tsconfig);
+                return progress;
+              },
+              park: () => publication.park(),
+              request: () => publication.request(),
+            });
+          },
+        }),
+  });
+  if (result === undefined) return undefined;
+  if (runtime !== undefined && !deferred && result.status === 0)
+    recordCacheFileUse(tsconfig);
+  // An emit-only build reports its diagnostics through the exit status even
+  // though it wrote the JavaScript, so only an empty output fails it — the
+  // same rule the dependency lane applies to the package's other files.
+  const failed = props.checked
+    ? result.status !== 0
+    : !DependencyBuildGeneration.emittedAnything(props.emitDir);
+  if (failed) {
+    throw new Error(
+      [
+        props.checked
+          ? `ttsx: ${props.role} check failed for ${props.source}`
+          : `ttsx: ${props.role} build produced no output for ${props.source}`,
+        result.stderr ||
+          result.stdout ||
+          result.diagnostics
+            .map((diagnostic) => {
+              const code =
+                typeof diagnostic.code === "number"
+                  ? `TS${diagnostic.code}`
+                  : diagnostic.code;
+              const position =
+                diagnostic.file === null
+                  ? ""
+                  : `${diagnostic.file}${diagnostic.line === undefined ? "" : `(${diagnostic.line},${diagnostic.character ?? 1})`}: `;
+              return `${position}${diagnostic.category} ${code}: ${diagnostic.messageText}`;
+            })
+            .join("\n"),
+      ]
+        .filter((line) => line.trim().length !== 0)
+        .join("\n"),
+    );
+  }
+  // The root the compiler actually laid the outputs against: the one written
+  // above unless the command line forwarded another.
+  const effective = effectiveOptions?.("rootDir");
+  return {
+    emittedSources: result.emittedSources,
+    emittedSourceProofFailures: result.emittedSourceProofFailures,
+    bundledOutputs: result.bundledOutputs,
+    project,
+    rootDir:
+      typeof effective === "string"
+        ? path.resolve(project.root, effective)
+        : volumeRoot,
+  };
+}
+
+/**
+ * The root of the source's volume, in the spelling the runtime loads it by.
+ *
+ * `source` already carries the one spelling the runtime decided on. tsgo
+ * compares it against `rootDir` textually — `GetCommonSourceDirectory` takes
+ * `rootDir` verbatim and `ContainsPath` is lexical — so a mismatch here is not
+ * a near miss: the file counts as outside `rootDir`, and tsgo emits it to its
+ * own source path with the extension changed instead of under `outDir`, writing
+ * a `.js` and its map beside the user's `.ts` where nothing cleans them up.
+ */
+function sourceVolumeRoot(source: string): string {
+  return path.parse(
+    createFilesystemPathIdentityContext({
+      throwOnRealpathError: false,
+    }).resolve(source).path,
+  ).root;
+}
+
+/** The single-root config text, with the original's restated path options. */
+function overlayText(
+  props: Parameters<typeof buildSingleRootProject>[0],
+  original: ReturnType<typeof readProjectConfig>,
+  templateOptions: Record<string, unknown>,
+  volumeRoot: string,
+): string {
+  const config = singleRootProjectConfig({
+    tsconfig: original.path,
+    source: props.source,
+    volumeRoot,
+    checked: props.checked,
+  });
+  return JSON.stringify(
+    {
+      ...config,
+      compilerOptions: { ...templateOptions, ...config.compilerOptions },
+    },
+    null,
+    2,
+  );
+}
+
+/** The cache root a checked config is placed in, below the owning config. */
+function checkedConfigDirectory(configDir: string): string {
+  return fs.lstatSync(path.join(configDir, "node_modules"), {
+    throwIfNoEntry: false,
+  }) === undefined
+    ? resolveSourceBuildCachePaths(configDir, undefined, {}).root
+    : SourceBuildCacheLayout.defaultWorkspaceCachePath(
+        path.join(configDir, "node_modules", ".cache", "ttsc"),
+      );
 }
 
 /** Keep the original dependency search when placing a wrapper on disk. */

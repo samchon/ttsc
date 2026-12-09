@@ -2,9 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createFilesystemPathIdentityContext } from "../../../internal/pathIdentity/createFilesystemPathIdentityContext";
-import { outputText } from "../outputText";
-import { resolveTsgo } from "../resolveTsgo";
-import { spawnNative } from "../spawnNative";
+import { ProjectRootFiles } from "./ProjectRootFiles";
 import { readJsoncFile } from "./readJsoncFile";
 import { selectReferencedProject } from "./selectReferencedProject";
 
@@ -60,10 +58,10 @@ import { selectReferencedProject } from "./selectReferencedProject";
  * @evidence contracts/common.md#clear-and-simple-design Reference reading, compiler expansion and membership comparison have separate local responsibilities; discovery retains its original fallback when no referenced project contains the target.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Solution handling follows references and actual compiler root lists rather than guessed include patterns or named project layouts; stale cross-request answers are not preserved by compensating target checks.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership order, fallback, callbacks and lookup-scoped reuse, with parameter explanations separated from acknowledgments.
- * @evidence contracts/portability.md#os-neutral-implementation Node path operations select native config spellings, actual filesystem identity compares target and roots, and spawnNative owns executable representation rather than applying OS-name case guesses.
+ * @evidence contracts/portability.md#os-neutral-implementation Node path operations select native config spellings, actual filesystem identity compares target and roots, and ProjectRootFiles owns compiler invocation rather than applying OS-name case guesses.
  * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry. Decoding indexes each reported root spelling once per expansion. Exact membership costs one set lookup; an alias can require a scan with native identity queries. DFS stack depth follows the reference chain.
  * @evidence contracts/performance.md#reuse-equivalent-work The lookup reuses discovered reference edges and filesystem identity observations; visited keys prevent expansion of a repeated observed identity, while later requests rerun because paths alone cannot prove unchanged inheritance, directory membership or compiler selection, unless the caller keeps expansions for a lifetime its own builds already assume. A caller may also keep the configs that declare no reference: such an answer depends on that file alone, so it is reused only while the file's identity, size and both stamps are the ones it was read under. Best-effort identity cannot guarantee deduplication of every physical alias.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Identity maps, visited keys and root observations are lookup-local; only caller-supplied maps retain anything: root lists, one per config, and one metadata signature per config without references, for the caller's lifetime. Synchronous expansion delegates capture cleanup to spawnNative's finally path, whose cleanup failures are suppressed; output storage and child duration have no configured ceiling here. A nonterminating child prevents the lookup from finishing, rather than being released by this graph traversal.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Identity maps, visited keys and root observations are lookup-local; only caller-supplied maps retain anything: root lists, one per config, and one metadata signature per config without references, for the caller's lifetime. Synchronous expansion delegates capture cleanup to ProjectRootFiles and spawnNative's finally path, whose cleanup failures are suppressed; output storage and child duration have no configured ceiling here. A nonterminating child prevents the lookup from finishing, rather than being released by this graph traversal.
  */
 export function resolveOwningProjectConfig(props: {
   /** Absolute or invocation-relative spelling of the discovered config. */
@@ -90,7 +88,7 @@ export function resolveOwningProjectConfig(props: {
    * lifetime: ttsx builds each owning project once per process
    * (samchon/ttsc#1747).
    */
-  expansions?: Map<string, RootFiles>;
+  expansions?: Map<string, ProjectRootFiles.IRoots>;
 
   /**
    * Configs found to declare no reference, by path, with the metadata they had
@@ -134,12 +132,8 @@ export function resolveOwningProjectConfig(props: {
    * An exact spelling answers from the expansion's set. Alias lookups compare
    * current identities, since a link can change after the expansion.
    */
-  function listed(roots: RootFiles): boolean {
-    if (roots.files.has(file)) return true;
-    const target = identities.resolve(file).key;
-    for (const root of roots.files)
-      if (identities.resolve(root).key === target) return true;
-    return false;
+  function listed(roots: ProjectRootFiles.IRoots): boolean {
+    return ProjectRootFiles.lists(roots, file, identities);
   }
 
   /**
@@ -158,12 +152,15 @@ export function resolveOwningProjectConfig(props: {
     // Recent ctime permits one retry after a miss; it can reflect a metadata
     // change rather than creation and is not an atomic freshness proof. A kept
     // expansion taken before the file appeared is retried the same way.
-    return createdSince(props.file, roots.takenAt) && listed(expand(config));
+    return (
+      ProjectRootFiles.createdSince(props.file, roots.takenAt) &&
+      listed(expand(config))
+    );
   }
 
   /** Expand `config` now, and keep the expansion when the caller asked to. */
-  function expand(config: string): RootFiles {
-    const roots = rootFiles(config, props.binary, props.env);
+  function expand(config: string): ProjectRootFiles.IRoots {
+    const roots = ProjectRootFiles.expand(config, props.binary, props.env);
     props.expansions?.set(config, roots);
     return roots;
   }
@@ -246,91 +243,6 @@ function configSignature(config: string): string | undefined {
     ].join(":");
   } catch {
     return undefined;
-  }
-}
-
-/**
- * One compiler root-list observation and its wall-clock start time. The
- * timestamp permits one retry when the target was created during expansion.
- *
- * The set indexes the compiler's spellings. The caller owns its lifetime.
- */
-interface RootFiles {
-  /** Absolute paths, as the compiler listed them. */
-  files: ReadonlySet<string>;
-
-  /** `Date.now()` just before the compiler was asked. */
-  takenAt: number;
-}
-
-/**
- * The root files `config` expands to, as the compiler reports them. An empty
- * list when the compiler cannot load the config, which then owns nothing.
- *
- * There is no cross-request cache. The enclosing graph traversal expands each
- * visited project once, except for its single concurrent-target retry. Failed
- * invocations and malformed output remain retryable observations rather than
- * permanent empty project answers.
- *
- * `resolveTsgo` and `spawnNative` own executable selection and argument
- * boundaries. Only string file entries become native paths relative to the
- * config directory; include patterns and inherited options are interpreted by
- * the compiler itself.
- *
- * Each expansion uses one completed synchronous subprocess and linear decoding
- * of reported files. The caller owns graph deduplication and one binary
- * selection per project; output temporaries are not retained after decoding. No
- * include approximation or permanent failed answer substitutes for compiler
- * behavior.
- */
-function rootFiles(
-  config: string,
-  binary: string | undefined,
-  env: NodeJS.ProcessEnv | undefined,
-): RootFiles {
-  const takenAt = Date.now();
-  const files = new Set<string>();
-  try {
-    const directory = path.dirname(config);
-    const tsgo = resolveTsgo({ binary, cwd: directory, env });
-    const result = spawnNative(tsgo.binary, ["-p", config, "--showConfig"], {
-      cwd: directory,
-      env,
-      encoding: "utf8",
-    });
-    if (result.status === 0) {
-      const shown = JSON.parse(outputText(result.stdout)) as {
-        files?: unknown;
-      };
-      if (Array.isArray(shown.files)) {
-        for (const file of shown.files)
-          if (typeof file === "string")
-            files.add(path.resolve(directory, file));
-      }
-    }
-  } catch {
-    files.clear();
-  }
-  const roots = { files, takenAt };
-  return roots;
-}
-
-/**
- * Whether the target's reported metadata change time is at or after `time`.
- * Unlike modification time preserved by an ordinary copy, ctime can reveal
- * creation during compiler expansion. Filesystem clock precision can still
- * limit this race check; it is not a proof of an unchanged config snapshot.
- *
- * One native stat and millisecond comparison supplies this premise. Missing or
- * unreadable files supply no positive answer. Retry count stays with the
- * caller; this helper owns no retained handle, cache, shell probe or delayed
- * task.
- */
-function createdSince(file: string, time: number): boolean {
-  try {
-    return fs.statSync(file).ctimeMs >= time;
-  } catch {
-    return false;
   }
 }
 
