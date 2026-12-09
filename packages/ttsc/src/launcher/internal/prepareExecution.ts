@@ -6,7 +6,6 @@ import { EmitOwnershipIndex } from "../../compiler/internal/EmitOwnershipIndex";
 import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { privateRuntimeRootDir } from "../../compiler/internal/build/privateRuntimeRootDir";
 import { runBuild } from "../../compiler/internal/build/runBuild";
-import { ProjectRootFiles } from "../../compiler/internal/project/ProjectRootFiles";
 import { projectConsumerRoots } from "../../compiler/internal/project/projectConsumerRoots";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveOwningProjectConfig } from "../../compiler/internal/project/resolveOwningProjectConfig";
@@ -269,52 +268,21 @@ function emittedEntryOf(
 /**
  * Build what the program needs to run `entry`, and return its emitted entry.
  *
- * The whole project is built first, and the entry alone (`buildEntryProject`)
- * when the project does not select it. An entry whose build alone this store
- * kept is asked about first instead, since building the project for it would
- * compile, or restore, a program the run never loads:
- *
- * 1. Its stored build, when it still holds, serves the run. It was proven against
- *    the project's own config, so the project still leaves the entry out.
- * 2. Otherwise the project's stored build, when it holds, says whether the project
- *    selects the entry now, as it does for every entry.
- * 3. Otherwise the compiler's own root list of the project says so before anything
- *    compiles, and an entry it leaves out is built alone.
- *
- * Any other answer, or none, keeps the ordinary order. An entry the project
- * selects again has its kept config removed, so later runs skip the first
- * question.
+ * Every run checks the whole project first, as an uncached run does: a stored
+ * project build holds only for a passing check, and otherwise the project
+ * compiles, so a type error anywhere in it stops the run before the program
+ * starts. The entry alone (`buildEntryProject`) follows when the project does
+ * not select it. Either build is restored from the store while its stored build
+ * still holds.
  */
 function buildForEntry(
   context: ReturnType<typeof createProjectContext>,
   options: NonNullable<Parameters<typeof prepareExecution>[1]>,
   entry: string,
 ): string | null {
-  const alone = lookupEntryProject(context, options, entry);
-  if (alone === true) return emittedEntryOf(context, entry);
-  if (
-    alone === false &&
-    !buildProject(context, options, true) &&
-    ProjectRootFiles.contains({
-      config: context.tsconfig,
-      file: entry,
-      binary: options.binary,
-      env: SidecarEnvironment.merge(process.env, options.env),
-    }) === false
-  ) {
-    buildEntryProject(context, options, entry);
-    return emittedEntryOf(context, entry);
-  }
-  buildProject(context, options, false);
+  buildProject(context, options);
   const emitted = emittedEntryOf(context, entry);
-  if (emitted !== null) {
-    // The project selects the entry now; nothing need be built alone.
-    if (alone !== undefined)
-      buildSingleRootProject.forget(
-        entryProjectRequest(context, options, entry),
-      );
-    return emitted;
-  }
+  if (emitted !== null) return emitted;
   buildEntryProject(context, options, entry);
   return emittedEntryOf(context, entry);
 }
@@ -340,28 +308,6 @@ function buildEntryProject(
     request.emitDir,
     buildSingleRootProject(request),
   );
-}
-
-/**
- * Serve the entry from the build of it alone that the store kept: `true` when
- * the context now points at that build, `false` when its config was kept but
- * the store holds no build of it now, and `undefined` when none was kept.
- */
-function lookupEntryProject(
-  context: ReturnType<typeof createProjectContext>,
-  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
-  entry: string,
-): boolean | undefined {
-  const request = entryProjectRequest(context, options, entry);
-  if (request.runtime === undefined) return undefined;
-  const kept = buildSingleRootProject.lookup({
-    ...request,
-    runtime: request.runtime,
-  });
-  if (kept === undefined) return undefined;
-  if (kept.built === undefined) return false;
-  useEntryBuild(context, options, request.emitDir, kept.built);
-  return true;
 }
 
 /** The entry-alone request of this run, stored when the run has a store. */
@@ -725,16 +671,12 @@ function resolveRuntimeSourceRoot(
  * successful build publishes the completed context. Failure releases the
  * claimed generation and preserves the compiler's diagnostic output in the
  * thrown error.
- *
- * With `lookup`, only a build the runtime store holds completes the context,
- * and nothing compiles. Returns whether the context holds the project build.
  */
 function buildProject(
   context: ReturnType<typeof createProjectContext>,
   options: NonNullable<Parameters<typeof prepareExecution>[1]>,
-  lookup: boolean,
-): boolean {
-  if (context.built) return true;
+): void {
+  if (context.built) return;
 
   // A successful empty solution may write no directory. Own an empty output
   // container before compilation so its inventory can still prove exclusion
@@ -742,7 +684,7 @@ function buildProject(
   if (context.canChangeRuntimeRun?.(context.emitDir) === false)
     throw new Error(`ttsx: unsafe system runtime output: ${context.emitDir}`);
   fs.mkdirSync(context.emitDir, { recursive: true });
-  const result = (lookup ? runBuild.lookup : runBuild)({
+  const result = runBuild({
     binary: options.binary,
     checkers: options.checkers,
     cwd: context.root,
@@ -791,7 +733,6 @@ function buildProject(
           },
         }),
   });
-  if (result === undefined) return false;
   if (result.status === 0) {
     context.bundledOutputs = result.bundledOutputs;
     context.outputs = EmitOwnershipIndex.listOutputs(
@@ -806,7 +747,7 @@ function buildProject(
         : requireEmitProvenance(result.emittedSources, context.tsconfig);
     context.emittedSourceProofFailures = result.emittedSourceProofFailures;
     context.built = true;
-    return true;
+    return;
   }
 
   removeRuntimeOutput(

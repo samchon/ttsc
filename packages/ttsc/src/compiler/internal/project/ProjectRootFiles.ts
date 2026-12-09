@@ -130,43 +130,6 @@ export namespace ProjectRootFiles {
   }
 
   /**
-   * Whether `config`'s root files contain `file`, or `undefined` when the
-   * compiler could not answer. A file created while the compiler listed is
-   * asked about once more.
-   *
-   * @param props.config The config file.
-   * @param props.file The absolute file asked about.
-   * @param props.binary An explicit compiler executable.
-   * @param props.env The compiler's environment.
-   * @returns The compiler's answer, or `undefined`.
-   * @evidence contracts/common.md#principled-implementation The compiler's expansion answers; a recent change time permits one retry, as owning-project discovery does.
-   * @evidence contracts/common.md#clear-and-simple-design Expansion and listing composed once.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An incomplete expansion answers undefined, not "not a member".
-   * @evidence contracts/common.md#meaningful-documentation Parameters and result are stated.
-   * @evidence contracts/portability.md#os-neutral-implementation See expand and lists.
-   * @evidence contracts/performance.md#efficient-algorithms One expansion, rarely two.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call asks the compiler about the current configuration.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
-   */
-  export function contains(props: {
-    config: string;
-    file: string;
-    binary?: string;
-    env?: NodeJS.ProcessEnv;
-  }): boolean | undefined {
-    const identities = createFilesystemPathIdentityContext({
-      throwOnRealpathError: false,
-    });
-    const file = path.resolve(props.file);
-    let roots = expand(props.config, props.binary, props.env);
-    if (!roots.complete) return undefined;
-    if (lists(roots, file, identities)) return true;
-    if (!createdSince(file, roots.takenAt)) return false;
-    roots = expand(props.config, props.binary, props.env);
-    return roots.complete ? lists(roots, file, identities) : undefined;
-  }
-
-  /**
    * Whether the file's reported metadata change time is at or after `time`.
    * Unlike a modification time an ordinary copy preserves, ctime can reveal
    * creation during a compiler expansion; clock precision can still limit it.

@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { BuildExecution } from "../../compiler/internal/build/BuildExecution";
 import { PassthroughFlags } from "../../compiler/internal/build/PassthroughFlags";
-import type { RunBuildOptions } from "../../compiler/internal/build/RunBuildOptions";
 import type { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
@@ -177,7 +176,7 @@ export function buildSingleRootProject(props: {
     overlayText(props, readOriginal(), templateOptions, volumeRoot);
   const kept =
     props.runtime !== undefined && props.checked
-      ? keepConfig(props, readOriginal, overlay, true)
+      ? keepConfig(props, readOriginal, overlay)
       : undefined;
   if (kept !== undefined)
     return compile(
@@ -188,8 +187,7 @@ export function buildSingleRootProject(props: {
       kept,
       false,
       props.runtime,
-      runBuild,
-    )!;
+    );
   const inMemory = buildSingleRootInMemory({ ...props, options, volumeRoot });
   if (inMemory !== undefined) return inMemory;
   const configDir = path.dirname(readOriginal().path);
@@ -272,8 +270,7 @@ export function buildSingleRootProject(props: {
       tsconfig,
       virtualConfig,
       undefined,
-      runBuild,
-    )!;
+    );
   } finally {
     if (configDescriptor !== undefined) {
       try {
@@ -290,102 +287,6 @@ export function buildSingleRootProject(props: {
       } catch {
         // Preserve the result when cleanup of the acquired overlay fails.
       }
-    }
-  }
-}
-
-/**
- * The stored side of a checked single-root build: serving it from the runtime
- * build store without compiling, and dropping its kept config once its project
- * selects the root itself.
- *
- * @evidence contracts/common.md#principled-implementation Both members use the request and kept config of buildSingleRootProject itself; lookup leaves out only the producer (runBuild.lookup), and forget removes the kept config once the project selects the root so the hint stays true.
- * @evidence contracts/common.md#clear-and-simple-design Two members beside the build: the shared single-root setup with a lookup in place of the build, and one path computation with one removal.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither compiles or rewrites a config. A missing or different kept config answers undefined rather than being rewritten for a lookup, and a failed removal leaves a hint that costs a lookup, never a wrong build.
- * @evidence contracts/common.md#meaningful-documentation Each member states when it is called, what must already hold and what it answers.
- * @evidence contracts/portability.md#os-neutral-implementation The members use the build's native path, read and removal operations.
- * @evidence contracts/performance.md#efficient-algorithms A lookup is one config projection, one kept-config read and one store lookup; forget is one config parse and one removal.
- * @evidence contracts/performance.md#reuse-equivalent-work A lookup hit restores the stored build instead of compiling the root.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Forget releases the kept config, whose stored build then ages out of the store; a lookup retains nothing.
- */
-export namespace buildSingleRootProject {
-  /**
-   * The stored build of a checked root. Nothing is compiled and nothing is
-   * written: the root's kept config must already hold the bytes this request
-   * would give it, since a stored build was proven against those.
-   *
-   * @param props The request, as {@link buildSingleRootProject} takes it, with
-   *   the store that keeps it.
-   * @returns `undefined` when no kept config holds those bytes, so no build of
-   *   this request was stored; otherwise the stored build, `built` undefined
-   *   when the store holds none now.
-   */
-  export function lookup(
-    props: Parameters<typeof buildSingleRootProject>[0] & {
-      runtime: NonNullable<
-        Parameters<typeof buildSingleRootProject>[0]["runtime"]
-      >;
-    },
-  ): { built?: ReturnType<typeof buildSingleRootProject> } | undefined {
-    if (!props.checked) return undefined;
-    const options = props.options ?? {};
-    const volumeRoot = sourceVolumeRoot(props.source);
-    const templateOptions: Record<string, unknown> = {};
-    let original: ReturnType<typeof readProjectConfig> | undefined;
-    const readOriginal = () =>
-      (original ??= readProjectConfig(
-        {
-          cwd: props.projectRoot,
-          projectRoot: options.projectRoot,
-          tsconfig: props.tsconfig,
-        },
-        templateOptions,
-      ));
-    const kept = keepConfig(
-      props,
-      readOriginal,
-      () => overlayText(props, readOriginal(), templateOptions, volumeRoot),
-      false,
-    );
-    return kept === undefined
-      ? undefined
-      : {
-          built: compile(
-            props,
-            options,
-            readOriginal(),
-            volumeRoot,
-            kept,
-            false,
-            props.runtime,
-            runBuild.lookup,
-          ),
-        };
-  }
-
-  /**
-   * Remove the root's kept config, once its project selects the root itself and
-   * no build of it alone is needed. A later lookup of the root then answers at
-   * once that nothing was kept, instead of failing a store lookup on every
-   * run.
-   *
-   * @param props The request whose kept config goes.
-   */
-  export function forget(
-    props: Parameters<typeof buildSingleRootProject>[0],
-  ): void {
-    try {
-      const file = keptConfigFile(
-        props,
-        readProjectConfig({
-          cwd: props.projectRoot,
-          projectRoot: props.options?.projectRoot,
-          tsconfig: props.tsconfig,
-        }),
-      );
-      if (file !== undefined) fs.rmSync(file, { force: true });
-    } catch {
-      // The hint stays; the next run's lookup of it misses.
     }
   }
 }
@@ -408,7 +309,6 @@ function keepConfig(
   props: Parameters<typeof buildSingleRootProject>[0],
   readOriginal: () => ReturnType<typeof readProjectConfig>,
   overlay: () => string,
-  write: boolean,
 ): string | undefined {
   try {
     const file = keptConfigFile(props, readOriginal());
@@ -422,7 +322,6 @@ function keepConfig(
       if (!RuntimeFilesystem.isMissingPathError(error)) return undefined;
     }
     if (held === text) return file;
-    if (!write) return undefined;
     fs.mkdirSync(directory, { recursive: true });
     // Published by a rename, so a concurrent run reads one whole config.
     const staging = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
@@ -477,8 +376,7 @@ function compile(
   tsconfig: string,
   virtualConfig: boolean,
   runtime: Parameters<typeof buildSingleRootProject>[0]["runtime"],
-  produce: (options: RunBuildOptions) => TtscBuildResult | undefined,
-): ReturnType<typeof buildSingleRootProject> | undefined {
+): ReturnType<typeof buildSingleRootProject> {
   const configDir = path.dirname(original.path);
   const project = readProjectConfig({
     cwd: props.projectRoot,
@@ -497,7 +395,7 @@ function compile(
   // build left for parking is proven later against stamps taken before its
   // compile, so its use is recorded by the run that restores or adopts it.
   let deferred = false;
-  const result = produce({
+  const result = runBuild({
     binary: options.binary,
     checkers: options.checkers,
     cwd: props.projectRoot,
@@ -569,7 +467,6 @@ function compile(
               }),
         }),
   });
-  if (result === undefined) return undefined;
   if (
     runtime !== undefined &&
     runtime.parkIn === undefined &&

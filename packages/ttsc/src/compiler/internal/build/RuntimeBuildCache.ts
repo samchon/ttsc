@@ -56,67 +56,6 @@ export namespace RuntimeBuildCache {
   const FORMAT = "ttsx-runtime-build-v3";
   const MAX_BYTES = 128 * 1024 * 1024;
 
-  /**
-   * Reuse a proven private emit, or invoke the original producer once. Capture
-   * returns a deterministic complete input snapshot, or undefined to decline
-   * caching. With an identity and a replay, the snapshot is not captured: the
-   * identity names the request and the replay proves the stored result, and
-   * only a result carrying replayable observations is published under it.
-   * Either name holds one document per value of the environment variables a
-   * build recorded reading, read through `environmentValue`. Admission must
-   * validate the producer's extra input observations; the second argument is
-   * the output root that producer actually used. Cache IO or cache-admission
-   * failure costs reuse only. Errors thrown by the original build retain their
-   * normal failure policy. With `defer`, a fresh or adopted build returns
-   * before it is stored and the caller owns its publication. With `parkIn`, the
-   * run owner receives the park request through the private run directory,
-   * before any adoption takes a build from the store.
-   *
-   * A miss is produced by one run at a time. The producer holds the request's
-   * admission from the miss until its build is stored or parked: inline, when
-   * its publication settles, or when it parks. A run that misses meanwhile
-   * waits and looks again. A `parkIn` build, whose launcher parks it only when
-   * the program ends, publishes at once when a run is waiting for it. A run
-   * that adopts a parked build holds the admission, when free, until it is
-   * stored or parked again.
-   *
-   * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by an equal input snapshot or by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
-   * @evidence contracts/common.md#clear-and-simple-design Snapshot, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states complete-snapshot meaning, producer-root coordinates, callback error policy and recoverable cache IO.
-   * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses aliases, path.relative checks containment and native mkdir/write/rename preserve byte payloads and host path semantics.
-   * @evidence contracts/performance.md#efficient-algorithms Snapshot owners govern input work; a hit parses the record and the bundle's index, copies the bundle once and hashes its bodies once, with no text encoding of output bytes. Runtime hits place one bundle plus distinct directories instead of all output files; publication walks private fresh output and writes it once.
-   * @evidence contracts/performance.md#reuse-equivalent-work A format-and-snapshot digest, or a format-and-identity digest for a replayed proof, names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and, where used, the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second capture could protect. Every miss calls build once. and a run that missed while another produced the request looks again instead.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
-   */
-  export function run(props: RunRequest): TtscBuildResult {
-    return serve(props)!;
-  }
-
-  /**
-   * Serve the request from the store only: a fresh parked build, a record, or
-   * the published fallback, exactly as {@link run} finds them, or `undefined`
-   * when none holds. Nothing is built and no admission is taken, so a miss
-   * costs the lookup alone and leaves the caller to decide how to produce the
-   * build, if at all.
-   *
-   * @param props The request, without its producer.
-   * @returns The stored build, or `undefined` on a miss.
-   * @evidence contracts/common.md#principled-implementation The lookup is run's own, including its proofs and adoption of a parked build, which it then publishes as run would.
-   * @evidence contracts/common.md#clear-and-simple-design run without its producer: every point where run would build returns undefined instead.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An ineligible or unproven request answers undefined rather than a guessed result.
-   * @evidence contracts/common.md#meaningful-documentation The summary states what is served and what a miss costs.
-   * @evidence contracts/portability.md#os-neutral-implementation See run.
-   * @evidence contracts/performance.md#efficient-algorithms A hit costs run's hit; a miss costs the lookup without admission or compilation.
-   * @evidence contracts/performance.md#reuse-equivalent-work See run.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources See run; an adopted build's admission is held until its publication settles or parks.
-   */
-  export function lookup(
-    props: Omit<RunRequest, "build">,
-  ): TtscBuildResult | undefined {
-    return serve(props);
-  }
-
   /** A {@link run} request. */
   type RunRequest = {
     /** Collected single-file cache root, or undefined to bypass persistence. */
@@ -186,10 +125,40 @@ export namespace RuntimeBuildCache {
     environmentValue?: (name: string) => string | undefined;
   };
 
-  /** {@link run}, or {@link lookup} when the request has no producer. */
-  function serve(
-    props: Omit<RunRequest, "build"> & { build?: RunRequest["build"] },
-  ): TtscBuildResult | undefined {
+  /**
+   * Reuse a proven private emit, or invoke the original producer once. Capture
+   * returns a deterministic complete input snapshot, or undefined to decline
+   * caching. With an identity and a replay, the snapshot is not captured: the
+   * identity names the request and the replay proves the stored result, and
+   * only a result carrying replayable observations is published under it.
+   * Either name holds one document per value of the environment variables a
+   * build recorded reading, read through `environmentValue`. Admission must
+   * validate the producer's extra input observations; the second argument is
+   * the output root that producer actually used. Cache IO or cache-admission
+   * failure costs reuse only. Errors thrown by the original build retain their
+   * normal failure policy. With `defer`, a fresh or adopted build returns
+   * before it is stored and the caller owns its publication. With `parkIn`, the
+   * run owner receives the park request through the private run directory,
+   * before any adoption takes a build from the store.
+   *
+   * A miss is produced by one run at a time. The producer holds the request's
+   * admission from the miss until its build is stored or parked: inline, when
+   * its publication settles, or when it parks. A run that misses meanwhile
+   * waits and looks again. A `parkIn` build, whose launcher parks it only when
+   * the program ends, publishes at once when a run is waiting for it. A run
+   * that adopts a parked build holds the admission, when free, until it is
+   * stored or parked again.
+   *
+   * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by an equal input snapshot or by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
+   * @evidence contracts/common.md#clear-and-simple-design Snapshot, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states complete-snapshot meaning, producer-root coordinates, callback error policy and recoverable cache IO.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses aliases, path.relative checks containment and native mkdir/write/rename preserve byte payloads and host path semantics.
+   * @evidence contracts/performance.md#efficient-algorithms Snapshot owners govern input work; a hit parses the record and the bundle's index, copies the bundle once and hashes its bodies once, with no text encoding of output bytes. Runtime hits place one bundle plus distinct directories instead of all output files; publication walks private fresh output and writes it once.
+   * @evidence contracts/performance.md#reuse-equivalent-work A format-and-snapshot digest, or a format-and-identity digest for a replayed proof, names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and, where used, the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second capture could protect. Every miss calls build once. and a run that missed while another produced the request looks again instead.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
+   */
+  export function run(props: RunRequest): TtscBuildResult {
     const report = (
       outcome: string,
       reason?: string,
@@ -209,7 +178,7 @@ export namespace RuntimeBuildCache {
       });
     if (props.directory === undefined) {
       report("bypassed", "persistence-disabled");
-      return props.build?.();
+      return props.build();
     }
     // A replayed proof needs no input observation to find its document; a
     // snapshot proof is the document's name. Either states what the stored
@@ -310,10 +279,10 @@ export namespace RuntimeBuildCache {
     }
     if (proof === undefined) {
       report("ineligible", "input-snapshot-unavailable");
-      return props.build?.();
+      return props.build();
     }
     const directory = props.directory;
-    if (props.canChange?.(directory) === false) return props.build?.();
+    if (props.canChange?.(directory) === false) return props.build();
     const launcherAdopts =
       props.canChange !== undefined &&
       props.parkIn === undefined &&
@@ -326,7 +295,7 @@ export namespace RuntimeBuildCache {
       (parkReceiptRun !== undefined &&
         props.canChange?.(path.join(parkReceiptRun, PARKS_DIRNAME)) === false)
     )
-      return props.build?.();
+      return props.build();
     // A plugin's environment reads are reported by its build, after the
     // request is named, so they cannot name the request's document. Each build
     // is stored and parked under the identity and the values of exactly the
@@ -1232,7 +1201,7 @@ export namespace RuntimeBuildCache {
           }
         }
       }
-      if (receiptRefused) return props.build?.();
+      if (receiptRefused) return props.build();
       if (adopted !== undefined) {
         // The adopted build left the store; a run that misses it meanwhile
         // waits until it is stored or parked again rather than compiling.
@@ -1267,13 +1236,12 @@ export namespace RuntimeBuildCache {
       if (fallback !== undefined) return fallback;
     }
     if (missing) report("miss", "document-missing", key);
-    if (props.build === undefined) return undefined;
     // One run produces a request at a time. A run that missed while another
     // produced it looks again once that build is stored or parked.
     const admission = RuntimeBuildAdmission.enter(lockDir, props.canChange);
     if (admission === "retry") {
       report("waited", undefined, key);
-      return serve(props);
+      return run(props);
     }
     let handed = false;
     try {

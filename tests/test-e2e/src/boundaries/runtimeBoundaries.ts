@@ -17,6 +17,7 @@ import { test_runner_corpus_invalid_tsconfig_prevents_entry_execution } from "..
 import { test_ttsx_and_ttsc_follow_a_forwarded_root_dir } from "../features/ttsc/ttsx-runtime/test_ttsx_and_ttsc_follow_a_forwarded_root_dir";
 import { test_ttsx_beside_a_register_host_does_not_wait_for_its_build } from "../features/ttsc/ttsx-runtime/test_ttsx_beside_a_register_host_does_not_wait_for_its_build";
 import { test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it } from "../features/ttsc/ttsx-runtime/test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it";
+import { test_ttsx_checks_the_project_before_restoring_an_entry_outside_include } from "../features/ttsc/ttsx-runtime/test_ttsx_checks_the_project_before_restoring_an_entry_outside_include";
 import { test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type } from "../features/ttsc/ttsx-runtime/test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type";
 import { test_ttsx_classifies_the_entry_by_a_forwarded_module_flag } from "../features/ttsc/ttsx-runtime/test_ttsx_classifies_the_entry_by_a_forwarded_module_flag";
 import { test_ttsx_decorator_orphan_reexports_honor_the_owning_project } from "../features/ttsc/ttsx-runtime/test_ttsx_decorator_orphan_reexports_honor_the_owning_project";
@@ -30,7 +31,6 @@ import { test_ttsx_reclaims_the_directory_of_a_force_terminated_run } from "../f
 import { test_ttsx_register_executes_excluded_standard_decorators } from "../features/ttsc/ttsx-runtime/test_ttsx_register_executes_excluded_standard_decorators";
 import { test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes } from "../features/ttsc/ttsx-runtime/test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes";
 import { test_ttsx_resolves_config_dir_paths_for_an_installed_package_root } from "../features/ttsc/ttsx-runtime/test_ttsx_resolves_config_dir_paths_for_an_installed_package_root";
-import { test_ttsx_restores_an_entry_outside_include_without_its_project } from "../features/ttsc/ttsx-runtime/test_ttsx_restores_an_entry_outside_include_without_its_project";
 import { test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads } from "../features/ttsc/ttsx-runtime/test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads";
 import { test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it";
 import { test_ttsx_runs_a_source_file_the_entry_generates_at_runtime } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_a_source_file_the_entry_generates_at_runtime";
@@ -161,7 +161,7 @@ export async function runtimeBoundaries(
       inScenarioParent(() => {
         test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes();
         test_ttsx_runs_an_excluded_entry_under_the_project_compiler_options();
-        test_ttsx_restores_an_entry_outside_include_without_its_project();
+        test_ttsx_checks_the_project_before_restoring_an_entry_outside_include();
         test_ttsx_stops_on_a_type_error_in_a_required_source_no_checked_build_covered();
         test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it();
         test_ttsx_runs_a_source_file_the_entry_generates_at_runtime();
