@@ -130,6 +130,56 @@ func reparsedUnchangedFile(program *Program, previous *IncrementalProgram) bool 
   return false
 }
 
+// IncrementalDiagnostics answers program's whole-Program diagnostics through
+// the wrapper NewIncrementalProgram builds over previous, and returns that
+// wrapper for the next generation with the raw report.
+//
+// Upstream copies an unaffected file's semantic diagnostics with only their
+// message chains repopulated: a related location keeps the SourceFile it was
+// computed against. A file can leave and return to the same declaration
+// signature while its dependents stay unchecked, for example behind a syntax
+// error that stops the query before the semantic stage. Their reused
+// diagnostics then name a SourceFile this generation does not hold, whose
+// positions this generation's text need not have. A report that names such a
+// file is computed again without previous, as a cold load computes it.
+//
+// @evidence contracts/common.md#principled-implementation A reused report stands only when every SourceFile it names, related locations included, is program's own file at that path; otherwise the generation is computed from no previous state, which is a cold load's answer.
+// @evidence contracts/common.md#clear-and-simple-design One shim function owns wrapping, querying and the stale-file check, so every resident host answers by the same rule.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The check compares SourceFile identity from the compiler's own path index; no file, code or message is special-cased, and upstream's engine is not modified.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the upstream copy behavior, the sequence that exposes it and the fallback.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFile paths; no native operation runs here.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per named SourceFile across the report and its related locations; only a report naming a stale file pays for a second, whole-Program query.
+// @evidence contracts/performance.md#reuse-equivalent-work Diagnostics upstream proves unaffected are reused whenever they name current files, which is every generation outside the stale sequence.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The returned wrapper retains what NewIncrementalProgram documents; a wrapper discarded by the fallback is dropped with its report.
+func IncrementalDiagnostics(ctx context.Context, program *Program, previous *IncrementalProgram) (*IncrementalProgram, []*innerast.Diagnostic) {
+  wrapper := NewIncrementalProgram(program, previous)
+  report := incrementalReport(ctx, wrapper)
+  if previous != nil && !namesCurrentFiles(program, report) {
+    wrapper = NewIncrementalProgram(program, nil)
+    report = incrementalReport(ctx, wrapper)
+  }
+  return wrapper, report
+}
+
+// incrementalReport is wrapper's whole-Program report.
+func incrementalReport(ctx context.Context, wrapper *IncrementalProgram) []*innerast.Diagnostic {
+  return GetDiagnosticsOfAnyProgram(ctx, wrapper, nil, false, wrapper.GetBindDiagnostics, wrapper.GetSemanticDiagnostics)
+}
+
+// namesCurrentFiles reports whether every SourceFile the diagnostics and their
+// related locations name, at any depth, is program's own file at that path.
+func namesCurrentFiles(program *Program, diagnostics []*innerast.Diagnostic) bool {
+  for _, diagnostic := range diagnostics {
+    if file := diagnostic.File(); file != nil && program.GetSourceFileByPath(file.Path()) != file {
+      return false
+    }
+    if !namesCurrentFiles(program, diagnostic.RelatedInformation()) {
+      return false
+    }
+  }
+  return true
+}
+
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/typescript-go/internal/execute/incremental.getReferencedFiles
 func incrementalGetReferencedFiles(program *innercompiler.Program, file *innerast.SourceFile) *collections.Set[tspath.Path]
 

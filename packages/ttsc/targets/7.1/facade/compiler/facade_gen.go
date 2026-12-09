@@ -101,6 +101,10 @@ func HandleNoEmitOptions(p0 context.Context, p1 tsccompiler.ProgramLike, p2 []*t
   return tsccompiler.HandleNoEmitOptions(p0, p1, p2, p3)
 }
 
+func IncrementalDiagnostics(p0 context.Context, p1 *tsccompiler.Program, p2 *tsccompiler.IncrementalProgram) (*tsccompiler.IncrementalProgram, []*tscast.Diagnostic) {
+  return tsccompiler.IncrementalDiagnostics(p0, p1, p2)
+}
+
 type IncrementalProgram = tsccompiler.IncrementalProgram
 
 func LendParsedFiles(p0 *tsccompiler.Program, p1 tsccompiler.CompilerHost) (tsccompiler.CompilerHost, func()) {

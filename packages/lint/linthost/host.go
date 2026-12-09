@@ -1029,16 +1029,10 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
     )
     return shimcompiler.SortAndDeduplicateDiagnostics(raw)
   }
-  // An updated generation re-checks only what upstream marks affected.
-  p.incremental = shimcompiler.NewIncrementalProgram(p.tsProgram, p.incremental)
-  raw := shimcompiler.GetDiagnosticsOfAnyProgram(
-    ctx,
-    p.incremental,
-    nil,
-    false,
-    p.incremental.GetBindDiagnostics,
-    p.incremental.GetSemanticDiagnostics,
-  )
+  // An updated generation re-checks only what upstream marks affected,
+  // unless a reused diagnostic names a file this generation does not hold.
+  var raw []*shimast.Diagnostic
+  p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.tsProgram, p.incremental)
   return shimcompiler.SortAndDeduplicateDiagnostics(raw)
 }
 

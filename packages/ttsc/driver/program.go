@@ -1417,18 +1417,11 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     // found a global diagnostic; the generation's answer has not moved.
     raw = slices.Clone(p.wholeDiagnostics)
   } else if files == nil && p.IncrementalDiagnostics() {
-    // An updated generation re-checks only what upstream marks affected.
+    // An updated generation re-checks only what upstream marks affected,
+    // unless a reused diagnostic names a file this generation does not hold.
     // Text versions are what upstream compares, so ASTs a linked plugin
     // mutated never reuse.
-    p.incremental = shimcompiler.NewIncrementalProgram(p.TSProgram, p.incremental)
-    raw = shimcompiler.GetDiagnosticsOfAnyProgram(
-      ctx,
-      p.incremental,
-      nil,
-      false,
-      p.incremental.GetBindDiagnostics,
-      p.incremental.GetSemanticDiagnostics,
-    )
+    p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.TSProgram, p.incremental)
   } else if files == nil {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
