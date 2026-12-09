@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../E2ETrace";
+import { HeldTerminationSignals } from "../HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../OwnedSynchronousProcess";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
@@ -209,9 +210,13 @@ function queryWindowsDirectoryCaseSensitivityBytes(
     {},
     "path-case-probe",
     () =>
-      OwnedSynchronousProcess.launch("fsutil.exe", args, {
-        windowsHide: true,
-      }) ?? childProcess.spawnSync("fsutil.exe", args, { windowsHide: true }),
+      HeldTerminationSignals.whileChildRuns(
+        () =>
+          OwnedSynchronousProcess.launch("fsutil.exe", args, {
+            windowsHide: true,
+          }) ??
+          childProcess.spawnSync("fsutil.exe", args, { windowsHide: true }),
+      ),
   );
   return result.error === undefined &&
     result.status === 0 &&

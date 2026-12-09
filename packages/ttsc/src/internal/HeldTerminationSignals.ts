@@ -12,18 +12,25 @@
  * abandoned run's, which the next run sweeps. Listeners other code installed
  * are never touched, so a host program's own handling is unchanged.
  *
- * The held listeners come back only when the event loop turns, not when the
- * wait returns: until then they could not run anyway, and Node discards a
- * signal it caught but had not dispatched when the last listener of that signal
- * is removed. Restoring them between the polls of a wait would open a window in
+ * The held listeners come back when the event loop turns, not when the wait
+ * returns: until then they could not run anyway, and Node discards a signal it
+ * caught but had not dispatched when the last listener of that signal is
+ * removed. Restoring them between the polls of a wait would open a window in
  * which a signal is caught and then dropped by the next poll.
  *
- * @evidence contracts/common.md#principled-implementation Only a blocked process gives up its listeners, and only until its event loop can run them again; the default action is the operating system's own way to end a process that cannot run a handler.
- * @evidence contracts/common.md#clear-and-simple-design Three operations: hold a listener, run a blocking callback, and wait on a shared cell, the last two without the held listeners.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No signal is emulated or polled; a listener installed by anyone else stays, and every held listener returns on the next turn of the event loop.
- * @evidence contracts/common.md#meaningful-documentation Native prose states why a blocked listener cannot run, why restoration waits for the event loop, what ending at once leaves and who collects it.
+ * A synchronous wait for a child process is the exception, and brings them back
+ * before the child starts (`whileChildRuns`). A terminal interrupt reaches the
+ * child in the same process group, so that wait ends at once and the listeners
+ * then run their cleanup: a launcher stops its detached workers and removes its
+ * run instead of leaving them. Such a child often follows a wait in the same
+ * stretch, as a compile follows the runtime build admission.
+ *
+ * @evidence contracts/common.md#principled-implementation Only a process blocked on another process gives up its listeners, and only until its event loop can run them again or a child it waits for can be interrupted with it; the default action is the operating system's own way to end a process that cannot run a handler.
+ * @evidence contracts/common.md#clear-and-simple-design Four operations: hold a listener, run a blocking callback, wait on a shared cell, the last two without the held listeners, and run a child wait with them.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No signal is emulated or polled; a listener installed by anyone else stays, and every held listener returns on the next turn of the event loop or before a child wait, whichever comes first.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states why a blocked listener cannot run, why restoration waits for the event loop, why a child wait restores earlier, what ending at once leaves and who collects it.
  * @evidence contracts/portability.md#os-neutral-implementation process.on and removeListener restore each platform's default action through Node's own signal handling, Windows console control events included.
- * @evidence contracts/performance.md#efficient-algorithms One removal per held listener when a synchronous stretch first blocks, and one addition per held listener when the event loop turns; further waits in the same stretch cost one comparison.
+ * @evidence contracts/performance.md#efficient-algorithms One removal per held listener when a synchronous stretch first blocks, and one addition per held listener when the event loop turns or a child wait begins; further waits in the same stretch cost one comparison.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Listener bookkeeping computes nothing reusable.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each hold is released by the function it returns; the set holds one entry per held listener and at most one unreferenced restoration is pending.
  */
@@ -105,6 +112,27 @@ export namespace HeldTerminationSignals {
   ): "ok" | "not-equal" | "timed-out" {
     return whileBlocked(() => Atomics.wait(cell, index, value, timeout));
   }
+
+  /**
+   * Run `child`, a synchronous wait for a child process, with the held
+   * listeners installed: any a wait earlier in this synchronous stretch set
+   * aside come back before it starts.
+   *
+   * @param child The child process wait.
+   * @returns What `child` returned.
+   * @evidence contracts/common.md#principled-implementation A terminal interrupt ends the child and with it the wait, so the listeners run their cleanup on the next turn instead of the process ending without it.
+   * @evidence contracts/common.md#clear-and-simple-design The child wait is the callback; the listeners are restored before it runs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only held listeners set aside by this namespace come back, each once, and the pending restoration is cancelled so none is installed twice.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when listeners come back and why.
+   * @evidence contracts/portability.md#os-neutral-implementation process.on reinstalls Node's handling on POSIX and for Windows console control events.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the held listeners when they were set aside, one comparison otherwise.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Restoring listeners computes nothing reusable.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The pending immediate is cleared, so nothing outlives the call.
+   */
+  export function whileChildRuns<T>(child: () => T): T {
+    restore();
+    return child();
+  }
 }
 
 /** Remove the held listeners until the event loop turns again. */
@@ -112,11 +140,16 @@ function setAside(): void {
   if (restoration !== undefined || HELD.size === 0) return;
   for (const { signal, listener } of HELD)
     process.removeListener(signal, listener);
-  restoration = setImmediate(() => {
-    restoration = undefined;
-    for (const { signal, listener } of HELD) process.on(signal, listener);
-  });
+  restoration = setImmediate(restore);
   restoration.unref();
+}
+
+/** Return the held listeners a wait set aside, if any. */
+function restore(): void {
+  if (restoration === undefined) return;
+  clearImmediate(restoration);
+  restoration = undefined;
+  for (const { signal, listener } of HELD) process.on(signal, listener);
 }
 
 /** The listeners currently held. */

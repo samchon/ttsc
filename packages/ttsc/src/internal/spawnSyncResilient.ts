@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 
 import { E2ETrace } from "./E2ETrace";
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 import type { SpawnSyncOutputFiles } from "./SpawnSyncOutputFiles";
 import { isSpawnSyncFdExhaustion } from "./isSpawnSyncFdExhaustion";
@@ -47,9 +48,13 @@ export function spawnSyncResilient(
     options,
     "spawnSyncResilient",
   );
-  const result =
-    OwnedSynchronousProcess.launch(command, nativeArgs, options) ??
-    spawnSync(command, nativeArgs, options);
+  // A child wait keeps a launcher's termination listeners: an interrupt ends
+  // the child, and then the listeners clean up.
+  const result = HeldTerminationSignals.whileChildRuns(
+    () =>
+      OwnedSynchronousProcess.launch(command, nativeArgs, options) ??
+      spawnSync(command, nativeArgs, options),
+  );
   E2ETrace.result(trace, result);
   if (
     output === undefined ||
