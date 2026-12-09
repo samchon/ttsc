@@ -1,14 +1,42 @@
 name: evidence-2043
 
-# Temporary evidence for samchon/ttsc#2014: runs the #2043 guard on the fix's
-# parent (31ced519d) on Linux, where the defect shows. Not for merge.
+# Temporary evidence for samchon/ttsc#2014, not for merge. Each job checks out
+# one commit of perf/watch-incremental, adds one guard from evidence/, builds
+# what the guard loads and runs it on Linux, where these defects show.
 on: pull_request
 
 jobs:
-  base:
+  guard:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "#2043 base 31ced519d"
+            ref: 31ced519d5e1f091794c93afbc494ff138692124
+            test: test_runtime_dependency_prebuild_stop_ends_a_worker_with_the_compiler_it_runs
+          - name: "#2043 head 506bc2447"
+            ref: 506bc244736005fbba0b8e3df58201c8522798a7
+            test: test_runtime_dependency_prebuild_stop_ends_a_worker_with_the_compiler_it_runs
+          - name: "#2060 base 5449cf562"
+            ref: 5449cf5622a9f9d8805ca88934570a070eaa4796
+            test: test_ttsx_waiting_for_another_run_ends_on_a_termination_signal
+          - name: "#2062 base f3e47595b"
+            ref: f3e47595bae21668dea4affa3dda386053a512b7
+            test: test_ttsx_waiting_for_another_run_ends_on_a_termination_signal
+          - name: "#2060/#2062 head 506bc2447"
+            ref: 506bc244736005fbba0b8e3df58201c8522798a7
+            test: test_ttsx_waiting_for_another_run_ends_on_a_termination_signal
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: ev
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          path: repo
+      - run: cp "ev/evidence/${{ matrix.test }}.ts" repo/tests/test-ttsc/src/features/ttsx-runtime/
       - uses: pnpm/action-setup@v6
         with:
           version: 10.6.4
@@ -16,6 +44,14 @@ jobs:
         with:
           node-version: 24.x
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm --filter ttsc run build
-      - run: pnpm --filter @ttsc/test-ttsc start --include=test_runtime_dependency_prebuild_stop
+          cache-dependency-path: repo/pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: repo/packages/ttsc/go.mod
+          cache: false
+      - working-directory: repo
+        run: pnpm install --frozen-lockfile
+      - working-directory: repo
+        run: pnpm --filter ttsc run build && pnpm --filter @ttsc/linux-x64 run build
+      - working-directory: repo
+        run: pnpm --filter @ttsc/test-ttsc start --include=${{ matrix.test }}
