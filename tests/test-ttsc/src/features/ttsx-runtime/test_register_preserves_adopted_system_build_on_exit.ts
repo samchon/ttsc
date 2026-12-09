@@ -34,8 +34,15 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
     "../../../../../packages/ttsc/src/register.ts",
     import.meta.url,
   ).href;
+  // The host runs ttsc from its TypeScript sources, which its own hooks then
+  // serve: a deferred barrel first required inside a hook would be served by
+  // that hook while it loads, and read half-loaded. Both are loaded first.
   const buildPath = new URL(
     "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeBuildPath.ts",
+    import.meta.url,
+  ).href;
+  const servePath = new URL(
+    "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeServePath.ts",
     import.meta.url,
   ).href;
   const actor = new URL(
@@ -150,6 +157,8 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
           bootstrap,
           "--import",
           buildPath,
+          "--import",
+          servePath,
           "--import",
           register,
           entry,
