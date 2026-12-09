@@ -13,15 +13,15 @@ import path from "node:path";
  * let a type error elsewhere in the project through: the cached run exited 0
  * where an uncached one stopped before the program.
  *
- * 1. Run a script outside `include` that imports a project source, twice: sources
- *    written just before a compile are not settled enough to record, so the
- *    second run stores what the first only built.
- * 2. Run it again: the project's stored build and the entry's are both reused.
- * 3. Add a type error to a project source the script never imports, and run it:
+ * 1. Run a script outside `include` that imports a project source three times:
+ *    sources written just before a compile are not settled enough to record, so
+ *    the second run stores what the first only built, and the third reuses the
+ *    project's stored build and the entry's.
+ * 2. Add a type error to a project source the script never imports, and run it:
  *    the run stops before the program with the error.
- * 4. Remove the error and edit the imported source: both builds are produced
+ * 3. Remove the error and edit the imported source: both builds are produced
  *    again.
- * 5. Bring the script into `include` and run it: the project serves it, and the
+ * 4. Bring the script into `include` and run it: the project serves it, and the
  *    entry alone is not asked for.
  *
  * @evidence contracts/testing.md#behavioral-verification Real ttsx runs with the cache explanation channel on; the printed values, the exit status, the diagnostic and each run's decisions per project show what was checked, reused and produced.
