@@ -2,6 +2,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -108,8 +109,10 @@ export class AsyncWatchTopology {
         const waiting = this.pending.get(reply.id);
         if (waiting === undefined) return;
         this.pending.delete(reply.id);
+        // The worker serializes thrown values; restore them so callers
+        // receive an Error with its message, stack and causes.
         if (reply.ok) waiting.resolve();
-        else waiting.reject(reply.error);
+        else waiting.reject(restoreCompilerError(reply.error));
         return;
       }
       switch (reply.event) {
@@ -122,7 +125,10 @@ export class AsyncWatchTopology {
           this.callbacks.onTopologyChange();
           break;
         case "error":
-          this.callbacks.onError(reply.location, reply.error);
+          this.callbacks.onError(
+            reply.location,
+            restoreCompilerError(reply.error),
+          );
           break;
         case "roots":
           this.callbacks.onProjectInputWatchRoots?.(reply.roots);
