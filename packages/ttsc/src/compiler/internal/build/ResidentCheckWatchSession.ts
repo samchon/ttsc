@@ -14,6 +14,7 @@ import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCom
 import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
+import { CompilerProgramFiles } from "./CompilerProgramFiles";
 import { NativePluginArguments } from "./NativePluginArguments";
 import { PassthroughFlags } from "./PassthroughFlags";
 import type { ResidentCheckWatchChange } from "./ResidentCheckWatchChange";
@@ -1025,31 +1026,21 @@ function planTransformHost(
 }
 
 /**
- * Translate a resident host's Program files into the spellings the selected
- * compiler lists. A Go host reads the default libraries from its embedded
- * bundle (`bundled:///libs/<name>`), while the installed `tsc` reads and lists
- * the same files beside its executable; the topology must see one membership
- * whichever producer answered, or it would read the difference as a topology
- * change. A library that cannot be found there withdraws the whole report, and
- * the topology lists the project itself.
+ * A resident host's Program files as the selected compiler lists them
+ * (`CompilerProgramFiles.fromHost`), or none when the host reported none or
+ * named a bundled library the compiler lacks, so the topology lists the project
+ * itself.
  */
 function residentProgramFiles(
   files: readonly string[] | undefined,
   execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
 ): { programFiles?: readonly string[] } {
   if (files === undefined) return {};
-  const libraries = path.dirname(execution.tsgo.binary);
-  const resolved: string[] = [];
-  for (const file of files) {
-    if (!file.startsWith("bundled:///libs/")) {
-      resolved.push(file);
-      continue;
-    }
-    const library = path.join(libraries, file.slice("bundled:///libs/".length));
-    if (!fs.existsSync(library)) return {};
-    resolved.push(library);
-  }
-  return { programFiles: resolved };
+  const programFiles = CompilerProgramFiles.fromHost(
+    files,
+    execution.tsgo.binary,
+  );
+  return programFiles === undefined ? {} : { programFiles };
 }
 
 /**
