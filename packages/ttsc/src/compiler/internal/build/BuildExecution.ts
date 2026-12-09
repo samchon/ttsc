@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
@@ -1855,11 +1854,17 @@ export namespace BuildExecution {
     }
     // The driver writes the files of the Program it loaded for this project
     // there (driver.ProgramFilesEnv); a host that writes none leaves the watch
-    // to list.
+    // to list. The shared selector keeps it out of the user's repository when
+    // TEMP points inside it (#1888).
     const programFilesReport =
       options.reportProgramFiles === true &&
       (label === "ttsc.build" || label === "ttsc.check")
-        ? path.join(os.tmpdir(), `ttsc-program-files-${randomUUID()}.txt`)
+        ? path.join(
+            systemTempOutsideProject(execution.projectRoot, [
+              path.dirname(execution.tsconfig),
+            ]),
+            `ttsc-program-files-${randomUUID()}.txt`,
+          )
         : undefined;
     SidecarEnvironment.write(env, PROGRAM_FILES_ENV, programFilesReport);
     SidecarEnvironment.write(
