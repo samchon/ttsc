@@ -18,7 +18,7 @@ import { packageManifestProjection } from "../../../../../packages/ttsc/src/inte
  *    surrogate or nests past the compiler decoder's limit.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained projection runs on authored manifest bytes.
- * @evidence contracts/testing.md#independent-expectations The fields that must matter are the ones the pinned TypeScript-Go manifest type declares, written out literally; every other member is expected not to matter.
+ * @evidence contracts/testing.md#independent-expectations The fields that must matter are the top-level members the pinned TypeScript-Go decoders read, written out literally; every other member is expected not to matter.
  * @evidence contracts/testing.md#distinguishing-cases Unread members, each read member, duplicate, case and escape spellings, and every fallback shape separate a syntactic projection from a semantic or whole-text one.
  * @evidence contracts/testing.md#execution-ownership A pure source unit with no filesystem, compiler or process.
  */
@@ -80,6 +80,7 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
     "devDependencies",
     "peerDependencies",
     "optionalDependencies",
+    "typescript",
   ];
   const seen = new Set([original]);
   for (const field of fields) {

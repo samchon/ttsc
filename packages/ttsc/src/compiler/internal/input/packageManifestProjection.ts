@@ -4,11 +4,15 @@ import crypto from "node:crypto";
  * Hash the members of a `package.json` that the compiler reads, or return
  * `undefined` when only the whole text can stand for what it reads.
  *
- * The compiler parses a manifest into fourteen fields and ignores every other
- * member: `name`, `version`, `type`, `tsconfig`, `main`, `types`, `typings`,
- * `typesVersions`, `imports`, `exports` and the four dependency maps
- * (`internal/packagejson` of the pinned TypeScript-Go for both supported
- * compiler versions). Editing `scripts`, `description` or any other member
+ * The compiler decodes a manifest's top-level members and ignores every other
+ * one (`Parse` in `internal/packagejson` of the pinned TypeScript-Go): `name`,
+ * `version`, `type`, `tsconfig`, `main`, `types`, `typings`, `typesVersions`,
+ * `imports`, `exports` and the four dependency maps for both supported compiler
+ * versions, and `typescript`, whose `contentMapper` 7.1 reads. The projection
+ * keeps all fifteen for either version: a result is never proven across
+ * compilers, so 7.0 only loses reuse when an unread `typescript` member
+ * changes, while leaving it out would serve a stale 7.1 result for an edit of
+ * what 7.1 reads. Editing `scripts`, `description` or any other member
  * therefore changes nothing a compile reads as package metadata, yet a result
  * proven by the manifest's whole text was compiled again for it. A cached
  * result that read a `package.json` as package metadata may stand for its
@@ -32,7 +36,7 @@ import crypto from "node:crypto";
  *
  * @param bytes The manifest's bytes as read.
  * @returns A hex SHA-256 under a versioned domain, or `undefined`.
- * @evidence contracts/common.md#principled-implementation The fields are the ones the pinned compiler's manifest type declares for both supported versions, and every occurrence of each is kept verbatim, so equal projections mean equal compiler fields under any duplicate-name, case or escape rule; it stands only for a manifest read as package metadata, never for one the Program lists as a JSON module.
+ * @evidence contracts/common.md#principled-implementation The fields are the union of the top-level members the pinned compilers' manifest decoders read for both supported versions, and every occurrence of each is kept verbatim, so equal projections mean equal compiler fields under any duplicate-name, case or escape rule; it stands only for a manifest read as package metadata, never for one the Program lists as a JSON module.
  * @evidence contracts/common.md#clear-and-simple-design One pure function maps bytes to one hash; recording and replay call the same function.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No member is dropped for a recognized value, and any text whose decoding could differ from the compiler's falls back to the whole-text hash rather than being projected.
  * @evidence contracts/common.md#meaningful-documentation The prose names the fields, their source, the syntactic rule and each fallback.
@@ -66,7 +70,7 @@ export function packageManifestProjection(bytes: Buffer): string | undefined {
     .digest("hex");
 }
 
-/** The manifest fields the compiler reads, lower-cased. */
+/** The manifest members either supported compiler reads, lower-cased. */
 const FIELDS = new Set([
   "name",
   "version",
@@ -82,6 +86,7 @@ const FIELDS = new Set([
   "devdependencies",
   "peerdependencies",
   "optionaldependencies",
+  "typescript",
 ]);
 
 /** The compiler decoder's nesting limit, with room below it. */
