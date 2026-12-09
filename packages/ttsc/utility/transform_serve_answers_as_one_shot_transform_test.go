@@ -22,16 +22,19 @@ import (
 //
 //  1. Answer a project of three sources, then an edit, a type error, its fix,
 //     a declaration moved down without changing its signature, and a request
-//     carrying a compilation-snapshot document.
-//  2. After each request run `transform` once over the same files, with the
-//     same starting snapshot document where one is used.
-//  3. Require equal status, envelope, standard error and published document;
-//     after the first request require an unchanged source and a default
-//     library to keep their parsed files, and incremental diagnostics.
+//     carrying a compilation-snapshot document. Every request names its own
+//     temporary directory in its environment.
+//  2. After each request run `transform` once over the same files under the
+//     same environment, with the same starting snapshot document where one is
+//     used.
+//  3. Require equal status, envelope, standard error and published document,
+//     and the host's environment restored after each request; after the first
+//     request require an unchanged source and a default library to keep their
+//     parsed files, and incremental diagnostics.
 //
-// @evidence contracts/testing.md#behavioral-verification The real request handler answers each generation; its status, envelope text, framed standard error and published snapshot document are compared with RunTransformWithIO's over the same files.
-// @evidence contracts/testing.md#independent-expectations The one-shot command run after each step is the oracle; reuse is observed through the committed Program's own SourceFile pointers.
-// @evidence contracts/testing.md#distinguishing-cases The type error separates a failing from a passing generation, the moved declaration a reused diagnostic from a recomputed one, the snapshot document per-request from inherited state, and the unchanged source and library lending from reparsing.
+// @evidence contracts/testing.md#behavioral-verification The real request handler answers each generation; its status, envelope text, framed standard error and published snapshot document are compared with RunTransformWithIO's over the same files and environment.
+// @evidence contracts/testing.md#independent-expectations The one-shot command run after each step is the oracle; reuse is observed through the committed Program's own SourceFile pointers, and the environment through os.LookupEnv after the request.
+// @evidence contracts/testing.md#distinguishing-cases The type error separates a failing from a passing generation, the moved declaration a reused diagnostic from a recomputed one, the snapshot document a request-scoped variable from inherited state, and the unchanged source and library lending from reparsing.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the state it builds is closed and no native binary starts.
 func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
   root := t.TempDir()
@@ -46,13 +49,9 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
   write("src/consumer.ts", "import type { Foo } from \"./provider\";\nexport const f: Foo = { a: 1 };\n")
   other := write("src/other.ts", "export const other = 1;\n")
   args := []string{"--cwd", root, "--tsconfig", "tsconfig.json"}
-  opts, ok := parseHostOptions("transform-serve", args, nil, nil)
-  if !ok {
-    t.Fatal("transform-serve options rejected")
-  }
-  opts.incrementalDiagnostics = true
-  state := &transformServeState{opts: opts}
+  state := &transformServeState{}
   defer state.close()
+  temporary, hadTemporary := os.LookupEnv("TMPDIR")
 
   step := func(label, document string) {
     t.Helper()
@@ -63,8 +62,15 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
       writeCheckServeFile(t, serveSnapshot, document)
       writeCheckServeFile(t, coldSnapshot, document)
     }
+    // Each invocation names its own temporary directory, which the host's
+    // environment carries only while the request runs.
+    scratch := t.TempDir()
+    environment := map[string]*string{"TMPDIR": &scratch}
+    if serveSnapshot != "" {
+      environment["TTSC_COMPILATION_SNAPSHOT"] = &serveSnapshot
+    }
     var out, errOut bytes.Buffer
-    request := transformServeRequest{Nonce: "n-" + label, CompilationSnapshot: serveSnapshot}
+    request := transformServeRequest{Nonce: "n-" + label, Args: args, Environment: environment}
     if err := state.answer(request, json.NewEncoder(&out), &errOut); err != nil {
       t.Fatalf("%s: answer: %v", label, err)
     }
@@ -72,19 +78,23 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
     if err := json.Unmarshal(out.Bytes(), &response); err != nil || response.Nonce != request.Nonce {
       t.Fatalf("%s: response %q: %v", label, out.String(), err)
     }
+    if value, ok := os.LookupEnv("TMPDIR"); ok != hadTemporary || value != temporary {
+      t.Fatalf("%s: the request environment outlived the request: %q", label, value)
+    }
     stderr, framed := strings.CutSuffix(errOut.String(), transformServeStderrFrame(request.Nonce))
     if !framed {
       t.Fatalf("%s: standard error is not framed: %q", label, errOut.String())
     }
 
+    // The one-shot oracle runs under the same invocation environment.
+    t.Setenv("TMPDIR", scratch)
     if coldSnapshot != "" {
       t.Setenv("TTSC_COMPILATION_SNAPSHOT", coldSnapshot)
     }
     var coldOut, coldErr bytes.Buffer
     status := RunTransformWithIO(args, &coldOut, &coldErr)
-    if coldSnapshot != "" {
-      os.Unsetenv("TTSC_COMPILATION_SNAPSHOT")
-    }
+    restoreTemporary(hadTemporary, temporary)
+    os.Unsetenv("TTSC_COMPILATION_SNAPSHOT")
     if response.Status != status || response.Stdout != coldOut.String() || stderr != coldErr.String() {
       t.Fatalf("%s: resident %d %q %q, one-shot %d %q %q", label, response.Status, response.Stdout, stderr, status, coldOut.String(), coldErr.String())
     }
@@ -154,4 +164,13 @@ func committedLibrary(t *testing.T, state *transformServeState) any {
   }
   t.Fatal("the committed Program has no default library")
   return nil
+}
+
+// restoreTemporary puts TMPDIR back as it was before a one-shot comparison.
+func restoreTemporary(existed bool, value string) {
+  if existed {
+    os.Setenv("TMPDIR", value)
+  } else {
+    os.Unsetenv("TMPDIR")
+  }
 }

@@ -54,5 +54,5 @@ Usage:
   utility-host transform --tsconfig=tsconfig.json --plugins-json='[...]'
   utility-host serve --tsconfig=tsconfig.json --plugins-json='[...]'
   utility-host check-serve --tsconfig=tsconfig.json --plugins-json='[...]'
-  utility-host transform-serve --tsconfig=tsconfig.json --plugins-json='[...]'`)
+  utility-host transform-serve   (each stdin request carries its transform arguments)`)
 }

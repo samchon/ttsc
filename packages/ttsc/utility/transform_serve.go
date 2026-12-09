@@ -6,22 +6,27 @@ import (
   "encoding/json"
   "fmt"
   "io"
+  "os"
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// transformServeRequest asks the resident transform host for one generation,
-// the answer one `transform` command run would give at this moment.
+// transformServeRequest asks the resident transform host for one generation:
+// the answer one `transform` run would give at this moment.
 type transformServeRequest struct {
   // Nonce frames this generation's answer on both output streams. It must be
   // nonempty and should be unique, so plugin output cannot imitate a frame.
   Nonce string `json:"nonce"`
 
-  // CompilationSnapshot names the invocation's private compilation-snapshot
-  // document, which a one-shot command inherits as TTSC_COMPILATION_SNAPSHOT.
-  // Empty runs the generation without one.
-  CompilationSnapshot string `json:"compilationSnapshot,omitempty"`
+  // Args are the arguments the one-shot `transform` command would receive.
+  Args []string `json:"args"`
+
+  // Environment holds the variables this invocation sets differently from
+  // the host's own environment, null for unset. The launcher sends only the
+  // ones it allocates per invocation: the temporary directories and the
+  // compilation-snapshot document.
+  Environment map[string]*string `json:"environment,omitempty"`
 }
 
 // transformServeResponse is a generation's answer on standard output. Stdout is
@@ -43,11 +48,13 @@ func transformServeStderrFrame(nonce string) string {
 
 // RunTransformServe is the resident form of the `transform` command. It reads
 // newline-delimited transformServeRequest lines from in until EOF and answers
-// each with exactly what one `transform` run with the same arguments would
-// produce at that moment: the same status, envelope and standard error. The
-// envelope goes to out inside a transformServeResponse line; standard error is
-// written to errOut as the run would write it, followed by the request's
-// frame line.
+// each with exactly what one `transform` run with the request's arguments and
+// environment would produce at that moment: the same status, envelope and
+// standard error. The envelope goes to out inside a transformServeResponse
+// line; standard error is written to errOut as the run would write it,
+// followed by the request's frame line. The request's environment is the
+// process environment while it runs, so plugins and the processes they start
+// see the invocation's temporary directory, and is restored afterwards.
 //
 // Each request loads a fresh Program, as `tsc --watch` does for each change,
 // and the host keeps that Program for the next request when the driver would
@@ -61,30 +68,30 @@ func transformServeStderrFrame(nonce string) string {
 // Plugin state that a linked plugin keeps in package variables lives as long
 // as the host, as it does in the resident serve and check-serve hosts; a
 // one-shot run starts it fresh. The host never starts the batch runtime hook,
-// which belongs to a process that ends with its batch; the launcher starts it
-// without TTSC_BATCH. A request that cannot be decoded, or an output stream
-// that fails, ends the host with status 2; the launcher then retires it and
-// answers that generation with a one-shot run.
+// which belongs to a process that ends with its batch, so the launcher starts
+// it and sends requests without TTSC_BATCH. A request that cannot be decoded
+// or applied, or an output stream that fails, ends the host with status 2;
+// the launcher then retires it and answers that generation with a one-shot
+// run.
 //
-// @evidence contracts/common.md#principled-implementation One shared transformProject writes the envelope and diagnostics for both commands, so a resident answer is the one-shot answer for the same inputs; reuse is the driver's text-proven lending and upstream's incremental diagnostics, both refused for ASTs a linked plugin may have mutated.
-// @evidence contracts/common.md#clear-and-simple-design The loop decodes requests and frames answers; transformProject owns the generation and the driver owns reuse.
+// @evidence contracts/common.md#principled-implementation One shared transformProject writes the envelope and diagnostics for both commands under the invocation's own arguments and environment, so a resident answer is the one-shot answer for the same inputs; reuse is the driver's text-proven lending and upstream's incremental diagnostics, both refused for ASTs a linked plugin may have mutated.
+// @evidence contracts/common.md#clear-and-simple-design The loop decodes requests, scopes their environment and frames answers; transformProject owns the generation and the driver owns reuse.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is cached: every request loads, checks and prints a fresh Program, and a malformed request or broken stream ends the host instead of answering for an unknown request.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the reuse rule, the retained plugin state difference from a one-shot run, the batch hook and failure handling.
-// @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; paths in requests are the invocation's native document paths passed to the driver unchanged.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the scoped environment, the reuse rule, the retained plugin state difference from a one-shot run, the batch hook and failure handling.
+// @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules.
 // @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
 // @evidence contracts/performance.md#reuse-equivalent-work The kept Program lends its unchanged parsed files and per-file diagnostics to the next request under the driver's and upstream's proofs; nothing else is shared between requests.
 // @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; each request's snapshot document is published before its answer, the replaced Program is closed when the next commits, and EOF closes the last.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
-  opts, ok := parseHostOptions("transform-serve", args, out, errOut)
-  if !ok {
+  if len(args) != 0 {
+    fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
     return 2
   }
-  opts.incrementalDiagnostics = true
-  state := &transformServeState{opts: opts}
+  state := &transformServeState{}
   defer state.close()
   encoder := json.NewEncoder(out)
-  // ReadString imposes no line-length limit; a request is small, but a cap
-  // would be an arbitrary ceiling at which the resident host dies.
+  // ReadString imposes no line-length limit; a cap would be an arbitrary
+  // ceiling at which the resident host dies.
   reader := bufio.NewReader(in)
   for {
     raw, err := reader.ReadString('\n')
@@ -94,8 +101,8 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
         fmt.Fprintf(errOut, "ttsc utility transform-serve: invalid request: %q\n", line)
         return 2
       }
-      if writeErr := state.answer(request, encoder, errOut); writeErr != nil {
-        fmt.Fprintf(errOut, "ttsc utility transform-serve: write error: %v\n", writeErr)
+      if answerErr := state.answer(request, encoder, errOut); answerErr != nil {
+        fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", answerErr)
         return 2
       }
     }
@@ -111,19 +118,38 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
 
 // transformServeState holds the Program the next request borrows from.
 type transformServeState struct {
-  opts hostOptions
   // committed is the last generation's Program, kept only when it can lend.
   committed *driver.Program
 }
 
-// answer runs one generation and writes its frame and response.
+// answer runs one generation under the request's environment and writes its
+// frame and response.
 func (s *transformServeState) answer(request transformServeRequest, encoder *json.Encoder, errOut io.Writer) error {
-  opts := s.opts
+  restore, err := applyRequestEnvironment(request.Environment)
+  if err != nil {
+    return err
+  }
+  status, envelope := s.transform(request.Args, errOut)
+  restore()
+  if _, err := io.WriteString(errOut, transformServeStderrFrame(request.Nonce)); err != nil {
+    return fmt.Errorf("write error: %w", err)
+  }
+  if err := encoder.Encode(transformServeResponse{Nonce: request.Nonce, Status: status, Stdout: envelope}); err != nil {
+    return fmt.Errorf("write error: %w", err)
+  }
+  return nil
+}
+
+// transform runs `transform` with args, borrowing from the committed Program,
+// and commits the Program it loads.
+func (s *transformServeState) transform(args []string, errOut io.Writer) (int, string) {
   var envelope bytes.Buffer
-  opts.stdout = &envelope
-  opts.stderr = errOut
+  opts, ok := parseHostOptions("transform", args, &envelope, errOut)
+  if !ok {
+    return 2, envelope.String()
+  }
+  opts.incrementalDiagnostics = true
   opts.lendFrom = s.committed
-  opts.compilationSnapshot = request.CompilationSnapshot
   status, prog := transformProject(opts)
   if prog != nil {
     // The invocation ends with this answer and its coordinator removes the
@@ -132,27 +158,19 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
     _ = prog.PublishCompilationSnapshot()
     s.commit(prog)
   }
-  if _, err := io.WriteString(errOut, transformServeStderrFrame(request.Nonce)); err != nil {
-    return err
-  }
-  return encoder.Encode(transformServeResponse{
-    Nonce:  request.Nonce,
-    Status: status,
-    Stdout: envelope.String(),
-  })
+  return status, envelope.String()
 }
 
 // commit makes prog the Program the next request borrows from, or closes it
 // when no load would. A generation that loaded no Program keeps the last one,
 // whose files are still lent only where their text is unchanged.
 func (s *transformServeState) commit(prog *driver.Program) {
-  if !prog.CanLend() {
-    _ = prog.Close()
-    s.close()
+  s.close()
+  if prog.CanLend() {
+    s.committed = prog
     return
   }
-  s.close()
-  s.committed = prog
+  _ = prog.Close()
 }
 
 // close releases the committed Program.
@@ -161,4 +179,41 @@ func (s *transformServeState) close() {
     _ = s.committed.Close()
     s.committed = nil
   }
+}
+
+// applyRequestEnvironment sets each variable to its request value, unsetting
+// a null one, and returns the function that restores the previous values. A
+// variable that cannot be set restores the ones already set and fails.
+func applyRequestEnvironment(environment map[string]*string) (func(), error) {
+  type previous struct {
+    name    string
+    value   string
+    existed bool
+  }
+  var saved []previous
+  restore := func() {
+    for index := len(saved) - 1; index >= 0; index-- {
+      entry := saved[index]
+      if entry.existed {
+        _ = os.Setenv(entry.name, entry.value)
+      } else {
+        _ = os.Unsetenv(entry.name)
+      }
+    }
+  }
+  for name, value := range environment {
+    old, existed := os.LookupEnv(name)
+    saved = append(saved, previous{name: name, value: old, existed: existed})
+    var err error
+    if value == nil {
+      err = os.Unsetenv(name)
+    } else {
+      err = os.Setenv(name, *value)
+    }
+    if err != nil {
+      restore()
+      return nil, fmt.Errorf("invalid request environment %q: %w", name, err)
+    }
+  }
+  return restore, nil
 }

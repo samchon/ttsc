@@ -442,13 +442,6 @@ type LoadProgramOptions struct {
   // its next Program from the files it parsed. A Program whose linked plugins
   // may have changed its ASTs lends nothing. The load does not close it.
   LendFrom *Program
-
-  // CompilationSnapshot names the private compilation-snapshot document of
-  // the invocation this load belongs to. Empty uses TTSC_COMPILATION_SNAPSHOT,
-  // the channel a one-shot command inherits from its launcher; a resident host
-  // serves many invocations from one environment, so it names each request's
-  // document here instead.
-  CompilationSnapshot string
 }
 
 // lend wraps host so a Program built over it takes the files p parsed that
@@ -783,11 +776,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     return nil, nil, err
   }
   var snapshot *compilationSnapshotFS
-  filename := options.CompilationSnapshot
-  if filename == "" {
-    filename = os.Getenv("TTSC_COMPILATION_SNAPSHOT")
-  }
-  if filename != "" {
+  if filename := os.Getenv("TTSC_COMPILATION_SNAPSHOT"); filename != "" {
     var err error
     snapshot, err = openCompilationSnapshot(fs, filename)
     if err != nil {
