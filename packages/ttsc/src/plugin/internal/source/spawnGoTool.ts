@@ -12,6 +12,7 @@ import util from "node:util";
 import { captureProcessOutput } from "../../../compiler/internal/captureProcessOutput";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
@@ -129,9 +130,14 @@ function spawnGoToolProcess(
       nativeArgs,
       options,
       "windows-go-tool",
+      // A child wait keeps a launcher's termination listeners: an interrupt
+      // ends the build, and then the listeners clean up.
       () =>
-        OwnedSynchronousProcess.launch(goBinary, nativeArgs, options) ??
-        spawnSync(goBinary, nativeArgs, options),
+        HeldTerminationSignals.whileChildRuns(
+          () =>
+            OwnedSynchronousProcess.launch(goBinary, nativeArgs, options) ??
+            spawnSync(goBinary, nativeArgs, options),
+        ),
     );
   }
   // Supply the install-guidance ENOENT result when no regular wrapper candidate
@@ -161,9 +167,11 @@ function spawnGoToolProcess(
     // The /c payload is already one fully quoted Windows command line.
     windowsVerbatimArguments: true,
   };
-  const result =
-    OwnedSynchronousProcess.launch(command, commandArgs, wrapperOptions) ??
-    spawnSync(command, commandArgs, wrapperOptions);
+  const result = HeldTerminationSignals.whileChildRuns(
+    () =>
+      OwnedSynchronousProcess.launch(command, commandArgs, wrapperOptions) ??
+      spawnSync(command, commandArgs, wrapperOptions),
+  );
   E2ETrace.result(trace, result);
   return result;
 }

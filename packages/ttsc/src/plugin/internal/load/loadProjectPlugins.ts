@@ -10,6 +10,7 @@ import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createCanonicalTempDirectory } from "../../../internal/createCanonicalTempDirectory";
@@ -3082,10 +3083,13 @@ function spawnOwnedDescriptor(
   options: childProcess.SpawnSyncOptionsWithStringEncoding,
   additionalProjectRoots: readonly string[],
 ): childProcess.SpawnSyncReturns<string> {
-  return (
-    OwnedSynchronousProcess.launch<string>(command, args, {
-      ...options,
-      additionalProjectRoots,
-    }) ?? childProcess.spawnSync(command, args, options)
+  // A child wait keeps a launcher's termination listeners: an interrupt ends
+  // the evaluation, and then the listeners clean up.
+  return HeldTerminationSignals.whileChildRuns(
+    () =>
+      OwnedSynchronousProcess.launch<string>(command, args, {
+        ...options,
+        additionalProjectRoots,
+      }) ?? childProcess.spawnSync(command, args, options),
   );
 }
