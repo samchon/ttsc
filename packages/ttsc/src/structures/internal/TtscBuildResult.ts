@@ -99,7 +99,8 @@ export interface TtscBuildResult {
    * the members the compiler reads (`packageManifestProjection`), recorded from
    * the same bytes as its whole-text hash. A manifest whose whole text changed
    * still answers as recorded while this hash holds. Absent for a manifest only
-   * its whole text can stand for.
+   * its whole text can stand for, including one the Program imports as a JSON
+   * module.
    */
   manifestProjections?: Record<string, string>;
 

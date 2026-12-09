@@ -38,9 +38,11 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *   `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
  *   ancestor `package.json`, present or absent, is recorded. Beside the whole
- *   text of each manifest read, the members the compiler reads are hashed
- *   (`packageManifestProjection`), so an edit to any other member, such as
- *   `scripts`, is not a changed answer.
+ *   text of each manifest read as package metadata, the members the compiler
+ *   reads are hashed (`packageManifestProjection`), so an edit to any other
+ *   member, such as `scripts`, is not a changed answer. A `package.json` the
+ *   Program itself lists, imported as a JSON module, is checked and emitted
+ *   whole, so it gets no projection and any edit to it is a changed answer.
  * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
  *   type root, the declared `typeRoots` or else every ancestor
  *   `node_modules/@types`, and reads the manifest of each package there, so
@@ -68,8 +70,9 @@ export namespace CompilerTraceObservations {
    * @param props.compilerArgs The build's compiler arguments; restating the
    *   type options leaves the population unrecorded.
    * @param props.contents The content session hashing files as compiler text.
-   * @param props.manifests Receives, by path, the projection of each read
-   *   `package.json` taken from the bytes its recorded hash names.
+   * @param props.manifests Receives, by path, the projection of each
+   *   `package.json` read as package metadata and not listed in the Program,
+   *   taken from the bytes its recorded hash names.
    * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
@@ -117,8 +120,9 @@ export namespace CompilerTraceObservations {
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
     /**
-     * Receives, by path, the projection of each read `package.json` taken from
-     * the bytes its recorded hash names (`packageManifestProjection`).
+     * Receives, by path, the projection of each `package.json` read as package
+     * metadata and not listed in the Program, taken from the bytes its recorded
+     * hash names (`packageManifestProjection`).
      */
     manifests?: Record<string, string>;
   }): Generator<
@@ -222,9 +226,12 @@ export namespace CompilerTraceObservations {
         observation.readFile = { ok: true, hash };
         observation.realpath = { ok: true, path: physical! };
         delete observation.fileExists;
+        // A manifest the Program imports as a module is checked and emitted
+        // whole, so only its whole text stands for it.
         if (
           props.manifests !== undefined &&
-          path.basename(file) === "package.json"
+          path.basename(file) === "package.json" &&
+          !members.has(file)
         )
           recordManifest(file, hash, props.manifests);
       }

@@ -9,10 +9,13 @@ import crypto from "node:crypto";
  * `typesVersions`, `imports`, `exports` and the four dependency maps
  * (`internal/packagejson` of the pinned TypeScript-Go for both supported
  * compiler versions). Editing `scripts`, `description` or any other member
- * therefore changes nothing a compile reads, yet a result proven by the
- * manifest's whole text was compiled again for it. A cached result that read a
- * file named `package.json` may stand for its projection instead: equal
- * projections mean the compiler reads the same manifest.
+ * therefore changes nothing a compile reads as package metadata, yet a result
+ * proven by the manifest's whole text was compiled again for it. A cached
+ * result that read a `package.json` as package metadata may stand for its
+ * projection instead: equal projections mean the compiler reads the same
+ * manifest. A `package.json` the Program imports as a JSON module is checked
+ * and emitted whole, so only its whole text stands for it, and the caller takes
+ * no projection of it.
  *
  * The projection is syntactic, so no rule of the compiler's decoder is
  * reproduced: it is the raw text of every top-level member whose name is one of
@@ -29,7 +32,7 @@ import crypto from "node:crypto";
  *
  * @param bytes The manifest's bytes as read.
  * @returns A hex SHA-256 under a versioned domain, or `undefined`.
- * @evidence contracts/common.md#principled-implementation The fields are the ones the pinned compiler's manifest type declares for both supported versions, and every occurrence of each is kept verbatim, so equal projections mean equal compiler fields under any duplicate-name, case or escape rule.
+ * @evidence contracts/common.md#principled-implementation The fields are the ones the pinned compiler's manifest type declares for both supported versions, and every occurrence of each is kept verbatim, so equal projections mean equal compiler fields under any duplicate-name, case or escape rule; it stands only for a manifest read as package metadata, never for one the Program lists as a JSON module.
  * @evidence contracts/common.md#clear-and-simple-design One pure function maps bytes to one hash; recording and replay call the same function.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No member is dropped for a recognized value, and any text whose decoding could differ from the compiler's falls back to the whole-text hash rather than being projected.
  * @evidence contracts/common.md#meaningful-documentation The prose names the fields, their source, the syntactic rule and each fallback.

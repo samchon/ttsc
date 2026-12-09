@@ -206,10 +206,12 @@ export namespace RuntimeInputProof {
    * a file that now exists, an edit as a changed text hash.
    *
    * A read file's text hash comes from `contents`, which proves an unchanged
-   * file from its metadata and reads only one that moved. A `package.json`
-   * whose text moved still holds when the members the compiler reads hash as
-   * recorded in `manifests`. Paths inside `excluded`, the producer's own
-   * private output root, are not inputs.
+   * file from its metadata and reads only one that moved. A `package.json` read
+   * as package metadata whose text moved still holds when the members the
+   * compiler reads hash as recorded in `manifests`; the producer records no
+   * projection for one the Program imports as a JSON module, whose whole text
+   * is checked and emitted. Paths inside `excluded`, the producer's own private
+   * output root, are not inputs.
    *
    * @param observations The stored result's complete observation population.
    * @param excluded The private output root of the build that produced it.
@@ -380,8 +382,8 @@ export namespace RuntimeInputProof {
 
   /**
    * Whether a manifest whose whole text changed still holds every member the
-   * compiler reads as recorded. Only a manifest recorded with a projection can;
-   * any other changed file is a moved answer.
+   * compiler reads as recorded. Only a manifest recorded with a projection can,
+   * which a Program member never is; any other changed file is a moved answer.
    */
   function manifestHolds(
     file: string,
