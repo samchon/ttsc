@@ -33,18 +33,26 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    assert it is signalled at once; then register the current state and assert
  *    the moves stop.
  * 4. Register a stale delivery, then the current state in a new pass, and assert
- *    the bridge owes the signal for the rest of that pass and the next, and not
- *    for the one after; then close the bridge with moves still owed to another
- *    record, and assert it writes nothing more.
+ *    the bridge owes the signal for the rest of that pass and not for the next,
+ *    since every module of a pass that began owing it ran.
+ * 5. Begin a pass, register a stale delivery in it, then the current state, and
+ *    assert the bridge owes the signal for the rest of that pass and the next,
+ *    and not for the one after; then close the bridge with moves still owed to
+ *    another record, and assert it writes nothing more.
+ * 6. On a bridge whose observer hears an emitted change, change an input in a pass
+ *    that settled no module yet, answer it, and assert the next pass owes
+ *    nothing; then change it after the bridge told the host it may serve a
+ *    cached module, answer it, and assert the next pass owes the signal and the
+ *    one after does not.
  *
  * @evidence contracts/testing.md#behavioral-verification
- *   Authored bridge registers stale and current predicate evidence; literal signal counts and owed-state assertions verify immediate and repeated moves, pass debt and cessation after close.
+ *   Authored bridges register stale and current predicate evidence and hear emitted changes to an actual file; literal signal counts and owed-state assertions verify immediate and repeated moves, pass debt and cessation after close.
  * @evidence contracts/testing.md#independent-expectations
- *   A stale delivery must signal until a current-state registration answers it. The answer still owes its current and next host passes so earlier cached modules cannot remain stale; a closed bridge must write nothing.
+ *   A stale delivery must signal until a current-state registration answers it. The answer owes the rest of its pass; a signal raised after a module of that pass was delivered or served from the cache also owes the next pass so that module cannot remain stale, while one owed at the pass's start or heard before the pass settled any module does not; a closed bridge must write nothing.
  * @evidence contracts/testing.md#distinguishing-cases
- *   Covers stale initial evidence, identical generation registration, a new stale generation, a current answer, current/next/following pass debt and a closed bridge with another outstanding record.
+ *   Covers stale initial evidence, identical generation registration, a new stale generation, a current answer, pass debt for a signal owed at the pass's start, one heard before any settlement, one raised after a delivery and one raised after a cache answer, and a closed bridge with another outstanding record.
  * @evidence contracts/testing.md#execution-ownership
- *   test_watch_bridge_moves_the_record_until_the_project_runs_again calls openHostWatchBridge.register/begin/owes/close with quiet observation doubles and actual temporary records; this entry owns scheduled signal assertions and final closure without a build host.
+ *   test_watch_bridge_moves_the_record_until_the_project_runs_again calls openHostWatchBridge.register/begin/owes/close with quiet and emitting observation doubles and actual temporary records; this entry owns scheduled signal assertions and final closure of both bridges without a build host.
  */
 export async function test_watch_bridge_moves_the_record_until_the_project_runs_again(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -123,13 +131,31 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
     );
 
     // A host that asks per module whether its cache may serve it is answered
-    // for the pass the signal was answered in and the next: the delivery that
-    // answered vouches for the state, not for the modules its pass served
-    // before it, and the next pass runs them all.
+    // for the rest of the pass the signal was answered in: the delivery that
+    // answered vouches for the state, not for the modules its pass served from
+    // the cache before it. A signal owed when that pass began served it none,
+    // so the debt ends with the pass.
     bridge.register(record, recorded(true));
     assert.ok(bridge.owes(), "a stale delivery owes the signal");
-    const pass = bridge.begin();
-    bridge.register(record, recorded(false), false, pass);
+    const owedAtStart = bridge.begin();
+    bridge.register(record, recorded(false), false, owedAtStart);
+    assert.ok(
+      bridge.owes(),
+      "the delivery that answered it still owes the rest of its pass",
+    );
+    bridge.begin();
+    assert.equal(
+      bridge.owes(),
+      false,
+      "a pass that began owing the signal ran every module, so the next owes nothing",
+    );
+
+    // A signal raised after a module of the pass was delivered found that
+    // module on the old state, and the next pass runs them all.
+    const deliveredFirst = bridge.begin();
+    bridge.register(record, recorded(true));
+    assert.ok(bridge.owes(), "a stale delivery in the pass owes the signal");
+    bridge.register(record, recorded(false), false, deliveredFirst);
     assert.ok(
       bridge.owes(),
       "the delivery that answered it still owes the rest of its pass",
@@ -137,7 +163,7 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
     bridge.begin();
     assert.ok(
       bridge.owes(),
-      "and the next pass, which runs the modules served before the answer",
+      "and the next pass, which runs the module delivered before the change",
     );
     bridge.begin();
     assert.equal(bridge.owes(), false, "the pass after that owes nothing");
@@ -165,5 +191,79 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
     );
   } finally {
     await bridge.close();
+  }
+
+  // Signals the observer raises from a change it hears while a pass runs.
+  let emit!: (event: string, file: string | null) => void;
+  const heard = openHostWatchBridge(root, {
+    caseSensitive: () => true,
+    poll: () => ({ close: () => undefined }),
+    watch: (_root, listener) => {
+      emit = listener;
+      return { close: () => undefined };
+    },
+  });
+  const flag = path.join(root, "src", "flag.d.ts");
+  const read = (exists: boolean) => [
+    {
+      evidence: {
+        identity: flag,
+        missing: !exists,
+        state: {
+          codec: "predicates" as const,
+          observation: { fileExists: exists },
+        },
+      },
+      file: flag,
+    },
+  ];
+  const change = async (edit: () => void): Promise<void> => {
+    const before = signal();
+    edit();
+    emit("change", flag);
+    const end = performance.now() + 3_000;
+    while (signal() === before && performance.now() < end) await wait(5);
+    assert.notEqual(signal(), before, "the observer heard the change");
+  };
+  try {
+    fs.mkdirSync(path.dirname(flag), { recursive: true });
+    fs.writeFileSync(flag, "declare const flag: 1;\n");
+    heard.register(record, read(true), false, heard.begin());
+
+    // A change heard before the pass settled any module, served or
+    // delivered, left none of them on the old state.
+    const unsettled = heard.begin();
+    await change(() => fs.unlinkSync(flag));
+    heard.register(record, read(false), false, unsettled);
+    assert.ok(
+      heard.owes(),
+      "the delivery that answered it still owes the rest of its pass",
+    );
+    heard.begin();
+    assert.equal(
+      heard.owes(),
+      false,
+      "a change heard before the pass settled a module owes the next pass nothing",
+    );
+
+    // A change heard after the host was told it may serve a module from its
+    // cache found that module on the old state.
+    const served = heard.begin();
+    assert.equal(heard.owes(), false, "the host may serve a cached module");
+    await change(() => fs.writeFileSync(flag, "declare const flag: 2;\n"));
+    heard.register(record, read(true), false, served);
+    assert.ok(
+      heard.owes(),
+      "the delivery that answered it still owes the rest of its pass",
+    );
+    heard.begin();
+    assert.ok(
+      heard.owes(),
+      "and the next pass, which runs the module served before the change",
+    );
+    heard.begin();
+    assert.equal(heard.owes(), false, "the pass after that owes nothing");
+  } finally {
+    await heard.close();
   }
 }
