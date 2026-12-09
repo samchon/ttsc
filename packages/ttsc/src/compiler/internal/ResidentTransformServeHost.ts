@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
 
+import { StreamSequenceSearch } from "./StreamSequenceSearch";
 import { ensureExecutable } from "./ensureExecutable";
 
 /**
@@ -27,14 +28,12 @@ import { ensureExecutable } from "./ensureExecutable";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is cached and no output is dropped: bytes before a frame belong to its generation, and an unframed stream fails the host.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the reconstructed result, failure handling and lifetime.
  * @evidence contracts/portability.md#os-neutral-implementation The child starts from an argv array without a shell, a script binary runs under process.execPath as spawnNative runs it, and streams are decoded as UTF-8 once per generation.
- * @evidence contracts/performance.md#efficient-algorithms Each chunk is appended once and scanned for its generation's frame; decoding happens once per generation.
+ * @evidence contracts/performance.md#efficient-algorithms Each stream's chunks are kept as they arrive and searched once from where the previous chunk left off (StreamSequenceSearch), so a generation costs time linear in its output; the streams are joined and decoded once when it settles.
  * @evidence contracts/performance.md#reuse-equivalent-work The process serves every generation sent to it; reuse inside a generation belongs to the host's driver.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Buffered output is the current generation's; bytes arriving while idle are discarded. dispose closes the input and kills the child; the child and its pipes are referenced only while a generation is pending, so an idle host does not keep the process alive.
  */
 export class ResidentTransformServeHost {
   private readonly child: ChildProcess;
-  private stdout = Buffer.alloc(0);
-  private stderr = Buffer.alloc(0);
   private pending: Pending | undefined;
   private dead = false;
 
@@ -72,12 +71,12 @@ export class ResidentTransformServeHost {
     this.hold(false);
     this.child.stdout?.on("data", (chunk: Buffer) => {
       if (this.pending === undefined) return;
-      this.stdout = Buffer.concat([this.stdout, chunk]);
+      this.pending.stdout.push(chunk);
       this.settle();
     });
     this.child.stderr?.on("data", (chunk: Buffer) => {
       if (this.pending === undefined) return;
-      this.stderr = Buffer.concat([this.stderr, chunk]);
+      this.pending.stderr.push(chunk);
       this.settle();
     });
     this.child.on("error", () => this.fail());
@@ -125,12 +124,15 @@ export class ResidentTransformServeHost {
     const nonce = crypto.randomUUID();
     return new Promise((resolve) => {
       this.pending = {
-        frame: Buffer.from(`ttsc-transform-serve:${nonce}\n`),
-        marker: Buffer.from(`{"ttscTransformServe":${JSON.stringify(nonce)},`),
+        stdout: new StreamSequenceSearch([
+          Buffer.from(`{"ttscTransformServe":${JSON.stringify(nonce)},`),
+          NEWLINE,
+        ]),
+        stderr: new StreamSequenceSearch([
+          Buffer.from(`ttsc-transform-serve:${nonce}\n`),
+        ]),
         resolve,
       };
-      this.stdout = Buffer.alloc(0);
-      this.stderr = Buffer.alloc(0);
       this.hold(true);
       stdin.write(
         `${JSON.stringify({ nonce, args, environment })}\n`,
@@ -162,16 +164,13 @@ export class ResidentTransformServeHost {
   private settle(): void {
     const pending = this.pending;
     if (pending === undefined) return;
-    const errorEnd = this.stderr.indexOf(pending.frame);
-    const markerAt = this.stdout.indexOf(pending.marker);
-    if (errorEnd === -1 || markerAt === -1) return;
-    const lineEnd = this.stdout.indexOf(0x0a, markerAt);
-    if (lineEnd === -1) return;
+    if (!pending.stdout.found || !pending.stderr.found) return;
+    const [markerAt, lineEnd] = pending.stdout.positions as [number, number];
+    const errorEnd = pending.stderr.positions[0]!;
+    const stdout = pending.stdout.bytes();
     let reply: { status?: unknown; stdout?: unknown };
     try {
-      reply = JSON.parse(
-        this.stdout.subarray(markerAt, lineEnd).toString("utf8"),
-      );
+      reply = JSON.parse(stdout.subarray(markerAt, lineEnd).toString("utf8"));
     } catch {
       this.fail();
       return;
@@ -182,12 +181,10 @@ export class ResidentTransformServeHost {
     }
     const answer: ResidentTransformServeHost.IAnswer = {
       status: reply.status,
-      stdout: this.stdout.subarray(0, markerAt).toString("utf8") + reply.stdout,
-      stderr: this.stderr.subarray(0, errorEnd).toString("utf8"),
+      stdout: stdout.subarray(0, markerAt).toString("utf8") + reply.stdout,
+      stderr: pending.stderr.bytes().subarray(0, errorEnd).toString("utf8"),
     };
     this.pending = undefined;
-    this.stdout = Buffer.alloc(0);
-    this.stderr = Buffer.alloc(0);
     this.hold(false);
     pending.resolve(answer);
   }
@@ -222,8 +219,6 @@ export class ResidentTransformServeHost {
     }
     const pending = this.pending;
     this.pending = undefined;
-    this.stdout = Buffer.alloc(0);
-    this.stderr = Buffer.alloc(0);
     this.hold(false);
     pending?.resolve(undefined);
   }
@@ -253,12 +248,14 @@ export namespace ResidentTransformServeHost {
   }
 }
 
-interface Pending {
-  /** The line ending this generation's standard error. */
-  frame: Buffer;
+const NEWLINE = Buffer.from("\n");
 
-  /** The start of this generation's response line. */
-  marker: Buffer;
+interface Pending {
+  /** This generation's standard output, searched for its response line. */
+  stdout: StreamSequenceSearch;
+
+  /** This generation's standard error, searched for the line ending it. */
+  stderr: StreamSequenceSearch;
 
   resolve(answer: ResidentTransformServeHost.IAnswer | undefined): void;
 }
