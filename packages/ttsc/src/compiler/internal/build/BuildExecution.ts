@@ -1881,7 +1881,10 @@ export namespace BuildExecution {
         res.status !== null &&
         res.signal === null
       )
-        programFiles = readProgramFilesReport(programFilesReport);
+        programFiles = readProgramFilesReport(
+          programFilesReport,
+          execution.tsgo.binary,
+        );
     } finally {
       if (programFilesReport !== undefined)
         fs.rmSync(programFilesReport, { force: true });
@@ -2116,19 +2119,23 @@ const PROGRAM_FILES_ENV = "TTSC_PROGRAM_FILES";
 const PROGRAM_FILES_CONFIG_ENV = "TTSC_PROGRAM_FILES_CONFIG";
 
 /**
- * Read a host's Program file report, one absolute path per line, or nothing
- * when the host wrote none.
+ * Read a host's Program file report, one file per line, spelled as the selected
+ * compiler lists it; or nothing when the host wrote none, or named a default
+ * library the compiler does not have.
  */
-function readProgramFilesReport(report: string): string[] | undefined {
+function readProgramFilesReport(
+  report: string,
+  compilerBinary: string,
+): string[] | undefined {
   let text: string;
   try {
     text = fs.readFileSync(report, "utf8");
   } catch {
     return undefined;
   }
-  const files = text
-    .split(/\r?\n/)
-    .filter((line) => line.length !== 0)
-    .map((line) => path.resolve(line));
-  return files.length === 0 ? undefined : files;
+  const lines = text.split(/\r?\n/).filter((line) => line.length !== 0);
+  if (lines.length === 0) return undefined;
+  return CompilerProgramFiles.fromHost(lines, compilerBinary)?.map((file) =>
+    path.resolve(file),
+  );
 }

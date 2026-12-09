@@ -20,10 +20,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    file is removed.
  * 2. Run it without `reportProgramFiles`: the host receives no report path, even
  *    one its own environment carried, and the result carries no files.
+ * 3. Let the host report a default library by its bundled name, as a Go host does:
+ *    the result names the selected compiler's file beside its executable.
+ * 4. Let it report a bundled library the compiler lacks: the result carries no
+ *    files, so the watch lists the project itself.
+ *
+ * A host's bundled name once reached the watch resolved as a relative path, and
+ * the watch failed on `bundled:/libs/...`.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runNativePluginCommand against a script host that records its environment and writes the report it was asked for.
- * @evidence contracts/testing.md#independent-expectations The script writes literal paths, which the result must carry resolved; the project is the execution's config.
- * @evidence contracts/testing.md#distinguishing-cases A build with and without the request separates a reported membership from none, and an inherited report path must not reach a host nobody asked.
+ * @evidence contracts/testing.md#independent-expectations The script writes literal paths, which the result must carry resolved; the project is the execution's config, and a bundled library is the literal file the test placed beside the compiler.
+ * @evidence contracts/testing.md#distinguishing-cases A build with and without the request separates a reported membership from none, and an inherited report path must not reach a host nobody asked; a bundled library the compiler has and one it lacks separate translation from withdrawal.
  * @evidence contracts/testing.md#execution-ownership One source unit runs a temporary script host through Node in its own temporary project; no native compiler or Go build starts.
  */
 export function test_native_plugin_command_reports_the_hosts_program_files(): void {
@@ -41,14 +48,20 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
       "const report = process.env.TTSC_PROGRAM_FILES;",
       "const config = process.env.TTSC_PROGRAM_FILES_CONFIG;",
       `fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ report: report ?? null, config: config ?? null }));`,
-      `if (report) fs.writeFileSync(report, ${JSON.stringify(source)} + "\\n");`,
+      `if (report) fs.writeFileSync(report, (process.env.HOST_PROGRAM_FILES ?? ${JSON.stringify(source)}) + "\\n");`,
       "",
     ].join("\n"),
   );
+  // The selected compiler: an executable with its default libraries beside it.
+  const compiler = path.join(root, "compiler", "tsc");
+  const library = path.join(root, "compiler", "lib.es5.d.ts");
+  fs.mkdirSync(path.dirname(compiler));
+  fs.writeFileSync(compiler, "");
+  fs.writeFileSync(library, "");
   const execution = BuildExecution.resolveExecutionContext({
     cwd: root,
     plugins: false,
-    binary: process.execPath,
+    binary: compiler,
   });
   const plugin: ITtscLoadedNativePlugin = {
     binary: host,
@@ -58,13 +71,19 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
     source: root,
     stage: "transform",
   };
-  const run = (reportProgramFiles: boolean) => {
+  const run = (reportProgramFiles: boolean, hostFiles?: readonly string[]) => {
     const result = BuildExecution.runNativePluginCommand(
       plugin,
       ["build"],
       {
         cwd: root,
-        env: { ...process.env, TTSC_PROGRAM_FILES: path.join(root, "x") },
+        env: {
+          ...process.env,
+          TTSC_PROGRAM_FILES: path.join(root, "x"),
+          ...(hostFiles === undefined
+            ? {}
+            : { HOST_PROGRAM_FILES: hostFiles.join("\n") }),
+        },
         plugins: false,
         ...(reportProgramFiles ? { reportProgramFiles } : {}),
       },
@@ -92,4 +111,14 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
   const plain = run(false);
   assert.deepEqual(plain.environment, { config: null, report: null });
   assert.equal(plain.result.programFiles, undefined);
+
+  // 3. A default library the host read from its bundle is the compiler's own.
+  const bundled = run(true, ["bundled:///libs/lib.es5.d.ts", source]);
+  assert.equal(bundled.result.status, 0, bundled.result.stderr);
+  assert.deepEqual(bundled.result.programFiles, [library, source]);
+
+  // 4. A bundled library the compiler lacks withdraws the report.
+  const unknown = run(true, ["bundled:///libs/lib.dom.d.ts", source]);
+  assert.equal(unknown.result.status, 0, unknown.result.stderr);
+  assert.equal(unknown.result.programFiles, undefined);
 }
