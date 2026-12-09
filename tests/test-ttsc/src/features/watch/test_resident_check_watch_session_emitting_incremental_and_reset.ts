@@ -19,20 +19,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * each tsconfig, lint config or plugin edit a full check and emit, although
  * upstream reads build info against the options and every file's hash.
  *
- * 1. Run an initial emitting watch cycle and assert outputs exist in `dist/`,
- *    `programFiles` lists both sources, and no `.tsbuildinfo` is created inside
- *    the project directory.
- * 2. Edit `src/a.ts` validly and assert `dist/a.js` updates while untouched
+ * 1. Run an initial emitting watch cycle, then edit `src/a.ts` validly: assert
+ *    outputs in `dist/`, `programFiles` listing both sources, no `.tsbuildinfo`
+ *    inside the project directory, and `dist/a.js` updated while untouched
  *    `dist/b.js` keeps its mtime via upstream incremental build info.
- * 3. Introduce a type error in `src/a.ts` and assert non-zero status, preserved
- *    `dist/a.js` (`--noEmitOnError`) and non-empty `programFiles` from the
- *    single emitting compiler pass.
- * 4. Fix `src/a.ts`, run a cycle only a delegated project started and assert it
- *    emits nothing yet reports the root's `programFiles`, reload and assert the
- *    build info survives, then reload with `outDir` moved to `dist2/` and close
- *    the session, asserting clean recovery, fresh emission into `dist2/` and
- *    the build info released.
- * 5. Run a `--noEmit --listEmittedFiles` watch session and assert zero `TSFILE:`
+ * 2. Introduce a type error in `src/a.ts`, then fix it: assert non-zero status,
+ *    preserved `dist/a.js` (`--noEmitOnError`) and non-empty `programFiles`
+ *    from the single emitting compiler pass, then clean recovery.
+ * 3. Run a cycle only a delegated project started and assert it emits nothing yet
+ *    reports the root's `programFiles`, reload and assert the build info
+ *    survives, then reload with `outDir` moved to `dist2/` and close the
+ *    session, asserting fresh emission into `dist2/` and the build info
+ *    released.
+ * 4. Run a `--noEmit --listEmittedFiles` watch session and assert zero `TSFILE:`
  *    or `.tsbuildinfo` leaks; run a `quiet: false` emitting watch session and
  *    assert `emit.tsbuildinfo` is stripped from both `emittedFiles` and verbose
  *    stdout while real `.js` outputs stay reported.
@@ -114,7 +113,7 @@ export async function test_resident_check_watch_session_emitting_incremental_and
     fs.utimesSync(distB, oldTime, oldTime);
     const bMtimeBefore = fs.statSync(distB).mtimeMs;
 
-    // 2. Pure source edit to a.ts updates dist/a.js without rewriting dist/b.js.
+    // A pure source edit to a.ts updates dist/a.js without rewriting dist/b.js.
     fs.writeFileSync(aSource, "export const a: number = 2;\n", "utf8");
     const cycle2 = await session.run(baseOptions, { changed: [aSource] });
     assert.equal(cycle2.status, 0, cycle2.stderr || cycle2.stdout);
@@ -129,8 +128,8 @@ export async function test_resident_check_watch_session_emitting_incremental_and
         cycle2.programFiles?.includes(bSource),
     );
 
-    // 3. Type error fails without overwriting dist/a.js and still reports programFiles
-    //    from the single emitting compiler pass (no redundant pre-emit --noEmit).
+    // 2. A type error fails without overwriting dist/a.js and still reports
+    //    programFiles from the single emitting compiler pass (no redundant pre-emit --noEmit).
     fs.writeFileSync(aSource, 'export const a: number = "broken";\n', "utf8");
     const cycle3 = await session.run(baseOptions, { changed: [aSource] });
     assert.notEqual(cycle3.status, 0, "type error must fail emitting watch");
@@ -148,7 +147,7 @@ export async function test_resident_check_watch_session_emitting_incremental_and
       "failed plugin-free emitting watch must still report programFiles from its single tsgo run",
     );
 
-    // 4. Fixing the type error recovers cleanly and emits the updated output.
+    // Fixing the type error recovers cleanly and emits the updated output.
     fs.writeFileSync(aSource, "export const a: number = 3;\n", "utf8");
     const cycle4 = await session.run(baseOptions, { changed: [aSource] });
     assert.equal(cycle4.status, 0, cycle4.stderr || cycle4.stdout);
@@ -171,7 +170,7 @@ export async function test_resident_check_watch_session_emitting_incremental_and
       `a replayed emitting cycle reports the root's Program files, got ${JSON.stringify(replayed.programFiles)}`,
     );
 
-    // 5. A reload keeps the upstream build info, which still answers a
+    // 3. A reload keeps the upstream build info, which still answers a
     // changed outDir by emitting both files into dist2/.
     const state = () =>
       (session as unknown as { buildInfo?: { directory: string } }).buildInfo
@@ -203,7 +202,7 @@ export async function test_resident_check_watch_session_emitting_incremental_and
     await session.close();
   }
 
-  // 6. --noEmit --listEmittedFiles watch must never leak session-private check.tsbuildinfo.
+  // 4. --noEmit --listEmittedFiles watch must never leak session-private check.tsbuildinfo.
   const noEmitListedSession = new ResidentCheckWatchSession();
   try {
     const noEmitListed = await noEmitListedSession.run(
@@ -232,7 +231,7 @@ export async function test_resident_check_watch_session_emitting_incremental_and
     await noEmitListedSession.close();
   }
 
-  // 7. quiet: false emitting watch strips private emit.tsbuildinfo from both emittedFiles and verbose stdout.
+  // A quiet: false emitting watch strips private emit.tsbuildinfo from both emittedFiles and verbose stdout.
   const verboseSession = new ResidentCheckWatchSession();
   try {
     const verbose1 = await verboseSession.run(

@@ -27,23 +27,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Start a project referencing a library before a build, create an app source
  *    with no event, and apply the build's report, begun after every write:
- *    assert only the library listed, nothing listed at the report, no rebuild,
- *    the created source's edit heard, and nothing listed at the next report.
+ *    assert only the library listed, nothing listed at the report or the next,
+ *    no rebuild, and the created source's edit heard.
  * 2. Apply the same report as begun before the created source's write, and a later
  *    report adding a source in a new directory, begun before or after its
  *    write: assert the first rebuilds as an edit of the created source without
  *    reloading the Program, and the later one only when begun before, except
  *    under the recursive Windows backend, whose watcher heard it.
- * 3. Create a library source between its listing and the registration: assert the
- *    registration's inspection, which waits for the report, lists both projects
- *    again and rebuilds for it.
- * 4. Refresh with no following build: assert each project lists once, and twice
- *    when a source appeared between the listing and the registration.
- * 5. Start before a build that throws, then after another that throws: assert the
- *    first refresh after a throw lists both projects and rebuilds nothing, and
- *    the second, with nothing waiting, lists nothing.
- * 6. Edit the root's member while the first build runs, then let it throw: assert
- *    the first listing rebuilds for that member as its edit.
+ * 3. Create a library source between its listing and the registration, with a
+ *    report awaited or no build following: assert the inspection lists both
+ *    projects again, rebuilding for the report, and that each project lists
+ *    once when nothing appeared there.
+ * 4. Let the first build throw, then another, or edit the root's member while the
+ *    first runs before it throws: assert the first refresh after a throw lists
+ *    both projects and rebuilds only for that member, as its edit, and the
+ *    second, with nothing waiting, lists nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.
@@ -273,7 +271,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     referenced.topology.close();
   }
 
-  // 4. Without a following build the registration lists again only when its
+  // Without a following build the registration lists again only when its
   // directories hold an entry no listing read.
   const plain = open();
   try {
@@ -298,7 +296,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     window.topology.close();
   }
 
-  // 5. A build that throws reports nothing, so the refresh after it lists
+  // 4. A build that throws reports nothing, so the refresh after it lists
   // while anything waits for a report; later throwing builds leave the next
   // build's report to re-resolve.
   const failed = open();
@@ -324,7 +322,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     failed.topology.close();
   }
 
-  // 6. An edit saved while the first build ran waited with the root, and the
+  // An edit saved while the first build ran waited with the root, and the
   // build threw: the first listing rebuilds for that member alone.
   const saving = open();
   try {

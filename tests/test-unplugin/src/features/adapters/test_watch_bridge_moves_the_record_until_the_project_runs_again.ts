@@ -26,20 +26,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * value.
  *
  * 1. Write a record, register it with a delivery that read a declaration the disk
- *    no longer holds, and assert the record's signal moved at once.
- * 2. Assert it moves again after a delay, and again later.
- * 3. Register the same generation again, as every module of it does, and assert
+ *    no longer holds, and assert the record's signal moved at once, again after
+ *    a delay, and again later.
+ * 2. Register the same generation again, as every module of it does, and assert
  *    nothing changes; register a new generation that read the old state, and
  *    assert it is signalled at once; then register the current state and assert
  *    the moves stop.
- * 4. Register a stale delivery, then the current state in a new pass, and assert
- *    the bridge owes the signal for the rest of that pass and not for the next,
- *    since every module of a pass that began owing it ran.
- * 5. Begin a pass, register a stale delivery in it, then the current state, and
- *    assert the bridge owes the signal for the rest of that pass and the next,
- *    and not for the one after; then close the bridge with moves still owed to
- *    another record, and assert it writes nothing more.
- * 6. On a bridge whose observer hears an emitted change, change an input in a pass
+ * 3. Register a stale delivery, then the current state in a new pass: assert the
+ *    bridge owes the signal for the rest of that pass only, since every module
+ *    of a pass that began owing it ran. Begin a pass, register a stale delivery
+ *    in it, then the current state: assert it owes that pass and the next, not
+ *    the one after. Close the bridge with moves still owed to another record,
+ *    and assert it writes nothing more.
+ * 4. On a bridge whose observer hears an emitted change, change an input in a pass
  *    that settled no module yet, answer it, and assert the next pass owes
  *    nothing; then change it after the bridge told the host it may serve a
  *    cached module, answer it, and assert the next pass owes the signal and the

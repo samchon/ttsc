@@ -13,9 +13,27 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies response-selected output suppression through actual watch callbacks.
- * Authored product/data twins provide independent expectations. Transport is
- * recorded and compiler membership supplied; no compiler or OS watcher runs.
+ * Verifies a watch passes over the outputs a response file's options select,
+ * and reports every other declared input, through actual watch callbacks.
+ *
+ * A response file (`@flags.rsp`) can move `outDir`, toggle emit, add
+ * declarations, maps and build info, or select another project. An output
+ * reported as a changed input rebuilds after every build, and an input taken
+ * for an output is never rebuilt for, so the watch must read the options as the
+ * compiler expands them, in order, with each frame's own directory.
+ *
+ * 1. For each option profile, declare a product and a data twin and edit each,
+ *    then a source: assert only the data twin reports a project change, and the
+ *    source a compiler change.
+ * 2. In the first profile, edit the response file: assert a config change and that
+ *    the former product reports as data; delete it, then change it while a
+ *    listing reads it: assert each refresh fails.
+ * 3. Select another project and its reference through the response file: assert
+ *    each keeps its own outputs, and after reselecting the root that the former
+ *    products report as data while the root's product stays quiet.
+ * 4. Watch a positional file through a response-selected project, then reselect
+ *    the root: assert only the selected project's copy destination is passed
+ *    over each time.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source WatchTopology reads real configs and response files, then admits data callbacks and suppresses independently named products through its public project-input boundary. Edits, deletion and repair exercise response reload ownership.
  * @evidence contracts/testing.md#independent-expectations Literal path/report pairs follow final ordered compiler assignments and the configured controls; neither topology output inference nor private state generates an expected result.
