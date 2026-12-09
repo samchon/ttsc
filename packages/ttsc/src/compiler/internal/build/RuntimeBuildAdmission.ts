@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DependencyBuildLockProtocol } from "../../../launcher/internal/runtime/DependencyBuildLockProtocol";
+import { HeldTerminationSignals } from "../../../launcher/internal/runtime/HeldTerminationSignals";
 import { acquireDependencyBuildLock } from "../../../launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../launcher/internal/runtime/inspectDependencyBuildLock";
 import { reclaimDependencyBuildLock } from "../../../launcher/internal/runtime/reclaimDependencyBuildLock";
@@ -92,7 +93,7 @@ export namespace RuntimeBuildAdmission {
    * @evidence contracts/common.md#clear-and-simple-design One acquisition attempt, then one polling loop over the shared inspector, yields one of three outcomes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed acquisition or a refused boundary declines admission instead of being treated as a free lock.
    * @evidence contracts/common.md#meaningful-documentation Native prose names each outcome and what the caller does with it.
-   * @evidence contracts/portability.md#os-neutral-implementation Node fs/path and the shared lock owners carry the native work; waiting uses Atomics.wait for the protocol's polling interval.
+   * @evidence contracts/portability.md#os-neutral-implementation Node fs/path and the shared lock owners carry the native work; waiting uses Atomics.wait for the protocol's polling interval, with held termination listeners set aside so each platform's default signal action ends a blocked launcher.
    * @evidence contracts/performance.md#efficient-algorithms One acquisition; while waiting, one inspection and one 50 ms sleep per poll, and one waiter record per observed generation.
    * @evidence contracts/performance.md#reuse-equivalent-work A run that waits reuses the producer's build through the caller's next lookup instead of compiling it again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The wait is bounded by the protocol's admission budget; the waiter record leaves with the producer's generation.
@@ -109,6 +110,16 @@ export namespace RuntimeBuildAdmission {
       return undefined;
     }
     if (lease !== null) return hold(lockDir, lease, canChange);
+    // The wait blocks the event loop, so a launcher's termination listeners
+    // could not run before it ends; without them a signal ends it at once.
+    return HeldTerminationSignals.whileBlocked(() => wait(lockDir, canChange));
+  }
+
+  /** {@link enter}'s wait for the producer holding `lockDir`. */
+  function wait(
+    lockDir: string,
+    canChange?: (directory: string) => boolean,
+  ): "retry" | undefined {
     const startedAt = performance.now();
     let registered: string | undefined;
     const sleeper = new Int32Array(new SharedArrayBuffer(4));

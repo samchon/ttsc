@@ -15,6 +15,7 @@ import { getCompilerVersionText } from "./getCompilerVersionText";
 import { parseTtsxCLI } from "./parseTtsxCLI";
 import { prepareExecution } from "./prepareExecution";
 import { resolveCacheDir } from "./resolveCacheDir";
+import { HeldTerminationSignals } from "./runtime/HeldTerminationSignals";
 import { ProcessOwnedDirectory } from "./runtime/ProcessOwnedDirectory";
 import { RuntimeDependencyPrebuild } from "./runtime/RuntimeDependencyPrebuild";
 import { checkNodeRuntimeSupport } from "./runtime/checkNodeRuntimeSupport";
@@ -31,12 +32,14 @@ import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
  *
  * The launcher holds its platform termination listeners while preparing the
  * project and running its direct program child. A received signal is handled
- * after synchronous preparation yields and cleanup has been attempted. While
- * the program runs, `SIGTERM` and `SIGHUP`, which a supervisor or container
- * runtime can send to the launcher's pid alone, are forwarded to that child;
- * `SIGINT` from a terminal already reaches the whole process group, so it is
- * not delivered a second time. Runtime-directory removal is attempted only when
- * the cooperative ownership record is abandoned or unowned; unknown or live
+ * after synchronous preparation yields and cleanup has been attempted; while
+ * preparation blocks waiting for another run's build, a signal instead ends the
+ * launcher at once, and the next run sweeps the run it leaves. While the
+ * program runs, `SIGTERM` and `SIGHUP`, which a supervisor or container runtime
+ * can send to the launcher's pid alone, are forwarded to that child; `SIGINT`
+ * from a terminal already reaches the whole process group, so it is not
+ * delivered a second time. Runtime-directory removal is attempted only when the
+ * cooperative ownership record is abandoned or unowned; unknown or live
  * ownership defers it. A reported child signal is re-raised on the launcher
  * under the platform's signal behavior, with failure to self-signal exiting as
  * status 1. This is not recursive process-tree termination or a
@@ -610,18 +613,21 @@ class LauncherSignals {
   public received: NodeJS.Signals | undefined;
 
   private child: ForwardTarget | undefined;
-  private readonly listeners = new Map<NodeJS.Signals, () => void>();
+  private readonly releases: (() => void)[] = [];
 
-  /** Start holding every termination signal of this platform. */
+  /**
+   * Start holding every termination signal of this platform. A synchronous wait
+   * for another run sets the hold aside while it blocks
+   * (HeldTerminationSignals), so a signal then ends the launcher at once.
+   */
   public constructor() {
-    for (const signal of TERMINATION_SIGNALS) {
-      const listener = (): void => {
-        this.received ??= signal;
-        if (signal !== "SIGINT") this.deliver(signal);
-      };
-      this.listeners.set(signal, listener);
-      process.on(signal, listener);
-    }
+    for (const signal of TERMINATION_SIGNALS)
+      this.releases.push(
+        HeldTerminationSignals.hold(signal, () => {
+          this.received ??= signal;
+          if (signal !== "SIGINT") this.deliver(signal);
+        }),
+      );
   }
 
   /** Forward the signals only the launcher receives to the running program. */
@@ -651,10 +657,7 @@ class LauncherSignals {
 
   /** Stop listening, restoring each signal's default action. */
   public dispose(): void {
-    for (const [signal, listener] of this.listeners) {
-      process.removeListener(signal, listener);
-    }
-    this.listeners.clear();
+    for (const release of this.releases.splice(0)) release();
   }
 
   private deliver(signal: NodeJS.Signals): void {
