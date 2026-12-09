@@ -23,7 +23,8 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * one in a new pass.
  *
  * 1. Deliver a program module, then three outside modules in one pass, and require
- *    no further directory read.
+ *    no further directory read and the generation's missing-output report to
+ *    name each outside module.
  * 2. Open a pass with an outside module: it proves the program once, and the rest
  *    of the pass, program module included, reads no directory.
  * 3. Require a repeated delivery to prove again and a widened include in the next
@@ -32,7 +33,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#behavioral-verification Actual transformTtsc over an observed successful generation returns the literal output for the program module and leaves each outside module to the host, while a counting readdir capability on the cache's own filesystem shows how many complete project walks each delivery started. The actual admission selector captures after a real config edit.
  * @evidence contracts/testing.md#independent-expectations Literal zero and positive readdir deltas, the authored output string, undefined host fallbacks and the literal capture verdict fix every expectation; the observer helper records the real project for setup only.
  * @evidence contracts/testing.md#distinguishing-cases A pass opened by a program module contrasts with one opened by an outside module; first deliveries contrast with a repeated one; an unchanged config contrasts with a widened include in the next pass.
- * @evidence contracts/testing.md#execution-ownership This source unit seeds a literal successful envelope over a real temporary project and calls the coordinator and selector in process. No compiler or host runs. Missing-output warnings are captured from stderr and the exact descriptor is restored; the cache is reset in finally.
+ * @evidence contracts/testing.md#execution-ownership This source unit seeds a literal successful envelope over a real temporary project and calls the coordinator and selector in process. No compiler or host runs. Missing-output warnings reach the real stderr unaltered and are observed through the generation's own report set; the cache is reset in finally.
  */
 export async function test_out_of_program_modules_share_the_pass_proof(): Promise<void> {
   const source = "export const value = 1;\n";
@@ -58,8 +59,6 @@ export async function test_out_of_program_modules_share_the_pass_proof(): Promis
       return fs.readdirSync(directory, { withFileTypes: true });
     },
   });
-  const descriptor = Object.getOwnPropertyDescriptor(process.stderr, "write");
-  process.stderr.write = (() => true) as typeof process.stderr.write;
   try {
     beginTtscTransformBuild(cache);
     const observed = observeValidationUnitGeneration(root, {
@@ -85,9 +84,14 @@ export async function test_out_of_program_modules_share_the_pass_proof(): Promis
       return reads - before;
     };
 
-    // 1. The program module proves the pass; outside modules share it.
+    // 1. The program module proves the pass; outside modules share it, each
+    // left to the host with its warning.
     assert.ok((await walks("src/mod0.ts")) > 0);
     for (const file of outside) assert.equal(await walks(file), 0, file);
+    assert.deepEqual(
+      [...(observed.missingOutputReported ?? [])].sort(),
+      outside.map((file) => path.join(root, file)).sort(),
+    );
 
     // 2. An outside module that opens the pass proves it once for everyone.
     beginTtscTransformBuild(cache);
@@ -114,9 +118,6 @@ export async function test_out_of_program_modules_share_the_pass_proof(): Promis
     );
     assert.equal(cache.has(key), false);
   } finally {
-    if (descriptor === undefined)
-      delete (process.stderr as { write?: unknown }).write;
-    else Object.defineProperty(process.stderr, "write", descriptor);
     resetTtscTransformCache(cache);
   }
 }

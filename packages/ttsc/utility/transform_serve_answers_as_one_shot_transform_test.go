@@ -4,6 +4,7 @@ import (
   "bytes"
   "encoding/json"
   "os"
+  "os/exec"
   "path/filepath"
   "strings"
   "testing"
@@ -24,9 +25,9 @@ import (
 //     a declaration moved down without changing its signature, and a request
 //     carrying a compilation-snapshot document. Every request names its own
 //     temporary directory in its environment.
-//  2. After each request run `transform` once over the same files under the
-//     same environment, with the same starting snapshot document where one is
-//     used.
+//  2. After each request run `transform` once over the same files in a child
+//     process whose environment is the request's, with the same starting
+//     snapshot document where one is used.
 //  3. Require equal status, envelope, standard error and published document,
 //     and the host's environment restored after each request; after the first
 //     request require an unchanged source and a default library to keep their
@@ -35,8 +36,12 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each generation; its status, envelope text, framed standard error and published snapshot document are compared with RunTransformWithIO's over the same files and environment.
 // @evidence contracts/testing.md#independent-expectations The one-shot command run after each step is the oracle; reuse is observed through the committed Program's own SourceFile pointers, and the environment through os.LookupEnv after the request.
 // @evidence contracts/testing.md#distinguishing-cases The type error separates a failing from a passing generation, the moved declaration a reused diagnostic from a recomputed one, the snapshot document a request-scoped variable from inherited state, and the unchanged source and library lending from reparsing.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the state it builds is closed and no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the one-shot oracle runs in the test binary re-executed for this one test, with the request's variables given to the child as inputs, so the test process's own environment is untouched and no native binary is built.
 func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
+  if answer := os.Getenv(transformServeOracleAnswer); answer != "" {
+    runTransformServeOracle(t, answer)
+    return
+  }
   root := t.TempDir()
   write := func(name, text string) string {
     t.Helper()
@@ -87,16 +92,13 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
     }
 
     // The one-shot oracle runs under the same invocation environment.
-    t.Setenv("TMPDIR", scratch)
+    variables := []string{"TMPDIR=" + scratch}
     if coldSnapshot != "" {
-      t.Setenv("TTSC_COMPILATION_SNAPSHOT", coldSnapshot)
+      variables = append(variables, "TTSC_COMPILATION_SNAPSHOT="+coldSnapshot)
     }
-    var coldOut, coldErr bytes.Buffer
-    status := RunTransformWithIO(args, &coldOut, &coldErr)
-    restoreTemporary(hadTemporary, temporary)
-    os.Unsetenv("TTSC_COMPILATION_SNAPSHOT")
-    if response.Status != status || response.Stdout != coldOut.String() || stderr != coldErr.String() {
-      t.Fatalf("%s: resident %d %q %q, one-shot %d %q %q", label, response.Status, response.Stdout, stderr, status, coldOut.String(), coldErr.String())
+    oneShot := transformServeOracle(t, root, variables)
+    if response.Status != oneShot.Status || response.Stdout != oneShot.Stdout || stderr != oneShot.Stderr {
+      t.Fatalf("%s: resident %d %q %q, one-shot %d %q %q", label, response.Status, response.Stdout, stderr, oneShot.Status, oneShot.Stdout, oneShot.Stderr)
     }
     if coldSnapshot != "" {
       served, _ := os.ReadFile(serveSnapshot)
@@ -166,11 +168,55 @@ func committedLibrary(t *testing.T, state *transformServeState) any {
   return nil
 }
 
-// restoreTemporary puts TMPDIR back as it was before a one-shot comparison.
-func restoreTemporary(existed bool, value string) {
-  if existed {
-    os.Setenv("TMPDIR", value)
-  } else {
-    os.Unsetenv("TMPDIR")
+// transformServeOracleAnswer names, in the re-executed test binary, the file
+// that receives the one-shot answer; transformServeOracleRoot names the
+// project it transforms.
+const (
+  transformServeOracleAnswer = "TTSC_TRANSFORM_SERVE_ORACLE_ANSWER"
+  transformServeOracleRoot   = "TTSC_TRANSFORM_SERVE_ORACLE_ROOT"
+)
+
+// transformServeOneShot is one `transform` run's status and output.
+type transformServeOneShot struct {
+  Status int
+  Stdout string
+  Stderr string
+}
+
+// transformServeOracle runs `transform` over root once in the test binary
+// re-executed with variables added to this process's environment.
+func transformServeOracle(t *testing.T, root string, variables []string) transformServeOneShot {
+  t.Helper()
+  answer := filepath.Join(t.TempDir(), "answer.json")
+  command := exec.Command(os.Args[0], "-test.run=^TestTransformServeAnswersAsOneShotTransform$")
+  command.Env = append(append(os.Environ(), variables...),
+    transformServeOracleAnswer+"="+answer,
+    transformServeOracleRoot+"="+root,
+  )
+  if out, err := command.CombinedOutput(); err != nil {
+    t.Fatalf("one-shot oracle failed: %v: %s", err, out)
+  }
+  text, err := os.ReadFile(answer)
+  if err != nil {
+    t.Fatalf("one-shot oracle wrote no answer: %v", err)
+  }
+  var result transformServeOneShot
+  if err := json.Unmarshal(text, &result); err != nil {
+    t.Fatalf("one-shot oracle answer %q: %v", text, err)
+  }
+  return result
+}
+
+// runTransformServeOracle is the re-executed binary's side: one `transform`
+// run under the environment it was started with, written to answer.
+func runTransformServeOracle(t *testing.T, answer string) {
+  var out, errOut bytes.Buffer
+  status := RunTransformWithIO([]string{"--cwd", os.Getenv(transformServeOracleRoot), "--tsconfig", "tsconfig.json"}, &out, &errOut)
+  text, err := json.Marshal(transformServeOneShot{Status: status, Stdout: out.String(), Stderr: errOut.String()})
+  if err == nil {
+    err = os.WriteFile(answer, text, 0o644)
+  }
+  if err != nil {
+    t.Fatal(err)
   }
 }
