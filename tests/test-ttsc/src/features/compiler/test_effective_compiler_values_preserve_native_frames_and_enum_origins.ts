@@ -468,13 +468,14 @@ export function test_effective_compiler_values_preserve_native_frames_and_enum_o
         );
       }
     });
-    if (policy.fallback !== undefined)
+    const fallback = policy.fallback;
+    if (fallback !== undefined)
       observe(`explicit null provisional map policy ${policy.name}`, () => {
         // Supplying null observes the supported fallback, not a compiler rejection.
         assert.equal(
           runtimeEmitProfile(mapProject, policy.args, undefined, null)
             .forceRuntimeSourceMap,
-          policy.fallback.expected,
+          fallback.expected,
         );
       });
   }
