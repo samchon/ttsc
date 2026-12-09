@@ -34,10 +34,17 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * Anything the walk cannot establish answers that the directories may hold an
  * input: an unknown read start, an unreadable directory, or more than 1,024
  * subdirectories, readable files and other entries below unwatched
- * subdirectories. An entry that is neither file nor directory, such as a link,
- * is judged by its own time, since its target is never walked: one that changed
- * at or after the read may name anything, and an older one was read as it is.
- * Files the compiler cannot read cost nothing toward that bound.
+ * subdirectories. Under a recursive backend that bound is the only way out of a
+ * whole walk: a directory's time records its direct entries alone, and a
+ * watcher reports nothing from before its registration, so a write deep in an
+ * unwatched tree during the window shows only on that entry itself. The steady
+ * watch answers a tree it was never told about the same way, listing for a
+ * directory moved in with more entries than it inspects
+ * (`inspectCreatedDirectory`). An entry that is neither file nor directory,
+ * such as a link, is judged by its own time, since its target is never walked:
+ * one that changed at or after the read may name anything, and an older one was
+ * read as it is. Files the compiler cannot read cost nothing toward that
+ * bound.
  *
  * @evidence contracts/common.md#principled-implementation The backend's reach, the names a watch event would admit, tracked membership and entry times decide, so the window admits what the steady watch admits; every doubt answers that a listing is needed.
  * @evidence contracts/common.md#clear-and-simple-design One walk over the registered directories answers whether a listing is needed; the caller supplies the watch's name rule and backend reach.
