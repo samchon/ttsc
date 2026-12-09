@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockFence } from "./DependencyBuildLockFence";
@@ -142,7 +143,7 @@ export namespace DependencyBuildAdmission {
         return { outcome: "abandoned", reason: lock.reason, fence: lock.fence };
       const remaining = timeoutMs - (performance.now() - startedAt);
       if (remaining <= 0) throw timeoutError(timeoutMs);
-      Atomics.wait(
+      HeldTerminationSignals.wait(
         new Int32Array(new SharedArrayBuffer(4)),
         0,
         0,

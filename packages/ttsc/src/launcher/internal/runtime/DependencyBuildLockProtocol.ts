@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
@@ -117,7 +118,7 @@ export namespace DependencyBuildLockProtocol {
       }
       if (
         retireLockDirectory(currentDir, path.join(retiredDir, generation), () =>
-          Atomics.wait(
+          HeldTerminationSignals.wait(
             new Int32Array(new SharedArrayBuffer(4)),
             0,
             0,

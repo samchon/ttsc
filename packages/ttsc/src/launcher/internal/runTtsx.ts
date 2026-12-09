@@ -7,6 +7,7 @@ import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBund
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { TtsxNodeOptions } from "../../internal/TtsxNodeOptions";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
@@ -15,7 +16,6 @@ import { getCompilerVersionText } from "./getCompilerVersionText";
 import { parseTtsxCLI } from "./parseTtsxCLI";
 import { prepareExecution } from "./prepareExecution";
 import { resolveCacheDir } from "./resolveCacheDir";
-import { HeldTerminationSignals } from "./runtime/HeldTerminationSignals";
 import { ProcessOwnedDirectory } from "./runtime/ProcessOwnedDirectory";
 import { RuntimeDependencyPrebuild } from "./runtime/RuntimeDependencyPrebuild";
 import { checkNodeRuntimeSupport } from "./runtime/checkNodeRuntimeSupport";
@@ -32,18 +32,18 @@ import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
  *
  * The launcher holds its platform termination listeners while preparing the
  * project and running its direct program child. A received signal is handled
- * after synchronous preparation yields and cleanup has been attempted; while
- * preparation blocks waiting for another run's build, a signal instead ends the
- * launcher at once, and the next run sweeps the run it leaves. While the
- * program runs, `SIGTERM` and `SIGHUP`, which a supervisor or container runtime
- * can send to the launcher's pid alone, are forwarded to that child; `SIGINT`
- * from a terminal already reaches the whole process group, so it is not
- * delivered a second time. Runtime-directory removal is attempted only when the
- * cooperative ownership record is abandoned or unowned; unknown or live
- * ownership defers it. A reported child signal is re-raised on the launcher
- * under the platform's signal behavior, with failure to self-signal exiting as
- * status 1. This is not recursive process-tree termination or a
- * descendant-close receipt.
+ * after synchronous preparation yields and cleanup has been attempted; once the
+ * launcher has blocked waiting for another process, such as another run's build
+ * or a plugin build lock, a signal instead ends it at once until its event loop
+ * turns again, and the next run sweeps the run it leaves. While the program
+ * runs, `SIGTERM` and `SIGHUP`, which a supervisor or container runtime can
+ * send to the launcher's pid alone, are forwarded to that child; `SIGINT` from
+ * a terminal already reaches the whole process group, so it is not delivered a
+ * second time. Runtime-directory removal is attempted only when the cooperative
+ * ownership record is abandoned or unowned; unknown or live ownership defers
+ * it. A reported child signal is re-raised on the launcher under the platform's
+ * signal behavior, with failure to self-signal exiting as status 1. This is not
+ * recursive process-tree termination or a descendant-close receipt.
  *
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
  * @returns The program's reported exit code, or `2` on a launcher-level error.
@@ -617,7 +617,7 @@ class LauncherSignals {
 
   /**
    * Start holding every termination signal of this platform. A synchronous wait
-   * for another run sets the hold aside while it blocks
+   * for another process sets the hold aside until the event loop turns again
    * (HeldTerminationSignals), so a signal then ends the launcher at once.
    */
   public constructor() {

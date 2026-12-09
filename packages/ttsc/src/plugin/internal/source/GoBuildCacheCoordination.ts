@@ -6,6 +6,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -303,7 +304,12 @@ export namespace GoBuildCacheCoordination {
         Atomics.notify(state, 0);
       });
       if (!owned) worker.unref();
-      Atomics.wait(state, 0, 0, GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS);
+      HeldTerminationSignals.wait(
+        state,
+        0,
+        0,
+        GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS,
+      );
       if (Atomics.load(state, 0) === 1) {
         return {
           stop: () => {
@@ -390,7 +396,7 @@ export namespace GoBuildCacheCoordination {
           retireGoBuildCacheChild(child);
           return undefined;
         }
-        Atomics.wait(state, 0, Atomics.load(state, 0), 10);
+        HeldTerminationSignals.wait(state, 0, Atomics.load(state, 0), 10);
       }
       return {
         stop: () => {

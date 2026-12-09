@@ -14,6 +14,7 @@ import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
 import { cacheEntryExists } from "../../internal/cacheEntryExists";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
@@ -894,8 +895,7 @@ function runWatch(
     settlement.changed();
     if (timer) clearTimeout(timer);
     timer = null;
-    process.off("SIGINT", onInterrupt);
-    process.off("SIGTERM", onTerminate);
+    for (const release of signalReleases.splice(0)) release();
     process.off("message", onMessage);
     process.off("disconnect", onDisconnect);
     const topologyClosing = topology?.close() ?? Promise.resolve();
@@ -1003,6 +1003,7 @@ function runWatch(
       });
     }
   };
+  const signalReleases: (() => void)[] = [];
   const onInterrupt = () => {
     void finish();
   };
@@ -1130,8 +1131,12 @@ function runWatch(
     startRun();
   };
   try {
-    process.on("SIGINT", onInterrupt);
-    process.on("SIGTERM", onTerminate);
+    // Held, so a synchronous wait for another process, such as a plugin
+    // build lock, sets them aside and a signal then ends the watch at once.
+    signalReleases.push(
+      HeldTerminationSignals.hold("SIGINT", onInterrupt),
+      HeldTerminationSignals.hold("SIGTERM", onTerminate),
+    );
     if (process.connected) {
       process.on("message", onMessage);
       process.on("disconnect", onDisconnect);

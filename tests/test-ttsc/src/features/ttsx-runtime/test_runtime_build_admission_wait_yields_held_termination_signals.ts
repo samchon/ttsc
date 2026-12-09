@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
-import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/launcher/internal/runtime/HeldTerminationSignals";
+import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 
 /**
  * Verifies a launcher waiting for another run's build ends at once on a
@@ -17,25 +17,30 @@ import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/launche
  * loop for up to ten minutes, so a launcher waiting behind another run's build
  * ignored Ctrl-C for that long.
  *
- * 1. In process: a blocking wait runs without the held listeners, keeps a listener
- *    other code installed, and restores the held ones afterwards; a hold
- *    released meanwhile stays released.
+ * 1. In process: a blocking wait runs without the held listeners and keeps a
+ *    listener other code installed; the held ones, and a hold taken meanwhile,
+ *    come back only when the event loop turns, while a hold released meanwhile
+ *    stays released.
  * 2. Across processes, where the platform can deliver a catchable signal: a
  *    process holding both signals and blocked waiting for a producer this test
  *    holds ends by SIGINT, and by SIGTERM, within seconds.
  *
  * @evidence contracts/testing.md#behavioral-verification The production admission wait runs in a real child process behind a lock the test really holds, and the test sends it real signals.
  * @evidence contracts/testing.md#independent-expectations Ending by the very signal sent, before a deadline far below the ten-minute wait, follows from the operating system's default action, not from the code under test.
- * @evidence contracts/testing.md#distinguishing-cases Held, foreign and released listeners separate the removal rule; SIGINT and SIGTERM are the two signals a terminal and a supervisor send. Windows cannot send a catchable signal to another process, and process.kill there ends it outright, so the cross-process step runs on POSIX while the listener step runs everywhere.
+ * @evidence contracts/testing.md#distinguishing-cases Held, foreign, released and newly taken listeners, before and after the event loop turns, separate the removal and restoration rules; SIGINT and SIGTERM are the two signals a terminal and a supervisor send. Windows cannot send a catchable signal to another process, and process.kill there ends it outright, so the cross-process step runs on POSIX while the listener step runs everywhere.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary lock root and children; it kills a child that outlives the deadline, releases its lock and removes the root in finally.
  */
 export async function test_runtime_build_admission_wait_yields_held_termination_signals(): Promise<void> {
-  // 1. The listeners a blocking wait sets aside.
+  // 1. The listeners a blocking wait sets aside, until the event loop turns.
   const held = (): void => undefined;
   const foreign = (): void => undefined;
   const late = (): void => undefined;
+  const fresh = (): void => undefined;
+  const listening = (listener: () => void): boolean =>
+    process.listeners("SIGINT").includes(listener);
   const release = HeldTerminationSignals.hold("SIGINT", held);
   const releaseLate = HeldTerminationSignals.hold("SIGINT", late);
+  let releaseFresh: (() => void) | undefined;
   process.on("SIGINT", foreign);
   try {
     const inside = HeldTerminationSignals.whileBlocked(() => {
@@ -45,13 +50,32 @@ export async function test_runtime_build_admission_wait_yields_held_termination_
     assert.equal(inside.includes(held), false);
     assert.equal(inside.includes(late), false);
     assert.equal(inside.includes(foreign), true);
-    assert.equal(process.listeners("SIGINT").includes(held), true);
-    assert.equal(process.listeners("SIGINT").includes(late), false);
+    // Still set aside after the wait returned: the loop has not turned, and a
+    // signal caught now would be dropped by the next wait of the same stretch.
+    assert.equal(listening(held), false);
+    releaseFresh = HeldTerminationSignals.hold("SIGINT", fresh);
+    assert.equal(listening(fresh), false);
+    assert.equal(
+      HeldTerminationSignals.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        1,
+      ),
+      "timed-out",
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(listening(held), true);
+    assert.equal(listening(fresh), true);
+    assert.equal(listening(late), false);
+    assert.equal(listening(foreign), true);
   } finally {
     release();
+    releaseFresh?.();
     process.removeListener("SIGINT", foreign);
   }
-  assert.equal(process.listeners("SIGINT").includes(held), false);
+  assert.equal(listening(held), false);
+  assert.equal(listening(fresh), false);
 
   // 2. A blocked waiter ends on either signal.
   if (process.platform === "win32") return;
@@ -84,9 +108,7 @@ export async function test_runtime_build_admission_wait_yields_held_termination_
             ADMISSION_MODULE: module(
               "compiler/internal/build/RuntimeBuildAdmission.ts",
             ),
-            SIGNALS_MODULE: module(
-              "launcher/internal/runtime/HeldTerminationSignals.ts",
-            ),
+            SIGNALS_MODULE: module("internal/HeldTerminationSignals.ts"),
             LOCK_DIR: lockDir,
           },
           stdio: ["ignore", "pipe", "pipe"],
