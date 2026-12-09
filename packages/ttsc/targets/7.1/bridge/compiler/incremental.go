@@ -99,16 +99,22 @@ type IncrementalProgram = incremental.Program
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must pass a nil previous.
-// It also requires the previous generation's SourceFile objects. `tsc --watch`
-// keeps them through its parse cache, while ttsc's hosts rebuild a Program
-// without one, re-parsing every file; a diagnostic reused there would name the
-// previous SourceFile, so a generation that re-parsed an unchanged file
-// computes every file.
 //
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options, as tsc --watch does. The adapter withholds the previous wrapper only where ttsc's hosts differ from tsc --watch: a rebuild that re-parsed unchanged files.
+// A reused diagnostic keeps the SourceFile objects it was computed against,
+// related locations included. This constructor handles one case of that: a
+// generation that re-parsed a file whose text the immediately previous
+// generation parsed the same, as a host rebuilding its Program without
+// `tsc --watch`'s parse cache does, computes every file. It does not see a
+// diagnostic that names a file whose text changed: a file edited without
+// changing its declaration signature, such as lines added above a
+// declaration, which moves the position a reused related location names, or a
+// file that returned to an earlier generation's signature while its dependents
+// went unchecked. IncrementalDiagnostics checks the report for those.
+//
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options, as tsc --watch does. The adapter withholds the previous wrapper where a rebuild re-parsed a file the previous generation parsed with the same text; a reused diagnostic naming a file whose text changed is IncrementalDiagnostics' check.
 // @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise and the issue that introduced the wrapper.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise, the re-parse case this constructor handles with where the other stale-file cases are handled, and the issue that introduced the wrapper.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
 // @evidence contracts/performance.md#efficient-algorithms The guard compares each file's SourceFile identity once and reads text only for a replaced file, stopping at the first unchanged re-parse. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
 // @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
@@ -121,7 +127,9 @@ func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *Incr
 }
 
 // reparsedUnchangedFile reports whether program holds a new SourceFile for a
-// file whose text the previous generation already parsed.
+// file whose text the immediately previous generation parsed the same. A file
+// whose text changed is not its concern; IncrementalDiagnostics checks the
+// files a reused report names.
 func reparsedUnchangedFile(program *Program, previous *IncrementalProgram) bool {
   prior := previous.GetProgram()
   for _, file := range program.GetSourceFiles() {
@@ -138,20 +146,24 @@ func reparsedUnchangedFile(program *Program, previous *IncrementalProgram) bool 
 //
 // Upstream copies an unaffected file's semantic diagnostics with only their
 // message chains repopulated: a related location keeps the SourceFile it was
-// computed against. A file can leave and return to the same declaration
-// signature while its dependents stay unchecked, for example behind a syntax
-// error that stops the query before the semantic stage. Their reused
-// diagnostics then name a SourceFile this generation does not hold, whose
-// positions this generation's text need not have. A report that names such a
-// file is computed again without previous, as a cold load computes it.
+// computed against. A file's text can change while its declaration signature
+// holds, so its dependents are unaffected: lines added above a declaration
+// move it. A file can also leave and return to the same declaration signature
+// while its dependents stay unchecked, for example behind a syntax error that
+// stops the query before the semantic stage. Either way the dependents' reused
+// diagnostics name a SourceFile this generation does not hold, whose positions
+// this generation's text need not have. A report that names such a file is
+// computed again without previous, as a cold load computes it.
+// NewIncrementalProgram separately withholds previous when a file was
+// re-parsed with unchanged text.
 //
 // @evidence contracts/common.md#principled-implementation A reused report stands only when every SourceFile it names, related locations included, is program's own file at that path; otherwise the generation is computed from no previous state, which is a cold load's answer.
 // @evidence contracts/common.md#clear-and-simple-design One shim function owns wrapping, querying and the stale-file check, so every resident host answers by the same rule.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The check compares SourceFile identity from the compiler's own path index; no file, code or message is special-cased, and upstream's engine is not modified.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the upstream copy behavior, the sequence that exposes it and the fallback.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the upstream copy behavior, the two sequences that expose it, the fallback and the case NewIncrementalProgram handles instead.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFile paths; no native operation runs here.
 // @evidence contracts/performance.md#efficient-algorithms One indexed lookup per named SourceFile across the report and its related locations; only a report naming a stale file pays for a second, whole-Program query.
-// @evidence contracts/performance.md#reuse-equivalent-work Diagnostics upstream proves unaffected are reused whenever they name current files, which is every generation outside the stale sequence.
+// @evidence contracts/performance.md#reuse-equivalent-work Diagnostics upstream proves unaffected are reused whenever they name current files, which is every generation outside the two stale sequences.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned wrapper retains what NewIncrementalProgram documents; a wrapper discarded by the fallback is dropped with its report.
 func IncrementalDiagnostics(ctx context.Context, program *Program, previous *IncrementalProgram) (*IncrementalProgram, []*innerast.Diagnostic) {
   wrapper := NewIncrementalProgram(program, previous)
