@@ -442,6 +442,13 @@ type LoadProgramOptions struct {
   // its next Program from the files it parsed. A Program whose linked plugins
   // may have changed its ASTs lends nothing. The load does not close it.
   LendFrom *Program
+
+  // CompilationSnapshot names the private compilation-snapshot document of
+  // the invocation this load belongs to. Empty uses TTSC_COMPILATION_SNAPSHOT,
+  // the channel a one-shot command inherits from its launcher; a resident host
+  // serves many invocations from one environment, so it names each request's
+  // document here instead.
+  CompilationSnapshot string
 }
 
 // lend wraps host so a Program built over it takes the files p parsed that
@@ -458,7 +465,31 @@ func (p *Program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHos
 
 // lends reports whether p's parsed files can serve another Program.
 func (p *Program) lends() bool {
-  return p != nil && p.TSProgram != nil && !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+  return p != nil && p.TSProgram != nil && p.astsClean()
+}
+
+// astsClean reports whether every AST p parsed still holds what the compiler
+// parsed: no check plugin answers by mutation, and no ProgramPlugin was
+// applied. Applying linked plugins runs only ProgramPlugins, so an apply
+// without one leaves the ASTs as parsed.
+func (p *Program) astsClean() bool {
+  return !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+}
+
+// CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
+// takes p's parsed files. A resident host keeps a Program between requests
+// only when it can, and releases one that cannot at once.
+//
+// @evidence contracts/common.md#principled-implementation The answer is the exact condition the load's lending uses, so a host never keeps a Program the next load would refuse.
+// @evidence contracts/common.md#clear-and-simple-design One exported predicate over the private rule lending already follows.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A Program whose linked plugins may have mutated its ASTs is refused by the same rule, not by plugin name.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the meaning and the resident consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads Program state and performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms Field reads plus at most two scans of linked entries.
+// @evidence contracts/performance.md#reuse-equivalent-work The predicate tells a resident host whether retaining the Program can serve the next load.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A false answer lets the host release a Program that no later load would use.
+func (p *Program) CanLend() bool {
+  return p.lends()
 }
 
 // Close releases the checker pool lease acquired by LoadProgram and, on the
@@ -482,12 +513,32 @@ func (p *Program) Close() error {
   }
   hosts := p.hosts
   p.hosts = nil
-  var snapshotError error
-  if snapshot := p.compilationSnapshot; snapshot != nil {
-    p.compilationSnapshot = nil
-    snapshotError = snapshot.save()
-  }
+  snapshotError := p.PublishCompilationSnapshot()
   return errors.Join(hosts.Close(), snapshotError)
+}
+
+// PublishCompilationSnapshot publishes the answers this Program read through
+// its invocation's compilation-snapshot document since the load did, then
+// detaches the document, so later reads publish nothing. Close does the same.
+// A resident host calls it when a request ends and keeps the Program open, so
+// the next request can take its parsed files and incremental diagnostics while
+// the finished invocation's coordinator removes the document.
+//
+// @evidence contracts/common.md#principled-implementation The invocation's dirty answers reach its document before the invocation ends, which is what Close guarantees a one-shot command; the Program itself stays usable.
+// @evidence contracts/common.md#clear-and-simple-design Close delegates its publication to this method, so both paths share one owner.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The document is detached after publication, so a later request cannot write into a document its coordinator already removed.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is published, the detachment and the resident caller.
+// @evidence contracts/portability.md#os-neutral-implementation Publication uses the snapshot owner's native file writes and same-directory rename.
+// @evidence contracts/performance.md#efficient-algorithms A clean or absent document costs field reads; a dirty one serializes and writes its complete captured population once.
+// @evidence contracts/performance.md#reuse-equivalent-work Detaching prevents a repeated publication from overwriting a later stage.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The detached document is released to its filesystem layer; captured text it holds stays reachable through the Program's filesystem until the Program is dropped.
+func (p *Program) PublishCompilationSnapshot() error {
+  snapshot := p.compilationSnapshot
+  if snapshot == nil {
+    return nil
+  }
+  p.compilationSnapshot = nil
+  return snapshot.save()
 }
 
 // ParseTSConfig parses a tsconfig.json file via tsgo's native JSONC parser.
@@ -732,7 +783,11 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     return nil, nil, err
   }
   var snapshot *compilationSnapshotFS
-  if filename := os.Getenv("TTSC_COMPILATION_SNAPSHOT"); filename != "" {
+  filename := options.CompilationSnapshot
+  if filename == "" {
+    filename = os.Getenv("TTSC_COMPILATION_SNAPSHOT")
+  }
+  if filename != "" {
     var err error
     snapshot, err = openCompilationSnapshot(fs, filename)
     if err != nil {
@@ -1332,22 +1387,23 @@ func (p *Program) Diagnostics() []Diagnostic {
 }
 
 // IncrementalDiagnostics reports whether whole-Program Diagnostics carries
-// upstream per-file semantic diagnostics from one Session generation to the
-// next (#2011): the load asked for it, no linked plugin mutated the ASTs, and
-// none would when checked, since such a Program never stays resident. Resident
-// hosts report it in their telemetry.
+// upstream per-file semantic diagnostics from one generation to the next
+// (#2011): the load asked for it, no linked ProgramPlugin was applied to the
+// ASTs, and no check plugin would mutate them when checked, since such a
+// Program never stays resident. An apply without a ProgramPlugin changes
+// nothing, so a resident transform host whose plugins only add a source
+// preamble keeps carrying them. Resident hosts report it in their telemetry.
 //
 // @evidence contracts/common.md#principled-implementation The answer is the exact condition Diagnostics uses to choose the upstream incremental wrapper, so telemetry cannot disagree with the diagnostic path.
-// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts An applied or AST-mutating linked plugin withdraws reuse instead of trusting text versions over mutated ASTs, and spares a Program that never stays resident the wrapper's cost.
-// @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the issue and the consumer.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads two fields and performs no native operation.
-// @evidence contracts/performance.md#efficient-algorithms Two field reads and one scan of linked entries until the first mutating match.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting, over the same clean-AST rule lending uses.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An applied ProgramPlugin or AST-mutating check plugin withdraws reuse instead of trusting text versions over mutated ASTs, and spares a Program that never stays resident the wrapper's cost.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the apply without a ProgramPlugin, the issue and the consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads Program fields and performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms Field reads and at most two scans of linked entries.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate reports reuse eligibility and shares no work itself.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
 func (p *Program) IncrementalDiagnostics() bool {
-  return p != nil && p.incrementalDiagnostics && !p.pluginsApplied &&
-    !p.plugins.hasMutatingCheckPlugins()
+  return p != nil && p.incrementalDiagnostics && p.astsClean()
 }
 
 // DiagnosticsForFiles selects native diagnostic queries for the supplied files,
