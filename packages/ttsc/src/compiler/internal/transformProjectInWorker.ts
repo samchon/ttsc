@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { CompilerContextSnapshot } from "../../internal/CompilerContextSnapshot";
 import { workerModuleUrl } from "../../internal/workerModuleUrl";
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
+import { ResidentTransformChannel } from "./ResidentTransformChannel";
 import type { TransformProjectWorkerReply } from "./TransformProjectWorkerReply";
 import type { TransformProjectWorkerRequest } from "./TransformProjectWorkerRequest";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
@@ -35,6 +36,12 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
  * in-process caches plugin loading builds warm. Concurrent transforms get
  * workers of their own. An idle worker never keeps the process alive.
  *
+ * Each request also carries a line back to this thread's resident transform
+ * hosts ({@link ResidentTransformChannel}), which a host declaring
+ * `residentTransform` answers in place of a `transform` process. The hosts live
+ * here rather than on a worker, so every generation of an invocation reaches
+ * the same host whichever worker runs it.
+ *
  * Warm idle threads are retained up to the host's reported parallelism budget;
  * excess or failed threads receive asynchronous termination requests whose
  * completion is not joined here. The pool bound counts reusable entries, not
@@ -59,10 +66,14 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
 export function transformProjectInWorker(
   context: ITtscCompilerContext,
 ): Promise<ReturnType<typeof transformProjectInMemory>> {
+  const env = SidecarEnvironment.merge(process.env, context.env);
+  const serializedPlugins = CompilerContextSnapshot.serializePlugins(context);
+  const resident = ResidentTransformChannel.open();
   const request: TransformProjectWorkerRequest = {
     context,
-    env: SidecarEnvironment.merge(process.env, context.env),
-    serializedPlugins: CompilerContextSnapshot.serializePlugins(context),
+    env,
+    resident: resident.end,
+    serializedPlugins,
   };
   const worker =
     takeIdleWorker() ??
@@ -80,6 +91,7 @@ export function transformProjectInWorker(
     const release = (reusable: boolean): boolean => {
       if (settled) return false;
       settled = true;
+      resident.close();
       worker.off("message", onMessage);
       worker.off("error", onError);
       worker.off("exit", onExit);
@@ -114,7 +126,7 @@ export function transformProjectInWorker(
     worker.on("error", onError);
     worker.on("exit", onExit);
     try {
-      worker.postMessage(request);
+      worker.postMessage(request, [resident.end.port]);
     } catch (error) {
       // A context that cannot be cloned never reached the worker, which stays
       // fit for the next request.

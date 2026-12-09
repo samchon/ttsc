@@ -328,6 +328,13 @@ export class TtscCompiler {
    * The pool bounds idle workers by reported host parallelism; active requests
    * have no implicit concurrency cap or deadline.
    *
+   * A transform host that declares `residentTransform`, as ttsc's linked
+   * utility host does, answers repeated generations of an otherwise identical
+   * invocation from one resident `transform-serve` process, which keeps the
+   * previous generation's unchanged parsed files and diagnostics. Its answer is
+   * the `transform` command's own; a busy or failed host runs the command
+   * instead.
+   *
    * @returns Transformation result containing TypeScript text or diagnostics.
    * @evidence contracts/common.md#principled-implementation The worker executes the same synchronous transform under the invocation environment; separate selector/payload transfer preserves constructor JSON conversion, and success/failure/exception adaptation matches the synchronous API.
    * @evidence contracts/common.md#clear-and-simple-design The method owns only asynchronous outcome adaptation; the worker owner handles exclusive checkout, environment adoption and terminal settlement while the snapshot owner handles transport-safe plugin meaning.

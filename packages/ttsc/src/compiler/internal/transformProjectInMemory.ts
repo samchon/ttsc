@@ -14,6 +14,7 @@ import type { ITtscLoadedNativePlugin } from "../../structures/internal/ITtscLoa
 import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { CompilationSnapshot } from "./CompilationSnapshot";
+import { ResidentTransformChannel } from "./ResidentTransformChannel";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./build/normalizeBuildOutput";
@@ -60,6 +61,13 @@ import { spawnNative } from "./spawnNative";
  * descriptor and declared-input observation contract rather than inheriting the
  * driver's protocol.
  *
+ * Given a line to the calling thread's resident transform hosts, a shared host
+ * that declares `residentTransform` answers the transform stage from a resident
+ * `transform-serve` process instead of a new `transform` process; its answer is
+ * the command's own status and output, so the result does not change.
+ *
+ * @param options Compiler context of the transform.
+ * @param resident Line to the resident hosts, from a transform worker.
  * @returns A `{ result, typescript }` pair where `typescript` maps output paths
  *   to their transformed TypeScript source text, and `pluginSources` the state
  *   of every Go source directory the plugins supplied to their binaries.
@@ -74,7 +82,10 @@ import { spawnNative } from "./spawnNative";
  *
  * @evidence contracts/portability.md#os-neutral-implementation Native paths remain filesystem coordinates, child argv are arrays, and environment helpers preserve Windows key equivalence and explicit Node/tsgo/config anchors without shell parsing or native method patching.
  */
-export function transformProjectInMemory(options: ITtscCompilerContext): {
+export function transformProjectInMemory(
+  options: ITtscCompilerContext,
+  resident?: ResidentTransformChannel.IEnd,
+): {
   /** Optional plugin-reported per-file dependencies used as advisory inputs. */
   dependencies?: Record<string, string[]>;
 
@@ -143,7 +154,7 @@ export function transformProjectInMemory(options: ITtscCompilerContext): {
     options.env,
     loaded.project.root,
     [cwd, path.dirname(loaded.project.path)],
-    (env) => transformWithSnapshot({ ...options, env }, loaded),
+    (env) => transformWithSnapshot({ ...options, env }, loaded, resident),
   );
 }
 
@@ -151,13 +162,14 @@ export function transformProjectInMemory(options: ITtscCompilerContext): {
 function transformWithSnapshot(
   options: ITtscCompilerContext,
   loaded: ReturnType<typeof loadProjectPlugins>,
+  resident: ResidentTransformChannel.IEnd | undefined,
 ): ReturnType<typeof transformProjectInMemory> {
   if (loaded.nativePlugins.length !== 0) {
     // Every step below runs binaries built from these sources, so the output
     // is a function of their state, which the envelope carries for a consumer
     // to prove.
     return {
-      ...transformProjectWithPlugins(options, loaded),
+      ...transformProjectWithPlugins(options, loaded, resident),
       ...(Object.keys(loaded.pluginSources).length === 0
         ? {}
         : { pluginSources: loaded.pluginSources }),
@@ -321,6 +333,7 @@ function transformProjectWithNativeHost(
 function transformProjectWithPlugins(
   options: ITtscCompilerContext,
   loaded: ReturnType<typeof loadProjectPlugins>,
+  resident: ResidentTransformChannel.IEnd | undefined,
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
@@ -465,25 +478,23 @@ function transformProjectWithPlugins(
   assertSharedHostCompatibility(transformers, "source-to-source");
 
   const plugin = selectSharedHostPlugin(transformers);
-  const res = spawnNative(
-    plugin.binary,
+  const res = runNativeTransform(
+    plugin,
     createNativeTransformArgs(
       project,
       transformers,
       resolvePluginConfigDir(options),
     ),
-    {
-      additionalProjectRoots: [path.dirname(project.path)],
-      cwd: project.root,
-      env: nativePluginEnv(
-        options,
-        project.root,
-        tsgoBinary,
-        loaded.nativePlugins,
-        plugin,
-        loaded.identities,
-      ),
-    },
+    project,
+    nativePluginEnv(
+      options,
+      project.root,
+      tsgoBinary,
+      loaded.nativePlugins,
+      plugin,
+      loaded.identities,
+    ),
+    resident,
   );
   if (res.error) {
     throw new Error(
@@ -554,6 +565,43 @@ function transformProjectWithPlugins(
     result: appendBuildOutput(checked, result),
     typescript: output.typescript,
   };
+}
+
+/**
+ * Run the shared host's `transform` command, or have a resident host answer it
+ * when the host declares `residentTransform` and the caller supplied a line to
+ * the resident hosts. A resident answer is the command's status and output; a
+ * busy or failed host runs the command itself.
+ */
+function runNativeTransform(
+  plugin: ITtscLoadedNativePlugin,
+  args: readonly string[],
+  project: ITtscParsedProjectConfig,
+  env: NodeJS.ProcessEnv,
+  resident: ResidentTransformChannel.IEnd | undefined,
+): {
+  error?: Error;
+  status: number | null;
+  stdout: string | Buffer;
+  stderr: string | Buffer;
+} {
+  if (
+    resident !== undefined &&
+    plugin.capabilities?.residentTransform === true
+  ) {
+    const answer = ResidentTransformChannel.call(resident, {
+      binary: plugin.binary,
+      args: args.slice(1),
+      cwd: project.root,
+      env,
+    });
+    if (answer !== undefined) return answer;
+  }
+  return spawnNative(plugin.binary, args, {
+    additionalProjectRoots: [path.dirname(project.path)],
+    cwd: project.root,
+    env,
+  });
 }
 
 /** Keep evaluation proof only when the same input still has the same state. */

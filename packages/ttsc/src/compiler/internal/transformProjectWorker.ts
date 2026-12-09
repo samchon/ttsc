@@ -6,7 +6,9 @@
  * the request's environment, runs the synchronous transform, and answers with a
  * {@link TransformProjectWorkerReply}. A thread serves one request at a time and
  * stays alive for the next, so the in-process caches plugin loading builds stay
- * warm across generations, as they would on the calling thread.
+ * warm across generations, as they would on the calling thread. The request's
+ * resident line lets the transform ask the calling thread's resident hosts for
+ * its native generation.
  */
 import { parentPort } from "node:worker_threads";
 
@@ -27,6 +29,7 @@ parentPort?.on("message", (request: TransformProjectWorkerRequest) => {
           request.context,
           request.serializedPlugins,
         ),
+        request.resident,
       ),
     };
   } catch (error) {
