@@ -3,6 +3,7 @@
  * rules that decide which part of an input a compiler result depends on.
  */
 export * from "../compiler/internal/input/compilerInputTextHash";
+export * from "../compiler/internal/input/compilerRootFileName";
 export * from "../compiler/internal/input/listCompilerEntries";
 export * from "../compiler/internal/input/nativeInputPredicateState";
 export * from "../compiler/internal/input/nativeCompilerInputFilesystem";
