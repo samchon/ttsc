@@ -179,6 +179,20 @@ function runtimeBuildPath(): typeof import("./RuntimeBuildPath") {
   return buildPath;
 }
 
+let servePath: typeof import("./RuntimeServePath") | undefined;
+
+/**
+ * Entry-emit serving modules, loaded on first TypeScript demand without the
+ * build chain of {@link runtimeBuildPath}, which a warm run never needs.
+ */
+function runtimeServePath(): typeof import("./RuntimeServePath") {
+  if (servePath === undefined) {
+    const loaded: typeof import("./RuntimeServePath") = require("./RuntimeServePath");
+    servePath = loaded;
+  }
+  return servePath;
+}
+
 /**
  * Whether this process is a dependency prebuild worker, whose builds serve a
  * program but are not projects that program reached.
@@ -853,7 +867,7 @@ function load(
     runtimeEntryUrls.delete(url) || isProcessEntry(real),
     real,
   );
-  const format = runtimeBuildPath().RuntimeModuleFormat.moduleFormat(
+  const format = runtimeServePath().RuntimeModuleFormat.moduleFormat(
     filename,
     served.moduleOptions,
   );
@@ -1264,7 +1278,7 @@ function resolveServedSource(
   // prepared its one entry before the child started.
   const prepareEntry = prepareAsEntry ? prepareRuntimeEntry : undefined;
   if (prepareEntry !== undefined) {
-    runtimeBuildPath().RuntimeManifestRegistry.registerManifest(
+    runtimeServePath().RuntimeManifestRegistry.registerManifest(
       prepareEntry(real),
     );
     served = serveInlinedEntryEmit(real, true);
@@ -1823,7 +1837,7 @@ class RuntimeEmitOwnershipError extends Error {}
  * next lane and run something else.
  */
 function serveEntryEmit(real: string): ServedSource | null {
-  const owner = runtimeBuildPath().RuntimeManifestRegistry.findEntryEmit(real);
+  const owner = runtimeServePath().RuntimeManifestRegistry.findEntryEmit(real);
   return owner === null ? null : entryEmitSource(owner, real);
 }
 
@@ -1839,7 +1853,7 @@ function serveInlinedEntryEmit(
   real: string,
   entry: boolean,
 ): ServedSource | null {
-  const { RuntimeEntrySources, RuntimeManifestRegistry } = runtimeBuildPath();
+  const { RuntimeEntrySources, RuntimeManifestRegistry } = runtimeServePath();
   const owner = RuntimeManifestRegistry.findEntryEmit(real);
   if (owner === null) {
     return null;
@@ -2005,7 +2019,7 @@ function compiledSourceOf(
   if (candidates.length === 0) return undefined;
   let compiledBy: ((source: string) => boolean) | undefined;
   try {
-    const { RuntimeManifestRegistry } = runtimeBuildPath();
+    const { RuntimeManifestRegistry } = runtimeServePath();
     const parentReal = modulePhysicalPath(parent);
     const entry = RuntimeManifestRegistry.findEntryEmit(parentReal);
     if (entry !== null)
