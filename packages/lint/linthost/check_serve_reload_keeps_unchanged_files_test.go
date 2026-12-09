@@ -3,8 +3,10 @@ package linthost
 import (
   "bytes"
   "path/filepath"
+  "runtime"
   "strings"
   "testing"
+  "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -25,12 +27,12 @@ import (
 //     keeps its parsed file and its diagnostic object, and the reply equals a
 //     cold check.
 //  3. Import a new file from the entry and invalidate: the untouched file keeps
-//     its parsed file and diagnostic object, the new file loads, and the reply
-//     equals a cold check.
+//     its parsed file and diagnostic object, the new file loads, the dropped
+//     Program goes, and the reply equals a cold check.
 //  4. Rewrite the untouched file without naming it and invalidate: it is parsed
 //     again, and the reply equals a cold check.
 //
-// @evidence contracts/testing.md#behavioral-verification The real resident state answers each cycle; its Program's SourceFile and diagnostic pointers and its replies, compared against a cold RunCheckWithIO, are the observed behavior.
+// @evidence contracts/testing.md#behavioral-verification The real resident state answers each cycle; its Program's SourceFile and diagnostic pointers, a weak pointer to the dropped Program after a collection, and its replies, compared against a cold RunCheckWithIO, are the observed behavior.
 // @evidence contracts/testing.md#independent-expectations A new import cannot be replaced in place and an invalidation cannot update, so both build a new Program; an untouched file reads its parsed text, so it is kept; a rewritten file does not.
 // @evidence contracts/testing.md#distinguishing-cases A kept versus a re-parsed file separates lending from a cold build, and an unnamed rewrite separates text proof from trusting the request.
 // @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project and closes the state.
@@ -105,12 +107,14 @@ func TestCheckServeReloadKeepsUnchangedFiles(t *testing.T) {
   }
 
   writeFile(t, main, "import \"./alpha\";\nimport \"./beta\";\nimport \"./gamma\";\n")
+  dropped := weak.Make(state.program)
   reloaded := state.run(base, state.apply(serveCheckRequest{Invalidate: true, Changed: []string{main}}))
   if reloaded.Telemetry.Reused || reloaded.Telemetry.ProgramLoads != 3 {
     t.Fatalf("an invalidation should load the Program: %#v", reloaded.Telemetry)
   }
   cold("reloaded Program", reloaded)
-  if state.retired != nil {
+  runtime.GC()
+  if dropped.Value() != nil {
     t.Fatal("the dropped Program outlived the reload")
   }
   if file(alpha) != alphaFile {

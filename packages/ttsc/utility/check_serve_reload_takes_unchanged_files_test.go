@@ -2,8 +2,10 @@ package utility
 
 import (
   "path/filepath"
+  "runtime"
   "strings"
   "testing"
+  "weak"
 
   "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -20,11 +22,12 @@ import (
 //
 //  1. Load a project of two sources, one failing.
 //  2. Add a source and invalidate: require a reload that kept both sources'
-//     parsed files, reports the new one, and answers as a cold check.
+//     parsed files, reports the new one, let the dropped Program go, and
+//     answers as a cold check.
 //  3. Rewrite a kept source without naming it and invalidate again: require
 //     that source parsed anew, the other kept, and the cold check's answer.
 //
-// @evidence contracts/testing.md#behavioral-verification The real check-serve state answers each request; its resident Program's SourceFile pointers and its replies, compared against a cold RunCheckWithIO, are the observed behavior.
+// @evidence contracts/testing.md#behavioral-verification The real check-serve state answers each request; its resident Program's SourceFile pointers, a weak pointer to the dropped session after a collection, and its replies, compared against a cold RunCheckWithIO, are the observed behavior.
 // @evidence contracts/testing.md#independent-expectations An invalidation cannot update in place, so the reply loads; an unchanged source's text is what its parsed file holds, so the reload keeps it; a rewritten source's text differs, so it is parsed again.
 // @evidence contracts/testing.md#distinguishing-cases A kept versus a re-parsed source separates lending from a cold reload, and an unnamed rewrite separates text proof from trusting the request.
 // @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project and closes the state.
@@ -50,6 +53,7 @@ func TestCheckServeReloadTakesUnchangedFiles(t *testing.T) {
 
   added := filepath.Join(root, "src", "added.ts")
   writeCheckServeFile(t, added, "export const added: string = 1;\n")
+  dropped := weak.Make(state.session)
   reloaded := serveCheckLine(t, state, checkServeRequest{Invalidate: true})
   if reloaded.Telemetry.Reused || reloaded.Telemetry.ProgramLoads != 2 ||
     !reportsFile(reloaded.ProgramFiles, added) {
@@ -58,7 +62,8 @@ func TestCheckServeReloadTakesUnchangedFiles(t *testing.T) {
   if residentFile(t, state, main) != mainFile || residentFile(t, state, other) != otherFile {
     t.Fatal("the reload parsed an unchanged source again")
   }
-  if state.retired != nil {
+  runtime.GC()
+  if dropped.Value() != nil {
     t.Fatal("the dropped Program outlived the reload")
   }
   assertColdCheck(t, args, reloaded)
