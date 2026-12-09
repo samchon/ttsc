@@ -306,6 +306,9 @@ export class WatchTopology {
    * for a report or the root project was never listed: the next build reads
    * whatever a throwing one missed, so a root project's first listing there is
    * its baseline, as the startup listing was, and rebuilds nothing by itself.
+   * Only a member changed since the refresh that left the root waiting, which
+   * the thrown build began after, rebuilds as its edit: events below the root
+   * waited, so nothing else hears it.
    *
    * A report's `readSince` is a time at or before the build's first read, such
    * as when the caller's membership revision last moved. A member the report
@@ -395,7 +398,8 @@ export class WatchTopology {
    * @param report.readSince When the build behind `programFiles` began, at the
    *   latest.
    * @param report.reportFailed The build after the last refresh threw, so a
-   *   root project's first listing is its baseline rather than a change.
+   *   root project's first listing is its baseline rather than a change, but
+   *   for a member changed since that build began.
    * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
@@ -426,8 +430,11 @@ export class WatchTopology {
     // Whether a listing after a build that threw answers a root project
     // nothing listed or reported: its first membership is the baseline a
     // startup listing was, not a change, and the next build reads whatever
-    // the thrown one missed.
+    // the thrown one missed. A member changed after that build began is an
+    // edit nothing heard while the root waited, so it rebuilds; the build
+    // began after the refresh that left the root waiting (`pendingSince`).
     let firstListing = false;
+    let firstListingSince: number | undefined;
     let moved = false;
     // Whether a project the report does not cover listed other inputs than
     // before: the build that reported never compiled those.
@@ -460,6 +467,7 @@ export class WatchTopology {
           listings.set(project.path, {
             inputs: [],
             pending: true,
+            pendingSince: last?.pendingSince ?? Date.now(),
             question,
             selection,
             stale: false,
@@ -490,7 +498,10 @@ export class WatchTopology {
           isRoot &&
           last?.pending === true &&
           report.reportFailed === true;
-        if (first) firstListing = true;
+        if (first) {
+          firstListing = true;
+          firstListingSince = last.pendingSince;
+        }
         const since =
           root !== undefined
             ? (report.readSince ?? last?.since)
@@ -596,7 +607,8 @@ export class WatchTopology {
       // next unnamed event would then read that change as no change at all.
       if (!this.compilerFileSnapshots.has(key)) {
         const stats = readWatchFileStat(file);
-        if (built) addedChangedAt.set(key, statsChangedAt(stats));
+        if (built || firstListing)
+          addedChangedAt.set(key, statsChangedAt(stats));
         this.compilerFileSnapshots.set(
           key,
           compilerFileSnapshot(stats, fingerprintProjectInputFile(file)),
@@ -699,8 +711,23 @@ export class WatchTopology {
         if (reportedReloads.size !== 0) return reportedReloads;
       }
       if (firstListing && !referencedMoved && !selectionChanged) {
-        // A baseline starts no build: the next one reads what the thrown one
-        // missed.
+        // A baseline starts no build by itself: the next one reads what the
+        // thrown one missed. A member changed since that build began rebuilds
+        // as its edit, which reached no watcher while the root waited.
+        for (const file of compilerProgramMembershipChange) {
+          const key = this.pathKey(file);
+          if (
+            next.files.has(key) &&
+            (firstListingSince === undefined ||
+              !changedBeforeRead(addedChangedAt.get(key), firstListingSince))
+          )
+            this.callbacks.onInputChange({
+              kind: projectInputProgramOverlap.includes(file)
+                ? "project"
+                : "compiler",
+              path: file,
+            });
+        }
       } else if (ownMembership) {
         // The build compiled this membership itself.
         for (const file of editedAfterRead)
@@ -3101,6 +3128,12 @@ type CompilerListing = {
    * report answers the first membership in place of a startup listing.
    */
   pending?: true;
+  /**
+   * When the first refresh that left this root project waiting ran, in epoch
+   * milliseconds. The build whose report it awaits began after it, so a member
+   * changed since then may be one that build never read.
+   */
+  pendingSince?: number;
   /**
    * When the compiler read behind these inputs started, in epoch milliseconds.
    * A build's report carries the time the caller's membership revision last

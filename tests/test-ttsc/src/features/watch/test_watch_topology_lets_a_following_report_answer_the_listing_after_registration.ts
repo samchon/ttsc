@@ -42,6 +42,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Start before a build that throws, then after another that throws: assert the
  *    first refresh after a throw lists both projects and rebuilds nothing, and
  *    the second, with nothing waiting, lists nothing.
+ * 6. Edit the root's member while the first build runs, then let it throw: assert
+ *    the first listing rebuilds for that member as its edit.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.
@@ -320,5 +322,23 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     assert.deepEqual(failed.listed, []);
   } finally {
     failed.topology.close();
+  }
+
+  // 6. An edit saved while the first build ran waited with the root, and the
+  // build threw: the first listing rebuilds for that member alone.
+  const saving = open();
+  try {
+    saving.topology.refresh(false, undefined, "reportFollows");
+    await settled();
+    fs.appendFileSync(main, "export const saved = 1;\n");
+    saving.topology.refresh(true, undefined, "reportFailed");
+    await settled();
+    assert.deepEqual(
+      saving.changes,
+      [{ kind: "compiler", path: main }],
+      `a member edited during the thrown build rebuilds as its edit: ${JSON.stringify(saving.changes)}`,
+    );
+  } finally {
+    saving.topology.close();
   }
 }
