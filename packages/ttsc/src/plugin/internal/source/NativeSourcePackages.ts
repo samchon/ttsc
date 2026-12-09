@@ -105,7 +105,9 @@ export namespace NativeSourcePackages {
 
     /**
      * Current native witness observations shared only across one synchronous
-     * batch of package selections; never reused across yields or builds.
+     * batch of package selections; never reused across yields or builds. They
+     * serve the checks that decide whether a recorded reading or answer
+     * replaces a new one; a check that follows a new reading observes again.
      */
     currentWitnessReadings?: Map<string, string>;
   }
@@ -189,7 +191,11 @@ export namespace NativeSourcePackages {
     let workspace =
       useOrigin || selection === undefined
         ? undefined
-        : GoWorkspaceEnvironment.recall(opts.identities, workspaceIdentity);
+        : GoWorkspaceEnvironment.recall(
+            opts.identities,
+            workspaceIdentity,
+            opts.readings?.currentWitnessReadings,
+          );
     if (selection !== undefined && (useOrigin || workspace !== undefined)) {
       const recalled = recallSelection(
         PluginLoadAnswers.read(opts.identities, SELECTION_ANSWER, [
@@ -201,7 +207,10 @@ export namespace NativeSourcePackages {
       );
       if (
         recalled !== undefined &&
-        PluginBuildEnvironmentWitness.reusable(selection.witness)
+        PluginBuildEnvironmentWitness.reusable(
+          selection.witness,
+          opts.readings?.currentWitnessReadings,
+        )
       )
         return recalled;
     }
@@ -711,7 +720,10 @@ function selectionIdentity(
       environment === undefined ||
       witness === undefined ||
       !PluginBuildEnvironmentWitness.covers(witness, launcherWitness) ||
-      !PluginBuildEnvironmentWitness.reusable(witness)
+      !PluginBuildEnvironmentWitness.reusable(
+        witness,
+        readings.currentWitnessReadings,
+      )
     ) {
       witness = new Map(launcherWitness);
       environment = readPluginBuildEnvironment(

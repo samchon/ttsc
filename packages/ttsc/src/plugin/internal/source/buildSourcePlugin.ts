@@ -317,9 +317,15 @@ function buildSourcePluginAttempt(
     tsgoVersion: opts.tsgoVersion,
   });
   OwnedSynchronousProcess.checkpoint();
+  // Native observations taken since the key's last reading. The checks that
+  // follow before another reading (a workspace recall, the workspace key and a
+  // cache hit) compare against them instead of observing the same unchanged
+  // toolchain again; a reading starts a new map.
+  let settled = new Map<string, string>();
   const unchanged = PluginBuildEnvironmentWitness.holds(
     environmentWitness,
     "key-created",
+    settled,
   );
   if (process.env.TTSC_E2E_TRACE) {
     E2ETrace.capabilityResolution("plugin-build-environment-key-created", {
@@ -363,7 +369,7 @@ function buildSourcePluginAttempt(
         goBinary,
         goToolchainVariables(env),
       ];
-      const kept = GoWorkspaceEnvironment.recall(identities, identity);
+      const kept = GoWorkspaceEnvironment.recall(identities, identity, settled);
       let workspace = kept;
       let freshWorkspace:
         | ReturnType<typeof GoWorkspaceEnvironment.observe>
@@ -407,6 +413,7 @@ function buildSourcePluginAttempt(
         freshWorkspace = observed;
         qualified = observed.qualified;
         local = observed.replayable;
+        settled = new Map();
       }
       PluginBuildEnvironmentWitness.join(environmentWitness, workspace.witness);
       const sourceEnvironment = environmentDigests.get(path.resolve(dir));
@@ -428,6 +435,7 @@ function buildSourcePluginAttempt(
         environmentWitness,
         opts.pluginName,
         "workspace-key-created",
+        settled,
       );
       if (preparedDirectory !== undefined && freshWorkspace !== undefined)
         GoWorkspaceEnvironment.remember(
@@ -477,7 +485,12 @@ function buildSourcePluginAttempt(
       fs.existsSync(binaryPath) &&
       PluginBinaryUse.holds(cacheDir)
     ) {
-      requireBuildEnvironment(environmentWitness, opts.pluginName, "cache-hit");
+      requireBuildEnvironment(
+        environmentWitness,
+        opts.pluginName,
+        "cache-hit",
+        settled,
+      );
       OwnedSynchronousProcess.checkpoint();
       E2ETrace.capabilityResolution("plugin-build-cache-admission", {
         pluginName: opts.pluginName,
@@ -613,12 +626,17 @@ function pluginBuildEnvironmentChanged(
   );
 }
 
+/**
+ * Throw when the build's toolchain moved. `settled` shares native observations
+ * taken since the last reading of the toolchain; omit it after a reading.
+ */
 function requireBuildEnvironment(
   witness: PluginBuildEnvironmentWitness.Record,
   pluginName: string,
   observation: string,
+  settled?: Map<string, string>,
 ): void {
-  if (!PluginBuildEnvironmentWitness.holds(witness, observation))
+  if (!PluginBuildEnvironmentWitness.holds(witness, observation, settled))
     throw pluginBuildEnvironmentChanged(pluginName);
 }
 
