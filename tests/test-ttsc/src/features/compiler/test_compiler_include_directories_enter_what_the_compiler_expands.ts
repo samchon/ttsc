@@ -23,10 +23,13 @@ import { listCompilerRootFiles } from "../../internal/listCompilerRootFiles";
  * 3. With patterns that name a hidden directory and `node_modules` after the
  *    wildcard, the walk still finds every file the compiler selects, those
  *    directories' files included.
+ * 4. With a consumer whose null `include` and `exclude` keep its preset's from
+ *    taking effect, the walk still finds every file the compiler selects, the
+ *    preset-excluded file and one outside the preset's include among them.
  *
  * @evidence contracts/testing.md#behavioral-verification The workspace's pinned TypeScript-Go lists each configuration's root files, and the exported reader's include bases and descent decide the walk.
  * @evidence contracts/testing.md#independent-expectations Each expectation is the compiler's own listing, never a restated rule.
- * @evidence contracts/testing.md#distinguishing-cases Hidden, package, excluded and same-named nested directories sit beside plain ones; a wildcard alone and literals naming a hidden directory and `node_modules` separate refused descent from required descent.
+ * @evidence contracts/testing.md#distinguishing-cases Hidden, package, excluded and same-named nested directories sit beside plain ones; a wildcard alone and literals naming a hidden directory and `node_modules` separate refused descent from required descent; a preset's include and exclude, overridden by null, separate member ownership from the first array in the chain.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary fixture and runs the native compiler once per configuration, with no default library and nothing imported.
  */
 export function test_compiler_include_directories_enter_what_the_compiler_expands(): void {
@@ -49,8 +52,9 @@ export function test_compiler_include_directories_enter_what_the_compiler_expand
     fs.writeFileSync(path.join(root, file), "export {};\n");
   }
   const config = path.join(root, "tsconfig.json");
-  const walk = (): string[] => {
-    const declared = compilerIncludeDirectories([config], []);
+  const walk = (
+    declared = compilerIncludeDirectories([config], []),
+  ): string[] => {
     assert.ok(declared !== undefined);
     const found = new Set<string>();
     const visit = (directory: string, recursive: boolean): void => {
@@ -111,4 +115,34 @@ export function test_compiler_include_directories_enter_what_the_compiler_expand
   const walked = walk();
   for (const file of named)
     assert.ok(walked.includes(file), `the walk reaches ${file}`);
+
+  // 4. A consumer whose null members take them from its preset.
+  fs.mkdirSync(path.join(root, "presets"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "presets", "base.json"),
+    JSON.stringify({
+      include: ["../src/visible/**/*"],
+      exclude: ["../src/excluded"],
+    }),
+  );
+  fs.writeFileSync(
+    config,
+    JSON.stringify({
+      extends: "./presets/base.json",
+      compilerOptions: { noEmit: true, types: [] },
+      include: null,
+      exclude: null,
+    }),
+  );
+  const reset = listCompilerRootFiles(root, config);
+  for (const file of ["src/a.ts", "src/excluded/i.ts"])
+    assert.ok(reset.includes(file), `the compiler selects ${file}`);
+  const declared = compilerIncludeDirectories(
+    [path.join(root, "presets", "base.json"), config],
+    [],
+  );
+  assert.ok(declared !== undefined);
+  const resetWalk = walk(declared);
+  for (const file of reset)
+    assert.ok(resetWalk.includes(file), `the walk reaches ${file}`);
 }
