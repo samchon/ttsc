@@ -88,19 +88,23 @@ export namespace GoWorkspaceEnvironment {
 
   /**
    * Replay an unchanged local workspace under the same generation inputs.
+   * `currentReadings` is a caller's map of native observations shared by the
+   * recall checks of one synchronous batch (`PluginBuildEnvironmentWitness`
+   * holds).
    *
    * @evidence contracts/common.md#principled-implementation The recorded answer validates the complete external witness before giving the caller its environment and evidence.
    * @evidence contracts/common.md#clear-and-simple-design The shared answer store owns files and validation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or moved reading supplies no answer.
    * @evidence contracts/common.md#meaningful-documentation States the generation-input prerequisite and returned authority.
    * @evidence contracts/portability.md#os-neutral-implementation The answer store validates native path and environment observations.
-   * @evidence contracts/performance.md#efficient-algorithms One stored lookup and one validation of its external observations need no worktree or subprocess.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs share this local workspace reading across processes.
+   * @evidence contracts/performance.md#efficient-algorithms One stored lookup and one validation of its external observations need no worktree or subprocess; a supplied synchronous batch map supplies observations already taken in that batch.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs share this local workspace reading across processes, and recall checks in one synchronous batch share their native observations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The answer store owns persistent records.
    */
   export function recall(
     identities: PluginContentIdentities.Store | undefined,
     identity: unknown,
+    currentReadings?: Map<string, string>,
   ):
     | { value: string; witness: PluginBuildEnvironmentWitness.Record }
     | undefined {
@@ -109,6 +113,7 @@ export namespace GoWorkspaceEnvironment {
       KIND,
       identity,
       (value): value is string => typeof value === "string",
+      currentReadings,
     );
   }
 

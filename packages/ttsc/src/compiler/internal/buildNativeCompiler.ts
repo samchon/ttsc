@@ -46,9 +46,16 @@ export function buildNativeCompiler(options: {
 
   /** Installed ttsc package containing cmd/ttsc and its module metadata. */
   packageRoot: string;
+
+  /**
+   * The compiler line of the project at cacheBaseDir when the caller already
+   * resolved it (`CompilerTarget.resolve`); resolved here otherwise.
+   */
+  line?: CompilerTarget.Line;
 }): string {
   const callerEnv = SidecarEnvironment.merge(options.env ?? process.env);
-  const line = CompilerTarget.resolve(options.cacheBaseDir, callerEnv);
+  const line =
+    options.line ?? CompilerTarget.resolve(options.cacheBaseDir, callerEnv);
   return buildSourcePlugin({
     baseDir: options.cacheBaseDir,
     cacheDir: options.cacheDir,

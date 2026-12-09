@@ -11,7 +11,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * so a later close can stop continuous native events; closing then waits for
  * those earlier barriers to answer before closing the callback channel. The
  * revision reader observes notifications sent even while the launcher is still
- * processing an older build.
+ * processing an older build, and the time it last moved, which a matching
+ * report carries as a bound on its build's reads.
  *
  * @evidence contracts/common.md#principled-implementation FIFO requests invoke actual core operations in order. An expected membership revision must match the worker's notifications before a build can publish. Close releases subscriptions before outstanding idle barriers finish and the reply port retires.
  * @evidence contracts/common.md#clear-and-simple-design One dispatcher owns operation correlation and answer lifetime; core callbacks and filesystem decisions remain separate.
@@ -19,13 +20,13 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#meaningful-documentation Native prose explains ordered mutation, yielding idle barriers and close ordering.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation MessagePort supplies portable FIFO transport; the core owns native work.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch and correlation use constant structural work per message plus cloned reply bytes; delegated topology work retains its original costs. Shutdown visits outstanding promises once.
- * @evidence contracts/performance.md#reuse-equivalent-work A matching membership revision allows the core to reuse a build's reported list; an intervening notification supersedes that report before any listing or reconciliation.
+ * @evidence contracts/performance.md#reuse-equivalent-work A matching membership revision allows the core to reuse a build's reported list, with the time the revision began as a bound on the build's reads; an intervening notification supersedes that report before any listing or reconciliation.
  * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. Close releases the port after all accepted answers settle; core close failure still reaches the caller, which owns worker termination.
  */
 export function serveWatchTopologyWorker(
   topology: WatchTopology,
   port: MessagePort,
-  readMembershipRevision: () => number,
+  readMembershipRevision: () => { revision: number; since: number },
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
@@ -57,16 +58,28 @@ export function serveWatchTopologyWorker(
 async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
-  readMembershipRevision: () => number,
+  readMembershipRevision: () => { revision: number; since: number },
 ): Promise<void> {
   switch (request.method) {
-    case "refresh":
+    case "refresh": {
+      // The revision guards a build's report; a listing reads the current
+      // state and applies whatever the revision. A build whose report matches
+      // the revision began after the revision last moved.
+      const current = readMembershipRevision();
       if (
-        request.expectedMembershipRevision === undefined ||
-        request.expectedMembershipRevision === readMembershipRevision()
+        request.programFiles === undefined ||
+        request.expectedMembershipRevision === undefined
       )
-        topology.refresh(request.notify, request.programFiles);
+        topology.refresh(request.notify, request.programFiles, request.mode);
+      else if (request.expectedMembershipRevision === current.revision)
+        topology.refresh(
+          request.notify,
+          request.programFiles,
+          request.mode,
+          current.since,
+        );
       break;
+    }
     case "setExtraInputs":
       topology.setExtraInputs(
         request.inputs,

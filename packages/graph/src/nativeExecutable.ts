@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import type { CapturedProcessOutput } from "./CapturedProcessOutput";
 
@@ -49,17 +49,26 @@ export function ensureExecutable(binary: string): void {
  * string, so V8's own maximum string length remains the outer bound — a
  * property of the runtime rather than a budget chosen here.
  *
- * @evidence contracts/common.md#principled-implementation Passing file descriptors avoids spawnSync's pipe-buffer limit while later UTF-8 reads preserve each output channel.
- * @evidence contracts/common.md#clear-and-simple-design One factory transfers descriptor and directory ownership through a read/dispose handle; private helpers isolate cleanup.
+ * The files live below the system temp parent the shared selector qualifies
+ * against the graphed project (#1888), so a TEMP inside the user's repository
+ * never receives them.
+ *
+ * @evidence contracts/common.md#principled-implementation Passing file descriptors avoids spawnSync's pipe-buffer limit while later UTF-8 reads preserve each output channel. The storage parent passes the project boundary every owner of private state applies.
+ * @evidence contracts/common.md#clear-and-simple-design One factory transfers descriptor and directory ownership through a read/dispose handle; private helpers isolate cleanup, and the shared selector owns placement.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The capture uses supported spawn descriptors rather than patching child_process or imposing repository-sized output limits.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain file capture, heap materialization and the runtime string-length boundary; the handle documents caller disposal.
- * @evidence contracts/portability.md#os-neutral-implementation Native fs descriptors and path.join operate on every host; storage is created beneath the resolved physical system-temp directory.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain file capture, heap materialization, the runtime string-length boundary and placement outside the project; the handle documents caller disposal.
+ * @evidence contracts/portability.md#os-neutral-implementation Native fs descriptors and path.join operate on every host; storage is created beneath the physical temp directory the shared selector returns.
  * @evidence contracts/performance.md#efficient-algorithms Capturing writes directly to files; reading costs linear output bytes and materializes one stream string, with no pipe-buffer copy in this heap.
  * @evidence contracts/performance.md#reuse-equivalent-work Stdout and stderr are distinct effectful streams from one child invocation; reruns require new storage and cannot reuse a prior result.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned owner disposes two descriptors and one directory; acquisition failure unwinds acquired storage and removal is best effort when foreign handles remain open.
  */
-export function captureProcessOutput(): CapturedProcessOutput {
-  const directory = createCanonicalTempDirectory("ttscgraph-spawn-");
+export function captureProcessOutput(
+  projectRoot: string,
+): CapturedProcessOutput {
+  const directory = createCanonicalTempDirectory(
+    "ttscgraph-spawn-",
+    projectRoot,
+  );
   const stdoutPath = path.join(directory, "stdout");
   const stderrPath = path.join(directory, "stderr");
   let stdoutFd: number;
@@ -97,9 +106,12 @@ export function captureProcessOutput(): CapturedProcessOutput {
   };
 }
 
-/** Create capture storage beneath the frozen physical system-temp parent. */
-function createCanonicalTempDirectory(prefix: string): string {
-  const physicalParent = fs.realpathSync.native(os.tmpdir());
+/** Create capture storage beneath the physical temp parent outside the project. */
+function createCanonicalTempDirectory(
+  prefix: string,
+  projectRoot: string,
+): string {
+  const physicalParent = systemTempOutsideProject(projectRoot);
   const parentIdentity = fs.lstatSync(physicalParent);
   if (!parentIdentity.isDirectory()) {
     throw new Error(

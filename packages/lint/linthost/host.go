@@ -15,6 +15,7 @@ import (
   "fmt"
   "os"
   "path/filepath"
+  "slices"
   "strings"
   "sync/atomic"
 
@@ -80,6 +81,23 @@ type program struct {
   // fileCache optionally supplies per-file AST lint caching for resident
   // check-serve cycles; nil in one-shot and LSP invocations.
   fileCache *residentFileLintCache
+  // retainIncremental makes programDiagnostics carry upstream per-file
+  // semantic diagnostics from one Program generation to the next, as
+  // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
+  // load has no next generation to serve.
+  retainIncremental bool
+  // incremental wraps the generation programDiagnostics last answered for and
+  // keeps that generation's Program reachable until the next answer replaces
+  // it; close drops it. A request that fails before answering, such as one
+  // whose lint config does not load, keeps it, so the next answer still reuses
+  // what that generation checked.
+  incremental *shimcompiler.IncrementalProgram
+  // diagnostics is the compiler's sorted whole-Program report for the
+  // generation diagnosticsOf names. Upstream skips the semantic stage when
+  // asked again after its checking found a global diagnostic, so a
+  // generation answers once and repeats that answer.
+  diagnostics   []*shimast.Diagnostic
+  diagnosticsOf *shimcompiler.Program
 }
 
 type loadProgramOptions struct {
@@ -114,6 +132,10 @@ type loadProgramOptions struct {
   // TTSC_BATCH=1 is set. Only one-shot check sets this; resident paths leave it
   // false.
   batch bool
+  // lendFrom is a resident check's dropped Program, whose parsed files this
+  // load takes wherever they still read the same text, as tsc's watch builds
+  // its next Program from the files it parsed. The load does not close it.
+  lendFrom *program
 }
 
 // loadProgram parses the given tsconfig and builds a Program. When
@@ -224,7 +246,9 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   // Semantic diagnostics and built-in file rules use the Program pool.
   // The standalone checker lets project rules query multiple files in one
   // type graph and preserves the checker shared by contributor file rules.
-  tsProgram := shimcompiler.NewProgram(shimcompiler.NewProgramOptions(parsed, host, true))
+  constructionHost, endLending := options.lendFrom.lend(host)
+  tsProgram := shimcompiler.NewProgram(shimcompiler.NewProgramOptions(parsed, constructionHost, true))
+  endLending()
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
   }
@@ -540,6 +564,16 @@ func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*F
   }, serial)
 }
 
+// lend wraps host so a Program built over it takes the files p parsed that
+// still read the same text; the returned release ends the lending. A nil p
+// lends nothing. Lint never changes a parsed tree in place.
+func (p *program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHost, func()) {
+  if p == nil || p.tsProgram == nil {
+    return host, func() {}
+  }
+  return shimcompiler.LendParsedFiles(p.tsProgram, host)
+}
+
 // close drops the standalone lint checker and stops the project's
 // content-mapper processes. Safe to call on a nil receiver and idempotent after
 // the first call. A mapper that fails to stop has already been killed, and no
@@ -551,6 +585,8 @@ func (p *program) close() {
   p.checker = nil
   p.physicalPaths = nil
   p.fileCache = nil
+  p.incremental = nil
+  p.diagnostics, p.diagnosticsOf = nil, nil
   _ = p.hosts.Close()
   p.hosts = nil
 }
@@ -637,7 +673,8 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
 // correct, but callers use the reused flag to distinguish incremental updates
 // from full Program reconstruction in product telemetry.
 // It returns false, leaving the Program unchanged, when absPath has no rooted
-// file name.
+// file name. A file whose disk text, read once more, equals the parsed text
+// keeps the generation and returns true.
 func (p *program) applyChange(absPath string) bool {
   if p == nil || p.tsProgram == nil {
     return false
@@ -646,13 +683,26 @@ func (p *program) applyChange(absPath string) bool {
   if !ok {
     return false
   }
+  // A save that left the text as parsed changes nothing; a new generation
+  // would only re-parse the file and withdraw diagnostic reuse (#2011). The
+  // read decodes the file as the host that parsed it did.
+  if file := p.sourceFileByPath(absPath); file != nil {
+    if text, ok := osvfs.FS().ReadFile(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == file.Text() {
+      return true
+    }
+  }
   fs := bundled.WrapFS(cachedvfs.From(osvfs.FS()))
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   host := p.hosts.Host(shimtspath.RootedDirectoryPath(p.cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
-  // The second result is the changed file as host parsed it, returned so a
-  // host with a parse cache can release it; this host parses without one.
-  newProg, _, reused := shimcompiler.UpdateProgram(p.tsProgram, shimcompiler.ProgramPathKey(p.tsProgram, name), host)
+  // An edit that moves imports reconstructs the Program; it takes every file
+  // this generation parsed that still reads the same, as tsc's watch does,
+  // rather than parsing the whole Program again. The second result is the
+  // changed file as parsed, returned so a host with a parse cache can release
+  // it; lending owns no cache to release.
+  updateHost, endLending := p.lend(host)
+  newProg, _, reused := shimcompiler.UpdateProgram(p.tsProgram, shimcompiler.ProgramPathKey(p.tsProgram, name), updateHost)
+  endLending()
   if newProg != nil {
     // An updated generation cannot inherit a one-shot check's observed inputs.
     // Resident commands currently negotiate no check sidecar; keep an explicit
@@ -663,6 +713,8 @@ func (p *program) applyChange(absPath string) bool {
     p.inputObserver = nil
     p.configInputs = nil
     p.tsProgram = newProg
+    // The previous generation's answer would keep its Program reachable.
+    p.diagnostics, p.diagnosticsOf = nil, nil
     if !reused {
       p.physicalPaths = nil
     } else if p.physicalPaths != nil {
@@ -946,20 +998,41 @@ func isTypeScriptSourceFileName(fileName string) bool {
 
 // programDiagnostics returns the bind + semantic diagnostics for the
 // loaded program. Same surface tsgo's CLI prints when you run a regular
-// `tsgo --noEmit`.
+// `tsgo --noEmit`. With retainIncremental, unaffected files reuse the previous
+// generation's semantic diagnostics as `tsc --watch` reuses them (#2011). A
+// generation asked again, as a cycle without source changes asks it, repeats
+// its first answer: upstream skips the semantic stage when asked again after
+// its checking found a global diagnostic.
 func (p *program) programDiagnostics() []*shimast.Diagnostic {
   if p == nil || p.tsProgram == nil {
     return nil
   }
+  if p.diagnosticsOf != p.tsProgram {
+    p.diagnostics = p.computeProgramDiagnostics()
+    p.diagnosticsOf = p.tsProgram
+  }
+  return slices.Clone(p.diagnostics)
+}
+
+// computeProgramDiagnostics asks upstream for the current generation's
+// whole-Program report, sorted and deduplicated.
+func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
   ctx := context.Background()
-  raw := shimcompiler.GetDiagnosticsOfAnyProgram(
-    ctx,
-    p.tsProgram,
-    nil,
-    false,
-    p.tsProgram.GetBindDiagnostics,
-    p.tsProgram.GetSemanticDiagnostics,
-  )
+  if !p.retainIncremental {
+    raw := shimcompiler.GetDiagnosticsOfAnyProgram(
+      ctx,
+      p.tsProgram,
+      nil,
+      false,
+      p.tsProgram.GetBindDiagnostics,
+      p.tsProgram.GetSemanticDiagnostics,
+    )
+    return shimcompiler.SortAndDeduplicateDiagnostics(raw)
+  }
+  // An updated generation re-checks only what upstream marks affected,
+  // unless a reused diagnostic names a file this generation does not hold.
+  var raw []*shimast.Diagnostic
+  p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.tsProgram, p.incremental)
   return shimcompiler.SortAndDeduplicateDiagnostics(raw)
 }
 

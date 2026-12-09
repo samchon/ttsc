@@ -77,6 +77,17 @@ export function prepareExecution(
     runtimeCache?: boolean;
 
     /**
+     * Leave each fresh runtime build to be parked when the run's directory
+     * goes, instead of returning its publication for the caller to advance
+     * while the program runs. A host that runs the program in its own process
+     * advances nothing meanwhile, and a publication it held would keep every
+     * other run needing the same build waiting until that host exits. A build
+     * saved for parking releases its admission at once, and one a run already
+     * waits for is stored before the program starts.
+     */
+    parkRuntimeBuilds?: true;
+
+    /**
      * Called once the run directory exists, before the entry project builds, so
      * the caller can start work that runs beside that build.
      */
@@ -91,6 +102,8 @@ export function prepareExecution(
       systemProjectRoots?: readonly string[];
       /** The runtime build store, when the persistent cache is on. */
       runtimeBuildCacheDir?: string;
+      /** The orphan lowering store, whose parent is the run's cache root. */
+      orphanCacheDir: string;
       /** The entry project's config and root. */
       tsconfig: string;
       projectRoot: string;
@@ -136,11 +149,12 @@ export function prepareExecution(
   moduleOptions: OwningModuleOptions;
 
   /**
-   * The entry build's publication, when it compiled and the runtime cache is
-   * on. The caller advances it while the program runs and parks the rest before
-   * the run's output directory goes.
+   * The publications of the builds that compiled, in the order they ran, when
+   * the runtime cache is on: the project build's, then an entry build's. The
+   * caller advances them one after another while the program runs and parks the
+   * rest before the run's output directory goes.
    */
-  publication?: RuntimeBuildCache.Publication;
+  publications: readonly RuntimeBuildCache.Publication[];
 
   /** The runtime build store, whose retired parked builds a run deletes. */
   runtimeBuildCacheDir?: string;
@@ -178,15 +192,11 @@ export function prepareExecution(
       canChangeRuntimeRun: context.canChangeRuntimeRun,
       systemProjectRoots: context.systemProjectRoots,
       runtimeBuildCacheDir: context.runtimeBuildCacheDir,
+      orphanCacheDir: context.orphanCacheDir,
       tsconfig: context.tsconfig,
       projectRoot: context.root,
     });
-    buildProject(context, options);
-    let emittedEntry = emittedEntryOf(context, entry);
-    if (emittedEntry === null) {
-      buildEntryProject(context, options, entry);
-      emittedEntry = emittedEntryOf(context, entry);
-    }
+    const emittedEntry = buildForEntry(context, options, entry);
     if (emittedEntry === null) {
       throw new Error(`ttsx: emitted entry not found for ${entryFile}`);
     }
@@ -205,7 +215,7 @@ export function prepareExecution(
       emittedSourceProofFailures: context.emittedSourceProofFailures,
       moduleOptions: context.moduleOptions,
       orphanCacheDir: context.orphanCacheDir,
-      publication: context.publication,
+      publications: context.publications,
       runtimeBuildCacheDir: context.runtimeBuildCacheDir,
       projectRoot: context.root,
       rootDir: context.runtimeRootDir,
@@ -256,40 +266,107 @@ function emittedEntryOf(
 }
 
 /**
+ * Build what the program needs to run `entry`, and return its emitted entry.
+ *
+ * Every run checks the whole project first, as an uncached run does: a stored
+ * project build holds only for a passing check, and otherwise the project
+ * compiles, so a type error anywhere in it stops the run before the program
+ * starts. The entry alone (`buildEntryProject`) follows when the project does
+ * not select it. Either build is restored from the store while its stored build
+ * still holds.
+ */
+function buildForEntry(
+  context: ReturnType<typeof createProjectContext>,
+  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  entry: string,
+): string | null {
+  buildProject(context, options);
+  const emitted = emittedEntryOf(context, entry);
+  if (emitted !== null) return emitted;
+  buildEntryProject(context, options, entry);
+  return emittedEntryOf(context, entry);
+}
+
+/**
  * Compile an entry the whole-project build did not emit, through a project that
  * inherits every option and declares only the entry, then point the context at
  * that build.
+ *
+ * The build is kept in the runtime build store as the project build is, so a
+ * later run of an entry outside `include` restores it instead of compiling it
+ * again; its publication runs after the project build's.
  */
 function buildEntryProject(
   context: ReturnType<typeof createProjectContext>,
   options: NonNullable<Parameters<typeof prepareExecution>[1]>,
   entry: string,
 ): void {
-  const emitDir = path.join(context.virtualRoot, ENTRY_PROJECT_EMIT_DIR);
-  const { rootDir, emittedSources, emittedSourceProofFailures } =
-    buildSingleRootProject({
-      checked: true,
-      emitDir,
-      key: context.runtimeCacheKey,
-      options: { ...options, cacheDir: context.pluginCacheDir },
-      projectRoot: context.root,
-      role: "entry",
-      source: entry,
-      tsconfig: context.tsconfig,
-    });
+  const request = entryProjectRequest(context, options, entry);
+  useEntryBuild(
+    context,
+    options,
+    request.emitDir,
+    buildSingleRootProject(request),
+  );
+}
+
+/** The entry-alone request of this run, stored when the run has a store. */
+function entryProjectRequest(
+  context: ReturnType<typeof createProjectContext>,
+  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  entry: string,
+) {
+  const store = context.runtimeBuildCacheDir;
+  return {
+    checked: true,
+    emitDir: path.join(context.virtualRoot, ENTRY_PROJECT_EMIT_DIR),
+    key: context.runtimeCacheKey,
+    options: { ...options, cacheDir: context.pluginCacheDir },
+    projectRoot: context.root,
+    role: "entry" as const,
+    source: entry,
+    tsconfig: context.tsconfig,
+    runtime:
+      store === undefined
+        ? undefined
+        : {
+            directory: store,
+            canChange: context.canChangeRuntimeRun,
+            runDir: context.processDir,
+            ...(options.parkRuntimeBuilds === true
+              ? { parkIn: context.processDir }
+              : {
+                  defer: (publication: RuntimeBuildCache.Publication) => {
+                    context.publications.push(publication);
+                  },
+                }),
+          },
+  };
+}
+
+/** Point the context at an entry-alone build. */
+function useEntryBuild(
+  context: ReturnType<typeof createProjectContext>,
+  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  emitDir: string,
+  built: ReturnType<typeof buildSingleRootProject>,
+): void {
   context.emitDir = emitDir;
-  context.bundledOutputs = undefined;
-  context.emittedSourceProofFailures = emittedSourceProofFailures;
-  context.outputs = EmitOwnershipIndex.listOutputs(emitDir);
+  context.bundledOutputs = built.bundledOutputs;
+  context.emittedSourceProofFailures = built.emittedSourceProofFailures;
+  context.outputs = EmitOwnershipIndex.listOutputs(
+    emitDir,
+    built.bundledOutputs === true,
+  );
   context.emittedSources = requireEmitProvenance(
-    emittedSources,
+    built.emittedSources,
     context.tsconfig,
   );
-  context.runtimeRootDir = rootDir;
+  context.runtimeRootDir = built.rootDir;
   // Classified by the project itself: the synthesized config only extends it
-  // with overrides that do not touch the module format, and it is already
-  // removed, so a response file expanded through `--showConfig` could not read
-  // it again.
+  // with overrides that do not touch the module format, and a per-run one is
+  // already removed, so a response file expanded through `--showConfig` could
+  // not read it again.
   context.moduleOptions = runtimeEmitProfile(
     context.project,
     options.passthrough,
@@ -489,7 +566,7 @@ function createProjectContext(
     // map, so no override is needed.
     forceRuntimeSourceMap: emitProfile.forceRuntimeSourceMap,
     built: false,
-    publication: undefined as RuntimeBuildCache.Publication | undefined,
+    publications: [] as RuntimeBuildCache.Publication[],
     bundledOutputs: undefined as true | undefined,
     outputs: [] as readonly string[],
     emittedSourceProofFailures: undefined as
@@ -644,10 +721,17 @@ function buildProject(
     resolvedProject: context.project,
     singleThreaded: options.singleThreaded,
     tsconfig: context.tsconfig,
-    // Stored while the program runs, not before it starts (samchon/ttsc#1859).
-    deferRuntimePublication: (publication) => {
-      context.publication = publication;
-    },
+    // Stored while the program runs, not before it starts (samchon/ttsc#1859),
+    // or parked when the run ends by a host that cannot advance it meanwhile.
+    ...(options.parkRuntimeBuilds === true
+      ? { runtimePublicationRunDir: context.processDir }
+      : {
+          deferRuntimePublication: (
+            publication: RuntimeBuildCache.Publication,
+          ) => {
+            context.publications.push(publication);
+          },
+        }),
   });
   if (result.status === 0) {
     context.bundledOutputs = result.bundledOutputs;

@@ -7,17 +7,21 @@ import { collectProjectHostInputs } from "../../plugin/internal/load/collectProj
 import { hashHostInputPaths } from "../../plugin/internal/load/hashHostInputPaths";
 import { loadProjectPlugins } from "../../plugin/internal/load/loadProjectPlugins";
 import { realpathHostInputPaths } from "../../plugin/internal/load/realpathHostInputPaths";
+import { CompilerTarget } from "../../plugin/internal/source/CompilerTarget";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
+import { SourcePluginWorkspace } from "../../plugin/internal/source/SourcePluginWorkspace";
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
 import type { ITtscCompilerTransformation } from "../../structures/ITtscCompilerTransformation";
 import type { ITtscLoadedNativePlugin } from "../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { CompilationSnapshot } from "./CompilationSnapshot";
+import { ResidentTransformChannel } from "./ResidentTransformChannel";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./build/normalizeBuildOutput";
 import { buildNativeCompiler } from "./buildNativeCompiler";
+import { graphManifestProjections } from "./input/graphManifestProjections";
 import { outputText } from "./outputText";
 import { packageRootDir } from "./packageRootDir";
 import { parseNativeTransformOutput } from "./parseNativeTransformOutput";
@@ -60,6 +64,13 @@ import { spawnNative } from "./spawnNative";
  * descriptor and declared-input observation contract rather than inheriting the
  * driver's protocol.
  *
+ * Given a line to the calling thread's resident transform hosts, a shared host
+ * that declares `residentTransform` answers the transform stage from a resident
+ * `transform-serve` process instead of a new `transform` process; its answer is
+ * the command's own status and output, so the result does not change.
+ *
+ * @param options Compiler context of the transform.
+ * @param resident Line to the resident hosts, from a transform worker.
  * @returns A `{ result, typescript }` pair where `typescript` maps output paths
  *   to their transformed TypeScript source text, and `pluginSources` the state
  *   of every Go source directory the plugins supplied to their binaries.
@@ -74,7 +85,10 @@ import { spawnNative } from "./spawnNative";
  *
  * @evidence contracts/portability.md#os-neutral-implementation Native paths remain filesystem coordinates, child argv are arrays, and environment helpers preserve Windows key equivalence and explicit Node/tsgo/config anchors without shell parsing or native method patching.
  */
-export function transformProjectInMemory(options: ITtscCompilerContext): {
+export function transformProjectInMemory(
+  options: ITtscCompilerContext,
+  resident?: ResidentTransformChannel.IEnd,
+): {
   /** Optional plugin-reported per-file dependencies used as advisory inputs. */
   dependencies?: Record<string, string[]>;
 
@@ -86,6 +100,12 @@ export function transformProjectInMemory(options: ITtscCompilerContext): {
 
   /** Compiler reference graph with its independently recorded input proof. */
   graph?: ITtscCompilerTransformation.IReferenceGraph;
+
+  /**
+   * Discovery projections of the host inputs plugin discovery alone read
+   * (`ITtscCompilerTransformation.ISuccess.discoveryManifestProjections`).
+   */
+  discoveryManifestProjections?: Record<string, string>;
 
   /** Evaluation-time raw-content or unavailable-state host witnesses. */
   hostInputHashes?: Record<string, string | null>;
@@ -143,7 +163,7 @@ export function transformProjectInMemory(options: ITtscCompilerContext): {
     options.env,
     loaded.project.root,
     [cwd, path.dirname(loaded.project.path)],
-    (env) => transformWithSnapshot({ ...options, env }, loaded),
+    (env) => transformWithSnapshot({ ...options, env }, loaded, resident),
   );
 }
 
@@ -151,13 +171,20 @@ export function transformProjectInMemory(options: ITtscCompilerContext): {
 function transformWithSnapshot(
   options: ITtscCompilerContext,
   loaded: ReturnType<typeof loadProjectPlugins>,
+  resident: ResidentTransformChannel.IEnd | undefined,
 ): ReturnType<typeof transformProjectInMemory> {
   if (loaded.nativePlugins.length !== 0) {
+    const { nativeHostInputs, ...transformed } = transformProjectWithPlugins(
+      options,
+      loaded,
+      resident,
+    );
     // Every step below runs binaries built from these sources, so the output
     // is a function of their state, which the envelope carries for a consumer
     // to prove.
     return {
-      ...transformProjectWithPlugins(options, loaded),
+      ...transformed,
+      ...discoveryManifestProjections(loaded, transformed, nativeHostInputs),
       ...(Object.keys(loaded.pluginSources).length === 0
         ? {}
         : { pluginSources: loaded.pluginSources }),
@@ -169,7 +196,50 @@ function transformWithSnapshot(
         : {}),
     };
   }
-  return transformProjectWithNativeHost(options, loaded.project, loaded);
+  const { nativeHostInputs, compilerLine, ...transformed } =
+    transformProjectWithNativeHost(options, loaded.project, loaded);
+  return {
+    ...transformed,
+    // The built-in host runs no plugin code in its Program, so the compiler
+    // alone read what its graph reports; with plugins the same filesystem
+    // serves plugin reads no member set bounds.
+    ...(transformed.graph === undefined || compilerLine === undefined
+      ? {}
+      : {
+          graph: graphManifestProjections(
+            transformed.graph,
+            loaded.project.root,
+            compilerLine,
+          ),
+        }),
+    ...discoveryManifestProjections(loaded, transformed, nativeHostInputs),
+  };
+}
+
+/**
+ * The load's discovery projections that still stand beside the generation's
+ * host-input hashes: an input no native stage named, whose hash is the one the
+ * load recorded. A native stage that reads the manifest reads it under its own
+ * rule, which the discovery member set does not bound.
+ */
+function discoveryManifestProjections(
+  loaded: {
+    discoveryManifestProjections: Readonly<Record<string, string>>;
+    hostInputHashes: Readonly<Record<string, string | null>>;
+  },
+  transformed: { hostInputHashes?: Readonly<Record<string, string | null>> },
+  nativeHostInputs: readonly string[],
+): { discoveryManifestProjections?: Record<string, string> } {
+  const native = new Set(nativeHostInputs.map((input) => path.resolve(input)));
+  const kept = Object.entries(loaded.discoveryManifestProjections).filter(
+    ([file]) =>
+      !native.has(file) &&
+      typeof loaded.hostInputHashes[file] === "string" &&
+      transformed.hostInputHashes?.[file] === loaded.hostInputHashes[file],
+  );
+  return kept.length === 0
+    ? {}
+    : { discoveryManifestProjections: Object.fromEntries(kept) };
 }
 
 /**
@@ -196,6 +266,13 @@ function transformProjectWithNativeHost(
   hostInputRealpaths?: Record<string, string | null>;
   hostInputProofFailures?: Record<string, "observation-unavailable">;
   hostInputs?: string[];
+  /** Host inputs the native host itself declared. */
+  nativeHostInputs: string[];
+  /**
+   * The line of the pinned compiler the host was built from; absent when a
+   * declared compiler source replaced it.
+   */
+  compilerLine?: CompilerTarget.Line;
   observationsComplete?: false;
   result: TtscBuildResult;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
@@ -235,12 +312,17 @@ function transformProjectWithNativeHost(
     projectHostInputs,
   );
   const env = inheritedSidecarEnv(options.env, options.binary);
+  const line = CompilerTarget.resolve(
+    project.root,
+    SidecarEnvironment.merge(env),
+  );
   const binary = buildNativeCompiler({
     cacheBaseDir: project.root,
     cacheDir:
       options.cacheDir ??
       SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
     env,
+    line,
     packageRoot: packageRootDir(),
   });
   const res = spawnNative(
@@ -308,6 +390,11 @@ function transformProjectWithNativeHost(
     hostInputHashes,
     hostInputRealpaths,
     hostInputs: mergeHostInputs(observedHostInputs, output.hostInputs),
+    nativeHostInputs: output.hostInputs ?? [],
+    // A declared compiler source replaces the compiler the target pins.
+    ...(SourcePluginWorkspace.compilerSourceDeclaration(env) === undefined
+      ? { compilerLine: line }
+      : {}),
     result: {
       diagnostics: output.diagnostics,
       status: res.status ?? 1,
@@ -321,6 +408,7 @@ function transformProjectWithNativeHost(
 function transformProjectWithPlugins(
   options: ITtscCompilerContext,
   loaded: ReturnType<typeof loadProjectPlugins>,
+  resident: ResidentTransformChannel.IEnd | undefined,
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
@@ -330,6 +418,8 @@ function transformProjectWithPlugins(
   hostInputRealpaths?: Record<string, string | null>;
   hostInputProofFailures?: Record<string, "observation-unavailable">;
   hostInputs?: string[];
+  /** Host inputs the check and transform stages declared. */
+  nativeHostInputs: string[];
   observationsComplete?: false;
   result: TtscBuildResult;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
@@ -412,6 +502,7 @@ function transformProjectWithPlugins(
       hostInputHashes: checkedHostInputHashes,
       hostInputRealpaths: checkedHostInputRealpaths,
       hostInputs: checkedHostInputs,
+      nativeHostInputs: checked.hostInputs ?? [],
       result: checked,
       typescript: {},
     };
@@ -458,6 +549,10 @@ function transformProjectWithPlugins(
       hostInputHashes,
       hostInputRealpaths,
       hostInputs: mergeHostInputs(checkedHostInputs, transformed.hostInputs),
+      nativeHostInputs: [
+        ...(checked.hostInputs ?? []),
+        ...transformed.nativeHostInputs,
+      ],
       result: appendBuildOutput(checked, transformed.result),
       typescript: transformed.typescript,
     };
@@ -465,25 +560,23 @@ function transformProjectWithPlugins(
   assertSharedHostCompatibility(transformers, "source-to-source");
 
   const plugin = selectSharedHostPlugin(transformers);
-  const res = spawnNative(
-    plugin.binary,
+  const res = runNativeTransform(
+    plugin,
     createNativeTransformArgs(
       project,
       transformers,
       resolvePluginConfigDir(options),
     ),
-    {
-      additionalProjectRoots: [path.dirname(project.path)],
-      cwd: project.root,
-      env: nativePluginEnv(
-        options,
-        project.root,
-        tsgoBinary,
-        loaded.nativePlugins,
-        plugin,
-        loaded.identities,
-      ),
-    },
+    project,
+    nativePluginEnv(
+      options,
+      project.root,
+      tsgoBinary,
+      loaded.nativePlugins,
+      plugin,
+      loaded.identities,
+    ),
+    resident,
   );
   if (res.error) {
     throw new Error(
@@ -551,9 +644,50 @@ function transformProjectWithPlugins(
     hostInputHashes,
     hostInputRealpaths,
     hostInputs: mergeHostInputs(checkedHostInputs, output.hostInputs),
+    nativeHostInputs: [
+      ...(checked.hostInputs ?? []),
+      ...(output.hostInputs ?? []),
+    ],
     result: appendBuildOutput(checked, result),
     typescript: output.typescript,
   };
+}
+
+/**
+ * Run the shared host's `transform` command, or have a resident host answer it
+ * when the host declares `residentTransform` and the caller supplied a line to
+ * the resident hosts. A resident answer is the command's status and output; a
+ * busy or failed host runs the command itself.
+ */
+function runNativeTransform(
+  plugin: ITtscLoadedNativePlugin,
+  args: readonly string[],
+  project: ITtscParsedProjectConfig,
+  env: NodeJS.ProcessEnv,
+  resident: ResidentTransformChannel.IEnd | undefined,
+): {
+  error?: Error;
+  status: number | null;
+  stdout: string | Buffer;
+  stderr: string | Buffer;
+} {
+  if (
+    resident !== undefined &&
+    plugin.capabilities?.residentTransform === true
+  ) {
+    const answer = ResidentTransformChannel.call(resident, {
+      binary: plugin.binary,
+      args: args.slice(1),
+      cwd: project.root,
+      env,
+    });
+    if (answer !== undefined) return answer;
+  }
+  return spawnNative(plugin.binary, args, {
+    additionalProjectRoots: [path.dirname(project.path)],
+    cwd: project.root,
+    env,
+  });
 }
 
 /** Keep evaluation proof only when the same input still has the same state. */

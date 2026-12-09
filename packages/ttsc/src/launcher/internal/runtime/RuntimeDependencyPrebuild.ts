@@ -1,9 +1,10 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { ProcessTree } from "./ProcessTree";
 import { writeRuntimeManifest } from "./writeRuntimeManifest";
 
 /**
@@ -34,14 +35,15 @@ import { writeRuntimeManifest } from "./writeRuntimeManifest";
  * The list is a hint, not an input: a project the program no longer reaches
  * costs a build it did not need, and one it newly reaches is built at its first
  * import as before and listed for the next run. Workers still running when the
- * program ends are stopped, since their only remaining value is a parked build
- * for a later run.
+ * program ends are stopped together with the compiler each runs
+ * (`ProcessTree`), since their only remaining value is a build a later run can
+ * make itself; the run directory they write into goes next.
  *
  * @evidence contracts/common.md#principled-implementation Workers run the program's own dependency build under the program's environment and the run's manifest, so the per-run cache key, lock and store entry are the ones the program asks for.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns the list file, its record in the store and the worker lifecycle; the build itself stays with the runtime hooks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed or stopped worker changes nothing the program relies on: the program builds what it needs itself.
  * @evidence contracts/common.md#meaningful-documentation Native prose states where the list comes from, how workers meet the program and why stale entries are harmless.
- * @evidence contracts/portability.md#os-neutral-implementation Workers are the current Node executable with argument arrays and no shell; paths are native.
+ * @evidence contracts/portability.md#os-neutral-implementation Workers are the current Node executable with argument arrays and no shell, started and stopped as process trees through ProcessTree; paths are native.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups operations; each states its cost.
  * @evidence contracts/performance.md#reuse-equivalent-work A worker's build is the program's own build of that project in this run, shared through the run's dependency cache.
  * @evidence contracts/performance.md#bound-retention-and-release-resources At most four workers run; the launcher stops and joins them before the run directory goes.
@@ -193,6 +195,9 @@ export namespace RuntimeDependencyPrebuild {
    * @param props.runDir The run directory, which holds the run's dependency
    *   cache.
    * @param props.store The runtime build store.
+   * @param props.orphanCacheDir The run's orphan store, whose parent names the
+   *   run's cache root to the workers, so they build into and look up in the
+   *   program's store.
    * @param props.tsconfig The entry project's config.
    * @param props.projectRoot The entry project's root.
    * @param props.systemProjectRoots Consumer boundaries of a system cache.
@@ -202,11 +207,11 @@ export namespace RuntimeDependencyPrebuild {
    *   the worker manifest named.
    * @returns A function that stops every worker still running and resolves once
    *   each has exited.
-   * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache and plugin policy and owns no source.
+   * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache, cache root and plugin policy and owns no source, so a worker's builds land in the store the program looks up.
    * @evidence contracts/common.md#clear-and-simple-design Projects are dealt round-robin to at most four workers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing config drops out of the list; a worker failure is not reported, because the program builds what it needs itself.
    * @evidence contracts/common.md#meaningful-documentation Parameters state their roles and the result's contract.
-   * @evidence contracts/portability.md#os-neutral-implementation The current Node executable, an argument array and hidden windows; stopping uses the platform's default termination.
+   * @evidence contracts/portability.md#os-neutral-implementation The current Node executable, an argument array and hidden windows; stopping ends each worker with the compiler it runs.
    * @evidence contracts/performance.md#efficient-algorithms One record read and up to four process starts.
    * @evidence contracts/performance.md#reuse-equivalent-work See the namespace.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Child handles are held until the returned function joins them.
@@ -214,6 +219,7 @@ export namespace RuntimeDependencyPrebuild {
   export function start(props: {
     runDir: string;
     store: string;
+    orphanCacheDir: string;
     tsconfig: string;
     projectRoot: string;
     systemProjectRoots?: readonly string[];
@@ -258,6 +264,7 @@ export namespace RuntimeDependencyPrebuild {
           depCacheDir: path.join(props.runDir, "deps"),
           emitDir: path.join(props.runDir, "prebuild"),
           emittedSources: {},
+          orphanCacheDir: props.orphanCacheDir,
           projectRoot: props.projectRoot,
           systemProjectRoots: props.systemProjectRoots,
           rootDir: props.projectRoot,
@@ -283,6 +290,8 @@ export namespace RuntimeDependencyPrebuild {
       try {
         const args = [
           path.join(__dirname, "..", "runtimeDependencyPrebuild.js"),
+          // The worker follows this launcher and ends with it.
+          String(process.pid),
           ...assigned,
         ];
         const trace = E2ETrace.begin(
@@ -291,7 +300,7 @@ export namespace RuntimeDependencyPrebuild {
           { cwd: props.projectRoot },
           "ttsx-dependency-prebuild",
         );
-        const worker = spawn(process.execPath, args, {
+        const worker = ProcessTree.spawn(process.execPath, args, {
           cwd: props.projectRoot,
           env: environment,
           stdio: "ignore",
@@ -305,17 +314,7 @@ export namespace RuntimeDependencyPrebuild {
       }
     }
     return async () => {
-      await Promise.all(
-        workers.map(
-          (worker) =>
-            new Promise<void>((resolve) => {
-              if (worker.exitCode !== null || worker.signalCode !== null)
-                return resolve();
-              worker.once("close", () => resolve());
-              worker.kill();
-            }),
-        ),
-      );
+      await Promise.all(workers.map(ProcessTree.stop));
     };
   }
 

@@ -566,7 +566,8 @@ export namespace BuildExecution {
    * Run the emit phase after check plugins and delegated workspace checks have
    * succeeded. Shared by one-shot builds and emitting watch cycles so transform
    * hosts, snapshot compilation and direct TypeScript-Go emission follow one
-   * policy.
+   * policy. Once a complete check of the Program has passed, the emitting
+   * compiler runs with `--noCheck` rather than checking every file again.
    *
    * @evidence contracts/common.md#principled-implementation Transform hosts share one compatibility-checked process, snapshot emit preserves the native VFS contract, and direct compiler emission honors diagnostic gating and private watch incremental state.
    * @evidence contracts/common.md#clear-and-simple-design One shared emit phase serves both `runPreparedSnapshotBuild` and `ResidentCheckWatchSession`, avoiding duplicated emit dispatch.
@@ -574,7 +575,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared one-shot and watch callers and the precondition that checks already passed.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates native process spawning and path resolution to `buildWithNativeCompilerPlugins`, `runSnapshotCompilerBuild` and `runTsgoBuild`.
    * @evidence contracts/performance.md#efficient-algorithms Dispatches directly to the selected emit producer without re-running check plugins; watch cycles can reuse upstream incremental build info on direct `tsgo` emits.
-   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host or run as the independent no-emit pass, lets the emitting compiler skip its own semantic check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
   export function runPreparedEmitPhase(
@@ -584,10 +585,16 @@ export namespace BuildExecution {
     compilers: readonly ITtscLoadedNativePlugin[],
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
+    // A check host's acknowledged complete report already checked this
+    // Program, and it passed; the emit need not check every file again.
+    const reported =
+      checked.status === 0 &&
+      checked.typeScriptDiagnosticsReported === true &&
+      checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
     if (compilers.length !== 0) {
       assertSharedHostCompatibility(compilers, "emit");
       const compiled = buildWithNativeCompilerPlugins(
-        buildOptions,
+        reported ? { ...buildOptions, programChecked: true } : buildOptions,
         execution,
         compilers,
         timing,
@@ -623,6 +630,7 @@ export namespace BuildExecution {
         runSnapshotCompilerBuild(execution, buildOptions),
       );
     }
+    let programChecked = reported;
     if (
       execution.nativePlugins.length > 0 &&
       buildOptions.skipDiagnosticsCheck !== true &&
@@ -640,8 +648,12 @@ export namespace BuildExecution {
       if (tsgoChecked.status !== 0) {
         return appendBuildOutput(checked, tsgoChecked);
       }
+      programChecked = true;
     }
-    const args = TsgoArguments.createTsgoBuildArgs(execution, buildOptions, {
+    const emitOptions = programChecked
+      ? { ...buildOptions, programChecked: true }
+      : buildOptions;
+    const args = TsgoArguments.createTsgoBuildArgs(execution, emitOptions, {
       listEmittedFiles:
         buildOptions.forceListEmittedFiles === true ||
         (execution.nativePlugins.length === 0 && buildOptions.quiet === false),
@@ -650,7 +662,7 @@ export namespace BuildExecution {
         buildOptions.skipDiagnosticsCheck !== true &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
-    const emitted = runTsgoBuild(execution, buildOptions, args);
+    const emitted = runTsgoBuild(execution, emitOptions, args);
     return appendBuildOutput(checked, emitted);
   }
 
@@ -1251,6 +1263,10 @@ export namespace BuildExecution {
       effective,
       buildInfoFile,
     );
+    // The compiler prints `--explainFiles` in place of its file list, so that
+    // run reports no membership and the watch lists.
+    if (effective?.("explainFiles") === true)
+      return runTsgo(execution, ["--noEmit", ...incremental], options);
     return runTsgo(
       execution,
       ["--noEmit", "--listFiles", "true", ...incremental],
@@ -1339,8 +1355,9 @@ export namespace BuildExecution {
    * Required provenance observes this same selected executable before and after
    * its single emitting run; unsupported or unstable relations stay unknown. A
    * watch cycle's run also answers `--listFiles`, reported as the result's
-   * `programFiles` and hidden unless the user's own options list files
-   * (#1865).
+   * `programFiles` and hidden unless the user's own options list files (#1865);
+   * a provenance run lists its sources anyway, and reports them when the caller
+   * asked for the Program's files.
    */
   function runTsgoBuild(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -1359,10 +1376,12 @@ export namespace BuildExecution {
     const traced = options.onResolutionTrace;
     // A watch cycle's emitting compiler run also answers its Program's
     // membership, so the topology does not list the project again (#1865).
+    // The compiler prints `--explainFiles` in place of that list.
     const listsProgram =
       options.watchWriteIfChanged === true &&
       traced === undefined &&
-      options.forceEmitProvenance !== true;
+      options.forceEmitProvenance !== true &&
+      userOptions?.("explainFiles") !== true;
     const incrementalArgs =
       options.watchBuildInfoFile !== undefined &&
       traced === undefined &&
@@ -1469,6 +1488,7 @@ export namespace BuildExecution {
             ],
             env,
             pipe: execution.tsgo.packageJson !== "",
+            reportProgramFiles: options.reportProgramFiles,
             run,
           })
         : run(args).result;
@@ -1832,12 +1852,48 @@ export namespace BuildExecution {
     ) {
       SidecarEnvironment.write(env, "TTSC_WATCH_WRITE_IF_CHANGED", "1");
     }
-    const res = spawnNative(plugin.binary, args, {
-      additionalProjectRoots: [path.dirname(execution.tsconfig)],
-      cwd: execution.projectRoot,
+    // The driver writes the files of the Program it loaded for this project
+    // there (driver.ProgramFilesEnv); a host that writes none leaves the watch
+    // to list. The shared selector keeps it out of the user's repository when
+    // TEMP points inside it (#1888).
+    const programFilesReport =
+      options.reportProgramFiles === true &&
+      (label === "ttsc.build" || label === "ttsc.check")
+        ? path.join(
+            systemTempOutsideProject(execution.projectRoot, [
+              path.dirname(execution.tsconfig),
+            ]),
+            `ttsc-program-files-${randomUUID()}.txt`,
+          )
+        : undefined;
+    SidecarEnvironment.write(env, PROGRAM_FILES_ENV, programFilesReport);
+    SidecarEnvironment.write(
       env,
-      encoding: "utf8",
-    });
+      PROGRAM_FILES_CONFIG_ENV,
+      programFilesReport === undefined ? undefined : execution.tsconfig,
+    );
+    let res: ReturnType<typeof spawnNative>;
+    let programFiles: string[] | undefined;
+    try {
+      res = spawnNative(plugin.binary, args, {
+        additionalProjectRoots: [path.dirname(execution.tsconfig)],
+        cwd: execution.projectRoot,
+        env,
+        encoding: "utf8",
+      });
+      if (
+        programFilesReport !== undefined &&
+        res.status !== null &&
+        res.signal === null
+      )
+        programFiles = readProgramFilesReport(
+          programFilesReport,
+          execution.tsgo.binary,
+        );
+    } finally {
+      if (programFilesReport !== undefined)
+        fs.rmSync(programFilesReport, { force: true });
+    }
     BuildTiming.recordTiming(timing, timingLabel, startedAt);
     if (res.error) {
       throw new Error(
@@ -1869,7 +1925,10 @@ export namespace BuildExecution {
               ].map((name) => SidecarEnvironment.read(env, name) ?? ""),
             },
           );
-    return normalizeBuildOutput(result, execution.projectRoot);
+    return normalizeBuildOutput(
+      programFiles === undefined ? result : { ...result, programFiles },
+      execution.projectRoot,
+    );
   }
 
   /**
@@ -2056,4 +2115,32 @@ export namespace BuildExecution {
       .join("\n")
       .replace(/\n+$/, "");
   }
+}
+
+/** The report path a native host writes its Program's files to. */
+const PROGRAM_FILES_ENV = "TTSC_PROGRAM_FILES";
+
+/** The project whose Program the report names. */
+const PROGRAM_FILES_CONFIG_ENV = "TTSC_PROGRAM_FILES_CONFIG";
+
+/**
+ * Read a host's Program file report, one file per line, spelled as the selected
+ * compiler lists it; or nothing when the host wrote none, or named a default
+ * library the compiler does not have.
+ */
+function readProgramFilesReport(
+  report: string,
+  compilerBinary: string,
+): string[] | undefined {
+  let text: string;
+  try {
+    text = fs.readFileSync(report, "utf8");
+  } catch {
+    return undefined;
+  }
+  const lines = text.split(/\r?\n/).filter((line) => line.length !== 0);
+  if (lines.length === 0) return undefined;
+  return CompilerProgramFiles.fromHost(lines, compilerBinary)?.map((file) =>
+    path.resolve(file),
+  );
 }

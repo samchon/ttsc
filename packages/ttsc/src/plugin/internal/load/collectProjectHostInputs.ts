@@ -30,6 +30,8 @@ export function collectProjectHostInputs(
     dependencyManifests: Map<string, string | undefined>;
     projectManifest?: PluginPackageResolution.PackageManifest;
     projectPackageJson?: string;
+    /** The selected project manifest's spelling among the returned inputs. */
+    projectManifestInput?: string;
   },
 ): string[] {
   const inputs = new Set<string>(
@@ -57,6 +59,7 @@ export function collectProjectHostInputs(
     if (discovered !== undefined) {
       discovered.projectPackageJson = resolvedManifest;
       discovered.projectManifest = projectManifest;
+      discovered.projectManifestInput = path.resolve(manifest);
     }
     if (projectManifest !== undefined) {
       const requireFromManifest = createRequire(manifest);

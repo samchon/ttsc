@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { Socket } from "node:net";
 import path from "node:path";
+import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
 
 import { TtscGraphLauncherArguments } from "./TtscGraphLauncherArguments";
 import { TtscGraphViewSnapshot } from "./TtscGraphViewSnapshot";
@@ -26,7 +27,7 @@ import { resolveGraphBinary } from "./resolveGraphBinary";
  * @evidence contracts/portability.md#os-neutral-implementation Binary selection and Node paths/fs use native abstractions; browser opening isolates Windows start, macOS open and other-host xdg-open commands.
  * @evidence contracts/performance.md#efficient-algorithms Native capture and reduction process the dump once; JSON and viewer assets are materialized once and reused by HTTP responses.
  * @evidence contracts/performance.md#reuse-equivalent-work All requests to this one-shot viewer share the same reduced graph string and asset buffers; a new source snapshot requires another viewer invocation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Capture descriptors are disposed in finally. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. Synchronous native preparation cannot be interrupted by a queued JavaScript signal handler.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Capture descriptors are created after artifact publication, whose plugin wait a signal can end at once, and are disposed in finally. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. The listeners are held, so a synchronous wait for another process during preparation, such as a plugin build lock, sets them aside and a signal ends the viewer at once; a child the preparation runs keeps them, and its signal is handled once the child returns.
  */
 export function runView(argv: readonly string[]): number | void {
   const opts = TtscGraphLauncherArguments.view(argv);
@@ -71,9 +72,9 @@ export function runView(argv: readonly string[]): number | void {
       res.end(prepared.indexHtml);
     }
   });
+  const signalReleases: (() => void)[] = [];
   const releaseSignals = (): void => {
-    process.removeListener("SIGINT", interrupt);
-    process.removeListener("SIGTERM", terminate);
+    for (const release of signalReleases.splice(0)) release();
   };
   const reportCloseFailure = (error: Error): void => {
     process.exitCode = 1;
@@ -144,8 +145,13 @@ export function runView(argv: readonly string[]): number | void {
       releaseSignals();
     } else stop();
   });
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", terminate);
+  // Held, so a synchronous wait for another process during preparation, such
+  // as a plugin build lock, sets them aside and a signal then ends the viewer
+  // at once instead of after the wait.
+  signalReleases.push(
+    HeldTerminationSignals.hold("SIGINT", interrupt),
+    HeldTerminationSignals.hold("SIGTERM", terminate),
+  );
   try {
     server.listen(opts.port, "127.0.0.1", () => {
       if (state === "closing") {
@@ -211,36 +217,41 @@ function prepareView(
   process.stderr.write(
     `@ttsc/graph: building the graph for ${opts.cwd} (${opts.tsconfig})...\n`,
   );
+  // The same artifacts the dump, the loader, and the resident session ask for.
+  // Without this the viewer draws a different graph from the one every other
+  // entry point answers with, and it already carries the colours for the nodes
+  // it would be missing. It may wait for another process's plugin build, which
+  // a signal ends at once, so it runs before this run owns any temporary file.
+  const artifacts = publishArtifacts({
+    cwd: opts.cwd,
+    tsconfig: opts.tsconfig,
+    runExternalCode: opts.runExternalCode,
+  });
   // The dump goes to a file rather than a pipe, so no output ceiling applies.
-  const capture = captureProcessOutput();
+  const capture = captureProcessOutput(opts.cwd);
   let dump;
   let dumpStdout: string;
   let dumpStderr: string;
   try {
-    // The same artifacts the dump, the loader, and the resident session ask
-    // for. Without this the viewer draws a different graph from the one every
-    // other entry point answers with, and it already carries the colours for
-    // the nodes it would be missing.
-    const artifacts = publishArtifacts({
-      cwd: opts.cwd,
-      tsconfig: opts.tsconfig,
-      runExternalCode: opts.runExternalCode,
-    });
-    dump = GraphProcessTrace.spawnSync(
-      binary,
-      [
-        "dump",
-        "--cwd",
-        opts.cwd,
-        "--tsconfig",
-        opts.tsconfig,
-        ...(artifacts.file === null ? [] : ["--artifacts", artifacts.file]),
-        ...TtscGraphNativeArguments.permission(opts.runExternalCode),
-      ],
-      {
-        stdio: ["ignore", capture.stdoutFd, capture.stderrFd],
-        windowsHide: true,
-      },
+    // A wait before it may have set the held listeners aside; the dump runs
+    // with them back, so a signal meanwhile still releases the capture.
+    dump = HeldTerminationSignals.whileChildRuns(() =>
+      GraphProcessTrace.spawnSync(
+        binary,
+        [
+          "dump",
+          "--cwd",
+          opts.cwd,
+          "--tsconfig",
+          opts.tsconfig,
+          ...(artifacts.file === null ? [] : ["--artifacts", artifacts.file]),
+          ...TtscGraphNativeArguments.permission(opts.runExternalCode),
+        ],
+        {
+          stdio: ["ignore", capture.stdoutFd, capture.stderrFd],
+          windowsHide: true,
+        },
+      ),
     );
     dumpStdout = capture.read("stdout");
     dumpStderr = capture.read("stderr");

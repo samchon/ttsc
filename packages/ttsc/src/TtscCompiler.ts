@@ -18,6 +18,7 @@ import {
 import { type SafeCacheCleanupTarget } from "./internal/SafeCacheCleanupTarget";
 import { cacheEntryExists } from "./internal/cacheEntryExists";
 import { resolveSafeCacheCleanupTargets } from "./internal/resolveSafeCacheCleanupTargets";
+import { SingleRootConfigPlacement } from "./launcher/internal/SingleRootConfigPlacement";
 import { resolveRuntimeCleanTargets } from "./launcher/internal/runtime/resolveRuntimeCleanTargets";
 import { withRuntimeDirectoryLock } from "./launcher/internal/runtime/withRuntimeDirectoryLock";
 import { loadProjectPlugins } from "./plugin/internal/load/loadProjectPlugins";
@@ -163,6 +164,9 @@ export class TtscCompiler {
     const legacyTargets = [
       path.join(projectRoot, "node_modules", ".ttsc"),
       path.join(projectRoot, ".ttsc"),
+      // ttsx keeps single-root configs below the project's config whatever the
+      // cache directory is.
+      ...SingleRootConfigPlacement.cleanTargets(projectRoot),
     ];
     const explicitCacheDir = this.resolveCacheDir();
     if (explicitCacheDir === undefined) {
@@ -222,6 +226,7 @@ export class TtscCompiler {
       const env = this.resolveEffectiveEnv();
       targets = [
         ...resolveCleanTargets(projectRoot, this.resolvePluginCacheDir(), env),
+        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
         // The runtime directories of runs no process still owns.
         ...(includeRuntime
           ? resolveRuntimeCleanTargets(
@@ -327,6 +332,13 @@ export class TtscCompiler {
    * loading's in-process caches stay warm, and never keep the process alive.
    * The pool bounds idle workers by reported host parallelism; active requests
    * have no implicit concurrency cap or deadline.
+   *
+   * A transform host that declares `residentTransform`, as ttsc's linked
+   * utility host does, answers repeated generations of an otherwise identical
+   * invocation from one resident `transform-serve` process, which keeps the
+   * previous generation's unchanged parsed files and diagnostics. Its answer is
+   * the `transform` command's own; a busy or failed host runs the command
+   * instead.
    *
    * @returns Transformation result containing TypeScript text or diagnostics.
    * @evidence contracts/common.md#principled-implementation The worker executes the same synchronous transform under the invocation environment; separate selector/payload transfer preserves constructor JSON conversion, and success/failure/exception adaptation matches the synchronous API.

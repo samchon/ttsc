@@ -144,9 +144,13 @@ export namespace runSingleFileEmit {
         // declares no output at all, while the producing invocation reports its
         // actual source/output ownership separately.
         pinInferredRootDir: true,
+        reportProgramFiles: options.onProgramFiles !== undefined,
         resolvedProject: project,
         tsconfig,
       });
+      // A failed build still loaded its Program, which a watch owner tracks.
+      if (result.programFiles !== undefined)
+        options.onProgramFiles?.(result.programFiles);
       if (result.status !== 0) {
         throw new Error(
           "ttsc single-file emit exited " +

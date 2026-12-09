@@ -7,6 +7,7 @@ import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBund
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { TtsxNodeOptions } from "../../internal/TtsxNodeOptions";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
@@ -31,16 +32,18 @@ import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
  *
  * The launcher holds its platform termination listeners while preparing the
  * project and running its direct program child. A received signal is handled
- * after synchronous preparation yields and cleanup has been attempted. While
- * the program runs, `SIGTERM` and `SIGHUP`, which a supervisor or container
- * runtime can send to the launcher's pid alone, are forwarded to that child;
- * `SIGINT` from a terminal already reaches the whole process group, so it is
- * not delivered a second time. Runtime-directory removal is attempted only when
- * the cooperative ownership record is abandoned or unowned; unknown or live
- * ownership defers it. A reported child signal is re-raised on the launcher
- * under the platform's signal behavior, with failure to self-signal exiting as
- * status 1. This is not recursive process-tree termination or a
- * descendant-close receipt.
+ * after synchronous preparation yields and cleanup has been attempted; once the
+ * launcher has blocked waiting for another process, such as another run's build
+ * or a plugin build lock, a signal instead ends it at once until its event loop
+ * turns again, and the next run sweeps the run it leaves. While the program
+ * runs, `SIGTERM` and `SIGHUP`, which a supervisor or container runtime can
+ * send to the launcher's pid alone, are forwarded to that child; `SIGINT` from
+ * a terminal already reaches the whole process group, so it is not delivered a
+ * second time. Runtime-directory removal is attempted only when the cooperative
+ * ownership record is abandoned or unowned; unknown or live ownership defers
+ * it. A reported child signal is re-raised on the launcher under the platform's
+ * signal behavior, with failure to self-signal exiting as status 1. This is not
+ * recursive process-tree termination or a descendant-close receipt.
  *
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
  * @returns The program's reported exit code, or `2` on a launcher-level error.
@@ -142,6 +145,7 @@ async function run(
     dependencies.stop = RuntimeDependencyPrebuild.start({
       runDir: run.processDir,
       store,
+      orphanCacheDir: run.orphanCacheDir,
       tsconfig: run.tsconfig,
       projectRoot: run.projectRoot,
       systemProjectRoots: run.systemProjectRoots,
@@ -490,26 +494,28 @@ async function runPreparedEntry(
         RuntimeTrash.drain(parent, execution.canChangeRuntimeRun),
       );
     stopDrain = () => drains.forEach((stop) => stop());
-    // A fresh entry build is stored while the program runs, one bounded step
-    // per turn of the event loop, so a cache miss starts the program as soon
-    // as an uncached run would (samchon/ttsc#1859). A program that ends first
-    // parks the rest, and the next run that needs the build publishes it.
-    const publication = execution.publication;
-    let publishing = publication !== undefined;
+    // Fresh entry builds are stored while the program runs, one bounded step
+    // per turn of the event loop and one build after another, so a cache miss
+    // starts the program as soon as an uncached run would
+    // (samchon/ttsc#1859). A program that ends first parks the rest, and the
+    // next run that needs a build publishes it.
+    const publications = execution.publications;
+    let publishing = publications.length !== 0;
     const published = (async (): Promise<void> => {
-      while (publishing) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        if (!publishing) return;
-        const progress = publication!.step();
-        if (progress === true) return;
-        if (progress !== false) await progress;
-      }
+      for (const publication of publications)
+        while (publishing) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (!publishing) return;
+          const progress = publication.step();
+          if (progress === true) break;
+          if (progress !== false) await progress;
+        }
     })();
     return await runProgram(args, runtimeEnv, cwd, signals, {
       afterClose: async () => {
         publishing = false;
         await published;
-        publication?.park();
+        for (const publication of publications) publication.park();
         // Workers still building serve no one any more; they are joined
         // before the run directory goes, and this run's list is kept.
         await dependencies.stop();
@@ -607,18 +613,21 @@ class LauncherSignals {
   public received: NodeJS.Signals | undefined;
 
   private child: ForwardTarget | undefined;
-  private readonly listeners = new Map<NodeJS.Signals, () => void>();
+  private readonly releases: (() => void)[] = [];
 
-  /** Start holding every termination signal of this platform. */
+  /**
+   * Start holding every termination signal of this platform. A synchronous wait
+   * for another process sets the hold aside until the event loop turns again
+   * (HeldTerminationSignals), so a signal then ends the launcher at once.
+   */
   public constructor() {
-    for (const signal of TERMINATION_SIGNALS) {
-      const listener = (): void => {
-        this.received ??= signal;
-        if (signal !== "SIGINT") this.deliver(signal);
-      };
-      this.listeners.set(signal, listener);
-      process.on(signal, listener);
-    }
+    for (const signal of TERMINATION_SIGNALS)
+      this.releases.push(
+        HeldTerminationSignals.hold(signal, () => {
+          this.received ??= signal;
+          if (signal !== "SIGINT") this.deliver(signal);
+        }),
+      );
   }
 
   /** Forward the signals only the launcher receives to the running program. */
@@ -648,10 +657,7 @@ class LauncherSignals {
 
   /** Stop listening, restoring each signal's default action. */
   public dispose(): void {
-    for (const [signal, listener] of this.listeners) {
-      process.removeListener(signal, listener);
-    }
-    this.listeners.clear();
+    for (const release of this.releases.splice(0)) release();
   }
 
   private deliver(signal: NodeJS.Signals): void {

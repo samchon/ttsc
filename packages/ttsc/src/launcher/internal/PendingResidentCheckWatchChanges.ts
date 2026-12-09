@@ -20,8 +20,11 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
 export class PendingResidentCheckWatchChanges {
   private readonly changed = new Set<string>();
   private readonly external = new Set<string>();
+  private delegated = false;
   private invalidate = false;
   private reload = false;
+  /** Whether anything but a delegated project's change arrived. */
+  private root = false;
 
   /**
    * Fold one filesystem event into the pending cycle.
@@ -42,6 +45,7 @@ export class PendingResidentCheckWatchChanges {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Records event paths as opaque strings in sets and compares only event kinds; it resolves no path and touches no filesystem.
    */
   public push(change?: WatchInputChange, reload = false): void {
+    this.root = true;
     if (reload || change?.kind === "config" || change?.kind === "plugin") {
       this.reload = true;
       this.invalidate = false;
@@ -65,6 +69,24 @@ export class PendingResidentCheckWatchChanges {
   }
 
   /**
+   * Record that a delegated workspace project's own inputs changed. Alone, it
+   * certifies that nothing the root project reads did; any other event in the
+   * same cycle makes the cycle an ordinary one.
+   *
+   * @evidence contracts/common.md#principled-implementation A delegated project's own watch reports it, so the root's inputs are known unchanged only while no root event joined the cycle.
+   * @evidence contracts/common.md#clear-and-simple-design One flag records the origin; take alone decides whether it stands.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Any root event, named or not, makes the cycle ordinary rather than trusting the delegated origin.
+   * @evidence contracts/common.md#meaningful-documentation The comment states what the record certifies and what cancels it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It sets a flag without touching a path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The flag lets the session reuse the root's results; it computes nothing itself.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources One boolean, reset by take.
+   */
+  public pushDelegated(): void {
+    this.delegated = true;
+  }
+
+  /**
    * Return everything accumulated since the last call, with paths sorted, and
    * reset to empty.
    *
@@ -79,6 +101,7 @@ export class PendingResidentCheckWatchChanges {
    */
   public take(): ResidentCheckWatchChange {
     const change: ResidentCheckWatchChange = {
+      ...(this.delegated && !this.root ? { delegated: true as const } : {}),
       ...(this.reload ? { reload: true } : {}),
       ...(this.invalidate ? { invalidate: true } : {}),
       ...(this.changed.size === 0 ? {} : { changed: [...this.changed].sort() }),
@@ -86,7 +109,9 @@ export class PendingResidentCheckWatchChanges {
         ? {}
         : { external: [...this.external].sort() }),
     };
+    this.delegated = false;
     this.reload = false;
+    this.root = false;
     this.invalidate = false;
     this.changed.clear();
     this.external.clear();

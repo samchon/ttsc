@@ -4,6 +4,8 @@ import type {
   spawnSync,
 } from "node:child_process";
 
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
+
 /**
  * A synchronous resolver task's explicit cancellation and native-command seam.
  * Ordinary compiler callers retain their established synchronous execution.
@@ -202,7 +204,7 @@ export namespace OwnedSynchronousProcess {
    * @evidence contracts/common.md#clear-and-simple-design The cancellation cell doubles as the wait address; ordinary callers use a fresh zero cell.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Shared-cell notification interrupts the actual wait instead of substituting a delayed cancellation result.
    * @evidence contracts/common.md#meaningful-documentation Native prose states store-plus-notify ownership and avoids claiming a hard scheduling deadline.
-   * @evidence contracts/portability.md#os-neutral-implementation Node shared-memory waits replace shell sleeps and preserve the ordinary synchronous wait behavior.
+   * @evidence contracts/portability.md#os-neutral-implementation Node shared-memory waits replace shell sleeps and preserve the ordinary synchronous wait behavior; the shared wait sets held termination listeners aside so each platform's default signal action ends a blocked process.
    * @evidence contracts/performance.md#efficient-algorithms One blocking wait avoids active polling; timeout and native scheduling govern the suspension's duration.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each sleep sequences its own payload attempts and produces no reusable result.
    * @evidence contracts/performance.md#bound-retention-and-release-resources No timer or child is installed; the synchronous wait and temporary view end on notification, value mismatch or timeout before the final guard.
@@ -210,7 +212,7 @@ export namespace OwnedSynchronousProcess {
   export function sleep(milliseconds: number): void {
     checkpoint();
     const state = new Int32Array(current?.cancel ?? new SharedArrayBuffer(4));
-    Atomics.wait(state, 0, 0, milliseconds);
+    HeldTerminationSignals.wait(state, 0, 0, milliseconds);
     checkpoint();
   }
 

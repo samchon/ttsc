@@ -14,13 +14,16 @@ import type { TtscTransformCache } from "./TtscTransformCache";
  * settled against the state the pass started from, so an attempt it already
  * made is part of that state and the remaining modules replay it rather than
  * each repeating a whole-project transform to reach the same answer. Outside a
- * pass there is no such window, and a long-lived worker must keep retrying on
- * its very next delivery so a transient host failure never becomes permanent.
+ * pass there is no such window: a compiler failure stays cached and each
+ * delivery proves its recorded snapshot like a success's, while a host
+ * exception is evicted so a transient host failure never becomes permanent. The
+ * verdict records which of the two it replays, so the pass that follows knows
+ * whether a recorded snapshot remains to re-prove.
  *
  * @evidence contracts/common.md#principled-implementation Retention requires a failed envelope, a declared epoch, and the same current promise; success with one missing output cannot become a generation-wide verdict.
  * @evidence contracts/common.md#clear-and-simple-design One WeakMap stores the existing or newly wrapped verdict for that promise, keeping pass identity in the error instead of adding another cache-entry format.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The original failure remains observable and its retention cannot escape the declared pass or conceal a successful envelope's per-module absence.
- * @evidence contracts/common.md#meaningful-documentation The comment explains the pass's reuse rationale and why persistent workers outside a pass must retry transient failures.
+ * @evidence contracts/common.md#meaningful-documentation The comment explains the pass's reuse rationale, why persistent workers outside a pass must retry transient exceptions, and why the verdict records the envelope kind.
  * @evidence contracts/performance.md#efficient-algorithms Current-promise and epoch guards precede one weak lookup; only a new verdict formats a non-Error cause, with text-length scanning and any caller-defined String conversion. Remaining deliveries reuse the verdict without repeating that formatting or whole-project work.
  * @evidence contracts/performance.md#reuse-equivalent-work Remaining modules reuse the same observed failed attempt only in its pass; a successful envelope's missing output is never promoted to a reusable generation failure.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One verdict is weakly keyed by its generation promise, and the stored epoch limits replay authority to the owning pass.
@@ -52,7 +55,7 @@ export function retainPassVerdict(
   if (existing !== undefined) {
     return existing;
   }
-  const verdict = new TtscPassVerdictError(error, epoch);
+  const verdict = new TtscPassVerdictError(error, epoch, result.type);
   TERMINAL_TRANSFORM_GENERATIONS.set(generation, verdict);
   return verdict;
 }

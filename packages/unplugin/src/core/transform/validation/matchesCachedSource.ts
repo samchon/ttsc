@@ -1,16 +1,15 @@
-import { matchesProjectRootFile } from "../../tsconfig/matchesProjectRootFile";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../clock/TRANSFORM_CLOCK_REFERENCE_DIRECTORIES";
 import { refreshFilesystemClockReference } from "../clock/refreshFilesystemClockReference";
 import { reportDivergentDelivery } from "../diagnostics/reportDivergentDelivery";
-import { createEnvelopeKeyIndex } from "../envelope/createEnvelopeKeyIndex";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { toProjectKey } from "../project/toProjectKey";
 import { hashText } from "../utils/hashText";
 import { TtscGenerationProof } from "./TtscGenerationProof";
+import { lacksProgramOutput } from "./lacksProgramOutput";
 import { matchesCompleteInputSnapshot } from "./matchesCompleteInputSnapshot";
 import { matchesNarrowPersistentInputs } from "./matchesNarrowPersistentInputs";
 import { nativeInputPredicatesHold } from "./nativeInputPredicatesHold";
@@ -24,15 +23,16 @@ import { notificationsProveProgramUnchanged } from "./notificationsProveProgramU
  *
  * A module with a recorded source compares its delivered text with the
  * generation snapshot. An unrelated module outside an unchanged program needs
- * no source comparison. A cache with a delivery epoch can use that comparison
- * alone for a stable generation's first delivery of each module in the current
- * pass, once the pass's own first delivery has proven the whole generation
- * still matches the filesystem. Incomplete generations cannot claim complete
- * proof. A coherent local success admitted only because its observer was
- * unavailable may share first deliveries in its exact nonwatching pass through
- * TtscGenerationProof; it cannot cross passes or earn persistent authority.
- * Later graph-bearing requests validate the file's derived input set and
- * project membership. A failed result is a diagnostic of the whole loaded
+ * no source comparison; inside a pass that already proved the program, its
+ * first delivery needs no other proof either. A cache with a delivery epoch can
+ * use that comparison alone for a stable generation's first delivery of each
+ * module in the current pass, once the pass's own first delivery has proven the
+ * whole generation still matches the filesystem. Incomplete generations cannot
+ * claim complete proof. A coherent local success admitted only because its
+ * observer was unavailable may share first deliveries in its exact nonwatching
+ * pass through TtscGenerationProof; it cannot cross passes or earn persistent
+ * authority. Later graph-bearing requests validate the file's derived input set
+ * and project membership. A failed result is a diagnostic of the whole loaded
  * program, so its repair cannot be proved by one delivered output's dependency
  * closure. Failed and graph-free envelopes conservatively validate the complete
  * project and out-of-walk snapshots, reusing qualified signatures. A mismatch
@@ -65,7 +65,7 @@ import { notificationsProveProgramUnchanged } from "./notificationsProveProgramU
  *   Epoch-qualified first checkpoints share the complete proof. Other paths
  *   pay derived-input or complete project/external/universal proof costs,
  *   including path/byte populations, native observations and clock refresh.
- * @evidence contracts/performance.md#reuse-equivalent-work Typed config predicate replay remains mandatory for every delivery and shares only the current synchronous transaction with nested validators; immutable membership is indexed separately.  A complete generation earns one whole-snapshot proof per new delivery epoch; later first deliveries share it, while repeated or persistent deliveries revalidate their authoritative dependency scope.
+ * @evidence contracts/performance.md#reuse-equivalent-work Typed config predicate replay remains mandatory for every delivery and shares only the current synchronous transaction with nested validators; immutable membership is indexed separately.  A complete generation earns one whole-snapshot proof per new delivery epoch, from a program module or an out-of-program one; later first deliveries of either kind share it, while repeated or persistent deliveries revalidate their authoritative dependency scope.
  */
 export function matchesCachedSource(
   /** Generation retaining recorded baselines and distinct proof authority. */
@@ -98,41 +98,31 @@ export function matchesCachedSource(
       ? cached.inputHashes[currentKey]
       : undefined) ??
     cached.externalInputHashes?.[identity];
-  if (
-    expected === undefined &&
-    cached.result.type === "success" &&
-    !matchesProjectRootFile(
-      file,
-      cached.membershipPolicy,
-      false,
-      resultFilesystem(cached.result).platform,
-    )
-  ) {
-    const state = envelopeDerivation(cached);
-    const outputs = (state.outputIndex ??= createEnvelopeKeyIndex(
-      state,
-      cached.projectRoot,
-      Object.fromEntries(
-        Object.keys(cached.result.typescript).map((entry) => [entry, entry]),
-      ),
-    ));
-    if (!outputs.has(identity)) {
-      // While the watchers prove the program unchanged, the module is still
-      // outside it, and no walk is needed to say so (samchon/ttsc#1398).
-      if (notificationsProveProgramUnchanged(cached, proof)) {
-        return true;
-      }
-      // Root discovery deliberately never hashed this unrelated module. Its
-      // bytes cannot affect an output the compiler did not produce, but the
-      // whole program must still be current before we reuse that absence: a
-      // changed config or importer can bring this file into the next program.
-      refreshFilesystemClockReference(
-        TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
-        resultFilesystem(cached.result),
-        cached.projectRoot,
-      );
-      return matchesCompleteInputSnapshot(cached, proof);
+  if (expected === undefined && lacksProgramOutput(cached, file, identity)) {
+    // The pass already proved the program this module stays outside of, and
+    // settles the module's first delivery against it like any other.
+    if (pass) return true;
+    // While the watchers prove the program unchanged, the module is still
+    // outside it, and no walk is needed to say so (samchon/ttsc#1398).
+    if (notificationsProveProgramUnchanged(cached, proof)) {
+      return true;
     }
+    // Root discovery deliberately never hashed this unrelated module. Its
+    // bytes cannot affect an output the compiler did not produce, but the
+    // whole program must still be current before we reuse that absence: a
+    // changed config or importer can bring this file into the next program.
+    refreshFilesystemClockReference(
+      TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached),
+      resultFilesystem(cached.result),
+      cached.projectRoot,
+    );
+    if (!matchesCompleteInputSnapshot(cached, proof)) return false;
+    // That proof is the one a pass's first delivery makes.
+    if (epoch !== undefined && cached.deliveryEpoch !== epoch) {
+      cached.deliveryEpoch = epoch;
+      cached.servedFiles?.clear();
+    }
+    return true;
   }
   if (expected !== hashText(source)) {
     // The generation compiled the file from disk. When the disk still holds

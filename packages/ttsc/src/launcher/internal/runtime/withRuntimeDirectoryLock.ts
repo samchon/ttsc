@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
@@ -42,11 +43,11 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The wrapper follows the actual inspector state and generation fence rather than bypassing a recognized active owner. Missing valid ownership follows the shared stale-age policy; work errors retain precedence through runHoldingLock.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the sibling coordination point, acquisition timeout and unbounded peer-handle retirement; parameters identify native root spelling and synchronous work ownership.
  * @evidence contracts/portability.md#os-neutral-implementation The shared filesystem identity resolver selects the native physical root and path constructs its sibling lock; retirement isolates platform rename/handle behavior without assuming case policy from an OS name.
- * @evidence contracts/performance.md#efficient-algorithms Identity/path text and native observations precede polling. Attempts add candidate/generation/hostname record bytes, filesystem IO and inspector probes; contention waits use Atomics.wait and each attempt avoids retired-history scans. Work is caller-defined and retirement can wait independently; the wall-clock acquisition check does not bound blocking native calls or work.
+ * @evidence contracts/performance.md#efficient-algorithms Identity/path text and native observations precede polling. Attempts add candidate/generation/hostname record bytes, filesystem IO and inspector probes; contention waits use the shared Atomics.wait, which sets held termination listeners aside, and each attempt avoids retired-history scans; the release collects history once. Work is caller-defined and retirement can wait independently; the wall-clock acquisition check does not bound blocking native calls or work.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Distinct claim and clean effects must serialize but cannot share a completed work result; each caller supplies its own synchronous effect.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources One sleeper and a returned lease belong to the invocation; finally attempts retirement, with no independent peer-handle release deadline. Acquisition failures can leave persisted state before lease transfer. The sibling lock retains candidates/tombstones until appropriate recovery or container removal, with no historical quota here.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One sleeper and a returned lease belong to the invocation; finally attempts retirement, with no independent peer-handle release deadline. Acquisition failures can leave persisted state before lease transfer. Release collects every tombstone whose holder and observers are provably done, so the sibling lock keeps only the history live processes still guard; candidates stranded by forced termination stay until container removal.
  */
 export function withRuntimeDirectoryLock<T>(
   runtimeRoot: string,
@@ -125,7 +126,7 @@ export function withRuntimeDirectoryLock<T>(
         `runtime directory lock did not become available at ${lockDir}: ${observed.state === "active" ? observed.owner : "no holder could be observed"}`,
       );
     }
-    Atomics.wait(
+    HeldTerminationSignals.wait(
       sleeper,
       0,
       0,

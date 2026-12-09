@@ -18,7 +18,7 @@ const WATCH_EVENT_DEADLINE_MS = 30_000;
  * Verifies reload declarations retain the cold lane across input lifecycles.
  *
  * Recorded source-adapter notifications drive actual project fingerprints and
- * reload decisions. A positional source requires no compiler-list operation.
+ * reload decisions. A stub compiler listing answers the project's one source.
  *
  * 1. Declare a missing reload file, a resolution directory and a warm document.
  * 2. Create, edit, delete and restore reload inputs by rename through explicit
@@ -28,7 +28,7 @@ const WATCH_EVENT_DEADLINE_MS = 30_000;
  * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology callback classification gives reload declarations the cold lane. 1. Create, edit, delete and restore one initially missing file by renaming to its absent destination. 2. Create and rename entries in a resolution directory. 3. Require cold config events for both reload declarations. 4. Keep an ordinary file warm and call the raw classifier for named and unnamed inputs; surrounding admission is not performed by that classifier.
  * @evidence contracts/testing.md#independent-expectations Authored reload and warm declarations and the authored lifecycle steps establish which events must surface as cold config events and which stay warm project events; literal event-kind assertions enforce that split, with the ordinary document as the warm contrast. No quiet negative twin is claimed.
  * @evidence contracts/testing.md#distinguishing-cases Create/edit/delete/rename restoration are distinct lifecycle inputs; resolution-directory creation and entry rename stay cold while a document edit stays warm. Direct classifier controls distinguish named reloads and immediate-directory deltas from warm deltas. They do not claim unchanged bytes bypass topology admission or that a producer reloads.
- * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and reload planning run with recorded subscriptions; the compiler-list provider throws if reached because positional membership needs no native reader. All original cold/warm lifecycle assertions, timeouts and cleanup remain; no compiler or native observer executes.
+ * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and reload planning run with recorded subscriptions; the compiler-list provider answers the positional source's project with its one member, so no native reader runs. All original cold/warm lifecycle assertions, timeouts and cleanup remain; no compiler or native observer executes.
  */
 export const test_watch_topology_treats_reload_project_inputs_as_cold_transitions =
   async (): Promise<void> => {
@@ -78,11 +78,7 @@ export const test_watch_topology_treats_reload_project_inputs_as_cold_transition
       observed.openDirectoryWatch,
       observed.openFileWatch,
       fs.readdirSync,
-      () => {
-        throw new Error(
-          "positional reload units must not request compiler membership",
-        );
-      },
+      () => [source],
     );
     try {
       topology.refresh(false);

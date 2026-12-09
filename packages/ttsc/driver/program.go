@@ -7,6 +7,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "slices"
   "strings"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -346,6 +347,19 @@ type Program struct {
   plugins         linkedPluginState
   pluginsApplied  bool
   pluginsApplyErr error
+
+  // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
+  incrementalDiagnostics bool
+  // incremental wraps the generation whole-Program diagnostics last answered
+  // for, and keeps that generation's Program reachable until the next answer
+  // replaces it; Close drops it.
+  incremental *shimcompiler.IncrementalProgram
+  // wholeDiagnostics is the compiler's whole-Program report for the
+  // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
+  // when asked again after its checking found a global diagnostic, so a
+  // generation answers once and repeats that answer.
+  wholeDiagnostics   []*ast.Diagnostic
+  wholeDiagnosticsOf *shimcompiler.Program
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -415,6 +429,83 @@ type LoadProgramOptions struct {
   // runs synchronously once; it does not report a completed source population.
   // Successful loads expose their graph through NewTransformGraph instead.
   OnFailureInputs func(*TransformGraph)
+
+  // IncrementalDiagnostics makes whole-Program Diagnostics carry upstream
+  // per-file semantic diagnostics from one generation to the next, as
+  // `tsc --watch` does (samchon/ttsc#2011). Only a resident host that moves the
+  // Program forward through Session.Apply benefits; a one-shot load leaves it
+  // false. A Program whose linked plugins mutated its ASTs never reuses.
+  IncrementalDiagnostics bool
+
+  // LendFrom is a resident host's previous Program, whose parsed files this
+  // load takes wherever they still read the same text, as tsc's watch builds
+  // its next Program from the files it parsed. A Program whose linked plugins
+  // may have changed its ASTs lends nothing. The load does not close it.
+  LendFrom *Program
+}
+
+// lend wraps host so a Program built over it takes the files p parsed that
+// still read the same text. The returned release ends the lending; a nil p,
+// or one whose linked plugins may have changed its ASTs in place, lends
+// nothing: a check plugin that answers by mutation, or any applied
+// ProgramPlugin.
+func (p *Program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHost, func()) {
+  if !p.lends() {
+    return host, func() {}
+  }
+  return shimcompiler.LendParsedFiles(p.TSProgram, host)
+}
+
+// lends reports whether p's parsed files can serve another Program.
+func (p *Program) lends() bool {
+  return p != nil && p.TSProgram != nil && p.astsClean()
+}
+
+// astsClean reports whether every AST p parsed still holds what the compiler
+// parsed: no check plugin answers by mutation, and no ProgramPlugin was
+// applied. Applying linked plugins runs only ProgramPlugins, so an apply
+// without one leaves the ASTs as parsed.
+func (p *Program) astsClean() bool {
+  return !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+}
+
+// CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
+// takes p's parsed files. A resident host keeps a Program between requests
+// only when it can, and releases one that cannot at once.
+//
+// @evidence contracts/common.md#principled-implementation The answer is the exact condition the load's lending uses, so a host never keeps a Program the next load would refuse.
+// @evidence contracts/common.md#clear-and-simple-design One exported predicate over the private rule lending already follows.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A Program whose linked plugins may have mutated its ASTs is refused by the same rule, not by plugin name.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the meaning and the resident consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads Program state and performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms Field reads plus at most two scans of linked entries.
+// @evidence contracts/performance.md#reuse-equivalent-work The predicate tells a resident host whether retaining the Program can serve the next load.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A false answer lets the host release a Program that no later load would use.
+func (p *Program) CanLend() bool {
+  return p.lends()
+}
+
+// ReleaseContentMappers stops the project's content-mapper processes, as
+// Close does, and keeps the rest of the Program. A resident host calls it on a
+// Program it keeps only to lend (LoadProgramOptions.LendFrom) once the
+// invocation that loaded it has answered. Such a Program loads no file again,
+// lending never takes a content-mapped file, and every load opens its own
+// mapper project, so its mappers serve nobody after that answer. They were
+// started for that invocation and stop when it ends, as a one-shot run's Close
+// stops them, rather than when the host ends, which can be much later.
+//
+// @evidence contracts/common.md#principled-implementation The mapper project and host are released exactly as Close releases them; the parsed files, checker lease and incremental diagnostics a later load borrows are untouched, and no later use of the Program reaches a mapper.
+// @evidence contracts/common.md#clear-and-simple-design One method detaches the one field Close would release for mappers, so Close later releases only the rest.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Mapper shutdown is the upstream project's and host's own Close, not a killed process, so each mapper receives closeProject as it does at the end of a one-shot run.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the caller, why the mappers have no later use and when they stop.
+// @evidence contracts/portability.md#os-neutral-implementation Mapper shutdown uses the shim's os/exec boundary.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Release closes two handles and chooses no algorithm.
+// @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Every mapper process of the Program stops before the call returns; Close afterwards releases the checker lease and snapshot owner only. TypeScript 7.0 has no mappers, so the call releases nothing there.
+func (p *Program) ReleaseContentMappers() error {
+  hosts := p.hosts
+  p.hosts = nil
+  return hosts.Close()
 }
 
 // Close releases the checker pool lease acquired by LoadProgram and, on the
@@ -430,18 +521,40 @@ type LoadProgramOptions struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Detaching publication ownership prevents repeated Close from overwriting a later stage; a clean snapshot avoids repeated serialization. This does not establish output-cache freshness.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program owns the checker lease, project hosts and one snapshot publication owner; Close detaches them once. The FS stack and caller aliases can still retain captured text and predicate maps until released; invocation storage cleanup belongs to the coordinator, and publication failure can leave staging for that cleanup.
 func (p *Program) Close() error {
+  p.incremental = nil
+  p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   if p.checkerRelease != nil {
     p.checkerRelease()
     p.checkerRelease = nil
   }
   hosts := p.hosts
   p.hosts = nil
-  var snapshotError error
-  if snapshot := p.compilationSnapshot; snapshot != nil {
-    p.compilationSnapshot = nil
-    snapshotError = snapshot.save()
-  }
+  snapshotError := p.PublishCompilationSnapshot()
   return errors.Join(hosts.Close(), snapshotError)
+}
+
+// PublishCompilationSnapshot publishes the answers this Program read through
+// its invocation's compilation-snapshot document since the load did, then
+// detaches the document, so later reads publish nothing. Close does the same.
+// A resident host calls it when a request ends and keeps the Program open, so
+// the next request can take its parsed files and incremental diagnostics while
+// the finished invocation's coordinator removes the document.
+//
+// @evidence contracts/common.md#principled-implementation The invocation's dirty answers reach its document before the invocation ends, which is what Close guarantees a one-shot command; the Program itself stays usable.
+// @evidence contracts/common.md#clear-and-simple-design Close delegates its publication to this method, so both paths share one owner.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The document is detached after publication, so a later request cannot write into a document its coordinator already removed.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is published, the detachment and the resident caller.
+// @evidence contracts/portability.md#os-neutral-implementation Publication uses the snapshot owner's native file writes and same-directory rename.
+// @evidence contracts/performance.md#efficient-algorithms A clean or absent document costs field reads; a dirty one serializes and writes its complete captured population once.
+// @evidence contracts/performance.md#reuse-equivalent-work Detaching prevents a repeated publication from overwriting a later stage.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The detached document is released to its filesystem layer; captured text it holds stays reachable through the Program's filesystem until the Program is dropped.
+func (p *Program) PublishCompilationSnapshot() error {
+  snapshot := p.compilationSnapshot
+  if snapshot == nil {
+    return nil
+  }
+  p.compilationSnapshot = nil
+  return snapshot.save()
 }
 
 // ParseTSConfig parses a tsconfig.json file via tsgo's native JSONC parser.
@@ -679,6 +792,8 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if fs == nil {
     fs = DefaultFS()
   }
+  // Selected as the caller named the project, before a wrapper replaces it.
+  programFiles := programFilesReport(fs, directory, tsconfigPath)
   fs, tsconfigPath, err = configoverlay.Open(fs, cwd, tsconfigPath)
   if err != nil {
     return nil, nil, err
@@ -794,7 +909,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if allowBatch {
     onProgramBound = beginBatchOnce()
   }
-  tsProgram, _, _ := createProgramFromConfig(parsed, host, pooled)
+  constructionHost, endLending := options.LendFrom.lend(host)
+  tsProgram, _, _ := createProgramFromConfig(parsed, constructionHost, pooled)
+  endLending()
   if onProgramBound != nil && tsProgram != nil {
     tsProgram.BindSourceFiles()
     onProgramBound()
@@ -818,10 +935,19 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     compilationSnapshot:    snapshot,
     inputObserver:          inputObserver,
     SourcePreamble:         options.SourcePreamble,
+    incrementalDiagnostics: options.IncrementalDiagnostics,
   }
   prog.plugins = pluginState
+  // The lent files keep their per-file diagnostics, as a generation that
+  // Session.Apply moves forward keeps them.
+  if options.LendFrom.lends() && prog.IncrementalDiagnostics() && options.LendFrom.IncrementalDiagnostics() {
+    prog.incremental = options.LendFrom.incremental
+  }
   e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", false, tsProgram)
   loaded = true
+  if programFiles != "" {
+    writeProgramFiles(programFiles, tsProgram)
+  }
   return prog, nil, nil
 }
 
@@ -1254,18 +1380,42 @@ func (p *Program) PluginObservationsIncomplete() bool {
 }
 
 // Diagnostics returns project diagnostics that must block compilation or
-// runtime execution before any JavaScript is emitted or evaluated.
+// runtime execution before any JavaScript is emitted or evaluated. Under
+// IncrementalDiagnostics, files upstream proves unaffected since the previous
+// generation keep that generation's semantic diagnostics (#2011). A generation
+// asked again repeats its first answer: upstream skips the semantic stage when
+// asked again after its checking found a global diagnostic.
 //
 // @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures without moving mutation hooks into the diagnostic query.
 // @evidence contracts/common.md#clear-and-simple-design Nil file selection delegates to the shared aggregation owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Compiler checker state owns semantic reuse without an independent accessor cache.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program, while converted diagnostics and their raw source references transfer to the caller without a result-byte cap here; no separate diagnostic cache or lease is acquired by this entry.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
+// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream incremental wrapper reuses per-file semantic diagnostics across Session generations under its version, reference and signature proof, as tsc --watch does; otherwise compiler checker state owns reuse within one generation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program. The generation's whole-Program answer is kept with the Program it names until a new generation replaces it, Session.Apply drops it, or Close. Under IncrementalDiagnostics one wrapper holds per-file versions, references and diagnostics, and keeps the Program it last answered for reachable until the next answer or Close; a Program that leaves that path drops it. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
 func (p *Program) Diagnostics() []Diagnostic {
   return p.diagnostics(nil)
+}
+
+// IncrementalDiagnostics reports whether whole-Program Diagnostics carries
+// upstream per-file semantic diagnostics from one generation to the next
+// (#2011): the load asked for it, no linked ProgramPlugin was applied to the
+// ASTs, and no check plugin would mutate them when checked, since such a
+// Program never stays resident. An apply without a ProgramPlugin changes
+// nothing, so a resident transform host whose plugins only add a source
+// preamble keeps carrying them. Resident hosts report it in their telemetry.
+//
+// @evidence contracts/common.md#principled-implementation The answer is the exact condition Diagnostics uses to choose the upstream incremental wrapper, so telemetry cannot disagree with the diagnostic path.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting, over the same clean-AST rule lending uses.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An applied ProgramPlugin or AST-mutating check plugin withdraws reuse instead of trusting text versions over mutated ASTs, and spares a Program that never stays resident the wrapper's cost.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the apply without a ProgramPlugin, the issue and the consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads Program fields and performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms Field reads and at most two scans of linked entries.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate reports reuse eligibility and shares no work itself.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
+func (p *Program) IncrementalDiagnostics() bool {
+  return p != nil && p.incrementalDiagnostics && p.astsClean()
 }
 
 // DiagnosticsForFiles selects native diagnostic queries for the supplied files,
@@ -1330,7 +1480,17 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if files == nil {
+  if files == nil && p.wholeDiagnosticsOf == p.TSProgram {
+    // Asking upstream again would skip the semantic stage once its checking
+    // found a global diagnostic; the generation's answer has not moved.
+    raw = slices.Clone(p.wholeDiagnostics)
+  } else if files == nil && p.IncrementalDiagnostics() {
+    // An updated generation re-checks only what upstream marks affected,
+    // unless a reused diagnostic names a file this generation does not hold.
+    // Text versions are what upstream compares, so ASTs a linked plugin
+    // mutated never reuse.
+    p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.TSProgram, p.incremental)
+  } else if files == nil {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.TSProgram,
@@ -1342,6 +1502,13 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   } else {
     for _, file := range files {
       raw = append(raw, fileDiagnostics(ctx, p.TSProgram, file)...)
+    }
+  }
+  if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
+    p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
+    // A Program that left the incremental path keeps no wrapper alive.
+    if !p.IncrementalDiagnostics() {
+      p.incremental = nil
     }
   }
   raw = filterDiagnostics(raw)

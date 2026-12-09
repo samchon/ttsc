@@ -33,8 +33,9 @@ jobs:
           printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
           printf 'node-arch=%s\n' "$(node -p process.arch)" >> "$GITHUB_OUTPUT"
           printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
-      - name: Cache Go modules and objects
-        uses: actions/cache@v4
+      - name: Restore Go modules and objects
+        id: go-objects
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ steps.go-cache.outputs.modules }}
@@ -58,6 +59,17 @@ jobs:
         env:
           EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
       - run: pnpm run build
+        id: build
+      # The full build owns the shared snapshot: every platform and graph
+      # package is built, so the objects every other job restores are in it.
+      - name: Save Built Go Modules and Objects
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.modules }}
+            ${{ steps.go-cache.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.cache-primary-key }}
       - name: Type-check compiler and adapter test fixtures
         shell: pwsh
         run: |

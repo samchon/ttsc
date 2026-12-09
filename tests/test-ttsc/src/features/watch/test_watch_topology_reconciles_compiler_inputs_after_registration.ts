@@ -27,9 +27,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Collect every scenario result and require exact reports, errors and handle
  *    retirements.
  *
- * @evidence contracts/testing.md#behavioral-verification Preserves all nine handoff scenarios: swallowed config and membership events, event-first deduplication, deleted JSON handoff, Windows mixed membership, transient directory failure, POSIX owner rebind, failed refresh containment and close cancellation.
+ * @evidence contracts/testing.md#behavioral-verification Preserves all nine handoff scenarios: swallowed config and membership events, event-first deduplication, deleted JSON handoff, Windows mixed membership, transient directory failure, POSIX owner rebind, config-deletion containment and close cancellation.
  * @evidence contracts/testing.md#independent-expectations Authored config/source/JSON changes, literal error and notification counts, distinct inode assertions and exact close counts define independent handoff outcomes.
- * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and one error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and rearming after a failed refresh repeats neither the config notice nor the error. Close cancels reconciliation. POSIX asserts per-file rebind and retirement. Windows asserts retention of its directory owner and runs the recursive mixed-membership case.
+ * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and, with nothing new in the registered directories, no listing error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and rearming after a config deletion repeats neither the config notice nor lists. Close cancels reconciliation. POSIX asserts per-file rebind and retirement. Windows asserts retention of its directory owner and runs the recursive mixed-membership case.
  * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
  */
 export async function test_watch_topology_reconciles_compiler_inputs_after_registration() {
@@ -92,7 +92,9 @@ async function verifySwallowedConfigDeletion(): Promise<void> {
     assert.deepEqual(changes, [
       { kind: "config", path: fixture.reportedConfig },
     ]);
-    assert.equal(errors.length, 1, "the failed refresh was not reported");
+    // The registered directories hold nothing the listing never read, so no
+    // listing runs to fail on the missing config; its reload re-resolves.
+    assert.deepEqual(errors, [], "a registration with nothing new listed");
   } finally {
     topology.close();
   }
@@ -791,10 +793,10 @@ async function verifyFileRearmDoesNotRepeatCompilerRefresh(): Promise<void> {
       1,
       "the replaced source was not reported exactly once",
     );
-    assert.equal(
-      errors.length,
-      1,
-      "a file-owner rearm repeated the failed compiler refresh",
+    assert.deepEqual(
+      errors,
+      [],
+      "a registration with nothing new, or a file-owner rearm, listed",
     );
     assert.equal(
       registrations.filter(

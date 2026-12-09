@@ -13,17 +13,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies delegated workspace watch projects run through resident sessions,
  * receive exact coalesced change deltas, pass program files back to topology
- * refresh, reload on registration-window verification, and close sessions
- * alongside topologies on eviction and shutdown.
+ * refresh, run once when first reached, and close sessions alongside topologies
+ * on eviction and shutdown.
  *
  * Running delegated workspace projects through cold synchronous one-shot builds
  * reloaded plugins and Programs on every edit. Retaining one resident session
  * per delegated project keeps incremental check hosts alive while preserving
- * replay and cleanup invariants.
+ * replay and cleanup invariants. A project whose watch registers before its
+ * first resident check needs no reloading second check (samchon/ttsc#2012).
  *
  * 1. Run an initial async cycle delegating A -> B and settle; require one session
- *    per project, `{}` on initial check and `{ reload: true }` on
- *    registration-window verify.
+ *    per project, one `{}` check each, and the topology's listing before it and
+ *    its refresh with the check's `programFiles` after it.
  * 2. Replay an unchanged cycle with zero session runs.
  * 3. Emit a compiler source change on A and require A's session to receive the
  *    exact `changed` path and pass its `programFiles` to topology refresh.
@@ -33,7 +34,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Drives WorkspaceProjectWatch.checksAsync, settle and close with recording session and topology factories and asserts exact change payloads, programFiles handoffs and close outcomes.
  * @evidence contracts/testing.md#independent-expectations Literal change objects, programFiles lists, delegation outputs and close counts are authored independently of the production class.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts initial check, verify reload, unchanged replay, incremental source change, full topology reload, dropped-unit eviction and terminal shutdown error aggregation.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts a first check registered beforehand with no second check, unchanged replay, incremental source change, full topology reload, dropped-unit eviction and terminal shutdown error aggregation.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a temporary consumer tsconfig directory and no real compiler subprocess or worker thread.
  */
 export async function test_workspace_project_watch_runs_resident_sessions_and_passes_deltas(): Promise<void> {
@@ -96,17 +97,30 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   assert.equal(sessions.length, 2);
   assert.deepEqual(sessionsByConfig.get(a)!.changes, [{}]);
   assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}]);
-
+  // The cycle lists before each check; settle hands over the check's files.
+  for (const config of [a, b])
+    assert.deepEqual(topologies.get(config)!.refreshes, [
+      { notify: false, programFiles: undefined, revision: undefined },
+    ]);
   await watch.settle();
-  // Registration-window verify must reload so config, plugin or source edits
-  // before registration are re-resolved and re-read from disk.
-  assert.deepEqual(sessionsByConfig.get(a)!.changes, [{}, { reload: true }]);
-  assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}, { reload: true }]);
+  for (const config of [a, b])
+    assert.deepEqual(topologies.get(config)!.refreshes, [
+      { notify: false, programFiles: undefined, revision: undefined },
+      {
+        notify: true,
+        programFiles: [path.join(path.dirname(config), "src", "index.ts")],
+        revision: 0,
+      },
+    ]);
+
+  // A watch registered before the first check leaves nothing to verify.
+  assert.deepEqual(sessionsByConfig.get(a)!.changes, [{}]);
+  assert.deepEqual(sessionsByConfig.get(b)!.changes, [{}]);
 
   // Unchanged second cycle replays both without touching either session.
   assert.equal((await cycle()).stdout, expected);
-  assert.equal(sessionsByConfig.get(a)!.changes.length, 2);
-  assert.equal(sessionsByConfig.get(b)!.changes.length, 2);
+  assert.equal(sessionsByConfig.get(a)!.changes.length, 1);
+  assert.equal(sessionsByConfig.get(b)!.changes.length, 1);
 
   // Incremental source edit on A delivers exact changed path and feeds programFiles.
   topologies.get(a)!.revision = 4;
@@ -116,10 +130,10 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   });
   assert.equal(changes.length, 1);
   assert.equal((await cycle()).stdout, expected);
-  assert.deepEqual(sessionsByConfig.get(a)!.changes[2], {
+  assert.deepEqual(sessionsByConfig.get(a)!.changes[1], {
     changed: [aSource],
   });
-  assert.equal(sessionsByConfig.get(b)!.changes.length, 2);
+  assert.equal(sessionsByConfig.get(b)!.changes.length, 1);
   await watch.settle();
   assert.deepEqual(topologies.get(a)!.refreshes.at(-1), {
     notify: true,
@@ -131,7 +145,7 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   delegations[a] = [];
   topologies.get(a)!.callbacks.onTopologyChange();
   assert.equal((await cycle()).stdout, `ttsc: ${a}\na checked\n`);
-  assert.deepEqual(sessionsByConfig.get(a)!.changes[3], { reload: true });
+  assert.deepEqual(sessionsByConfig.get(a)!.changes[2], { reload: true });
   await watch.settle();
   assert.equal(topologies.get(b)!.closed, true);
   assert.equal(sessionsByConfig.get(b)!.closed, true);

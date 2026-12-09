@@ -19,7 +19,8 @@ import type { ResidentCheckWatchChange } from "./ResidentCheckWatchChange";
  * membership was invalidated (`invalidate === true`), no baseline has been
  * captured yet, or the cycle has no classified source changes (such as an
  * unknown wakeup), this predicate returns `true` so topology updates cannot be
- * missed.
+ * missed. A change of only a delegated workspace project moved nothing the
+ * root's rules read, so it returns `false`.
  *
  * @param props.plugins Loaded native plugins for the retained execution.
  * @param props.hasSnapshot Whether an initial project-input snapshot has
@@ -48,6 +49,7 @@ export function shouldRefreshProjectInputTopology(props: {
   if (!hasProjectInputPlugin) return false;
   if (!props.hasSnapshot) return true;
   const { change } = props;
+  if (change.delegated === true) return false;
   if (change.reload === true || change.invalidate === true) return true;
   if ((change.external?.length ?? 0) > 0) return true;
   if ((change.changed?.length ?? 0) === 0) return true;

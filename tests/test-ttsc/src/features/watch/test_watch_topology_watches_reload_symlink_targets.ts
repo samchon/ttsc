@@ -19,7 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Retarget the declaration and require the original cold config transition.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source topology, directory adapter and fingerprint decisions consume supplied target and lexical notifications, reporting config transitions for both original stimuli.
- * @evidence contracts/testing.md#independent-expectations Authored target, replacement and declaration paths establish independent subscription arguments and byte changes; positional compiler listing throws if reached.
+ * @evidence contracts/testing.md#independent-expectations Authored target, replacement and declaration paths establish independent subscription arguments and byte changes A stub compiler listing answers the project's one source.
  * @evidence contracts/testing.md#distinguishing-cases Target byte editing differs from lexical link retargeting, and both anchors are independently checked. POSIX retains the original file symlink declaration. Windows declares an actual leaf directory junction for entry retargeting and its child selection.json for byte editing: a parent junction alone misses the link-anchor predicate, while a directory fingerprint alone does not read child bytes. These are distinct supported native inputs, not identical file-link framing; preparation failure is explicit and not product coverage.
  * @evidence contracts/testing.md#execution-ownership This unit owns manually supplied reload declarations and their actual source decisions through recorded observers. It performs no compiler query or native observer registration; the retained native cases own actual OS delivery.
  */
@@ -89,9 +89,7 @@ export const test_watch_topology_watches_reload_symlink_targets =
       openDirectoryWatch,
       openFileWatch,
       fs.readdirSync,
-      () => {
-        assert.fail("positional inputs must not query compiler membership");
-      },
+      () => [source],
     );
     try {
       topology.refresh(false);

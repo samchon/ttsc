@@ -2961,9 +2961,12 @@ function linkNearestNodeModules(tempDir: string, sourceDir: string): void {
  * config directory yields to an existing identity store so observed ancestor
  * metadata remains stable. An independent config evaluation without descriptor
  * input capture may retain a strict external ancestor as its historical system
- * temp. No safe same-volume directory is an error.
+ * temp. Every system and ambient temp candidate must also lie outside marked
+ * project trees, the boundary the shared selector applies (#1888), so a TEMP
+ * inside a user's repository never receives evaluator files. No safe
+ * same-volume directory is an error.
  *
- * @evidence contracts/common.md#principled-implementation Native realpath and the returned canonical child must share the config's lexical volume; a rejected empty child is removed by its physical path. A system temp overlapping a physical project or config ancestor yields to an authoritative identity store, and descriptor-load children retain conservative ancestor handling. Descriptor identities need physical child and config-ancestor checks, and alternate user temp candidates must already exist outside the config tree.
+ * @evidence contracts/common.md#principled-implementation Native realpath and the returned canonical child must share the config's lexical volume; a rejected empty child is removed by its physical path. A system temp overlapping a physical project or config ancestor yields to an authoritative identity store, and descriptor-load children retain conservative ancestor handling. Descriptor identities need physical child and config-ancestor checks, and alternate user temp candidates must already exist outside the config tree. System and ambient candidates inside marked project ancestry are refused like the shared selector refuses them.
  * @evidence contracts/common.md#clear-and-simple-design This function owns placement, while the existing canonical creator and nearest-cache selector retain their respective creation and discovery responsibilities.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Selection uses the descriptor's actual cache root and native filesystem identity, and every accepted fallback satisfies the compiler's lexical-volume requirement without returning a mutable junction spelling.
  * @evidence contracts/common.md#meaningful-documentation The comment explains the preexisting cache preference, TEMP junction and ancestor handling, and explicit failure when no usable same-volume directory exists.
@@ -3039,11 +3042,17 @@ export function createConfigLoaderTempDirectory(
     ((physicalProjectRoot !== undefined &&
       contains(physicalSystemTemp, physicalProjectRoot)) ||
       contains(physicalSystemTemp, physicalConfigDir));
+  let systemTempOutsideProjects: boolean | undefined;
+  const systemTempQualifies = (): boolean =>
+    (systemTempOutsideProjects ??=
+      physicalSystemTemp !== undefined &&
+      systemTempOutsideProject.outsideProjectTrees(physicalSystemTemp));
   const independentEvaluation = process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1";
   if (
     systemTempOnConfigVolume &&
     !systemTempInsideProjectOrConfig &&
-    !systemTempExternalAncestor
+    !systemTempExternalAncestor &&
+    systemTempQualifies()
   ) {
     const directory = createOnConfigVolume(systemTemp);
     if (directory !== undefined) return directory;
@@ -3078,7 +3087,8 @@ export function createConfigLoaderTempDirectory(
     independentEvaluation &&
     systemTempOnConfigVolume &&
     systemTempExternalAncestor &&
-    !recordRoot
+    !recordRoot &&
+    systemTempQualifies()
   ) {
     const directory = createOnConfigVolume(systemTemp);
     if (directory !== undefined) return directory;
@@ -3110,7 +3120,8 @@ export function createConfigLoaderTempDirectory(
       contains(physical, physicalConfigDir) ||
       contains(physicalConfigDir, physical) ||
       (physicalProjectRoot !== undefined &&
-        contains(physicalProjectRoot, physical))
+        contains(physicalProjectRoot, physical)) ||
+      !systemTempOutsideProject.outsideProjectTrees(physical)
     ) {
       continue;
     }
@@ -3126,7 +3137,8 @@ export function createConfigLoaderTempDirectory(
     independentEvaluation &&
     systemTempOnConfigVolume &&
     systemTempExternalAncestor &&
-    recordRoot
+    recordRoot &&
+    systemTempQualifies()
   ) {
     const directory = createOnConfigVolume(systemTemp);
     if (directory !== undefined) return directory;

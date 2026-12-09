@@ -10,6 +10,7 @@ import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createCanonicalTempDirectory } from "../../../internal/createCanonicalTempDirectory";
@@ -43,6 +44,7 @@ import { pluginSourceState } from "../source/pluginSourceState";
 import { resolvePluginGoModule } from "../source/resolvePluginGoModule";
 import { selectedRecordIdentityTempParent } from "../source/selectedRecordIdentityTempParent";
 import { COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE";
+import { DiscoveryManifestProjection } from "./DiscoveryManifestProjection";
 import { HostInputObservationPhase } from "./HostInputObservationPhase";
 import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { PluginDescriptorAdmission } from "./PluginDescriptorAdmission";
@@ -179,6 +181,15 @@ export function loadProjectPlugins(options: {
    * partial records do not establish that declaration's input graph.
    */
   descriptorReadsDeclared: boolean;
+
+  /**
+   * The discovery projection (`DiscoveryManifestProjection`) of each host input
+   * plugin discovery alone read, beside its {@link hostInputHashes} entry: a
+   * later state of that input whose projection is this one changes nothing the
+   * load read. Empty when another reader of the input, or a descriptor that did
+   * not declare its reads, could read other members.
+   */
+  discoveryManifestProjections: Record<string, string>;
 
   /** Content observations captured when host inputs influenced the load. */
   hostInputHashes: Record<string, string | null>;
@@ -395,6 +406,8 @@ export namespace loadProjectPlugins {
             projectHostInputs,
             finalPhase,
           ),
+          projectSnapshot.discoveryManifestProjections,
+          true,
         ),
         descriptorReadsDeclared: true,
         discoveryInputsComplete: project.configInputsComplete === true,
@@ -1065,7 +1078,8 @@ export namespace loadProjectPlugins {
           binary,
           // This fallback is compiled from our utility-host, whose actual writer
           // publishes provenance and supports a separate compiler argument cwd,
-          // and which serves the resident analysis check (`check-serve`, #1864).
+          // and which serves the resident analysis check (`check-serve`, #1864)
+          // and resident transform generations (`transform-serve`, #2057).
           // A separately selected executable host must opt in itself; a linked
           // library cannot certify that foreign host. An undeclared capability
           // only withholds the optional protocol: build execution still runs such
@@ -1080,6 +1094,7 @@ export namespace loadProjectPlugins {
                   emitProvenance: true,
                   emitObservations: true,
                   residentCheck: true,
+                  residentTransform: true,
                 }
               : record.capabilities,
           config: record.config,
@@ -1114,6 +1129,10 @@ export namespace loadProjectPlugins {
         currentWorkspaceReadings,
       ),
     );
+    const descriptorReadsDeclared = loadedEntries.every(
+      (entry) =>
+        entry.observationsComplete && declaresHostInputReads(entry.plugin),
+    );
     return {
       ...collectHostInputSnapshot(
         project,
@@ -1130,11 +1149,11 @@ export namespace loadProjectPlugins {
           projectHostInputs,
           finalPhase,
         ),
+        projectSnapshot.discoveryManifestProjections,
+        // A descriptor that did not declare its reads may have read any member.
+        descriptorReadsDeclared && workspacesQualified,
       ),
-      descriptorReadsDeclared: loadedEntries.every(
-        (entry) =>
-          entry.observationsComplete && declaresHostInputReads(entry.plugin),
-      ),
+      descriptorReadsDeclared,
       discoveryInputsComplete: project.configInputsComplete === true,
       ...(identities === undefined ? {} : { identities }),
       nativePlugins: orderNativePlugins(nativePlugins),
@@ -1185,6 +1204,8 @@ export namespace loadProjectPlugins {
 
 type ProjectHostInputSnapshot = {
   discovery?: ProjectPluginEntries.DiscoveryReadings;
+  /** Discovery projections of the manifests discovery alone read. */
+  discoveryManifestProjections: Record<string, string>;
   hostInputHashes: Record<string, string | null>;
   hostInputRealpaths: Record<string, string | null>;
   hostInputs: string[];
@@ -1210,8 +1231,11 @@ function collectHostInputSnapshot(
   baselineInputs: readonly string[],
   baselineHashes: Readonly<Record<string, string | null>>,
   baselineRealpaths: Readonly<Record<string, string | null>>,
+  baselineProjections: Readonly<Record<string, string>>,
+  readsDeclared: boolean,
 ): {
   deferredHostInputs: string[];
+  discoveryManifestProjections: Record<string, string>;
   hostInputHashes: Record<string, string | null>;
   hostInputRealpaths: Record<string, string | null>;
   hostInputs: string[];
@@ -1219,6 +1243,10 @@ function collectHostInputSnapshot(
   const inputs = new Set<string>(
     baselineInputs.map((file) => path.resolve(file)),
   );
+  // Every path a descriptor's load or a plugin's configuration names. Such a
+  // reader is not bounded by the discovery member set, so a manifest it names
+  // keeps only its whole-text proof.
+  const named = new Set<string>();
   // A path consumed by any JavaScript-host stage keeps that stage's proof
   // obligation, even when another plugin merely forwards the same spelling as
   // its conventional native `configFile`. Otherwise one non-consuming record
@@ -1236,14 +1264,17 @@ function collectHostInputSnapshot(
   const configBase = context.pluginConfigDir ?? path.dirname(project.path);
   for (const record of records) {
     inputs.add(path.resolve(record.request));
+    named.add(path.resolve(record.request));
     for (const hostInput of record.hostInputs) {
       inputs.add(path.resolve(hostInput));
+      named.add(path.resolve(hostInput));
     }
     const descriptorManifest = PluginPackageResolution.findNearestPackageJson(
       record.request,
     );
     if (descriptorManifest !== undefined) {
       inputs.add(path.resolve(descriptorManifest));
+      named.add(path.resolve(descriptorManifest));
     }
     const configFile = record.config.configFile;
     if (typeof configFile === "string" && configFile.trim() !== "") {
@@ -1251,6 +1282,7 @@ function collectHostInputSnapshot(
         ? path.resolve(configFile)
         : path.resolve(configBase, configFile);
       inputs.add(absolute);
+      named.add(absolute);
       // `configFile` is a convention forwarded to the native plugin, not a
       // file the JavaScript loader reads. Its compile-time proof must therefore
       // come back from that plugin. A descriptor that separately reports the
@@ -1303,6 +1335,19 @@ function collectHostInputSnapshot(
   );
   return {
     deferredHostInputs: [...deferred].sort(),
+    discoveryManifestProjections: readsDeclared
+      ? Object.fromEntries(
+          Object.entries(baselineProjections).filter(([file]) => {
+            const target = hostInputRealpaths[file];
+            return (
+              !named.has(file) &&
+              (target === undefined || target === null || !named.has(target)) &&
+              typeof hostInputHashes[file] === "string" &&
+              hostInputHashes[file] === baselineHashes[file]
+            );
+          }),
+        )
+      : {},
     hostInputHashes,
     hostInputRealpaths,
     hostInputs,
@@ -1342,6 +1387,7 @@ function readProjectHostInputSnapshot(options: {
     const discovered = includePluginDiscovery
       ? {
           dependencyManifests: new Map<string, string | undefined>(),
+          projectManifestInput: undefined as string | undefined,
         }
       : undefined;
     const candidateInputs = collectProjectHostInputs(
@@ -1365,6 +1411,11 @@ function readProjectHostInputSnapshot(options: {
     ) {
       return {
         discovery: discovered,
+        discoveryManifestProjections: discoveryManifestProjection(
+          discovered?.projectManifestInput,
+          after,
+          candidateProject,
+        ),
         hostInputHashes: after,
         hostInputRealpaths: afterRealpaths,
         hostInputs: candidateInputs,
@@ -1375,11 +1426,37 @@ function readProjectHostInputSnapshot(options: {
     hostInputs = candidateInputs;
   }
   return {
+    discoveryManifestProjections: {},
     hostInputHashes: {},
     hostInputRealpaths: {},
     hostInputs: [...observedInputs].sort(),
     project,
   };
+}
+
+/**
+ * The discovery projection of the project manifest discovery read, keyed by its
+ * input spelling, taken from bytes that still hash as the accepted read did
+ * (`DiscoveryManifestProjection`). None when discovery read no manifest, when
+ * the project configuration also reads the manifest, whose reader is not
+ * bounded by the discovery member set, or when the manifest moved since.
+ */
+function discoveryManifestProjection(
+  manifest: string | undefined,
+  hashes: Readonly<Record<string, string | null>>,
+  project: ITtscParsedProjectConfig,
+): Record<string, string> {
+  if (manifest === undefined) return {};
+  const hash = hashes[manifest];
+  if (
+    typeof hash !== "string" ||
+    [...project.configPaths, ...(project.configInputs ?? [])].some(
+      (file) => path.resolve(file) === manifest,
+    )
+  )
+    return {};
+  const projection = DiscoveryManifestProjection.observe(manifest, hash);
+  return projection === undefined ? {} : { [manifest]: projection };
 }
 
 function equalHostInputLists(
@@ -3006,10 +3083,13 @@ function spawnOwnedDescriptor(
   options: childProcess.SpawnSyncOptionsWithStringEncoding,
   additionalProjectRoots: readonly string[],
 ): childProcess.SpawnSyncReturns<string> {
-  return (
-    OwnedSynchronousProcess.launch<string>(command, args, {
-      ...options,
-      additionalProjectRoots,
-    }) ?? childProcess.spawnSync(command, args, options)
+  // A child wait keeps a launcher's termination listeners: an interrupt ends
+  // the evaluation, and then the listeners clean up.
+  return HeldTerminationSignals.whileChildRuns(
+    () =>
+      OwnedSynchronousProcess.launch<string>(command, args, {
+        ...options,
+        additionalProjectRoots,
+      }) ?? childProcess.spawnSync(command, args, options),
   );
 }

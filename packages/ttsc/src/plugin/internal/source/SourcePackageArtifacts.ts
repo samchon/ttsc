@@ -7,6 +7,7 @@ import util from "node:util";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { GoSourceInputs } from "./GoSourceInputs";
@@ -778,9 +779,13 @@ function launch(
     maxBuffer,
     windowsHide: true,
   };
-  const result =
-    OwnedSynchronousProcess.launch<string>(command, args, options) ??
-    spawnSync(command, args, options);
+  // A child wait keeps a launcher's termination listeners: an interrupt ends
+  // the helper, and then the listeners clean up.
+  const result = HeldTerminationSignals.whileChildRuns(
+    () =>
+      OwnedSynchronousProcess.launch<string>(command, args, options) ??
+      spawnSync(command, args, options),
+  );
   return {
     status: result.status,
     stdout: result.stdout ?? "",

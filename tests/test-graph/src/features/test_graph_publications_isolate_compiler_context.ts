@@ -8,9 +8,17 @@ import { publishArtifactsResident } from "../../../../packages/graph/src/model/p
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
- * Keep positive publications under different compiler contexts independent.
- * Explicit resolver and daemon ports exercise capture before asynchronous
- * discovery, both publication phases and direct fallback without a compiler.
+ * Verifies positive publications under different compiler contexts stay
+ * independent, because a publication that overwrote another context's exchange
+ * file or read an environment edited during discovery served the wrong graph.
+ *
+ * 1. Publish with explicit permission true, then false, under one argument cwd
+ *    whose environment discovery edits: both phases and the direct fallback
+ *    receive the environment captured before discovery, and the second
+ *    publication leaves the first one's file intact.
+ * 2. Publish under another argument cwd: its exchange file differs.
+ * 3. Publish the first context again: it reuses the first exchange file, which
+ *    lies in the physical system temp, and each discovery proof is released.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the real resident publication owner with authored dependency ports and reads its actual exchange files. Both phases must share the captured environment, fallback must receive that same object, and a second context must not overwrite the first publication.
  * @evidence contracts/testing.md#independent-expectations Literal argv, cwd, node records and an environment edit during discovery define expected behavior independently of the implementation's hash or serialization helpers.
@@ -100,7 +108,11 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
       try {
         assert.deepEqual(verbs, ["project-inputs", "graph-nodes"]);
         assert.ok(published.file);
-        assert.equal(path.dirname(published.file), os.tmpdir());
+        // The shared selector returns the physical spelling of the system temp.
+        assert.equal(
+          path.dirname(published.file),
+          fs.realpathSync.native(os.tmpdir()),
+        );
         assert.ok(
           path
             .basename(published.file)

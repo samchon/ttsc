@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
+import type { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
@@ -148,7 +149,24 @@ export namespace installRuntimeHooks {
     runtimeBuildPath().RuntimeBuildExplanation.speculative();
     ensureProjectBuilt(tsconfig);
   }
+
+  /**
+   * Store the builds the last {@link prebuild} produced or adopted, so a later
+   * run restores them instead of adopting a parked build again. A build the
+   * worker is stopped before storing stays with the run owner, which parks it.
+   */
+  export async function publishPrebuilt(): Promise<void> {
+    for (const publication of prebuiltPublications.splice(0))
+      for (;;) {
+        const progress = publication.step();
+        if (progress === true) break;
+        if (progress !== false) await progress;
+      }
+  }
 }
+
+/** Publications of this prebuild worker's builds, stored after building. */
+const prebuiltPublications: RuntimeBuildCache.Publication[] = [];
 
 let buildPath: typeof import("./RuntimeBuildPath") | undefined;
 
@@ -159,6 +177,20 @@ function runtimeBuildPath(): typeof import("./RuntimeBuildPath") {
     buildPath = loaded;
   }
   return buildPath;
+}
+
+let servePath: typeof import("./RuntimeServePath") | undefined;
+
+/**
+ * Entry-emit serving modules, loaded on first TypeScript demand without the
+ * build chain of {@link runtimeBuildPath}, which a warm run never needs.
+ */
+function runtimeServePath(): typeof import("./RuntimeServePath") {
+  if (servePath === undefined) {
+    const loaded: typeof import("./RuntimeServePath") = require("./RuntimeServePath");
+    servePath = loaded;
+  }
+  return servePath;
 }
 
 /**
@@ -835,7 +867,7 @@ function load(
     runtimeEntryUrls.delete(url) || isProcessEntry(real),
     real,
   );
-  const format = runtimeBuildPath().RuntimeModuleFormat.moduleFormat(
+  const format = runtimeServePath().RuntimeModuleFormat.moduleFormat(
     filename,
     served.moduleOptions,
   );
@@ -1246,7 +1278,7 @@ function resolveServedSource(
   // prepared its one entry before the child started.
   const prepareEntry = prepareAsEntry ? prepareRuntimeEntry : undefined;
   if (prepareEntry !== undefined) {
-    runtimeBuildPath().RuntimeManifestRegistry.registerManifest(
+    runtimeServePath().RuntimeManifestRegistry.registerManifest(
       prepareEntry(real),
     );
     served = serveInlinedEntryEmit(real, true);
@@ -1805,7 +1837,7 @@ class RuntimeEmitOwnershipError extends Error {}
  * next lane and run something else.
  */
 function serveEntryEmit(real: string): ServedSource | null {
-  const owner = runtimeBuildPath().RuntimeManifestRegistry.findEntryEmit(real);
+  const owner = runtimeServePath().RuntimeManifestRegistry.findEntryEmit(real);
   return owner === null ? null : entryEmitSource(owner, real);
 }
 
@@ -1821,7 +1853,7 @@ function serveInlinedEntryEmit(
   real: string,
   entry: boolean,
 ): ServedSource | null {
-  const { RuntimeEntrySources, RuntimeManifestRegistry } = runtimeBuildPath();
+  const { RuntimeEntrySources, RuntimeManifestRegistry } = runtimeServePath();
   const owner = RuntimeManifestRegistry.findEntryEmit(real);
   if (owner === null) {
     return null;
@@ -1987,7 +2019,7 @@ function compiledSourceOf(
   if (candidates.length === 0) return undefined;
   let compiledBy: ((source: string) => boolean) | undefined;
   try {
-    const { RuntimeManifestRegistry } = runtimeBuildPath();
+    const { RuntimeManifestRegistry } = runtimeServePath();
     const parentReal = modulePhysicalPath(parent);
     const entry = RuntimeManifestRegistry.findEntryEmit(parentReal);
     if (entry !== null)
@@ -2596,12 +2628,17 @@ function buildDependency(
     resolveSourceBuildCachePaths,
     runBuild,
     runtimeCompilerArgs,
+    runtimeEmitProfile,
   } = runtimeBuildPath();
   const project = paths.project ?? readPluginDescriptorProjectConfig(tsconfig);
   const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
   const publicationRun = privateFallback
     ? undefined
     : dependencyPublicationRunDir();
+  const parkIn =
+    system === undefined || publicationRun === system.run
+      ? publicationRun
+      : undefined;
   const generation = DependencyBuildGeneration.newDependencyGeneration();
   const emitDir = DependencyBuildGeneration.dependencyGenerationDir(
     cacheDir,
@@ -2668,9 +2705,7 @@ function buildDependency(
       // source URL, but only when the dependency configures none itself. Routed
       // as a dedicated build option, not a forwarded tsgo flag, so it never
       // reaches a native plugin host's argument parser.
-      forceRuntimeSourceMap:
-        project.compilerOptions.sourceMap !== true &&
-        project.compilerOptions.inlineSourceMap !== true,
+      forceRuntimeSourceMap: runtimeEmitProfile(project).forceRuntimeSourceMap,
       // Honour the dependency's own transform plugins: a source-shipping package
       // can itself depend on a transform (e.g. a fixture whose values are built
       // with `typia.createRandom`), and its runtime behaviour is wrong without it.
@@ -2693,9 +2728,11 @@ function buildDependency(
       tsconfig,
       // Storing the build would read its outputs back while the program
       // waits for this module (samchon/ttsc#1859); it is left to the launcher.
-      runtimePublicationRunDir:
-        system === undefined || publicationRun === system.run
-          ? publicationRun
+      // A prebuild worker, which nobody waits for once it built, stores it.
+      runtimePublicationRunDir: parkIn,
+      deferRuntimePublication:
+        prebuilding && parkIn !== undefined
+          ? (publication) => prebuiltPublications.push(publication)
           : undefined,
       runtimeBuildRunDir: system?.run ?? publicationRun,
       canChangeRuntimeBuild,

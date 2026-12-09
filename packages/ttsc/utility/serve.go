@@ -57,8 +57,11 @@ type serveUpdateResponse struct {
 //     and re-transforms, so subsequent transform requests reflect the edit.
 //
 // One resident process answers a request stream without recompiling the project
-// per call and reflects edits without respawning the host. Sharing one host
-// across separate worker processes (a Metro worker pool) is not supported.
+// per call and reflects edits without respawning the host. Each rebuild loads a
+// fresh Program that takes the committed generation's parsed files wherever
+// they still read the same text, so an edit re-parses the edited file rather
+// than the whole project and its default libraries. Sharing one host across
+// separate worker processes (a Metro worker pool) is not supported.
 //
 // in and out are explicit so the request loop is testable; the utility-host
 // command wires them to os.Stdin and os.Stdout. Both must be usable nonnil
@@ -69,14 +72,14 @@ type serveUpdateResponse struct {
 // response without that field. Neither omission nor a cached reply establishes
 // complete input observation or continuing equivalence with external files.
 //
-// @evidence contracts/common.md#principled-implementation Requests share committed transformed text and its explicit observation limitation; each accepted edit rebuilds fresh mutable plugin ASTs, while a failed edit restores the previous overlay, output and limitation state.
-// @evidence contracts/common.md#clear-and-simple-design One overlay, one current transformed-text cache, and one request loop own the resident protocol.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Mutated ASTs are not incrementally reused as clean compiler input, failed responses do not return success, and failed edits do not leave poisoned overlay state.
+// @evidence contracts/common.md#principled-implementation Requests share committed transformed text and its explicit observation limitation; each accepted edit loads a fresh Program and applies the linked plugins to it, taking only parsed files whose text still matches from a committed Program that lends them, while a failed edit restores the previous overlay, output and limitation state.
+// @evidence contracts/common.md#clear-and-simple-design One overlay, one committed generation (transformed text and its Program), and one request loop own the resident protocol.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Mutated ASTs are not reused as clean compiler input: a Program whose linked ProgramPlugins ran or whose check plugins mutate lends nothing, through the driver's own LendFrom rule. Failed responses do not return success, and failed edits do not leave poisoned overlay state.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain request forms, committed caching, updates, stream termination and the observation limitation's meaning following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Overlay keys use the compiler's native cwd resolution and actual filesystem case policy; input and output are explicit stream boundaries.
-// @evidence contracts/performance.md#efficient-algorithms File requests use one current-text map lookup after request-line reading, JSON decoding and lexical path/key processing; response encoding and stream work grow with returned text bytes. Updates load and diagnose a fresh whole program, apply generation-latched hooks and print all resident source files, including upstream trivia/handler work, because program hooks can mutate resident ASTs. This is not constant request work or compilation limited to the edited file.
-// @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed cache until an update replaces it; equivalent mutable AST work is not presumed safe across edits.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each successfully loaded rebuild defers Program checker-lease release; only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory.
+// @evidence contracts/performance.md#efficient-algorithms File requests use one current-text map lookup after request-line reading, JSON decoding and lexical path/key processing; response encoding and stream work grow with returned text bytes. Updates load and diagnose a fresh whole program, parsing only files whose text no lending Program holds, apply generation-latched hooks and print all resident source files, including upstream trivia/handler work, because program hooks can mutate resident ASTs. This is not constant request work or compilation limited to the edited file.
+// @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed cache until an update replaces it. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory.
 func RunServe(in io.Reader, out io.Writer, args []string) int {
   opts, ok := parseHostOptions("serve", args, out, os.Stderr)
   if !ok {
@@ -86,8 +89,9 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   opts.fs = overlay
   observationsIncomplete := false
   opts.observationsIncomplete = &observationsIncomplete
-  cache, ok := buildServeCache(opts)
-  if !ok {
+  state := &serveState{opts: opts, overlay: overlay}
+  defer state.close()
+  if !state.build() {
     return 2
   }
   encoder := json.NewEncoder(out)
@@ -99,9 +103,7 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   for {
     raw, err := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
-      var writeErr error
-      cache, writeErr = handleServeLine(line, opts, overlay, cache, encoder)
-      if writeErr != nil {
+      if writeErr := state.handle(line, encoder); writeErr != nil {
         fmt.Fprintf(os.Stderr, "ttsc utility serve: write error: %v\n", writeErr)
         return 2
       }
@@ -116,45 +118,80 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   }
 }
 
-// handleServeLine answers one request line and returns the cache to use for the
-// next request: the rebuilt cache after a successful update, the unchanged cache
-// otherwise. Response encoding errors terminate the outer request loop.
-func handleServeLine(
-  line string,
-  opts hostOptions,
-  overlay *driver.OverlayFS,
-  cache map[string]string,
-  encoder *json.Encoder,
-) (map[string]string, error) {
+// serveState is the resident host's committed generation: the transformed text
+// of every source, and the Program that produced it. That Program stays open
+// only so the next rebuild can take the files it parsed that still read the
+// same text (driver.LoadProgramOptions.LendFrom), as tsc's watch builds its next
+// Program; a Program whose linked plugins may have changed its ASTs lends
+// nothing, so such a rebuild parses every file, as it did before.
+type serveState struct {
+  opts    hostOptions
+  overlay *driver.OverlayFS
+  cache   map[string]string
+  // lender is the committed generation's Program, closed once a later
+  // generation commits or the stream ends.
+  lender *driver.Program
+}
+
+// handle answers one request line. A successful update commits a rebuilt
+// generation; a failed one keeps the committed generation. Response encoding
+// errors terminate the outer request loop.
+func (s *serveState) handle(line string, encoder *json.Encoder) error {
   var req serveRequest
   if err := json.Unmarshal([]byte(line), &req); err != nil {
-    return cache, encoder.Encode(serveResponse{})
+    return encoder.Encode(serveResponse{})
   }
   if req.Update != "" {
-    abs := resolveServePath(opts.cwd, req.Update)
-    prev, had := overlay.Get(abs)
-    overlay.Set(abs, req.Content)
-    if rebuilt, ok := buildServeCache(opts); ok {
-      return rebuilt, encoder.Encode(serveUpdateResponse{
-        Updated: true, ObservationsComplete: serveObservationCompleteness(opts),
+    abs := resolveServePath(s.opts.cwd, req.Update)
+    prev, had := s.overlay.Get(abs)
+    s.overlay.Set(abs, req.Content)
+    if s.build() {
+      return encoder.Encode(serveUpdateResponse{
+        Updated: true, ObservationsComplete: serveObservationCompleteness(s.opts),
       })
     }
     // Roll the failed edit back so a file that does not compile does not poison
     // every later rebuild; the previous transform stays in effect.
     if had {
-      overlay.Set(abs, prev)
+      s.overlay.Set(abs, prev)
     } else {
-      overlay.Unset(abs)
+      s.overlay.Unset(abs)
     }
-    return cache, encoder.Encode(serveUpdateResponse{
-      Updated: false, ObservationsComplete: serveObservationCompleteness(opts),
+    return encoder.Encode(serveUpdateResponse{
+      Updated: false, ObservationsComplete: serveObservationCompleteness(s.opts),
     })
   }
-  key := apiOutputKey(opts.cwd, resolveServePath(opts.cwd, req.File))
-  text, found := cache[key]
-  return cache, encoder.Encode(serveResponse{
-    TypeScript: text, Found: found, ObservationsComplete: serveObservationCompleteness(opts),
+  key := apiOutputKey(s.opts.cwd, resolveServePath(s.opts.cwd, req.File))
+  text, found := s.cache[key]
+  return encoder.Encode(serveResponse{
+    TypeScript: text, Found: found, ObservationsComplete: serveObservationCompleteness(s.opts),
   })
+}
+
+// build transforms the whole project over the current overlay state, lending
+// it the committed generation's parsed files, and commits the result when it
+// succeeds. A failed build leaves the committed generation in place.
+func (s *serveState) build() bool {
+  opts := s.opts
+  opts.lendFrom = s.lender
+  cache, prog, ok := buildServeCache(opts)
+  if !ok {
+    return false
+  }
+  s.close()
+  // The Program stays only to lend, and the next rebuild opens its own content
+  // mappers, so this one's stop with the build that started them.
+  _ = prog.ReleaseContentMappers()
+  s.cache, s.lender = cache, prog
+  return true
+}
+
+// close releases the committed generation's Program.
+func (s *serveState) close() {
+  if s.lender != nil {
+    _ = s.lender.Close()
+    s.lender = nil
+  }
 }
 
 // serveObservationCompleteness exposes only an explicit limitation. A nil result
@@ -169,16 +206,17 @@ func serveObservationCompleteness(opts hostOptions) *bool {
 
 // buildServeCache runs the whole-project transform once over the current overlay
 // state and returns the transformed text keyed exactly like the transform
-// subcommand's JSON envelope.
-func buildServeCache(opts hostOptions) (map[string]string, bool) {
+// subcommand's JSON envelope, with the Program that produced it, which the
+// caller owns. A failed transform closes its Program and returns none.
+func buildServeCache(opts hostOptions) (map[string]string, *driver.Program, bool) {
   prog, _, ok := loadUtilityProgram(opts)
   if !ok {
-    return nil, false
+    return nil, nil, false
   }
-  defer prog.Close()
   if err := prog.ApplyLinkedPlugins(); err != nil {
     fmt.Fprintln(os.Stderr, err)
-    return nil, false
+    _ = prog.Close()
+    return nil, nil, false
   }
   printer := shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil)
   cache := map[string]string{}
@@ -188,7 +226,7 @@ func buildServeCache(opts hostOptions) (map[string]string, bool) {
   if opts.observationsIncomplete != nil {
     *opts.observationsIncomplete = prog.PluginObservationsIncomplete()
   }
-  return cache, true
+  return cache, prog, true
 }
 
 // resolveServePath turns a request's file into a normalized absolute path, the

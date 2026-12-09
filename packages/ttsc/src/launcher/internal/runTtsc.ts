@@ -14,6 +14,7 @@ import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
 import { cacheEntryExists } from "../../internal/cacheEntryExists";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
@@ -28,6 +29,7 @@ import type { ITtscCompilerTransformation } from "../../structures/ITtscCompiler
 import type { ITtscProjectInputSnapshot } from "../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import { PendingResidentCheckWatchChanges } from "./PendingResidentCheckWatchChanges";
+import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
 import type { TtscBuildMode } from "./TtscBuildMode";
 import { createWorkspaceProjectChecks } from "./createWorkspaceProjectChecks";
 import { getCompilerVersionText } from "./getCompilerVersionText";
@@ -233,12 +235,16 @@ function runCleanWithContext(
         explicitCacheDir,
         path.join(projectRoot, "node_modules", ".ttsc"),
         path.join(projectRoot, ".ttsc"),
+        // ttsx keeps single-root configs below the project's config whatever
+        // the cache directory is.
+        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
       ]
     : // Default / TTSC_CACHE_DIR: remove only ttsc-owned subdirectories (a
       // possibly-shared root is never deleted) plus the pre-0.17 machine-global
       // cache so upgraders reclaim that disk.
       [
         ...resolveCleanTargets(projectRoot),
+        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
         ...runtime.targets,
         ...legacyGlobalCacheTargets(),
       ];
@@ -587,16 +593,25 @@ function printCacheHelp(): void {
  */
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<TtscSingleFileEmitOptions, "onProjectInputs" | "onWatchInputs">,
+    Pick<
+      TtscSingleFileEmitOptions,
+      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+    >,
 ): number;
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<TtscSingleFileEmitOptions, "onProjectInputs" | "onWatchInputs">,
+    Pick<
+      TtscSingleFileEmitOptions,
+      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+    >,
   execute: typeof runSingleFileEmit.async,
 ): Promise<number>;
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<TtscSingleFileEmitOptions, "onProjectInputs" | "onWatchInputs">,
+    Pick<
+      TtscSingleFileEmitOptions,
+      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+    >,
   execute:
     | typeof runSingleFileEmit
     | typeof runSingleFileEmit.async = runSingleFileEmit,
@@ -688,7 +703,7 @@ function runWatch(
   const workspace =
     invocation.files.length === 0
       ? new WorkspaceProjectWatch(invocation, {
-          onChange: () => trigger(),
+          onChange: () => triggerDelegated(),
           onError: (location, error) => {
             process.stderr.write(
               `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
@@ -716,6 +731,10 @@ function runWatch(
     if (process.env.TTSC_WATCH_DEBUG_INPUTS)
       debugWatchInputs(`cycle ${JSON.stringify(change)}`);
     let completed = false;
+    // The marker that concludes the cycle. It is written only once the cycle's
+    // inputs are watched, as tsc reports "Watching for file changes" after its
+    // watchers exist: an edit made after it is never taken as a baseline.
+    let marker: string | undefined;
     // The root project's membership as this cycle's own producer reported it;
     // the post-build refresh uses it instead of listing again (#1865).
     let programFiles: readonly string[] | undefined;
@@ -733,10 +752,22 @@ function runWatch(
       // rebuild reports a clear failure and the watcher keeps running instead
       // of crashing the process with an uncaught exception.
       const status = await (invocation.files.length !== 0
-        ? runSingleFile(invocation, runSingleFileEmit.async)
+        ? runSingleFile(
+            {
+              ...invocation,
+              // The project build's Program answers the watch's membership,
+              // as it does in project mode.
+              onProgramFiles: (files) => {
+                programFiles = files;
+              },
+            },
+            runSingleFileEmit.async,
+          )
         : (async () => {
             const buildOptions = {
               ...(checkOnly ? { ...invocation, emit: false } : invocation),
+              // The build's Program answers the watch's membership (#1865).
+              reportProgramFiles: true,
               ...(workspace === undefined
                 ? {}
                 : {
@@ -766,23 +797,21 @@ function runWatch(
       lastStatus = status;
       completedBuild = true;
       completed = true;
-      process.stdout.write(
-        `[ttsc] ${status === 0 ? "watch build complete" : "watch build failed"}\n`,
-      );
-      ++completedBuilds;
+      marker = status === 0 ? "watch build complete" : "watch build failed";
     } catch (error) {
       if (closed) return;
       // Same ordered-stream rule as the build path: the failure text goes on
-      // the stream the marker below uses, so a merged reader sees them in order
+      // the stream the marker uses, so a merged reader sees them in order
       // rather than racing two pipes.
       process.stdout.write(`${formatError(error)}\n`);
       lastStatus = lastStatus === 0 ? 2 : lastStatus;
       completedBuild = true;
-      process.stdout.write(`[ttsc] watch build failed\n`);
-      ++completedBuilds;
+      marker = "watch build failed";
     } finally {
+      // A single-file build that failed after loading its Program still
+      // reported it.
       if (
-        completed &&
+        (completed || programFiles !== undefined) &&
         !closed &&
         watch.membershipRevision === membershipRevision
       ) {
@@ -800,21 +829,58 @@ function runWatch(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
           );
         }
+      } else if (!completed && !closed) {
+        try {
+          // A build that threw reported no membership, so a registration or a
+          // first membership waiting for that report lists (#2016). Otherwise
+          // the next build reads whatever this one missed, and its report
+          // re-resolves.
+          await watch.refresh(
+            true,
+            undefined,
+            membershipRevision,
+            "reportFailed",
+          );
+        } catch (error) {
+          process.stderr.write(
+            `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
+          );
+        }
       }
       // Delegated projects register, publish and verify before the cycle ends,
       // so a change they report afterwards requests the next one.
-      if (!closed) await workspace?.settle(completed);
-      running = false;
+      try {
+        if (!closed) await workspace?.settle(completed);
+      } finally {
+        if (marker !== undefined) {
+          process.stdout.write(`[ttsc] ${marker}\n`);
+          ++completedBuilds;
+        }
+        running = false;
+      }
     }
     if (rerun) {
       rerun = false;
-      trigger();
+      // The changes that asked for it are already pending; adding an unnamed
+      // one would make a delegated-only cycle a root one.
+      if (!closed) schedule();
     }
     settlement.changed();
   };
   const trigger = (change?: WatchInputChange, reload = false) => {
     if (closed) return;
     pendingChanges.push(change, reload);
+    schedule();
+  };
+  // A delegated workspace project's own watch reports its edits. Alone, they
+  // leave the root project's results standing, so the cycle runs only the
+  // delegated checks.
+  const triggerDelegated = () => {
+    if (closed) return;
+    pendingChanges.pushDelegated();
+    schedule();
+  };
+  const schedule = () => {
     settlement.changed();
     // The first build drains notifications delivered before the refresh reply.
     if (!started) return;
@@ -836,8 +902,7 @@ function runWatch(
     settlement.changed();
     if (timer) clearTimeout(timer);
     timer = null;
-    process.off("SIGINT", onInterrupt);
-    process.off("SIGTERM", onTerminate);
+    for (const release of signalReleases.splice(0)) release();
     process.off("message", onMessage);
     process.off("disconnect", onDisconnect);
     const topologyClosing = topology?.close() ?? Promise.resolve();
@@ -945,6 +1010,7 @@ function runWatch(
       });
     }
   };
+  const signalReleases: (() => void)[] = [];
   const onInterrupt = () => {
     void finish();
   };
@@ -1061,15 +1127,23 @@ function runWatch(
     onTopologyChange: () => trigger(undefined, true),
   });
   const start = async (): Promise<void> => {
-    await topology!.refresh(false);
+    // The first build reads every directory after this registration and
+    // reports its membership, which answers the root project in place of a
+    // listing before and after it, as tsc's watch reads its first Program
+    // (#2016).
+    await topology!.refresh(false, undefined, undefined, "reportFollows");
     if (closed) return;
     process.stdout.write(`[ttsc] watching ${watchMessagePath(cwd, root)}\n`);
     started = true;
     startRun();
   };
   try {
-    process.on("SIGINT", onInterrupt);
-    process.on("SIGTERM", onTerminate);
+    // Held, so a synchronous wait for another process, such as a plugin
+    // build lock, sets them aside and a signal then ends the watch at once.
+    signalReleases.push(
+      HeldTerminationSignals.hold("SIGINT", onInterrupt),
+      HeldTerminationSignals.hold("SIGTERM", onTerminate),
+    );
     if (process.connected) {
       process.on("message", onMessage);
       process.on("disconnect", onDisconnect);

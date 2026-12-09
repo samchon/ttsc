@@ -369,6 +369,9 @@
         },
         {
           "id": "runtime.module-and-symlinks"
+        },
+        {
+          "id": "runtime.build-reuse"
         }
       ]
     },

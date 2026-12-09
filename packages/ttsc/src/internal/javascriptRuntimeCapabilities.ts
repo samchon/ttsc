@@ -7,6 +7,7 @@ import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvir
 import type { PluginContentIdentities } from "../plugin/internal/source/PluginContentIdentities";
 import { PluginLoadAnswers } from "../plugin/internal/source/PluginLoadAnswers";
 import { E2ETrace } from "./E2ETrace";
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
 import type { IJavaScriptRuntimeCapabilities } from "./IJavaScriptRuntimeCapabilities";
 import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 import { TrustedNodeOptions } from "./TrustedNodeOptions";
@@ -122,10 +123,13 @@ export function javascriptRuntimeCapabilities(
     options,
     "runtime-capability-probe",
     () =>
-      OwnedSynchronousProcess.launch<string>(runtime, args, {
-        ...options,
-        additionalProjectRoots,
-      }) ?? childProcess.spawnSync(runtime, args, options),
+      HeldTerminationSignals.whileChildRuns(
+        () =>
+          OwnedSynchronousProcess.launch<string>(runtime, args, {
+            ...options,
+            additionalProjectRoots,
+          }) ?? childProcess.spawnSync(runtime, args, options),
+      ),
   );
   if (process.platform !== "win32" && isSpawnSyncFdExhaustion(result.error)) {
     const capture = captureProcessOutput(

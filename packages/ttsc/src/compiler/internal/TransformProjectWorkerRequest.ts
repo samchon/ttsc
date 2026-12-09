@@ -1,4 +1,5 @@
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
+import type { ResidentTransformChannel } from "./ResidentTransformChannel";
 
 /**
  * One project transform sent to a transform worker thread.
@@ -39,4 +40,10 @@ export interface TransformProjectWorkerRequest {
    * whole transform without the caller changing its own globals.
    */
   env: Record<string, string | undefined>;
+
+  /**
+   * The worker's end of the line to the calling thread's resident transform
+   * hosts, transferred with the request and closed when it settles.
+   */
+  resident: ResidentTransformChannel.IEnd;
 }

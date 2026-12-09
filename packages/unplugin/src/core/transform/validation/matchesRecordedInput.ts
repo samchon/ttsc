@@ -4,6 +4,7 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { discoveryManifestHolds } from "../inputs/discoveryManifestHolds";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
@@ -93,7 +94,13 @@ export function matchesRecordedInput(
     const current = graphInput
       ? graphInputStateHash(input, filesystem)
       : hostInputStateHash(input, filesystem);
-    return recorded === (current ?? MISSING_INPUT_STATE);
+    return (
+      recorded === (current ?? MISSING_INPUT_STATE) ||
+      // A manifest discovery alone read holds while its members do.
+      (!graphInput &&
+        current !== null &&
+        discoveryManifestHolds(cached.result, input, filesystem))
+    );
   } catch {
     return recorded === MISSING_INPUT_STATE;
   }

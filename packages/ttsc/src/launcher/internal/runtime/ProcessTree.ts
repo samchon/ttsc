@@ -1,0 +1,154 @@
+import {
+  type ChildProcess,
+  type SpawnOptions,
+  spawn as spawnChild,
+} from "node:child_process";
+import { Worker } from "node:worker_threads";
+
+/**
+ * A background child whose own children end when it is stopped.
+ *
+ * A ttsx background worker runs the compiler as its own child, synchronously.
+ * Stopping the worker alone would leave that compiler running and writing into
+ * the run directory the launcher removes next. Node gives no portable way to
+ * end a descendant, so the tree is ended by each platform's own grouping: on
+ * Windows, libuv places every child in a job object that ends its members once
+ * the child holding the job ends, so ending the worker ends its compiler; a
+ * POSIX worker leads a process group of its own, and stopping signals the whole
+ * group.
+ *
+ * A grouped POSIX child leaves the terminal's process group, so a terminal
+ * interrupt no longer reaches it; its owner stops it instead, which the ttsx
+ * launcher does on every path that ends a run. An owner can also end without
+ * running that path: killed, crashed, or ended at once by a signal while it
+ * blocked. The child therefore follows its owner ({@link followOwner}): on
+ * Windows the owner's job object ends it with the owner, and a POSIX child ends
+ * its own group once it is no longer the owner's child.
+ *
+ * @evidence contracts/common.md#principled-implementation Each platform ends the tree through the grouping its kernel already keeps: the job object libuv assigns on Windows, and a process group on POSIX; the kernel's reparenting of an orphan tells a POSIX child its owner ended, however it ended.
+ * @evidence contracts/common.md#clear-and-simple-design Three entries: spawn a stoppable child, stop it, and, inside the child, follow its owner.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No process listing or name matching: only the group the child leads, or the child itself, is signalled.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain each platform's grouping and what a grouped child no longer receives.
+ * @evidence contracts/portability.md#os-neutral-implementation Process groups exist only on POSIX and job objects only on Windows; the namespace isolates that one difference behind the two entries.
+ *
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups the three entries; each states its own cost.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The namespace computes nothing.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace holds nothing; its entries document their handles.
+ */
+export namespace ProcessTree {
+  /**
+   * Start `command` as a child that {@link stop} ends with its descendants.
+   *
+   * @param command The executable.
+   * @param args Its arguments.
+   * @param options Spawn options, except grouping, which this owns.
+   * @returns The child.
+   * @evidence contracts/common.md#principled-implementation A POSIX child leads a new process group, the unit `stop` signals; Windows children are already grouped by libuv's job object.
+   * @evidence contracts/common.md#clear-and-simple-design The caller's options pass through with only grouping set.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Grouping is not left to the caller, so every child `stop` ends was started as a group.
+   * @evidence contracts/common.md#meaningful-documentation Parameters and result are stated.
+   * @evidence contracts/portability.md#os-neutral-implementation Node's `detached` makes a POSIX process-group leader; on Windows it would open a console and leave libuv's job, so it stays off there.
+   * @evidence contracts/performance.md#efficient-algorithms One process start.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call starts a distinct process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller holds the child until `stop` joins it.
+   */
+  export function spawn(
+    command: string,
+    args: readonly string[],
+    options: Omit<SpawnOptions, "detached">,
+  ): ChildProcess {
+    return spawnChild(command, args, { ...options, detached: GROUPED });
+  }
+
+  /**
+   * End a child {@link spawn} started, with its descendants, and resolve once it
+   * has closed. A child that already ended resolves at once.
+   *
+   * @param child The child.
+   * @returns A promise settled when the child has closed.
+   * @evidence contracts/common.md#principled-implementation A POSIX group is signalled while its leader still runs, so its pid still names that group; Windows ends the child and its job ends the rest.
+   * @evidence contracts/common.md#clear-and-simple-design One stop for every platform; the caller waits on one promise.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A group that cannot be signalled falls back to the child alone rather than reporting the tree ended.
+   * @evidence contracts/common.md#meaningful-documentation Parameter and settlement are stated.
+   * @evidence contracts/portability.md#os-neutral-implementation A negative pid addresses a POSIX process group; Windows uses Node's default termination.
+   * @evidence contracts/performance.md#efficient-algorithms One signal and one close listener.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Stopping is an effect on one child.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Resolves only after the child closed, so its handle can be dropped.
+   */
+  export function stop(child: ChildProcess): Promise<void> {
+    return new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null)
+        return resolve();
+      child.once("close", () => resolve());
+      if (GROUPED && child.pid !== undefined)
+        try {
+          process.kill(-child.pid, "SIGTERM");
+          return;
+        } catch {
+          // The group is gone or refuses the signal; end the child itself.
+        }
+      child.kill();
+    });
+  }
+
+  /**
+   * In a child {@link spawn} started, end this process and its descendants once
+   * `owner`, the process that spawned it, has ended, however it ended.
+   *
+   * The child's own thread may block for minutes in a synchronous build, so a
+   * worker thread watches. A POSIX child that outlives its parent is reparented
+   * by the kernel, so a parent id other than `owner` means the owner is gone,
+   * and the watcher kills the group this child leads, its compilers included.
+   * It kills rather than asks: the child may run preloads that handle `SIGTERM`
+   * on a thread that cannot run them, and nothing it does is wanted once its
+   * owner is gone; the next run sweeps what it leaves. Windows needs no
+   * watcher: the owner's job object ends the child when the owner ends, and the
+   * child's own job ends its descendants.
+   *
+   * @param owner The process id of the owner that spawned this child.
+   * @evidence contracts/common.md#principled-implementation The kernel's reparenting of an orphan is the owner's end whatever ended it, a signal's default action, SIGKILL or a crash, so no cleanup path of the owner is relied on.
+   * @evidence contracts/common.md#clear-and-simple-design One call at the child's start; the watcher needs nothing from the owner but its id.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the group this child leads is killed, or the child alone when the group cannot be signalled; an owner already gone ends the child at once.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why a thread watches, why the parent id is the evidence, why the group is killed and why Windows needs nothing.
+   * @evidence contracts/portability.md#os-neutral-implementation Reparenting and process groups are POSIX's; Windows ends the tree through libuv's job objects, so the watcher starts only on POSIX.
+   * @evidence contracts/performance.md#efficient-algorithms One worker thread reading the parent id every 100 ms.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Watching computes nothing.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced watcher keeps no process alive and ends with it.
+   */
+  export function followOwner(owner: number): void {
+    if (!GROUPED) return;
+    try {
+      // No preload of the child's, its runtime hooks or a program's, runs in
+      // the watcher.
+      const watcher = new Worker(FOLLOW_OWNER, {
+        env: {},
+        eval: true,
+        execArgv: [],
+        workerData: { owner, interval: FOLLOW_OWNER_INTERVAL_MS },
+      });
+      watcher.on("error", () => undefined);
+      watcher.unref();
+    } catch {
+      // Without a thread the owner's own stop remains the only end.
+    }
+  }
+
+  /** Whether children lead process groups of their own (POSIX). */
+  const GROUPED = process.platform !== "win32";
+
+  /** How often a child reads its parent id while it follows its owner. */
+  const FOLLOW_OWNER_INTERVAL_MS = 100;
+
+  /** The watcher thread of {@link followOwner}. */
+  const FOLLOW_OWNER = [
+    'const { workerData } = process.getBuiltinModule("node:worker_threads");',
+    "const end = () => {",
+    '  try { process.kill(-process.pid, "SIGKILL"); }',
+    '  catch { process.kill(process.pid, "SIGKILL"); }',
+    "};",
+    "if (process.ppid !== workerData.owner) end();",
+    "setInterval(() => {",
+    "  if (process.ppid !== workerData.owner) end();",
+    "}, workerData.interval);",
+  ].join("\n");
+}

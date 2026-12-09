@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -591,6 +592,60 @@ export namespace PluginContentIdentities {
     directory: string,
   ): ReadonlyMap<bigint, bigint> {
     return mint(directory).references;
+  }
+
+  /**
+   * Wait until a file the caller just wrote is separable from a clock reference
+   * minted after it: until a fresh probe in `directory` reports a modification
+   * stamp strictly newer than both of the file's stamps.
+   *
+   * A proof refuses an input whose stamps share the tick of the reference it is
+   * judged by, since a write in that tick could follow the reference. A writer
+   * whose own input is proven right after the write, such as the kept config a
+   * `ttsx` build reads, would refuse it on every filesystem whose metadata
+   * clock is coarser than the time between the write and the build's reference:
+   * about fifteen milliseconds on Windows. Waiting for the tick to end lets the
+   * build that reads the file be stored or adopted. The wait gives up after
+   * `limit` milliseconds, leaving the file unseparated: a clock coarser than
+   * that, such as FAT's two seconds, costs the wait as well as the store it
+   * cost before. It gives up at once when no probe can be minted on the file's
+   * device.
+   *
+   * @param file The file the caller wrote.
+   * @param directory A cache-owned directory on the file's device for the probe.
+   * @param limit The most milliseconds to wait.
+   * @returns Whether the file is separable from the last probe.
+   * @evidence contracts/common.md#principled-implementation The predicate is the same strict separation (`separable`, both stamps) every bracketed proof applies, against a real probe minted after the write; the loop ends when that holds or the bound passes.
+   * @evidence contracts/common.md#clear-and-simple-design One loop composes the existing probe and predicate with the shared blocking wait; callers name only the file, the probe directory and an optional bound.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No stamp is rewritten and no wall time stands in for a reference: only a probe the device stamped decides.
+   * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the refused tick, the writer that meets it and the bound.
+   * @evidence contracts/portability.md#os-neutral-implementation The condition reads the device's own stamps, so a fine-grained clock settles at once and a coarse one after its tick, with no platform branch.
+   * @evidence contracts/performance.md#efficient-algorithms One lstat and one probe per attempt, with a one-millisecond sleep between attempts, so the wait is about one metadata tick.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each attempt needs a probe newer than the last; an earlier one cannot separate the write.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed at once by `mint`; the wait is bounded by `limit` and sets held termination listeners aside while it sleeps.
+   */
+  export function settle(
+    file: string,
+    directory: string,
+    limit: number = 1_000,
+  ): boolean {
+    const deadline = performance.now() + limit;
+    const cell = new Int32Array(new SharedArrayBuffer(4));
+    for (;;) {
+      let stats: fs.BigIntStats;
+      try {
+        stats = fs.lstatSync(file, { bigint: true });
+      } catch {
+        return false;
+      }
+      const references = mint(directory).references;
+      // A refused probe, or one on another device, can never separate it.
+      if (!references.has(stats.dev)) return false;
+      if (separable(references, stats, true)) return true;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return false;
+      HeldTerminationSignals.wait(cell, 0, 0, Math.min(1, remaining));
+    }
   }
 
   /**

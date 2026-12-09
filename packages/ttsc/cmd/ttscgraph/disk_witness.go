@@ -5,8 +5,9 @@ import (
   "os"
   "path/filepath"
   "runtime"
-  "strings"
   "sync"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
 
 // diskStatus is what one metadata reading found at a path.
@@ -54,6 +55,10 @@ type diskWitness struct {
   rows       map[string]diskRow
   texts      map[string]diskText
 
+  // clockParent is the qualified temporary parent of the clock directory, ""
+  // when none qualifies, and nil until the first request decides it.
+  clockParent *string
+
   // mutex guards rows and observed, which one request's workers share.
   mutex    sync.Mutex
   observed map[string]diskMetadata
@@ -96,7 +101,14 @@ func (w *diskWitness) begin() {
   }
   w.references = map[uint64]int64{}
   w.observed = nil
-  if directory := temporaryClockDirectory(w.root); directory != "" {
+  // The qualification depends on the process's TEMP and the session's root,
+  // both fixed, so it is decided once; the directory itself is created again
+  // whenever it was removed.
+  if w.clockParent == nil {
+    parent := temporaryClockParent(w.root, os.TempDir())
+    w.clockParent = &parent
+  }
+  if directory := temporaryClockDirectory(*w.clockParent); directory != "" {
     w.mint(directory)
   }
   // Most projects share a device with the temporary directory. The private
@@ -267,22 +279,13 @@ func forEachConcurrently(count int, visit func(int)) {
   group.Wait()
 }
 
-// temporaryClockDirectory is this user's private directory below the system
-// temporary directory, or "" when none qualifies. An entry created in the
-// temporary directory itself on each request would move that directory's own
-// metadata, which other ttsc processes observe. A temporary directory inside
-// the project would feed the project's watchers.
-func temporaryClockDirectory(root string) string {
-  parent, err := filepath.EvalSymlinks(os.TempDir())
-  if err != nil {
+// temporaryClockDirectory is this user's private directory below the qualified
+// temporary parent, or "" when there is none. An entry created in the temporary
+// directory itself on each request would move that directory's own metadata,
+// which other ttsc processes observe.
+func temporaryClockDirectory(parent string) string {
+  if parent == "" {
     return ""
-  }
-  if physical, err := filepath.EvalSymlinks(root); err == nil {
-    relative, err := filepath.Rel(physical, parent)
-    if err == nil && relative != ".." &&
-      !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-      return ""
-    }
   }
   directory := filepath.Join(parent, "ttsc-clock-references"+clockOwnerSuffix())
   if err := os.Mkdir(directory, 0o700); err != nil && !os.IsExist(err) {
@@ -294,32 +297,25 @@ func temporaryClockDirectory(root string) string {
   return directory
 }
 
+// temporaryClockParent is the system temporary directory that may hold the
+// clock directory of a session at root, or "" when none qualifies. A temporary
+// directory inside the user's repository, even outside root, would put
+// ttscgraph's probes among the repository's untracked files and feed the
+// project's watchers (samchon/ttsc#1888), so the parent passes the same
+// project-boundary check as every other owner of private state
+// (configloaderscratch.PrivateTempBase).
+func temporaryClockParent(root, systemTemp string) string {
+  for _, candidate := range []string{systemTemp, configloaderscratch.PlatformTempDir()} {
+    if parent := configloaderscratch.PrivateTempBase(filepath.Join(root, "tsconfig.json"), candidate); parent != "" {
+      return parent
+    }
+  }
+  return ""
+}
+
 // installationClockDirectory is ttsc's private directory below the nearest
 // installation above root, which project walks and watchers skip, or "" when no
-// installation can hold it. A linked component refuses the location.
+// installation can hold it (configloaderscratch.InstallationTemp).
 func installationClockDirectory(root string) string {
-  directory, err := filepath.EvalSymlinks(root)
-  if err != nil {
-    return ""
-  }
-  for {
-    current := filepath.Join(directory, "node_modules")
-    if info, err := os.Lstat(current); err == nil && info.IsDir() {
-      for _, name := range []string{".cache", "ttsc", "temp"} {
-        current = filepath.Join(current, name)
-        if err := os.Mkdir(current, 0o777); err != nil && !os.IsExist(err) {
-          return ""
-        }
-        if info, err := os.Lstat(current); err != nil || !info.IsDir() {
-          return ""
-        }
-      }
-      return current
-    }
-    parent := filepath.Dir(directory)
-    if parent == directory {
-      return ""
-    }
-    directory = parent
-  }
+  return configloaderscratch.InstallationTemp(filepath.Join(root, "tsconfig.json"))
 }

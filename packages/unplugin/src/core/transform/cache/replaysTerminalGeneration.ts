@@ -18,12 +18,13 @@ import { failedGenerationEnvironmentChanged } from "../generation/failedGenerati
  * that answer. Inside a pass, only a verdict captured in that pass is replayed;
  * one captured in an earlier pass grants a fresh attempt.
  *
- * Across passes the two kinds part company. A pass verdict is dropped, because
- * a new pass is the first boundary at which the host itself claims something
- * may have changed, and the compile it stood for was never proven against a
- * recorded environment. An unstable generation was, so it keeps its own rule:
- * one fresh attempt per pass, and otherwise replayed until that recorded
- * environment provably moves.
+ * Across passes the two kinds part company. A pass verdict is not replayed,
+ * because a new pass is the first boundary at which the host itself claims
+ * something may have changed, and the verdict was never confirmed against the
+ * disk; the caller then proves a compiler failure's generation through ordinary
+ * admission and attempts an exception again. An unstable generation was
+ * confirmed, so it keeps its own rule: one fresh attempt per pass, and
+ * otherwise replayed until that recorded environment provably moves.
  *
  * @evidence contracts/common.md#principled-implementation A pass verdict replays only in its own epoch; an unstable-generation verdict requires its recorded environment to remain unchanged and permits a new attempt in a new pass.
  * @evidence contracts/common.md#clear-and-simple-design Explicit error-kind branches preserve their different evidence instead of applying one blanket retry policy to every terminal error.

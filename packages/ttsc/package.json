@@ -38,6 +38,10 @@
       "types": "./src/internal/compilerInput.ts",
       "default": "./lib/internal/compilerInput.js"
     },
+    "./internal/termination-signals": {
+      "types": "./src/internal/HeldTerminationSignals.ts",
+      "default": "./lib/internal/HeldTerminationSignals.js"
+    },
     "./register": {
       "types": "./src/register.ts",
       "default": "./lib/register.js"
@@ -75,6 +79,10 @@
       "./internal/compiler-input": {
         "types": "./lib/internal/compilerInput.d.ts",
         "default": "./lib/internal/compilerInput.js"
+      },
+      "./internal/termination-signals": {
+        "types": "./lib/internal/HeldTerminationSignals.d.ts",
+        "default": "./lib/internal/HeldTerminationSignals.js"
       },
       "./register": {
         "types": "./lib/register.d.ts",

@@ -71,6 +71,15 @@ export type RunBuildOptions = TtscBuildOptions & {
   skipDiagnosticsCheck?: boolean;
 
   /**
+   * A complete check of this Program already passed in this build: a check
+   * host's acknowledged TypeScript report or the independent no-emit pass. The
+   * emitting compiler then runs with `--noCheck`, as does one whose caller
+   * skips the diagnostics check, so it emits without checking every file a
+   * second time. Syntax and emit diagnostics are still reported.
+   */
+  programChecked?: boolean;
+
+  /**
    * Request `--listEmittedFiles` when the user did not ask for paths. Later
    * forwarded assignments can still override this internal default, and actual
    * producer output determines what is returned. Callers locating one emitted
@@ -120,6 +129,13 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /** Private run directory whose owner parks this process's dependency builds. */
   runtimePublicationRunDir?: string;
+
+  /**
+   * Told when a fresh runtime build is left in `runtimePublicationRunDir` for
+   * its owner to park. Its proof runs later, against the stamps its compile was
+   * taken under, so nothing the build read may be touched until then.
+   */
+  onRuntimePublicationParkRequest?: () => void;
 
   /**
    * Apply final compiler destination overrides for this private directory. This
@@ -189,6 +205,14 @@ export type RunBuildOptions = TtscBuildOptions & {
   privateEmitRootDir?: string;
 
   /**
+   * Ask a native plugin host's build or check, or a provenance-requiring
+   * compiler run, to report the files of the Program it loaded, so a watch
+   * cycle reads membership from the build instead of listing the whole Program
+   * again (#1865). Only a watch owner sets it.
+   */
+  reportProgramFiles?: boolean;
+
+  /**
    * Allow the native driver used by an emitting watch transform host to leave
    * byte-identical regular outputs in place. Only the watch coordinator sets
    * this for a one-shot emit cycle; other builds and check commands clear the
@@ -229,14 +253,14 @@ export type RunBuildOptions = TtscBuildOptions & {
   onProjectInputs?: TtscProjectInputsHandler;
 
   /**
-   * Request an external source map in an emitting direct tsgo lane even when
-   * the project configures none. Later forwarded sourceMap assignments can
-   * override this default. Ttsx runtime builds use it to request a map for
-   * inlining under the source URL. Applied only to the plain tsgo emit — never
-   * forwarded to a native plugin host, whose own emit honours the project's
-   * `sourceMap` setting.
+   * Request a source map of this kind in an emitting direct tsgo lane even when
+   * the project configures none. Later forwarded map assignments can override
+   * this default. Ttsx runtime builds use it to request a map to rewrite under
+   * the source URL; `runtimeEmitProfile` decides the kind. Applied only to the
+   * plain tsgo emit — never forwarded to a native plugin host, whose own emit
+   * honours the project's `sourceMap` setting.
    */
-  forceRuntimeSourceMap?: boolean;
+  forceRuntimeSourceMap?: "inline" | "external";
 
   /** Retain an already selected project's lexical identity across API lanes. */
   resolvedProject?: ITtscParsedProjectConfig;

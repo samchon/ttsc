@@ -108,6 +108,7 @@ export namespace runBuild {
             // published, which a launcher defers until its program runs.
             defer: options.deferRuntimePublication,
             parkIn: options.runtimePublicationRunDir,
+            onParkRequest: options.onRuntimePublicationParkRequest,
             build,
           }));
     return BuildTiming.appendTimingOutput(result, timing);

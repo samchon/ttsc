@@ -29,23 +29,26 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    resolves strictly per-package plugins with zero cross-package leakage.
  * 2. Run `WorkspaceProjectWatch.checksAsync()` delegating `pkg-b` and `pkg-c` from
  *    `pkg-a`, verifying each package receives its own `cwd` and `tsconfig` with
- *    no consumer `plugins`, `pluginConfigDir` or `passthrough` leaked.
+ *    no consumer `plugins`, `pluginConfigDir` or `passthrough` leaked, and that
+ *    `pkg-b` registers its watch before its single check.
  * 3. Emit a `lint.config.ts` config change on `pkg-b` and verify only `pkg-b`'s
  *    session reloads (`{ reload: true }`) while `pkg-c` replays untouched.
  * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
- *    reloads instead of replaying a stale passing result; verify refused
- *    initial topology registration queues `{ reload: true }` instead of `{}`;
- *    verify `verify()` refreshes `programFiles` both when membership grows
- *    quietly and when `status`/`stdout` also change (without firing `onChange`
- *    if `close()` lands during the topology refresh); verify sync-check to
- *    async-check handoff queues `{ reload: true }` so a stale resident session
- *    is never reused; verify concurrent `close()` mid-`checksAsync` and
- *    mid-`settle` spawns zero post-close sessions or topologies and appends
- *    zero shutdown stderr for remaining siblings.
+ *    reloads instead of replaying a stale passing result, and that settle hands
+ *    a thrown sync check's watch the failed report; verify refused initial
+ *    topology registration queues `{ reload: true }` instead of `{}`; verify
+ *    the `verify()` that follows a synchronous first check refreshes
+ *    `programFiles` both when membership grows quietly and when
+ *    `status`/`stdout` also change (without firing `onChange` if `close()`
+ *    lands during the topology refresh); verify sync-check to async-check
+ *    handoff queues `{ reload: true }` so a stale resident session is never
+ *    reused; verify concurrent `close()` mid-`checksAsync` and mid-`settle`
+ *    spawns no session or topology after close, closes the one already
+ *    registered, and appends zero shutdown stderr for remaining siblings.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production `ProjectPluginEntries.resolvePluginEntries` on real temporary monorepo manifests and drives production `WorkspaceProjectWatch.checksAsync`, `checks`, `settle` and `close` with recording sessions and topologies.
  * @evidence contracts/testing.md#independent-expectations Authored per-package plugin specifiers, option isolation invariants, exact `{ reload: true }` payloads, error statuses, refreshed `programFiles` lists and zero post-close resource counts come directly from the monorepo isolation and watch contracts.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, silent `programFiles` growth and simultaneous result+`programFiles` updates during `verify()` (including mid-refresh `close()`), sync-to-async resident reload handoff, and concurrent `close()` races mid-`checksAsync` and mid-`settle`.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts independent package plugin discovery, registration before an asynchronous first check, isolated `lint.config.ts` config reload on one sibling, thrown check recovery versus stale replay, refused topology registration reload queuing, silent `programFiles` growth and simultaneous result+`programFiles` updates during `verify()` after a synchronous first check (including mid-refresh `close()`), sync-to-async resident reload handoff, and concurrent `close()` races mid-`checksAsync` and mid-`settle`. `test_workspace_project_watch_registers_a_resident_project_before_its_first_check` owns the asynchronous registration order in depth.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a `TestProject` temporary monorepo and no real compiler subprocess or worker thread.
  */
 export async function test_workspace_project_watch_monorepo_isolation_and_error_recovery(): Promise<void> {
@@ -136,7 +139,6 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
 
   let throwOnB = false;
   let refuseFirstRefreshOnC = true;
-  let verifyProgramFilesForB: string[] | undefined;
 
   const watch = new WorkspaceProjectWatch(
     { singleThreaded: true },
@@ -159,34 +161,26 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
         throw new Error("one-shot checkAsync unused when createSession is set");
       },
       createSession: () => {
-        const session = new MonorepoRecordingSession(
-          (config, options, change) => {
-            sessionsByConfig.set(config, session);
-            // Strict per-package isolation: never leak consumer options into siblings.
-            assert.equal(options.cwd, path.dirname(config));
-            assert.equal(options.tsconfig, config);
-            assert.equal(options.emit, false);
-            assert.equal(options.plugins, undefined);
-            assert.equal(options.pluginConfigDir, undefined);
-            assert.equal(options.passthrough, undefined);
-            if (config === pkgB.tsconfig && throwOnB) {
-              throw new Error("pkg-b broken tsconfig");
-            }
-            const files =
-              config === pkgB.tsconfig &&
-              change.reload === true &&
-              verifyProgramFilesForB !== undefined
-                ? verifyProgramFilesForB
-                : [path.join(path.dirname(config), "src", "index.ts")];
-            return {
-              diagnostics: [],
-              programFiles: files,
-              status: 0,
-              stderr: "",
-              stdout: `${path.basename(path.dirname(config))} ok\n`,
-            };
-          },
-        );
+        const session = new MonorepoRecordingSession((config, options) => {
+          sessionsByConfig.set(config, session);
+          // Strict per-package isolation: never leak consumer options into siblings.
+          assert.equal(options.cwd, path.dirname(config));
+          assert.equal(options.tsconfig, config);
+          assert.equal(options.emit, false);
+          assert.equal(options.plugins, undefined);
+          assert.equal(options.pluginConfigDir, undefined);
+          assert.equal(options.passthrough, undefined);
+          if (config === pkgB.tsconfig && throwOnB) {
+            throw new Error("pkg-b broken tsconfig");
+          }
+          return {
+            diagnostics: [],
+            programFiles: [path.join(path.dirname(config), "src", "index.ts")],
+            status: 0,
+            stderr: "",
+            stdout: `${path.basename(path.dirname(config))} ok\n`,
+          };
+        });
         return session;
       },
       createTopology: (options, callbacks) => {
@@ -200,9 +194,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     },
   );
 
-  // Verify() for pkg-b discovers a newly added file silently during registration window.
   const addedInB = path.join(pkgB.dir, "src", "added.ts");
-  verifyProgramFilesForB = [pkgB.indexTs, addedInB];
 
   const cycle = (): Promise<TtscBuildResult> =>
     watch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig, pkgC.tsconfig]);
@@ -220,28 +212,40 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     "each delegated package must own a distinct resident session",
   );
 
-  // Settle: pkg-b registers, verifies and refreshes topology with addedInB;
-  // pkg-c refuses its initial registration and queues reload for its next run.
-  await watch.settle();
+  // pkg-b registered before its check and takes the check's programFiles
+  // at settle; pkg-c refused its registration and queues a reload.
   assert.equal(errors.length, 1);
   assert.ok(errors[0]!.includes(pkgC.tsconfig));
-  assert.deepEqual(
-    topologiesByConfig.get(pkgB.tsconfig)!.refreshes.at(-1),
+  assert.deepEqual(topologiesByConfig.get(pkgB.tsconfig)!.refreshes, [
     {
-      notify: true,
-      programFiles: [pkgB.indexTs, addedInB],
-      revision: 0,
+      mode: "reportFollows",
+      notify: false,
+      programFiles: undefined,
+      revision: undefined,
     },
-    "verify() must refresh topology when programFiles grows silently",
+  ]);
+  await watch.settle();
+  assert.deepEqual(topologiesByConfig.get(pkgB.tsconfig)!.refreshes, [
+    {
+      mode: "reportFollows",
+      notify: false,
+      programFiles: undefined,
+      revision: undefined,
+    },
+    { notify: true, programFiles: [pkgB.indexTs], revision: 0 },
+  ]);
+  assert.deepEqual(
+    sessionsByConfig.get(pkgB.tsconfig)!.changes,
+    [{}],
+    "a watch registered before the first check leaves nothing to verify",
   );
 
   // Next cycle: pkg-b replays untouched; pkg-c (which failed registration) MUST receive { reload: true }!
-  verifyProgramFilesForB = undefined;
   const second = await cycle();
   assert.equal(second.status, 0);
   assert.equal(
     sessionsByConfig.get(pkgB.tsconfig)!.changes.length,
-    2,
+    1,
     "unchanged pkg-b must replay without running its session",
   );
   assert.deepEqual(
@@ -379,6 +383,15 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     path: pkgB.indexTs,
   });
   assert.equal(syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status, 2);
+  // The thrown check reported no Program, so settle hands its watch the
+  // failure, which lists only while a registration waits for a report.
+  await syncWatch.settle();
+  assert.deepEqual(syncTopologies.get(pkgB.tsconfig)!.refreshes.at(-1), {
+    mode: "reportFailed",
+    notify: true,
+    programFiles: undefined,
+    revision: 0,
+  });
   assert.equal(
     syncWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status,
     2,
@@ -412,6 +425,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       failB = reject;
     });
     const raceSessions: Array<{ closed: boolean }> = [];
+    const raceTopologies: MonorepoRecordingTopology[] = [];
     const raceWatch = new WorkspaceProjectWatch(
       {},
       {
@@ -458,7 +472,9 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
         },
         createTopology: (_options, callbacks) => {
           ++createdTopologies;
-          return new MonorepoRecordingTopology(callbacks, false);
+          const topology = new MonorepoRecordingTopology(callbacks, false);
+          raceTopologies.push(topology);
+          return topology;
         },
       },
     );
@@ -478,7 +494,12 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       "queued pkg-c must never spawn a resident session after close()",
     );
     assert.equal(raceSessions[0]!.closed, true);
-    assert.equal(createdTopologies, 0);
+    assert.equal(
+      createdTopologies,
+      1,
+      "only pkg-b registers, before its check, and pkg-c never does",
+    );
+    assert.equal(raceTopologies[0]!.closed, true);
     assert.equal(
       raceResult.stderr,
       "",
@@ -496,11 +517,12 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     assert.equal(postCloseSync.status, 2);
     assert.equal(syncCalls, 0);
     assert.equal(createdSessions, 1);
-    assert.equal(createdTopologies, 0);
+    assert.equal(createdTopologies, 1);
   }
 
   // Concurrent close() mid-settle: closing while pkg-b's refresh(false) is in flight
-  // must prevent pkg-b's verify() and pkg-c's topology creation.
+  // must prevent pkg-b's verify() and pkg-c's topology creation. Only projects
+  // first checked synchronously register in settle.
   {
     let settleCreatedSessions = 0;
     let settleCreatedTopologies = 0;
@@ -528,9 +550,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
         },
       },
       {
-        check: () => {
-          throw new Error("sync check unused");
-        },
+        check: () => ({ diagnostics: [], status: 0, stderr: "", stdout: "" }),
         checkAsync: async () => {
           throw new Error("one-shot checkAsync unused");
         },
@@ -581,11 +601,8 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       },
     );
 
-    await settleWatch.checksAsync()(pkgA.tsconfig, [
-      pkgB.tsconfig,
-      pkgC.tsconfig,
-    ]);
-    assert.equal(settleCreatedSessions, 2);
+    settleWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig, pkgC.tsconfig]);
+    assert.equal(settleCreatedTopologies, 0);
     const settling = settleWatch.settle();
     await refreshStartedPromise;
     await settleWatch.close();
@@ -602,87 +619,103 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       0,
       "verify() must not run after close() mid-settle",
     );
-    assert.equal(settleCreatedSessions, 2);
+    assert.equal(settleCreatedSessions, 0);
   }
 
-  // 6. verify() changing BOTH result (status/stdout) AND programFiles must
-  //    refresh unit.topology AND fire onChange(), unless close() lands during refresh.
-  {
-    let bothChanges = 0;
-    let bothTopology: MonorepoRecordingTopology | undefined;
-    const bothWatch = new WorkspaceProjectWatch(
+  // 6. verify() after a synchronous first check refreshes unit.topology when
+  //    programFiles grow quietly, and also fires onChange() when the result
+  //    (status/stdout) changed too, unless close() lands during refresh.
+  const initialB: TtscBuildResult = {
+    diagnostics: [],
+    programFiles: [pkgB.indexTs],
+    status: 0,
+    stderr: "",
+    stdout: "pkg-b initial\n",
+  };
+  for (const variant of ["quiet", "both"] as const) {
+    let variantChanges = 0;
+    let variantTopology: MonorepoRecordingTopology | undefined;
+    let variantSession: MonorepoRecordingSession | undefined;
+    const variantWatch = new WorkspaceProjectWatch(
       {},
       {
         onChange: () => {
-          ++bothChanges;
+          ++variantChanges;
         },
         onError: (location, error) => {
-          throw new Error(`unexpected verify-both error on ${location}`, {
+          throw new Error(`unexpected verify-${variant} error on ${location}`, {
             cause: error,
           });
         },
         onFailure: (error) => {
-          throw new Error("unexpected verify-both failure", { cause: error });
+          throw new Error(`unexpected verify-${variant} failure`, {
+            cause: error,
+          });
         },
       },
       {
-        check: () => {
-          throw new Error("sync check unused");
-        },
+        check: () => initialB,
         checkAsync: async () => {
           throw new Error("one-shot checkAsync unused");
         },
         createSession: () =>
-          new MonorepoRecordingSession((_config, _options, change) =>
-            change.reload === true
-              ? {
-                  diagnostics: [],
-                  programFiles: [pkgB.indexTs, addedInB],
-                  status: 2,
-                  stderr: "pkg-b error after added file\n",
-                  stdout: "pkg-b changed\n",
-                }
-              : {
-                  diagnostics: [],
-                  programFiles: [pkgB.indexTs],
-                  status: 0,
-                  stderr: "",
-                  stdout: "pkg-b initial\n",
-                },
-          ),
+          (variantSession = new MonorepoRecordingSession(
+            (_config, _options, change) => {
+              assert.equal(change.reload, true, "only verify() runs a session");
+              return variant === "quiet"
+                ? { ...initialB, programFiles: [pkgB.indexTs, addedInB] }
+                : {
+                    diagnostics: [],
+                    programFiles: [pkgB.indexTs, addedInB],
+                    status: 2,
+                    stderr: "pkg-b error after added file\n",
+                    stdout: "pkg-b changed\n",
+                  };
+            },
+          )),
         createTopology: (_options, callbacks) => {
-          bothTopology = new MonorepoRecordingTopology(callbacks, false);
-          return bothTopology;
+          variantTopology = new MonorepoRecordingTopology(callbacks, false);
+          return variantTopology;
         },
       },
     );
 
-    const initialBoth = await bothWatch.checksAsync()(pkgA.tsconfig, [
-      pkgB.tsconfig,
-    ]);
-    assert.equal(initialBoth.status, 0);
-    await bothWatch.settle();
+    assert.equal(
+      variantWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]).status,
+      0,
+    );
+    await variantWatch.settle();
     assert.deepEqual(
-      bothTopology!.refreshes.at(-1),
-      {
-        notify: true,
-        programFiles: [pkgB.indexTs, addedInB],
-        revision: 0,
-      },
-      "verify() must refresh topology even when status/stdout also changed",
+      variantSession!.changes,
+      [{ reload: true }],
+      "a synchronous first check is verified exactly once",
+    );
+    assert.deepEqual(
+      variantTopology!.refreshes,
+      [
+        { notify: false, programFiles: undefined, revision: undefined },
+        { notify: true, programFiles: [pkgB.indexTs, addedInB], revision: 0 },
+      ],
+      `verify() must refresh topology with grown programFiles (${variant})`,
     );
     assert.equal(
-      bothChanges,
-      1,
-      "verify() must still fire onChange() when both result and programFiles changed",
+      variantChanges,
+      variant === "quiet" ? 0 : 1,
+      "verify() fires onChange() only when the result itself changed",
     );
-    const replayedBoth = await bothWatch.checksAsync()(pkgA.tsconfig, [
+    const replayed = await variantWatch.checksAsync()(pkgA.tsconfig, [
       pkgB.tsconfig,
     ]);
-    assert.equal(replayedBoth.status, 2);
-    assert.ok(replayedBoth.stdout.includes("pkg-b changed"));
-    assert.ok(replayedBoth.stderr.includes("pkg-b error after added file"));
-    await bothWatch.close();
+    if (variant === "quiet") {
+      assert.equal(replayed.status, 0);
+      assert.ok(replayed.stdout.includes("pkg-b initial"));
+    } else {
+      assert.equal(replayed.status, 2);
+      assert.ok(replayed.stdout.includes("pkg-b changed"));
+      assert.ok(replayed.stderr.includes("pkg-b error after added file"));
+    }
+    assert.equal(variantSession!.changes.length, 1, "the replay runs nothing");
+    await variantWatch.close();
   }
 
   // Closing while verify()'s topology.refresh(true, ...) is awaiting must suppress onChange().
@@ -712,30 +745,24 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
         },
       },
       {
-        check: () => {
-          throw new Error("sync check unused");
-        },
+        check: () => ({
+          diagnostics: [],
+          programFiles: [pkgB.indexTs],
+          status: 0,
+          stderr: "",
+          stdout: "initial\n",
+        }),
         checkAsync: async () => {
           throw new Error("one-shot checkAsync unused");
         },
         createSession: () =>
-          new MonorepoRecordingSession((_config, _options, change) =>
-            change.reload === true
-              ? {
-                  diagnostics: [],
-                  programFiles: [pkgB.indexTs, addedInB],
-                  status: 2,
-                  stderr: "err\n",
-                  stdout: "changed\n",
-                }
-              : {
-                  diagnostics: [],
-                  programFiles: [pkgB.indexTs],
-                  status: 0,
-                  stderr: "",
-                  stdout: "initial\n",
-                },
-          ),
+          new MonorepoRecordingSession(() => ({
+            diagnostics: [],
+            programFiles: [pkgB.indexTs, addedInB],
+            status: 2,
+            stderr: "err\n",
+            stdout: "changed\n",
+          })),
         createTopology: () => ({
           membershipRevision: 0,
           async refresh(notify: boolean): Promise<void> {
@@ -752,7 +779,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
       },
     );
 
-    await verifyCloseWatch.checksAsync()(pkgA.tsconfig, [pkgB.tsconfig]);
+    verifyCloseWatch.checks()(pkgA.tsconfig, [pkgB.tsconfig]);
     const settlingClose = verifyCloseWatch.settle();
     await verifyRefreshStartedPromise;
     await verifyCloseWatch.close();
@@ -803,6 +830,7 @@ class MonorepoRecordingTopology implements ReturnType<
 > {
   public readonly refreshes: Array<{
     notify: boolean;
+    mode?: "reportFailed" | "reportFollows";
     programFiles?: readonly string[];
     revision?: number;
   }> = [];
@@ -818,8 +846,14 @@ class MonorepoRecordingTopology implements ReturnType<
     notify: boolean,
     programFiles?: readonly string[],
     revision?: number,
+    mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
-    this.refreshes.push({ notify, programFiles, revision });
+    this.refreshes.push({
+      notify,
+      programFiles,
+      revision,
+      ...(mode === undefined ? {} : { mode }),
+    });
     if (this.refuseFirst) {
       this.refuseFirst = false;
       throw new Error("initial topology registration refused");

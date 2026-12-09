@@ -4,6 +4,7 @@ import {
   receiveMessageOnPort,
 } from "node:worker_threads";
 
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { TrustedPreloadGraph } from "../../../internal/TrustedPreloadGraph";
 
 /**
@@ -41,7 +42,7 @@ export function observeLexicalPackagePath(
     active.postMessage({ from, specifier, conditions, state, reply: port2 }, [
       port2,
     ]);
-    if (Atomics.wait(state, 0, 0, 5_000) === "timed-out") {
+    if (HeldTerminationSignals.wait(state, 0, 0, 5_000) === "timed-out") {
       retireWorker(active);
       return undefined;
     }

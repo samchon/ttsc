@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { CompilerContextSnapshot } from "../../internal/CompilerContextSnapshot";
 import { workerModuleUrl } from "../../internal/workerModuleUrl";
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
+import { ResidentTransformChannel } from "./ResidentTransformChannel";
 import type { TransformProjectWorkerReply } from "./TransformProjectWorkerReply";
 import type { TransformProjectWorkerRequest } from "./TransformProjectWorkerRequest";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
@@ -35,6 +36,12 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
  * in-process caches plugin loading builds warm. Concurrent transforms get
  * workers of their own. An idle worker never keeps the process alive.
  *
+ * Each request also carries a line back to this thread's resident transform
+ * hosts ({@link ResidentTransformChannel}), which a host declaring
+ * `residentTransform` answers in place of a `transform` process. The hosts live
+ * here rather than on a worker, so every generation of an invocation reaches
+ * the same host whichever worker runs it.
+ *
  * Warm idle threads are retained up to the host's reported parallelism budget;
  * excess or failed threads receive asynchronous termination requests whose
  * completion is not joined here. The pool bound counts reusable entries, not
@@ -54,16 +61,13 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
  * @evidence contracts/portability.md#os-neutral-implementation A supported module URL requires the native CommonJS source or emitted worker entry while Node retains inherited execution options and preload hooks. The environment snapshot uses native name identity; Windows worker copies are case-sensitive, so canonical merging prevents aliases from defeating caller overrides inside the worker.
  * @evidence contracts/performance.md#efficient-algorithms Pool checkout removes one entry and listeners; environment merge and plugin JSON serialization visit caller data before structured cloning, whose cost includes context, serialized payload and environment bytes. Caller JSON conversion can add arbitrary work. Idle-worker retirement searches/compacts at most the pool budget; worker startup and native transform costs remain delegated, and output cloning is transport work rather than a second transform.
  * @evidence contracts/performance.md#reuse-equivalent-work An exclusively checked-out warm worker reuses the loader's input-validated caches; each request adopts its complete current environment and still executes the transform, so thread reuse is not an unsupported response cache.
- * @evidence contracts/performance.md#bound-retention-and-release-resources At most the module-initialization CPU budget remains in the idle pool with event-loop references removed. Excess/failed workers receive unawaited termination requests; retiring native threads are not covered by the reusable-entry count. Terminal settlement removes active listeners, while pooled module caches retain their owning data policy. Active requests and live transforms have no concurrency cap or implicit deadline.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources At most the module-initialization CPU budget remains in the idle pool with event-loop references removed. Excess/failed workers receive unawaited termination requests; retiring native threads are not covered by the reusable-entry count. The resident channel opens only once a worker exists, so a worker that cannot start leaves no referenced port, and terminal settlement closes it. Terminal settlement removes active listeners, while pooled module caches retain their owning data policy. Active requests and live transforms have no concurrency cap or implicit deadline.
  */
 export function transformProjectInWorker(
   context: ITtscCompilerContext,
 ): Promise<ReturnType<typeof transformProjectInMemory>> {
-  const request: TransformProjectWorkerRequest = {
-    context,
-    env: SidecarEnvironment.merge(process.env, context.env),
-    serializedPlugins: CompilerContextSnapshot.serializePlugins(context),
-  };
+  const env = SidecarEnvironment.merge(process.env, context.env);
+  const serializedPlugins = CompilerContextSnapshot.serializePlugins(context);
   const worker =
     takeIdleWorker() ??
     new Worker(
@@ -75,11 +79,22 @@ export function transformProjectInWorker(
       ),
     );
   worker.ref();
+  // Opened once the worker exists: the channel's listener keeps this thread
+  // alive until release closes it, so a worker that cannot start must not
+  // leave one behind.
+  const resident = ResidentTransformChannel.open();
+  const request: TransformProjectWorkerRequest = {
+    context,
+    env,
+    resident: resident.end,
+    serializedPlugins,
+  };
   return new Promise((resolve, reject) => {
     let settled = false;
     const release = (reusable: boolean): boolean => {
       if (settled) return false;
       settled = true;
+      resident.close();
       worker.off("message", onMessage);
       worker.off("error", onError);
       worker.off("exit", onExit);
@@ -114,7 +129,7 @@ export function transformProjectInWorker(
     worker.on("error", onError);
     worker.on("exit", onExit);
     try {
-      worker.postMessage(request);
+      worker.postMessage(request, [resident.end.port]);
     } catch (error) {
       // A context that cannot be cloned never reached the worker, which stays
       // fit for the next request.

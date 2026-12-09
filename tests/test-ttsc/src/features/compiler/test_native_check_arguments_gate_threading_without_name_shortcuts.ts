@@ -230,7 +230,15 @@ export function test_native_check_arguments_gate_threading_without_name_shortcut
   assert.deepEqual(
     JSON.parse(
       TsgoArguments.createNativeBuildTsgoArgs(selected, {
-        forceRuntimeSourceMap: true,
+        forceRuntimeSourceMap: "inline",
+      })!,
+    ),
+    ["--inlineSourceMap", "true"],
+  );
+  assert.deepEqual(
+    JSON.parse(
+      TsgoArguments.createNativeBuildTsgoArgs(selected, {
+        forceRuntimeSourceMap: "external",
       })!,
     ),
     ["--sourceMap", "true"],
@@ -238,7 +246,7 @@ export function test_native_check_arguments_gate_threading_without_name_shortcut
   assert.deepEqual(
     JSON.parse(
       TsgoArguments.createNativeBuildTsgoArgs(selected, {
-        forceRuntimeSourceMap: true,
+        forceRuntimeSourceMap: "external",
         passthrough: ["--sourceMap", "false"],
       })!,
     ),

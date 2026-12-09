@@ -27,7 +27,8 @@ type ResidentSample = {
  *
  * 1. Start check watch with contributor A selected by a helper outside the project
  *    and record its resident PID/finding.
- * 2. Change only that helper to select contributor B.
+ * 2. Right after the first build marker, change only that helper to select
+ *    contributor B.
  * 3. Require a distinct PID, cold-load telemetry, and only B's behavior in that
  *    cycle.
  *
@@ -73,6 +74,8 @@ export async function test_plugin_corpus_check_watch_reloads_changed_lint_config
     assert.match(firstTranscript, /\[alpha\/marker\].*alpha active/s);
     assert.doesNotMatch(firstTranscript, /\[beta\/marker\]/);
 
+    // The marker follows the cycle's watch registration, so the helper outside
+    // the project is watched by now and this edit is a change.
     writeSelection(selection, "beta", beta);
     await session.waitForBuilds(2);
     const transcript = session.transcript();

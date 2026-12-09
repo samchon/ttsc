@@ -145,19 +145,25 @@ export function openHostWatchBridge(
       privateStorage: boolean;
     }
   >();
-  // The records signalled since they last registered.
-  const owed = new Set<string>();
-  // The pass a signal was last answered in, and the current pass: a host that
-  // asks per module whether its cache may serve it, Rollup, is answered for
-  // the pass the signal was answered in and the one after it. The delivery
-  // that answers vouches for the project's state, not for the modules the
-  // same pass served before it read that state, and a change that lands
-  // while the host builds is answered by a module late in that very pass; so
-  // the host runs every module once more in the next pass, which registers
-  // them all against the answered state.
+  // The records signalled since they last registered, each with the pass whose
+  // modules the latest of its signals found already settled, if any.
+  const owed = new Map<string, number | undefined>();
+  // The last pass a host that asks per module whether its cache may serve it,
+  // Rollup, is still owed a run of every module; the current pass; and the
+  // last pass a module was settled in, served from the cache on an answer
+  // that nothing was owed or delivered and registered. The delivery that
+  // answers a signal vouches for the project's state, not for the modules its
+  // pass settled before the change was heard, so the rest of that pass runs
+  // them all. A signal raised before any module of the pass was settled left
+  // none of them on the old state, and that pass's runs end the debt. One
+  // raised after, by a change that landed while the host built, finds modules
+  // the pass already served or delivered from the state before it; the host
+  // runs every module once more in the next pass, which registers them all
+  // against the answered state.
   let pass = 0;
   let lastBegin: number | undefined;
-  let answeredIn: number | undefined;
+  let owedThrough: number | undefined;
+  let settledIn: number | undefined;
   // The next move owed to each record, until it is registered again.
   const pending = new Map<string, NodeJS.Timeout>();
   // The records the host's last compile did not depend on, which its watcher
@@ -170,7 +176,7 @@ export function openHostWatchBridge(
     pending.delete(record);
   };
   const signal = (record: string): void => {
-    owed.add(record);
+    owed.set(record, settledIn === pass ? pass : undefined);
     // A signal already owed keeps its schedule, which still lands a move
     // after whatever baseline the host takes next.
     if (pending.has(record)) return;
@@ -235,9 +241,16 @@ export function openHostWatchBridge(
         }
       }
     },
-    owes: (record) =>
-      (answeredIn !== undefined && pass <= answeredIn + 1) ||
-      (record === undefined ? owed.size !== 0 : owed.has(path.resolve(record))),
+    owes(record) {
+      const owes =
+        (owedThrough !== undefined && pass <= owedThrough) ||
+        (record === undefined
+          ? owed.size !== 0
+          : owed.has(path.resolve(record)));
+      // The host may serve a module from its cache on this answer.
+      if (!owes) settledIn = pass;
+      return owes;
+    },
     register(
       file,
       inputs,
@@ -247,6 +260,8 @@ export function openHostWatchBridge(
       requiredSignal = false,
     ) {
       const record = path.resolve(file);
+      // A delivered module is settled in this pass, a repeated delivery too.
+      settledIn = pass;
       // Deliveries with the same immutable input population and pass reuse
       // the established observation. A generation whose later module adds
       // selection inputs publishes a new array, which must update coverage
@@ -267,7 +282,10 @@ export function openHostWatchBridge(
         startedAt !== undefined &&
         startedAt === lastBegin
       ) {
-        answeredIn = pass;
+        owedThrough = Math.max(
+          owedThrough ?? pass,
+          owed.get(record) === pass ? pass + 1 : pass,
+        );
       }
       // The delivery being registered answers every signal owed so far. If it
       // read a state a change since `startedAt` has left, the replacement

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { Worker, threadId } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 
 /**
  * What this runtime's module loader does on its own, read by asking it rather
@@ -139,7 +140,12 @@ export namespace RuntimeLoaderCapabilities {
       }
     }
     try {
-      Atomics.wait(answer, 0, 0, HOOKED_COMMONJS_REQUIRE_PROBE_TIMEOUT_MS);
+      HeldTerminationSignals.wait(
+        answer,
+        0,
+        0,
+        HOOKED_COMMONJS_REQUIRE_PROBE_TIMEOUT_MS,
+      );
     } finally {
       void worker.terminate();
       if (probeId !== undefined)

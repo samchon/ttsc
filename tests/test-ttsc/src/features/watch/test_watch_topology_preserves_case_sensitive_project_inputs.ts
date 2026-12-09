@@ -102,9 +102,7 @@ export const test_watch_topology_preserves_case_sensitive_project_inputs =
       openDirectoryWatch,
       openFileWatch,
       fs.readdirSync,
-      () => {
-        assert.fail("positional inputs must not query compiler membership");
-      },
+      () => [source],
     );
     subscriptions.set(topology, watchers);
     try {

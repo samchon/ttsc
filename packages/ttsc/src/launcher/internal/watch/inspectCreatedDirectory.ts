@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
+import { compilerMayReadName } from "./compilerMayReadName";
 
 /**
  * Whether a directory that appeared below a watched one can already hold
@@ -59,9 +59,11 @@ export function inspectCreatedDirectory(
       if (entry.isDirectory()) pending.push(location);
       else if (
         !entry.isFile() ||
-        ProjectInputWatchRules.projectInputPathMayAffectProgram(location) ||
-        extensions.has(path.extname(location).toLowerCase()) ||
-        mapped.some((suffix) => entry.name.toLowerCase().endsWith(suffix))
+        compilerMayReadName(
+          location,
+          (extension) => extensions.has(extension),
+          mapped,
+        )
       )
         return { directories, holds: true };
     }

@@ -14,10 +14,11 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *
  * 1. Watch a consumer importing two pnpm workspace packages, each with its own
  *    lint config, a debugger statement and, in one, a strict-mode error.
- * 2. Fix one package through its own config and source, then the other.
+ * 2. Fix one package through its own config and source, then the other: the
+ *    consumer's own result stands without asking its host again.
  * 3. Remove the packages from the workspace manifest, then restore them.
  *
- * @evidence contracts/testing.md#behavioral-verification The real watch prints each package's own findings under its config header, rechecks after edits outside the consumer's Program, lints the siblings with the consumer's rules once the manifest no longer lists them, and delegates again after the manifest returns.
+ * @evidence contracts/testing.md#behavioral-verification The real watch prints each package's own findings under its config header, rechecks after edits outside the consumer's Program without asking the consumer's own host again, lints the siblings with the consumer's rules once the manifest no longer lists them, and delegates again after the manifest returns.
  * @evidence contracts/testing.md#independent-expectations Authored debugger statements, an untyped parameter visible only under the package's strict config and the consumer's no-var rule fix each cycle's expected findings independently of the launcher.
  * @evidence contracts/testing.md#distinguishing-cases Package-local config and source edits, a second package's config edit, and manifest removal and restoration each change a different input owner; a quiet interval after the first cycle shows the delegated watches do not loop.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner invokes this named export against the checkout CLI and the workspace-linked native lint package.
@@ -92,10 +93,17 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
 
   const session = new WatchSession(root, {
     args: ["--noEmit"],
-    env: { PATH: goPath(), TTSC_CACHE_DIR: SHARED_PLUGIN_CACHE_DIR },
+    env: {
+      PATH: goPath(),
+      TTSC_CACHE_DIR: SHARED_PLUGIN_CACHE_DIR,
+      TTSC_WATCH_DEBUG_INPUTS: "1",
+    },
   });
   let builds = 0;
+  // The last cycle's whole transcript, debug lines included.
+  let raw = "";
   const cycle = async (edit?: () => void): Promise<string> => {
+    const mark = session.transcript().length;
     edit?.();
     await session.waitForBuilds(builds + 1);
     await session.waitForIdle();
@@ -103,8 +111,17 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     builds = transcript.match(
       /\[ttsc\] watch build (?:complete|failed)/g,
     )!.length;
-    return transcript.slice(transcript.lastIndexOf("[ttsc] rebuilding at"));
+    raw = transcript.slice(mark);
+    return transcript
+      .slice(transcript.lastIndexOf("[ttsc] rebuilding at"))
+      .split(/\r?\n/)
+      .filter((line) => !line.includes("[ttsc:debug] "))
+      .join("\n");
   };
+  const replies = (text: string): { pid: number; plugin: string }[] =>
+    [...text.matchAll(/\[ttsc:debug\] resident reply (\{.*\})/g)].map((match) =>
+      JSON.parse(match[1]!),
+    );
   try {
     const first = await cycle();
     assert.match(first, /\[ttsc\] watch build failed/, first);
@@ -113,6 +130,8 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.match(first, /fixture-source[/\\]tsconfig\.json/, first);
     assert.match(first, /fixture-link[/\\]tsconfig\.json/, first);
     assert.doesNotMatch(first, /\[no-var\]/, first);
+    // The consumer's own host answers first; its delegated projects follow.
+    const consumer = replies(raw)[0]!.pid;
     // Registering and verifying the delegated watches starts no cycle.
     await session.waitForQuiet();
 
@@ -129,6 +148,13 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.match(source, /fixture-link[/\\]tsconfig\.json/, source);
     assert.doesNotMatch(source, /fixture-source[/\\]tsconfig\.json/, source);
     assert.doesNotMatch(source, /TS7006|\[no-var\]/, source);
+    // Nothing the consumer reads changed, so its own result stands and its
+    // host is not asked again.
+    assert.match(raw, /\[ttsc:debug\] cycle \{"delegated":true\}/, raw);
+    assert.ok(
+      replies(raw).every((reply) => reply.pid !== consumer),
+      raw,
+    );
 
     const linked = await cycle(() =>
       write("packages/fixture-link/lint.config.ts", lintConfig("off")),

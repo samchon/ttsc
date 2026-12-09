@@ -8,6 +8,7 @@ import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 import { writeRuntimeManifest } from "../../../../../packages/ttsc/src/launcher/internal/runtime/writeRuntimeManifest";
+import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 
 /**
  * Verifies that managed runtime control files stay within the qualified run.
@@ -48,6 +49,11 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
   const start = () =>
     RuntimeDependencyPrebuild.start({
       ...params,
+      // The run's orphan store sits beside its build store, as a run names it.
+      orphanCacheDir: path.join(
+        system,
+        SourceBuildCacheLayout.ORPHAN_CACHE_DIRNAME,
+      ),
       projectRoot: project,
       systemProjectRoots: [project],
       environment: (file) => {

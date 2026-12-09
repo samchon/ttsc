@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
+import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
-import { readJsoncFile } from "../project/readJsoncFile";
+import { packageManifestProjection } from "../input/packageManifestProjection";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
@@ -27,19 +30,29 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *
  * - Root membership: the compiler expands `include` by listing directories. The
  *   listing of every directory below each include base is recorded, so any
- *   entry added or removed there is a changed answer. Descent skips what the
- *   compiler's wildcards never enter: names starting with a dot, and the
- *   implicitly excluded package directories when no config of the chain
- *   declares `exclude`.
+ *   entry added or removed there is a changed answer. A listing is taken after
+ *   the compile, so a directory whose entries moved after the clock reference
+ *   minted before the compile leaves nothing recorded: its listing may hold an
+ *   entry that compile never read. Descent skips only what the compiler's
+ *   matcher never enters below a wildcard: hidden and package directories,
+ *   unless a later literal of an include names one, and directories a literal
+ *   `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
- *   ancestor `package.json`, present or absent, is recorded.
- * - Automatic type inclusion: when no config of the chain declares `types`, the
- *   compiler lists every ancestor `node_modules/@types`, so those listings, or
- *   their absence, are recorded.
+ *   ancestor `package.json`, present or absent, is recorded. Beside the whole
+ *   text of each manifest read as package metadata, the members the compiler
+ *   reads are hashed (`packageManifestProjection`), so an edit to any other
+ *   member, such as `scripts`, is not a changed answer. A `package.json` the
+ *   Program itself lists, imported as a JSON module, is checked and emitted
+ *   whole, so it gets no projection and any edit to it is a changed answer.
+ * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
+ *   type root, the declared `typeRoots` or else every ancestor
+ *   `node_modules/@types`, and reads the manifest of each package there, so
+ *   those listings and manifests, or their absence, are recorded. Any other
+ *   `types` value names its packages, whose resolution the trace reports.
  *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, and directory listings are recorded whole rather than filtered by a guessed pattern.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the query output; one listing per directory below the include bases; one content witness per read file through the shared session, which reuses rows of unchanged files.
@@ -55,7 +68,15 @@ export namespace CompilerTraceObservations {
    *   --listFiles --traceResolution` run with the build's own arguments.
    * @param props.configPaths The project's config chain, base configs first.
    * @param props.configInputs Further files the config chain read.
+   * @param props.compilerArgs The build's compiler arguments; restating the
+   *   type options leaves the population unrecorded.
    * @param props.contents The content session hashing files as compiler text.
+   * @param props.manifests Receives, by path, the projection of each
+   *   `package.json` read as package metadata and not listed in the Program,
+   *   taken from the bytes its recorded hash names.
+   * @param props.manifestLine The line of the pinned compiler whose decoder
+   *   read those manifests; without it no projection is taken, since only a
+   *   pinned decoder's members are known.
    * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
@@ -69,7 +90,10 @@ export namespace CompilerTraceObservations {
     output: string;
     configPaths: readonly string[];
     configInputs: readonly string[];
+    compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
+    manifests?: Record<string, string>;
+    manifestLine?: CompilerTarget.Line;
   }):
     | Record<string, ITtscCompilerTransformation.IInputObservation>
     | undefined {
@@ -98,7 +122,19 @@ export namespace CompilerTraceObservations {
     output: string;
     configPaths: readonly string[];
     configInputs: readonly string[];
+    compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
+    /**
+     * Receives, by path, the projection of each `package.json` read as package
+     * metadata and not listed in the Program, taken from the bytes its recorded
+     * hash names (`packageManifestProjection`) under {@link manifestLine}.
+     */
+    manifests?: Record<string, string>;
+    /**
+     * The line of the pinned compiler that read the manifests, without which
+     * none is projected.
+     */
+    manifestLine?: CompilerTarget.Line;
   }): Generator<
     void,
     Record<string, ITtscCompilerTransformation.IInputObservation> | undefined
@@ -145,6 +181,11 @@ export namespace CompilerTraceObservations {
         listed.push(path.resolve(line));
     }
     if (listed.length === 0) return undefined;
+    const project = compilerIncludeDirectories(
+      props.configPaths,
+      props.compilerArgs,
+    );
+    if (project === undefined) return undefined;
 
     // The files the Program read, the config chain and every package.json the
     // compiler found carry their content and physical path.
@@ -168,6 +209,13 @@ export namespace CompilerTraceObservations {
         if (parent === directory) break;
         directory = parent;
       }
+    // Automatic type inclusion lists each type root and reads the manifest of
+    // every package there, which can withdraw it.
+    for (const root of project.typeRoots) {
+      list(root, undefined, at, props.contents);
+      for (const name of at(root).accessibleEntries?.directories ?? [])
+        read.add(path.join(root, name, "package.json"));
+    }
     const members = new Set(listed);
     const population = [...read];
     for (let start = 0; start < population.length; start += 256) {
@@ -188,67 +236,45 @@ export namespace CompilerTraceObservations {
         observation.readFile = { ok: true, hash };
         observation.realpath = { ok: true, path: physical! };
         delete observation.fileExists;
+        // A manifest the Program imports as a module is checked and emitted
+        // whole, so only its whole text stands for it.
+        if (
+          props.manifests !== undefined &&
+          props.manifestLine !== undefined &&
+          path.basename(file) === "package.json" &&
+          !members.has(file)
+        )
+          recordManifest(file, hash, props.manifestLine, props.manifests);
       }
     }
 
-    // Root membership and automatic type inclusion are directory listings.
-    const declared = props.configPaths
-      .map((config) => {
-        try {
-          return readJsoncFile(config) as {
-            include?: unknown;
-            exclude?: unknown;
-            files?: unknown;
-            compilerOptions?: { types?: unknown; typeRoots?: unknown };
-          };
-        } catch {
-          return {};
-        }
-      })
-      .reverse();
-    const configIndex = declared.findIndex(
-      (config) => config.include !== undefined || config.files !== undefined,
-    );
-    const owner =
-      configIndex === -1
-        ? path.resolve(props.configPaths.at(-1)!)
-        : path.resolve([...props.configPaths].reverse()[configIndex]!);
-    const include =
-      configIndex === -1
-        ? ["**/*"]
-        : Array.isArray(declared[configIndex]!.include)
-          ? (declared[configIndex]!.include as unknown[]).filter(
-              (entry): entry is string => typeof entry === "string",
-            )
-          : declared[configIndex]!.files === undefined
-            ? ["**/*"]
-            : [];
-    const excluding = declared.some((config) => config.exclude !== undefined);
-    for (const pattern of include) {
-      const segments = pattern.split(/[\\/]/);
-      const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
-      const base = path.resolve(
-        path.dirname(owner),
-        ...(wildcard === -1 ? segments : segments.slice(0, wildcard)),
-      );
-      list(base, wildcard !== -1, excluding, at);
-    }
-    if (
-      !declared.some(
-        (config) =>
-          config.compilerOptions?.types !== undefined ||
-          config.compilerOptions?.typeRoots !== undefined,
-      )
-    )
-      for (let directory = path.dirname(owner); ; ) {
-        const types = path.join(directory, "node_modules", "@types");
-        if (fs.existsSync(types)) list(types, false, true, at);
-        else at(types).directoryExists = false;
-        const parent = path.dirname(directory);
-        if (parent === directory) break;
-        directory = parent;
-      }
+    // Root membership is a directory listing.
+    for (const { base, recursive } of project.includes)
+      list(base, recursive ? project.descends : undefined, at, props.contents);
     return observations;
+  }
+
+  /**
+   * Record the projection of the manifest at `file` under `line` when the bytes
+   * read now are the ones `hash` names. A manifest that moved since its hash
+   * was taken, or that cannot be read, gets none, and its whole text alone
+   * stands for it.
+   */
+  function recordManifest(
+    file: string,
+    hash: string,
+    line: CompilerTarget.Line,
+    manifests: Record<string, string>,
+  ): void {
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(file);
+    } catch {
+      return;
+    }
+    if (compilerInputTextHash(bytes) !== hash) return;
+    const projection = packageManifestProjection(bytes, line);
+    if (projection !== undefined) manifests[file] = projection;
   }
 
   /**
@@ -368,34 +394,30 @@ export namespace CompilerTraceObservations {
   );
 
   /**
-   * Record the listing of `root`, and of every directory below it that a
-   * wildcard could enter when `recursive`.
+   * Record the listing of `root`, and of every directory below it that
+   * `descends` lets the walk enter, when given. Each listing must be the one
+   * the compile read: its directory's entries must not have moved since the
+   * clock reference, which `contents` checks after the listing is taken.
    */
   function list(
     root: string,
-    recursive: boolean,
-    excluding: boolean,
+    descends: ((directory: string, name: string) => boolean) | undefined,
     at: (file: string) => ITtscCompilerTransformation.IInputObservation,
+    contents: RuntimeInputContents.Session,
   ): void {
     const pending = [root];
     while (pending.length !== 0) {
       const directory = pending.pop()!;
       const entries = listCompilerEntries(directory);
+      contents.settleDirectory(directory);
       if (entries === undefined) {
         at(directory).directoryExists = false;
         continue;
       }
       at(directory).accessibleEntries = entries;
-      if (!recursive) continue;
+      if (descends === undefined) continue;
       for (const name of entries.directories)
-        if (
-          !name.startsWith(".") &&
-          (excluding ||
-            !["node_modules", "bower_components", "jspm_packages"].includes(
-              name,
-            ))
-        )
-          pending.push(path.join(directory, name));
+        if (descends(directory, name)) pending.push(path.join(directory, name));
     }
   }
 }

@@ -11,9 +11,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { requestRuntimeEmit } from "../../internal/runtime-adoption-actor";
 
 /**
- * Register returns an adopted system build or leaves a recoverable run.
+ * Verifies a registered entry returns a system build it adopted when it exits,
+ * or leaves a run the next register host recovers, so the parked build is never
+ * lost.
  *
- * @evidence contracts/testing.md#behavioral-verification The native register entry takes a parked build. Normal exit returns it, a project in the lock tree defers cleanup without changing that tree, and the next register host recovers a process killed after emitting an imported project marker.
+ * 1. An entry adopts the parked build into its system run and exits normally: the
+ *    build is parked again with its exact bytes.
+ * 2. With a project marker in the lock tree, the exit defers cleanup and leaves
+ *    that tree unchanged; the next normal exit parks the build again.
+ * 3. A process killed after emitting an imported project marker leaves its run,
+ *    which the guard protects once the marker is edited; the next normal exit
+ *    parks the build again.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The native register entry takes a parked build, asking the preloaded fixture actor over a process event rather than a global. Normal exit returns it, a project in the lock tree defers cleanup without changing that tree, and the next register host recovers a process killed after emitting an imported project marker.
  * @evidence contracts/testing.md#independent-expectations Authored stdout, status seven, unchanged lock contents, and exact parked JavaScript bytes are checked directly. Adopters cannot silently build replacement output.
  * @evidence contracts/testing.md#distinguishing-cases A file blocks project-local placement independently of permissions. The register entry selects the system guard and store. Lock projects, edited emit markers, abrupt death and ordinary release exercise distinct ownership paths.
  * @evidence contracts/testing.md#execution-ownership Bounded Node children invoke installed native TypeScript and join sequentially before the shared fixture tree is inspected. The fixture unlinks its package junction before removing the tree.
@@ -34,8 +44,15 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
     "../../../../../packages/ttsc/src/register.ts",
     import.meta.url,
   ).href;
+  // The host runs ttsc from its TypeScript sources, which its own hooks then
+  // serve: a deferred barrel first required inside a hook would be served by
+  // that hook while it loads, and read half-loaded. Both are loaded first.
   const buildPath = new URL(
     "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeBuildPath.ts",
+    import.meta.url,
+  ).href;
+  const servePath = new URL(
+    "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeServePath.ts",
     import.meta.url,
   ).href;
   const actor = new URL(
@@ -46,13 +63,17 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
     "../../../../../packages/ttsc/src/launcher/internal/runtime/interopProbe.ts",
     import.meta.url,
   ).href;
-  // Supply the installed probe's authored source without building packages.
+  // Supply the installed probe's authored source without building packages,
+  // and answer the entry's adoption request, which Node's process event
+  // delivers synchronously.
   const bootstrap =
     "data:text/javascript," +
     encodeURIComponent(
       `import { registerHooks } from "node:module";
       import { requestRuntimeEmit } from ${JSON.stringify(actor)};
-      globalThis.adoptFixtureBuild = requestRuntimeEmit;
+      process.on(${JSON.stringify(ADOPT_EVENT)}, (request) => {
+        request.emitted = requestRuntimeEmit(request.store, request.run, false, request.system);
+      });
       registerHooks({
         resolve(specifier, context, nextResolve) {
           return nextResolve(specifier === ${JSON.stringify(probeSource.replace(/\.ts$/, ".js"))}
@@ -116,22 +137,27 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
     fs.writeFileSync(
       entry,
       `import metadata = require("./copied/package.json");
-       declare const process: { argv: string[]; pid: number; exitCode?: number; kill(pid: number, signal: string): void };
+       declare const process: { argv: string[]; pid: number; exitCode?: number; kill(pid: number, signal: string): void; emit(event: string, request: object): boolean };
        declare function require(name: string): {
          readdirSync(directory: string): string[];
          writeFileSync(file: string, content: string): void;
          writeSync(fd: number, content: string): void;
        };
-       declare function adoptFixtureBuild(store: string, run: string, build: boolean, system: string): string;
        if (metadata.name !== "copied-project") throw new Error("wrong JSON import");
        const fs = require("node:fs");
        const index = ${JSON.stringify(index)};
        const [run, ...other] = fs.readdirSync(index);
        if (!run?.startsWith("register-") || other.length)
          throw new Error("expected the registered entry's one system run");
-       fs.writeSync(1, adoptFixtureBuild(
-         ${JSON.stringify(store)}, index + ${JSON.stringify(path.sep)} + run, false, ${JSON.stringify(runtime)}
-       ) + "\\n");
+       const request = {
+         store: ${JSON.stringify(store)},
+         run: index + ${JSON.stringify(path.sep)} + run,
+         system: ${JSON.stringify(runtime)},
+         emitted: undefined as string | undefined,
+       };
+       if (!process.emit(${JSON.stringify(ADOPT_EVENT)}, request) || request.emitted === undefined)
+         throw new Error("the fixture actor did not answer");
+       fs.writeSync(1, request.emitted + "\\n");
        if (process.argv[2] === "protect-lock") {
          fs.writeFileSync(${JSON.stringify(lockMarker)}, ${JSON.stringify(markerContents)});
          fs.writeFileSync(${JSON.stringify(lockSnapshot)}, JSON.stringify(fs.readdirSync(${JSON.stringify(retired)}).sort()));
@@ -150,6 +176,8 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
           bootstrap,
           "--import",
           buildPath,
+          "--import",
+          servePath,
           "--import",
           register,
           entry,
@@ -247,3 +275,6 @@ export function test_register_preserves_adopted_system_build_on_exit(): void {
     fs.rmSync(root, { recursive: true });
   }
 }
+
+/** The process event a registered entry asks the fixture actor to adopt on. */
+const ADOPT_EVENT = "ttsc-fixture:adopt";

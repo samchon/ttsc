@@ -2,6 +2,7 @@ package driver
 
 import (
   "context"
+  "strings"
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -99,7 +100,8 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
 // Apply sets the in-memory content of one file and incrementally updates the
 // resident program. absPath must identify an existing resident member, and the
 // caller must satisfy native UpdateProgram's single-changed-file precondition.
-// True means the new generation reused old program data; false selects full
+// True means the new generation reused old program data, or that the content
+// equals the parsed text and the generation stays; false selects full
 // reconstruction. Native parse/reference/package-redirect checks decide this,
 // not import graph equality alone. The driver facade itself remains stable.
 //
@@ -108,8 +110,8 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's update result determines reuse, with no filename-specific bypass or invented success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains true and false reuse results following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
-// @evidence contracts/performance.md#efficient-algorithms Overlay/key setup processes path bytes; SourceFile may run pending linked hooks before indexed lookup. Native update reads/parses the edited member and either clones file collections and initializes a new checker pool while sharing eligible data, or performs full reconstruction. File/reference/source populations and native host work therefore remain costs even on a reused-data result.
-// @evidence contracts/performance.md#reuse-equivalent-work Under the caller's existing-member/single-change contract, native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse. Every successful result is a new Program generation; transformed mutable AST reuse is not supported by this type-check session contract.
+// @evidence contracts/performance.md#efficient-algorithms Overlay/key setup processes path bytes; SourceFile may run pending linked hooks before indexed lookup. Native update reads/parses the edited member and either clones file collections and initializes a new checker pool while sharing eligible data, or performs full reconstruction, which reads every member's text but parses only members whose text changed or that this generation lacked. File/reference/source populations and native host work therefore remain costs even on a reused-data result.
+// @evidence contracts/performance.md#reuse-equivalent-work Under the caller's existing-member/single-change contract, native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse. Every successful result other than an unchanged save is a new Program generation; transformed mutable AST reuse is not supported by this type-check session contract.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A returned replacement releases the old checker lease before acquiring/installing the new checker and host. Current native data and uncapped overlay text remain session-owned, with earlier generation data possibly shared or retained by other aliases; lease replacement does not bound bytes or reclaim all old state. Close and caller ownership govern later release.
 func (s *Session) Apply(absPath, content string) bool {
   s.overlay.Set(absPath, content)
@@ -117,15 +119,27 @@ func (s *Session) Apply(absPath, content string) bool {
   // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
   // pending ProgramPlugin and mutate the very generation being updated.
   if file := s.sourceFile(absPath); file != nil {
+    // A save that left the text as parsed changes nothing; a new generation
+    // would only re-parse the file and withdraw diagnostic reuse (#2011). The
+    // disk read that parsed it dropped a UTF-8 byte order mark the buffer may
+    // keep.
+    if strings.TrimPrefix(file.Text(), sourcePreambleBOM) == strings.TrimPrefix(content, sourcePreambleBOM) {
+      return true
+    }
     name = string(file.FileName())
   }
   changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   newHost := projectHost(s.prog.hosts, s.cwd, s.prog.FS)
-  // The second result is the changed file as newHost parsed it, returned so a
-  // host with a parse cache can release it; this host parses without one.
-  newProg, _, reused := shimcompiler.UpdateProgram(s.prog.TSProgram, changed, newHost)
+  // An edit that moves imports reconstructs the Program; it takes every file
+  // this generation parsed that still reads the same, as tsc's watch does,
+  // rather than parsing the whole Program again. The second result is the
+  // changed file as parsed, returned so a host with a parse cache can release
+  // it; lending owns no cache to release.
+  updateHost, endLending := s.prog.lend(newHost)
+  newProg, _, reused := shimcompiler.UpdateProgram(s.prog.TSProgram, changed, updateHost)
+  endLending()
   if newProg != nil {
     e2etrace.Program("program-construction", "driver-update", "constructor-returned", reused, newProg)
     if s.prog.checkerRelease != nil {
@@ -133,6 +147,8 @@ func (s *Session) Apply(absPath, content string) bool {
     }
     checker, release := newProg.GetTypeChecker(context.Background())
     s.prog.TSProgram = newProg
+    // The previous generation's answer would keep its Program reachable.
+    s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
     s.prog.Checker = checker
     s.prog.checkerRelease = release
     s.prog.Host = newHost

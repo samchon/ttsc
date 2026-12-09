@@ -74,6 +74,7 @@ export function test_compilertraceobservations_record_what_tsc_reports(): void {
     output: result.stdout,
     configPaths: [config],
     configInputs: [],
+    compilerArgs: [],
     contents: recording,
   });
   recording.close();

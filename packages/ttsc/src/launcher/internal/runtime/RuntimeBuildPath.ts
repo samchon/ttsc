@@ -23,6 +23,7 @@ export { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheF
 export { resolveSourceBuildCachePaths } from "../../../plugin/internal/source/resolveSourceBuildCachePaths";
 export { buildSingleRootProject } from "../buildSingleRootProject";
 export { runtimeCompilerArgs } from "../runtimeCompilerArgs";
+export { runtimeEmitProfile } from "../runtimeEmitProfile";
 export { DependencyBuildAdmission } from "./DependencyBuildAdmission";
 export { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 export { OwnedProjectSource } from "./OwnedProjectSource";

@@ -211,6 +211,7 @@ function resolveWithinProject(
     // and deferred to its transform's own proof: the answer never read it.
     const deferred = new Set(loaded.deferredHostInputs);
     const answer = {
+      discoveryManifestProjections: loaded.discoveryManifestProjections,
       hostInputHashes: loaded.hostInputHashes,
       hostInputRealpaths: loaded.hostInputRealpaths,
       hostInputs: loaded.hostInputs.filter((input) => !deferred.has(input)),

@@ -101,6 +101,16 @@ func HandleNoEmitOptions(p0 context.Context, p1 tsccompiler.ProgramLike, p2 []*t
   return tsccompiler.HandleNoEmitOptions(p0, p1, p2, p3)
 }
 
+func IncrementalDiagnostics(p0 context.Context, p1 *tsccompiler.Program, p2 *tsccompiler.IncrementalProgram) (*tsccompiler.IncrementalProgram, []*tscast.Diagnostic) {
+  return tsccompiler.IncrementalDiagnostics(p0, p1, p2)
+}
+
+type IncrementalProgram = tsccompiler.IncrementalProgram
+
+func LendParsedFiles(p0 *tsccompiler.Program, p1 tsccompiler.CompilerHost) (tsccompiler.CompilerHost, func()) {
+  return tsccompiler.LendParsedFiles(p0, p1)
+}
+
 type LibFile = tsccompiler.LibFile
 
 // NewCachedFSCompilerHost holds the bridge function: its signature uses a type no bridge
@@ -113,6 +123,10 @@ var NewCompilerHost = tsccompiler.NewCompilerHost
 
 func NewHost(p0 tsctspath.RootedDirectoryPath, p1 tscvfs.FS, p2 tsctspath.RootedDirectoryPath) tsccompiler.CompilerHost {
   return tsccompiler.NewHost(p0, p1, p2)
+}
+
+func NewIncrementalProgram(p0 *tsccompiler.Program, p1 *tsccompiler.IncrementalProgram) *tsccompiler.IncrementalProgram {
+  return tsccompiler.NewIncrementalProgram(p0, p1)
 }
 
 func NewProgram(p0 tsccompiler.ProgramOptions) *tsccompiler.Program {

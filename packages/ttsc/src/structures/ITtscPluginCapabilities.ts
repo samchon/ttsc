@@ -165,6 +165,24 @@ export interface ITtscPluginCapabilities {
    */
   residentCheck?: boolean;
 
+  /**
+   * Whether a transform-stage host implements the newline-delimited
+   * `transform-serve` protocol.
+   *
+   * Each request carries one generation's `transform` arguments and the
+   * variables that invocation sets for itself (its temporary directories and
+   * compilation-snapshot document); the host answers with the status, standard
+   * output and standard error a `transform` process would have produced, and
+   * may keep its Program across requests to answer the next one sooner.
+   * `TtscCompiler.transformAsync` then sends repeated generations of an
+   * otherwise identical invocation to one resident host and runs the
+   * `transform` command when the host is busy or fails. The synchronous
+   * `transform` never uses it.
+   *
+   * @default false
+   */
+  residentTransform?: boolean;
+
   /** Whether a check host can delegate reached pnpm projects to the CLI. */
   workspaceProjectChecks?: true;
 

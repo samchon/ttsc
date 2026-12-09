@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Deliver its changed bytes and require the original declared source path.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source WatchTopology and directory adapter register physical paths and reconstruct a lexical source callback from a supplied observer event.
- * @evidence contracts/testing.md#independent-expectations Authored physical and alias roots establish the independently expected registration and report paths; a throwing compiler reader pins the positional branch.
+ * @evidence contracts/testing.md#independent-expectations Authored physical and alias roots establish the independently expected registration and report paths; a stub compiler listing answers the project's one declared source.
  * @evidence contracts/testing.md#distinguishing-cases Physical subscription spelling and lexical report spelling differ under an independently checked native directory alias. Alias preparation must succeed; its failure is not product behavior or successful coverage. This unit does not observe OS delivery.
  * @evidence contracts/testing.md#execution-ownership This source unit executes actual path planning and callback classification through recorded subscriptions, with no compiler process or native observer.
  */
@@ -73,9 +73,7 @@ export const test_watch_topology_registers_physical_watch_paths =
       openDirectoryWatch,
       openFileWatch,
       fs.readdirSync,
-      () => {
-        assert.fail("positional inputs must not query compiler membership");
-      },
+      () => [source],
     );
     try {
       topology.refresh(false);

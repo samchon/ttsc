@@ -58,6 +58,12 @@ type hostOptions struct {
 
   // failureInputs receives the loader's actual pre-Program recovery graph.
   failureInputs func(*driver.TransformGraph)
+  // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
+  // IncrementalDiagnostics; resident check-serve sets it (#2011).
+  incrementalDiagnostics bool
+  // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
+  // dropped Program, whose unchanged files its reload takes.
+  lendFrom *driver.Program
 }
 
 // transformResult is the JSON envelope written to stdout by RunTransform.
@@ -383,20 +389,32 @@ func RunTransform(args []string) int {
 // @evidence contracts/portability.md#os-neutral-implementation TypeScript, source-map, dependency and graph coordinates use their shared cwd-relative/absolute-fallback TransformOutputKey presentation; reported host-input hashes and realpaths retain their separate native path identities. Native compiler/observer owners supply case and filesystem semantics rather than one universal key policy for every envelope field; supplied streams require no global descriptor replacement.
 // @evidence contracts/performance.md#efficient-algorithms Admission/loading, pre-hook graph construction and linked mutation precede one text/map print per resident source on success. Costs include native resolution/proof collection and sorting, printer trivia/handlers, mapping/JSON serialization and authored-region correction, contributor/dependency aggregation, host-observation copies and diagnostic conversion. One final envelope encoding still adds output-sized bytes/string storage and stream work; neither a single encode nor direct adjacency bounds the whole invocation to one cheap pass.
 // @evidence contracts/performance.md#reuse-equivalent-work One compiler generation supplies original observations, transformed ASTs, host inputs, and latched plugin declarations, preserving their shared producer identity.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A loaded Program's checker lease is returned by defer on response success and failure. Recovery graph/proof maps, transformed strings, corrected maps and JSON bytes can overlap until local references leave scope; Close does not immediately destroy all Program or observer state. Caller streams can retain delivered output, and this response path enforces no source, graph or output-byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A loaded Program's checker lease is returned once the response is written or has failed. Recovery graph/proof maps, transformed strings, corrected maps and JSON bytes can overlap until local references leave scope; Close does not immediately destroy all Program or observer state. Caller streams can retain delivered output, and this response path enforces no source, graph or output-byte cap.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
   opts, ok := parseHostOptions("transform", args, stdout, stderr)
   if !ok {
     return 2
   }
+  status, prog := transformProject(opts)
+  if prog != nil {
+    _ = prog.Close()
+  }
+  return status
+}
+
+// transformProject runs one transform generation: it writes the envelope to
+// opts.stdout and diagnostics to opts.stderr and returns the command status
+// with the Program it loaded, which the caller owns and must close. One-shot
+// transform closes it at once; resident transform-serve keeps it for the next
+// generation. A rejected load returns status 2 with no envelope and no Program.
+func transformProject(opts hostOptions) (int, *driver.Program) {
   out := transformResult{TypeScript: map[string]string{}}
   opts.failureInputs = func(graph *driver.TransformGraph) { out.Graph = graph }
   prog, _, diags, ok := loadUtilityProgramWithDiagnostics(opts)
   if !ok {
-    return 2
+    return 2, nil
   }
   if prog != nil {
-    defer prog.Close()
     // The same failed Program owns the missing resolution candidates needed
     // for recovery. Capture them before closing it or applying mutations.
     out.Graph = driver.NewTransformGraph(prog, opts.cwd)
@@ -464,16 +482,16 @@ func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
   data, err := json.Marshal(out)
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: transform response encoding failed: %v\n", err)
-    return 3
+    return 3, prog
   }
   if _, err := fmt.Fprintln(opts.stdout, string(data)); err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: transform response write failed: %v\n", err)
-    return 3
+    return 3, prog
   }
   if len(diags) != 0 {
-    return 2
+    return 2, prog
   }
-  return 0
+  return 0, prog
 }
 
 // parseHostOptions parses the standard flag set for the given subcommand name.
@@ -677,15 +695,17 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
   defer restoreEnv()
 
   prog, diags, err := driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
-    ForceEmit:          opts.emit,
-    ForceNoEmit:        opts.noEmit,
-    OutDir:             opts.outDir,
-    SemanticConfigPath: os.Getenv(driver.SemanticConfigPathEnv),
-    SingleThreaded:     opts.singleThreaded,
-    Checkers:           opts.checkers,
-    TsgoArgs:           opts.tsgoArgs,
-    FS:                 opts.fs,
-    OnFailureInputs:    opts.failureInputs,
+    ForceEmit:              opts.emit,
+    ForceNoEmit:            opts.noEmit,
+    OutDir:                 opts.outDir,
+    SemanticConfigPath:     os.Getenv(driver.SemanticConfigPathEnv),
+    SingleThreaded:         opts.singleThreaded,
+    Checkers:               opts.checkers,
+    TsgoArgs:               opts.tsgoArgs,
+    FS:                     opts.fs,
+    OnFailureInputs:        opts.failureInputs,
+    IncrementalDiagnostics: opts.incrementalDiagnostics,
+    LendFrom:               opts.lendFrom,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)
