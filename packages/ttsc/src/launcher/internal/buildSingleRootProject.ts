@@ -16,11 +16,10 @@ import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
-import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
-import { pruneCacheFileRoot } from "../../plugin/internal/source/pruneCacheFileRoot";
 import { recordCacheFileUse } from "../../plugin/internal/source/recordCacheFileUse";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
+import { KeptPrivateConfig } from "./KeptPrivateConfig";
 import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
 import { buildSingleRootInMemory } from "./buildSingleRootInMemory";
 import { DependencyBuildGeneration } from "./runtime/DependencyBuildGeneration";
@@ -211,7 +210,7 @@ export function buildSingleRootProject(props: {
         SingleRootConfigPlacement.checkedDirectory(configDir);
     if (
       !props.checked ||
-      preservesConfigTypeSearch(attemptedDirectory, configDir)
+      KeptPrivateConfig.preservesTypeSearch(attemptedDirectory, configDir)
     )
       placement = acquire(attemptedDirectory);
   } catch (error) {
@@ -307,8 +306,8 @@ export function buildSingleRootProject(props: {
  * use is recorded only once no capture of the build can still read its stamps
  * (`compile`), since a capture refuses an input that moved after the store's
  * clock reference. That part lies below the owning config whatever the run's
- * cache root is (`SingleRootConfigPlacement`), so it is collected here, where
- * configs are kept, as the run collects its own root.
+ * cache root is (`KeptPrivateConfig`), so it is collected there, where configs
+ * are kept, as the run collects its own root.
  */
 function keepConfig(
   props: Parameters<typeof buildSingleRootProject>[0],
@@ -316,55 +315,20 @@ function keepConfig(
   overlay: () => string,
 ): string | undefined {
   try {
-    const file = keptConfigFile(props, readOriginal());
-    if (file === undefined) return undefined;
-    const directory = path.dirname(file);
-    pruneCacheFileRoot(directory);
-    const text = overlay();
-    let held: string | undefined;
-    try {
-      held = fs.readFileSync(file, "utf8");
-    } catch (error) {
-      if (!RuntimeFilesystem.isMissingPathError(error)) return undefined;
-    }
-    if (held === text) return file;
-    fs.mkdirSync(directory, { recursive: true });
-    // Published by a rename, so a concurrent run reads one whole config.
-    const staging = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-    fs.writeFileSync(staging, text, { encoding: "utf8", flag: "wx" });
-    try {
-      fs.renameSync(staging, file);
-    } catch (error) {
-      fs.rmSync(staging, { force: true });
-      throw error;
-    }
-    return file;
+    const original = readOriginal();
+    return KeptPrivateConfig.keep(
+      path.dirname(original.path),
+      `.ttsx-${props.role}.${crypto
+        .createHash("sha256")
+        .update(JSON.stringify([original.path, props.source]))
+        .digest("hex")
+        .slice(0, 32)}.tsconfig.json`,
+      overlay(),
+    );
   } catch {
-    // An unwritable cache keeps the build to a per-run config.
+    // An unreadable config keeps the build to a per-run config.
     return undefined;
   }
-}
-
-/**
- * Where the root's kept config goes: named by the owning config and the root,
- * in the `ttsx-configs` part of the cache root below the owning config, or
- * `undefined` when that part would change the config's type search.
- */
-function keptConfigFile(
-  props: Parameters<typeof buildSingleRootProject>[0],
-  original: ReturnType<typeof readProjectConfig>,
-): string | undefined {
-  const configDir = path.dirname(original.path);
-  const directory = SingleRootConfigPlacement.keptDirectory(configDir);
-  if (!preservesConfigTypeSearch(directory, configDir)) return undefined;
-  return path.join(
-    directory,
-    `.ttsx-${props.role}.${crypto
-      .createHash("sha256")
-      .update(JSON.stringify([original.path, props.source]))
-      .digest("hex")
-      .slice(0, 32)}.tsconfig.json`,
-  );
 }
 
 /**
@@ -566,23 +530,6 @@ function overlayText(
   );
 }
 
-/** Keep the original dependency search when placing a wrapper on disk. */
-function preservesConfigTypeSearch(
-  directory: string,
-  configDir: string,
-): boolean {
-  const owner = fs.realpathSync.native(configDir);
-  if (!isPathWithin(directory, owner)) return false;
-  for (
-    let candidate = directory;
-    path.relative(owner, candidate) !== "";
-    candidate = path.dirname(candidate)
-  ) {
-    if (dependencyDirectory(candidate) !== undefined) return false;
-  }
-  return true;
-}
-
 /**
  * Give a compiler reading from disk the owning config's node_modules search
  * order. The private config inherits the original options. Native type
@@ -597,7 +544,7 @@ function mirrorTypeSearchPath(
   for (const ancestor of owners) {
     mirror = path.join(mirror, "p");
     fs.mkdirSync(mirror);
-    const target = dependencyDirectory(ancestor);
+    const target = KeptPrivateConfig.dependencyDirectory(ancestor);
     if (target !== undefined)
       fs.symlinkSync(
         target,
@@ -620,7 +567,8 @@ function allocatePrivateConfigDirectory(
     owners === undefined ||
     configAncestors(directory).every(
       (ancestor) =>
-        original.has(ancestor) || dependencyDirectory(ancestor) === undefined,
+        original.has(ancestor) ||
+        KeptPrivateConfig.dependencyDirectory(ancestor) === undefined,
     );
   const prefix = ".ttsx-config-";
   const run = RuntimeFilesystem.realpathWitness(runDirectory);
@@ -663,20 +611,6 @@ function configAncestors(configDir: string): string[] {
     directory = parent;
   }
   return ancestors.reverse();
-}
-
-/** Resolve a dependency directory, retaining its alias for a byte path. */
-function dependencyDirectory(ancestor: string): string | undefined {
-  const candidate = path.join(ancestor, "node_modules");
-  try {
-    const target = RuntimeFilesystem.realpathWitness(candidate);
-    const bytes = RuntimeFilesystem.rawRealpath(target);
-    if (!fs.statSync(bytes ?? target).isDirectory()) return undefined;
-    return bytes === undefined ? target : candidate;
-  } catch (error) {
-    if (!RuntimeFilesystem.isMissingPathError(error)) throw error;
-    return undefined;
-  }
 }
 
 /** Retire the owned mirror and its directory links after compilation. */
