@@ -95,14 +95,21 @@ export class EmitOwnershipIndex {
     // a second for one project (samchon/ttsc#1859). A recorded output that this
     // spelling does not name, such as one whose directory exists under another
     // case, keeps the native resolution.
-    const physicalBelow = (output: string): { path: string; key: string } => {
+    //
+    // Such a spelling is already normalized, and its name below the root is
+    // known, so neither is computed again for each of a project's outputs.
+    const physicalBelow = (output: string): OutputCoordinate => {
       const location = this.emitDir + output.slice(inputRoot.length);
-      return { path: location, key: physicalSourceKey(location) };
+      return {
+        path: location,
+        key: volumeKey(location),
+        name: output.slice(inputPrefix.length),
+      };
     };
     const resolveOutput = (
       output: string,
       recorded?: ReadonlySet<string>,
-    ): { path: string; key: string } => {
+    ): OutputCoordinate => {
       if (this.bundle === undefined) {
         if (output.startsWith(inputPrefix)) {
           const below = physicalBelow(output);
@@ -112,10 +119,10 @@ export class EmitOwnershipIndex {
       }
       // Resolve native parent aliases without following the virtual output leaf.
       // Containment alone grants neither inventory membership nor provenance.
-      const location = this.bundle.resolve(output);
-      if (location === null)
+      const located = this.bundle.locate(output);
+      if (located === null)
         throw new Error("ttsc: bundled output escapes its admitted root");
-      return { path: location, key: physicalSourceKey(location) };
+      return { path: located[0], key: volumeKey(located[0]), name: located[1] };
     };
     if (
       props.emittedSources !== undefined &&
@@ -149,7 +156,7 @@ export class EmitOwnershipIndex {
       const identity = resolveOutput(path.resolve(output), recorded);
       const location = identity.path;
       if (!isJavaScriptOutput(location)) continue;
-      const relative = path.relative(this.emitDir, location);
+      const relative = identity.name ?? path.relative(this.emitDir, location);
       if (relative === "" || isOutsideRelativePath(relative)) {
         throw new Error(
           "ttsc: emitted-source provenance escapes its output directory",
@@ -341,13 +348,35 @@ function isJavaScriptOutput(file: string): boolean {
 }
 
 /**
+ * An output's physical path, its key, and, when its spelling establishes it,
+ * its name below the build's output root.
+ */
+interface OutputCoordinate {
+  path: string;
+  key: string;
+  name?: string;
+}
+
+/**
  * Key an already physical coordinate without revisiting its alias or folding
  * directory-sensitive names. Only Windows volume-root spelling is normalized,
  * matching the native identity resolver's root convention.
  */
 function physicalSourceKey(file: string): string {
-  const location = path.normalize(file);
+  return volumeKey(path.normalize(file));
+}
+
+/**
+ * {@link physicalSourceKey} of a path that is already normalized. A drive path's
+ * root is its first three characters, so only the drive letter can change;
+ * other roots, such as UNC shares, are parsed.
+ */
+function volumeKey(location: string): string {
   if (process.platform !== "win32") return location;
+  if (location[1] === ":" && location[2] === "\\") {
+    const drive = location[0]!.toLowerCase();
+    return drive === location[0] ? location : drive + location.slice(1);
+  }
   const root = path.parse(location).root;
   return root.toLowerCase() + location.slice(root.length);
 }

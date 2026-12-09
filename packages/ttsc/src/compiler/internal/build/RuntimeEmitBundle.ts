@@ -588,9 +588,19 @@ export class RuntimeEmitBundle {
    * {@link resolve}, with the coordinate's name relative to the root. A
    * normalized spelling below the root's own spelling is its name by
    * construction, which every module read asks for; any other spelling takes
-   * the native containment check.
+   * the native containment check. The name is never empty and never leaves the
+   * root.
+   *
+   * @evidence contracts/common.md#principled-implementation The name is the suffix of a normalized spelling below the root's own spelling, or the relative path the native containment check validated; both identify the same coordinate resolve returns.
+   * @evidence contracts/common.md#clear-and-simple-design resolve and read share this one coordinate owner, and callers that need the name take it here instead of deriving it again.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A coordinate outside the root returns null; the name grants no inventory membership or source ownership.
+   * @evidence contracts/common.md#meaningful-documentation The prose states both routes to the name and its containment guarantee.
+   * @evidence contracts/portability.md#os-neutral-implementation The same native parent resolution and exact reconstruction as resolve apply, with no OS-name dispatch.
+   * @evidence contracts/performance.md#efficient-algorithms A spelling below the root costs one resolve and one prefix comparison; other spellings attempt one memoized parent realpath.
+   * @evidence contracts/performance.md#reuse-equivalent-work Callers receive the name the containment check computed, so they never compute a relative path again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each call returns its pair; only the per-parent realpath memo of the immutable private layout is retained.
    */
-  private locate(file: string): [string, string] | null {
+  public locate(file: string): [string, string] | null {
     const absolute = path.resolve(file);
     if (absolute.startsWith(this.prefix)) {
       const name = absolute.slice(this.prefix.length);
