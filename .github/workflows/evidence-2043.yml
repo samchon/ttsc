@@ -1,0 +1,21 @@
+name: evidence-2043
+
+# Temporary evidence for samchon/ttsc#2014: runs the #2043 guard on the fix's
+# parent (31ced519d) on Linux, where the defect shows. Not for merge.
+on: pull_request
+
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter ttsc run build
+      - run: pnpm --filter @ttsc/test-ttsc start --include=test_runtime_dependency_prebuild_stop
