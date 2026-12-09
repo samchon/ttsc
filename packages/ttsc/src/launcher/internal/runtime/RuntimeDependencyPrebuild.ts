@@ -290,6 +290,8 @@ export namespace RuntimeDependencyPrebuild {
       try {
         const args = [
           path.join(__dirname, "..", "runtimeDependencyPrebuild.js"),
+          // The worker follows this launcher and ends with it.
+          String(process.pid),
           ...assigned,
         ];
         const trace = E2ETrace.begin(
