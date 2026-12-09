@@ -13,7 +13,9 @@ import { runtimeEmitProfile } from "../../../../../packages/ttsc/src/launcher/in
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies native argv frames and enum origins reach actual launcher decisions.
+ * Verifies native argv frames and enum origins reach actual launcher decisions,
+ * because each decision must read the value the native compiler parses from the
+ * same arguments and config.
  *
  * The pinned parser's IsWhiteSpaceLike domain and literal compiler settings are
  * independent expectations. Temporary authored config files feed the real
@@ -26,11 +28,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * provisional config fallback only; it does not establish compiler rejection.
  * No native compiler expansion is executed.
  *
- * 1. Collect every native-padding case across five downstream decisions.
- * 2. Distinguish CLI normalization from JSON data, Unicode folds and resets.
- * 3. Preserve scalar operands, ordered assignments and caller-owned inputs.
- * 4. Inspect one actual response frame and reject unsafe trailing extensions.
- * 5. Distinguish effective map flags from explicit null's provisional config
+ * 1. Collect every native-padding case across five downstream decisions, and
+ *    distinguish CLI normalization from JSON data, Unicode folds and resets.
+ * 2. Preserve scalar operands, ordered assignments and caller-owned inputs.
+ * 3. Inspect one actual response frame and reject unsafe trailing extensions.
+ * 4. Distinguish effective map flags from explicit null's provisional config
  *    fallback.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual effective reader, runtime arguments/profile, module classifier and positional output resolver preserve native frames and enum origins. Scalar @data remains an operand; CompilerArgumentsInspection tokenizes an authored response file into a literal vector and records one observation. Unsafe trailing response extensions return null with unchanged argv and no available native compiler; actual native expansion is unobserved.
