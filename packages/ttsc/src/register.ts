@@ -17,7 +17,6 @@ const cleanupDirectories = new Map<
     canChange?: (directory: string) => boolean;
     runtimeRoot: string;
     buildStore?: string;
-    publications: readonly RuntimeBuildCache.Publication[];
     systemProjectRoots?: readonly string[];
   }
 >();
@@ -31,10 +30,16 @@ let runtimeSequence = 0;
  * own same-root reuse; this adapter only transfers the existing emit manifest.
  * Each prepared directory is retained until host exit, so long sessions can
  * accumulate roots without an earlier eviction boundary.
+ *
+ * The program runs in this process, so nothing here advances a build's
+ * publication while it runs. Each fresh build is instead saved to be parked
+ * when the host exits, which lets another run needing the same build go on at
+ * once instead of waiting for this host to end.
  */
 function prepareEntry(filename: string): RuntimeManifest {
   const execution = prepareExecution(filename, {
     runtimeCacheKey: `register-${runtimeRunKey()}-${++runtimeSequence}`,
+    parkRuntimeBuilds: true,
   });
   const manifest: RuntimeManifest = {
     depCacheDir: path.join(execution.cleanupDir, "deps"),
@@ -55,7 +60,6 @@ function prepareEntry(filename: string): RuntimeManifest {
     canChange: execution.canChangeRuntimeRun,
     runtimeRoot: execution.runtimeCacheDir,
     buildStore: execution.runtimeBuildCacheDir,
-    publications: execution.publications,
     systemProjectRoots: execution.systemProjectRoots,
   });
   if (execution.canChangeRuntimeRun !== undefined)
@@ -71,24 +75,22 @@ function prepareEntry(filename: string): RuntimeManifest {
  * Remove every register-owned transient emit when the JavaScript host exits.
  * Cleanup is best-effort and does not override the host's exit status.
  *
- * Each recorded tree is visited once. Under the system cache lock, an eligible
- * run can park unfinished publication and return adopted outputs. Failed
- * cleanup may leave disk output, and abrupt process termination can bypass this
- * callback.
+ * Each recorded tree is visited once. The builds its preparation saved for
+ * parking, fresh or adopted, move into the build store first, under the system
+ * cache lock for a system cache. Failed cleanup may leave disk output, and
+ * abrupt process termination can bypass this callback.
  */
 function cleanupRuntimeOutputs(): void {
   RuntimeEmitBundle.release();
   for (const [
     directory,
-    { canChange, runtimeRoot, buildStore, publications, systemProjectRoots },
+    { canChange, runtimeRoot, buildStore, systemProjectRoots },
   ] of cleanupDirectories) {
     try {
       const remove = () => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
-        for (const publication of publications) publication.park();
-        if (canChange !== undefined && buildStore !== undefined) {
+        if (buildStore !== undefined)
           RuntimeBuildCache.parkRequested(directory, buildStore, canChange);
-        }
         fs.rmSync(directory, { force: true, recursive: true });
       };
       if (canChange !== undefined) {

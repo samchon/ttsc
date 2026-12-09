@@ -78,6 +78,17 @@ export function prepareExecution(
     runtimeCache?: boolean;
 
     /**
+     * Leave each fresh runtime build to be parked when the run's directory
+     * goes, instead of returning its publication for the caller to advance
+     * while the program runs. A host that runs the program in its own process
+     * advances nothing meanwhile, and a publication it held would keep every
+     * other run needing the same build waiting until that host exits. A build
+     * saved for parking releases its admission at once, and one a run already
+     * waits for is stored before the program starts.
+     */
+    parkRuntimeBuilds?: true;
+
+    /**
      * Called once the run directory exists, before the entry project builds, so
      * the caller can start work that runs beside that build.
      */
@@ -376,9 +387,13 @@ function entryProjectRequest(
             directory: store,
             canChange: context.canChangeRuntimeRun,
             runDir: context.processDir,
-            defer: (publication: RuntimeBuildCache.Publication) => {
-              context.publications.push(publication);
-            },
+            ...(options.parkRuntimeBuilds === true
+              ? { parkIn: context.processDir }
+              : {
+                  defer: (publication: RuntimeBuildCache.Publication) => {
+                    context.publications.push(publication);
+                  },
+                }),
           },
   };
 }
@@ -764,10 +779,17 @@ function buildProject(
     resolvedProject: context.project,
     singleThreaded: options.singleThreaded,
     tsconfig: context.tsconfig,
-    // Stored while the program runs, not before it starts (samchon/ttsc#1859).
-    deferRuntimePublication: (publication) => {
-      context.publications.push(publication);
-    },
+    // Stored while the program runs, not before it starts (samchon/ttsc#1859),
+    // or parked when the run ends by a host that cannot advance it meanwhile.
+    ...(options.parkRuntimeBuilds === true
+      ? { runtimePublicationRunDir: context.processDir }
+      : {
+          deferRuntimePublication: (
+            publication: RuntimeBuildCache.Publication,
+          ) => {
+            context.publications.push(publication);
+          },
+        }),
   });
   if (result === undefined) return false;
   if (result.status === 0) {

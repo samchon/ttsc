@@ -136,7 +136,13 @@ export function buildSingleRootProject(props: {
     runDir: string;
 
     /** Takes a fresh build's publication, which the caller steps. */
-    defer: (publication: RuntimeBuildCache.Publication) => void;
+    defer?: (publication: RuntimeBuildCache.Publication) => void;
+
+    /**
+     * Instead of `defer`, the run directory whose owner parks a fresh build
+     * when the run ends.
+     */
+    parkIn?: string;
   };
 }): {
   /** Parsed overlay project whose compiler options governed this build. */
@@ -487,7 +493,9 @@ function compile(
     SidecarEnvironment.merge(process.env, options.env),
   );
   // A kept config's use is recorded once no capture can read its stamps: at
-  // once for a stored build, or when the deferred publication finishes.
+  // once for a stored build, or when the deferred publication finishes. A
+  // build left for parking is proven later against stamps taken before its
+  // compile, so its use is recorded by the run that restores or adopts it.
   let deferred = false;
   const result = produce({
     binary: options.binary,
@@ -541,22 +549,33 @@ function compile(
           canChangeRuntimeBuild: runtime.canChange,
           runtimeBuildRunDir: runtime.runDir,
           bundleRuntimeOutputs: true,
-          deferRuntimePublication: (publication) => {
-            deferred = true;
-            runtime.defer({
-              step: () => {
-                const progress = publication.step();
-                if (progress === true) recordCacheFileUse(tsconfig);
-                return progress;
-              },
-              park: () => publication.park(),
-              request: () => publication.request(),
-            });
-          },
+          ...(runtime.parkIn !== undefined
+            ? { runtimePublicationRunDir: runtime.parkIn }
+            : {
+                deferRuntimePublication: (
+                  publication: RuntimeBuildCache.Publication,
+                ) => {
+                  deferred = true;
+                  runtime.defer!({
+                    step: () => {
+                      const progress = publication.step();
+                      if (progress === true) recordCacheFileUse(tsconfig);
+                      return progress;
+                    },
+                    park: () => publication.park(),
+                    request: () => publication.request(),
+                  });
+                },
+              }),
         }),
   });
   if (result === undefined) return undefined;
-  if (runtime !== undefined && !deferred && result.status === 0)
+  if (
+    runtime !== undefined &&
+    runtime.parkIn === undefined &&
+    !deferred &&
+    result.status === 0
+  )
     recordCacheFileUse(tsconfig);
   // An emit-only build reports its diagnostics through the exit status even
   // though it wrote the JavaScript, so only an empty output fails it — the

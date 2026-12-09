@@ -15,6 +15,7 @@ import { test_commonjs_runtime_corpus_preserves_source_ownership_across_project_
 import { test_external_response_provenance_preserves_the_actual_producer } from "../features/ttsc/ttsx-runtime/test_external_response_provenance_preserves_the_actual_producer";
 import { test_runner_corpus_invalid_tsconfig_prevents_entry_execution } from "../features/ttsc/ttsx-runtime/test_runner_corpus_invalid_tsconfig_prevents_entry_execution";
 import { test_ttsx_and_ttsc_follow_a_forwarded_root_dir } from "../features/ttsc/ttsx-runtime/test_ttsx_and_ttsc_follow_a_forwarded_root_dir";
+import { test_ttsx_beside_a_register_host_does_not_wait_for_its_build } from "../features/ttsc/ttsx-runtime/test_ttsx_beside_a_register_host_does_not_wait_for_its_build";
 import { test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it } from "../features/ttsc/ttsx-runtime/test_ttsx_checks_a_typescript_file_the_program_generates_before_running_it";
 import { test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type } from "../features/ttsc/ttsx-runtime/test_ttsx_classifies_a_symlinked_entry_from_the_target_package_type";
 import { test_ttsx_classifies_the_entry_by_a_forwarded_module_flag } from "../features/ttsc/ttsx-runtime/test_ttsx_classifies_the_entry_by_a_forwarded_module_flag";
@@ -190,8 +191,9 @@ export async function runtimeBoundaries(
       }),
     );
     await run("runtime.build-reuse", () =>
-      inScenarioParent(() => {
+      inScenarioParent(async () => {
         test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads();
+        await test_ttsx_beside_a_register_host_does_not_wait_for_its_build();
       }),
     );
   }
