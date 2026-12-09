@@ -51,10 +51,12 @@ export namespace SourcePluginWorkspace {
    * Copied directories and regular files are made owner-writable (`0o700` on
    * directories, `0o200` on files) so read-only source trees such as Nix stores
    * or read-only `node_modules` can receive generated files and be removed
-   * cleanly in scratch cleanup without altering keyed file bytes. A source
-   * linked through a path with no UTF-8 spelling is copied through the declared
-   * link, with the physical target checked before and after. A contributing
-   * POSIX descendant with a non-UTF-8 name is refused before looking it up.
+   * cleanly in scratch cleanup without altering keyed file bytes. A linked
+   * source root, such as a package directory Node reaches under
+   * `--preserve-symlinks` or a symlinked replacement, is copied as the
+   * directory it names, with its physical target checked before and after. A
+   * contributing POSIX descendant with a non-UTF-8 name is refused before
+   * looking it up.
    *
    * @evidence contracts/common.md#principled-implementation The shared source-entry predicate keeps native build and metadata copies under the keyed source policy, and making the scratch copy owner-writable via lstat/chmod ensures read-only sources remain modifiable and removable without changing content digests; callers own root admission and any later digest proof.
    * @evidence contracts/common.md#clear-and-simple-design One recursive copy owner serves source modules, overlays, external replacements, contributors and metadata contexts.
@@ -69,13 +71,6 @@ export namespace SourcePluginWorkspace {
     OwnedSynchronousProcess.checkpoint();
     fs.mkdirSync(scratch, { recursive: true });
     try {
-      const options: fs.CopySyncOptions = {
-        recursive: true,
-        filter: (input) => {
-          OwnedSynchronousProcess.checkpoint();
-          return copiesPluginSourceEntry(source, input);
-        },
-      };
       const sourceEntry = fs.lstatSync(source);
       const linkedTarget = sourceEntry.isSymbolicLink()
         ? RuntimeFilesystem.realpathWitness(source)
@@ -105,7 +100,24 @@ export namespace SourcePluginWorkspace {
             `ttsc: plugin source target changed while copying: ${source}`,
           );
       } else {
-        fs.cpSync(source, scratch, options);
+        // A linked root is copied from the directory it names. Copying the
+        // link itself would collide with the scratch directory made above;
+        // the filter still refuses every link below the root.
+        const root = linkedTarget ?? source;
+        fs.cpSync(root, scratch, {
+          recursive: true,
+          filter: (input) => {
+            OwnedSynchronousProcess.checkpoint();
+            return copiesPluginSourceEntry(root, input);
+          },
+        });
+        if (
+          linkedTarget !== undefined &&
+          RuntimeFilesystem.realpathWitness(source) !== linkedTarget
+        )
+          throw new Error(
+            `ttsc: plugin source target changed while copying: ${source}`,
+          );
       }
     } catch (error) {
       makeTreeOwnerWritable(scratch, true);
