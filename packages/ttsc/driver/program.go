@@ -754,8 +754,6 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if err != nil {
     return nil, nil, err
   }
-  // Selected as the caller named the project, before a wrapper replaces it.
-  programFiles := programFilesReport(cwd, tsconfigPath)
   pluginState, err := loadLinkedPluginState(cwd, tsconfigPath)
   if err != nil {
     return nil, nil, err
@@ -771,6 +769,8 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if fs == nil {
     fs = DefaultFS()
   }
+  // Selected as the caller named the project, before a wrapper replaces it.
+  programFiles := programFilesReport(fs, directory, tsconfigPath)
   fs, tsconfigPath, err = configoverlay.Open(fs, cwd, tsconfigPath)
   if err != nil {
     return nil, nil, err

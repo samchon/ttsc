@@ -2,11 +2,11 @@ package driver
 
 import (
   "os"
-  "path/filepath"
-  "runtime"
   "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs"
 )
 
 // ProgramFilesEnv names the file a watch coordinator asks a host process to
@@ -22,22 +22,21 @@ const (
 // programFilesReport returns where to write the Program loaded for
 // tsconfigPath, or "" when no report was asked for that project. A host that
 // loads delegated workspace projects in the same process reports only the
-// project the coordinator named.
-func programFilesReport(cwd, tsconfigPath string) string {
+// project the coordinator named. The two config paths name one project when
+// they compare equal under the case policy of fs, the filesystem the Program
+// is built over, so the report follows the Program's own path identity.
+func programFilesReport(fs vfs.FS, directory tspath.RootedDirectoryPath, tsconfigPath string) string {
   destination := os.Getenv(ProgramFilesEnv)
   config := os.Getenv(ProgramFilesConfigEnv)
   if destination == "" || config == "" {
     return ""
   }
-  if !filepath.IsAbs(tsconfigPath) {
-    tsconfigPath = filepath.Join(cwd, tsconfigPath)
+  loaded := tspath.ToRootedFilePath(tsconfigPath, directory)
+  requested := tspath.ToRootedFilePath(config, directory)
+  if tspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), loaded, requested) != 0 {
+    return ""
   }
-  loaded := filepath.Clean(tsconfigPath)
-  requested := filepath.Clean(config)
-  if loaded == requested || (runtime.GOOS == "windows" && strings.EqualFold(loaded, requested)) {
-    return destination
-  }
-  return ""
+  return destination
 }
 
 // writeProgramFiles writes each file of program on a line of its own, the
