@@ -244,6 +244,16 @@ export namespace systemTempOutsideProject {
   }
 
   /**
+   * Whether a directory lies outside every marked project tree: no project
+   * marker at it or an ancestor, except the OS account home's own. A caller
+   * with its own candidate order applies the same boundary {@link candidates}
+   * applies to every system temp parent.
+   */
+  export function outsideProjectTrees(directory: string): boolean {
+    return !markedAncestry(directory, accountHome());
+  }
+
+  /**
    * Report whether a project marker lies at `start` or one of its ancestors,
    * other than at `exempt`, the OS account's home directory, whose markers do
    * not make the profile a project.
