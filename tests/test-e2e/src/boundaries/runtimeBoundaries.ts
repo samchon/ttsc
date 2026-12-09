@@ -30,6 +30,7 @@ import { test_ttsx_register_executes_excluded_standard_decorators } from "../fea
 import { test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes } from "../features/ttsc/ttsx-runtime/test_ttsx_reports_a_type_error_in_an_entry_the_project_include_excludes";
 import { test_ttsx_resolves_config_dir_paths_for_an_installed_package_root } from "../features/ttsc/ttsx-runtime/test_ttsx_resolves_config_dir_paths_for_an_installed_package_root";
 import { test_ttsx_restores_an_entry_outside_include_without_its_project } from "../features/ttsc/ttsx-runtime/test_ttsx_restores_an_entry_outside_include_without_its_project";
+import { test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads } from "../features/ttsc/ttsx-runtime/test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads";
 import { test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_a_generated_file_with_the_referenced_project_that_owns_it";
 import { test_ttsx_runs_a_source_file_the_entry_generates_at_runtime } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_a_source_file_the_entry_generates_at_runtime";
 import { test_ttsx_runs_an_entry_that_is_itself_a_symlink } from "../features/ttsc/ttsx-runtime/test_ttsx_runs_an_entry_that_is_itself_a_symlink";
@@ -65,7 +66,7 @@ type Runner = (
  *
  * @evidence contracts/testing.md#behavioral-verification Each named boundary awaits real `ttsx`, `ttsc`, `ttsc/register` and native plugin/compiler child processes and retains every original stdout, stderr, status, map and filesystem assertion.
  * @evidence contracts/testing.md#independent-expectations All output literals, exit codes, decorator arities, source-map coordinates and filesystem markers are independently authored in the owned boundary bodies.
- * @evidence contracts/testing.md#distinguishing-cases Native plugins, CommonJS profiles, ESM specifier resolution, owner lifecycles, external response provenance, decorators, frontdoor options, project references, excluded/generated roots and symlink/module resolution each carry distinct receipts balanced across capable CI cells.
+ * @evidence contracts/testing.md#distinguishing-cases Native plugins, CommonJS profiles, ESM specifier resolution, owner lifecycles, external response provenance, decorators, frontdoor options, project references, excluded/generated roots, symlink/module resolution and stored-build reuse across manifest edits each carry distinct receipts balanced across capable CI cells.
  * @evidence contracts/testing.md#execution-ownership `runCandidateBoundaries` invokes this dispatcher once per cell with the cell's receipt observer; every registered ID matches `migration/ci-coverage.json`.
  * @evidence contracts/e2e.md#necessary-boundary Each boundary exercises real Node module hooks, child-process inheritance, native compiler invocation, POSIX file symlinks or Go source-plugin hosts that portable units cannot substitute for.
  * @evidence contracts/e2e.md#shared-execution Cohesive runtime boundaries share the private temporary parent and prepared Go build cache while keeping mutable project fixtures isolated per case.
@@ -186,6 +187,11 @@ export async function runtimeBoundaries(
           false,
           "File symlinks are required on darwin-arm64",
         );
+      }),
+    );
+    await run("runtime.build-reuse", () =>
+      inScenarioParent(() => {
+        test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads();
       }),
     );
   }

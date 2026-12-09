@@ -94,6 +94,15 @@ export interface TtscBuildResult {
     ITtscCompilerTransformation.IInputObservation
   >;
 
+  /**
+   * For a `package.json` among {@link compilerObservations}, the hash of only
+   * the members the compiler reads (`packageManifestProjection`), recorded from
+   * the same bytes as its whole-text hash. A manifest whose whole text changed
+   * still answers as recorded while this hash holds. Absent for a manifest only
+   * its whole text can stand for.
+   */
+  manifestProjections?: Record<string, string>;
+
   /** A contributing producer explicitly reported incomplete observations. */
   observationsComplete?: false;
 

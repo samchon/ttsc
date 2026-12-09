@@ -307,6 +307,8 @@ export namespace RuntimeBuildInputs {
     let traced:
       | Record<string, ITtscCompilerTransformation.IInputObservation>
       | undefined;
+    // The projections of the manifests `traced` read, taken with it.
+    let tracedManifests: Record<string, string> | undefined;
     // The identity of this request, once taken; it names the marker that sends
     // a build whose inputs cannot be bracketed by the clock to trace first.
     let identified: string | undefined;
@@ -340,6 +342,7 @@ export namespace RuntimeBuildInputs {
         RuntimeInputProof.textCodec,
         stamped,
       );
+      const manifests: Record<string, string> = {};
       try {
         traced = yield* CompilerTraceObservations.observeSteps({
           output,
@@ -347,9 +350,12 @@ export namespace RuntimeBuildInputs {
           configInputs: execution.project.configInputs ?? [],
           compilerArgs: inspected.args,
           contents,
+          manifests,
         });
+        tracedManifests = traced === undefined ? undefined : manifests;
       } catch (error) {
         traced = undefined;
+        tracedManifests = undefined;
         const marker = pretraceMarker();
         // The marker shares the publications' store, which no build may have
         // created yet, and the system cache's guard (samchon/ttsc#1944).
@@ -515,17 +521,20 @@ export namespace RuntimeBuildInputs {
                 String(stamp),
               ]),
               observations: traced,
+              manifests: tracedManifests,
             }),
             recordParked: (
               fresh: TtscBuildResult,
               state: unknown,
             ): TtscBuildResult => {
               traced = undefined;
+              tracedManifests = undefined;
               tracedOutput = undefined;
               const parked = state as {
                 trace?: unknown;
                 references?: unknown;
                 observations?: unknown;
+                manifests?: unknown;
               } | null;
               if (
                 typeof parked?.trace === "string" &&
@@ -544,11 +553,13 @@ export namespace RuntimeBuildInputs {
               else if (
                 parked?.observations !== null &&
                 typeof parked?.observations === "object"
-              )
+              ) {
                 traced = parked.observations as Record<
                   string,
                   ITtscCompilerTransformation.IInputObservation
                 >;
+                tracedManifests = parkedManifests(parked.manifests);
+              }
               return record(fresh);
             },
             replay: (
@@ -568,6 +579,7 @@ export namespace RuntimeBuildInputs {
                   produced,
                   contents,
                   first,
+                  result.manifestProjections,
                 );
               } finally {
                 contents.close();
@@ -590,6 +602,7 @@ export namespace RuntimeBuildInputs {
                   produced,
                   contents,
                   first,
+                  result.manifestProjections,
                 );
               } finally {
                 contents.close();
@@ -618,8 +631,16 @@ export namespace RuntimeBuildInputs {
       const result =
         traced === undefined || fresh.compilerObservations !== undefined
           ? fresh
-          : { ...fresh, compilerObservations: traced };
+          : {
+              ...fresh,
+              compilerObservations: traced,
+              ...(tracedManifests === undefined ||
+              Object.keys(tracedManifests).length === 0
+                ? {}
+                : { manifestProjections: tracedManifests }),
+            };
       traced = undefined;
+      tracedManifests = undefined;
       if (loaded === undefined) return result;
       // Evaluation-time reads differ between a cold typed configuration and
       // its validated cached answer. Preserve their original proof with the
@@ -930,5 +951,19 @@ export namespace RuntimeBuildInputs {
         return accepted;
       },
     };
+  }
+
+  /**
+   * The manifest projections a parked build carried, or `undefined` when its
+   * state holds none in their shape, so its manifests' whole text alone stands
+   * for them.
+   */
+  function parkedManifests(value: unknown): Record<string, string> | undefined {
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      return undefined;
+    const entries = Object.entries(value);
+    return entries.every(([, projection]) => typeof projection === "string")
+      ? Object.fromEntries(entries)
+      : undefined;
   }
 }

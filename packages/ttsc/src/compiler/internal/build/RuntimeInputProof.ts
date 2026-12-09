@@ -11,6 +11,7 @@ import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFiles
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
+import { packageManifestProjection } from "./packageManifestProjection";
 
 /**
  * Replay the compiler and native input witnesses of a completed runtime build.
@@ -205,8 +206,10 @@ export namespace RuntimeInputProof {
    * a file that now exists, an edit as a changed text hash.
    *
    * A read file's text hash comes from `contents`, which proves an unchanged
-   * file from its metadata and reads only one that moved. Paths inside
-   * `excluded`, the producer's own private output root, are not inputs.
+   * file from its metadata and reads only one that moved. A `package.json`
+   * whose text moved still holds when the members the compiler reads hash as
+   * recorded in `manifests`. Paths inside `excluded`, the producer's own
+   * private output root, are not inputs.
    *
    * @param observations The stored result's complete observation population.
    * @param excluded The private output root of the build that produced it.
@@ -215,6 +218,7 @@ export namespace RuntimeInputProof {
    *   earlier proofs of the same build. The rest are asked in the order most
    *   likely to find a moved answer early: read files outside installed
    *   packages, other read files, then everything else.
+   * @param manifests The result's `manifestProjections`, if any.
    * @evidence contracts/common.md#principled-implementation Equal answers to every recorded compiler question reproduce the compiler's inputs; each predicate kind is compared under the codec it was recorded in, and any unobservable state is a moved answer.
    * @evidence contracts/common.md#clear-and-simple-design One pass visits the population; the content session owns byte reuse and this function owns predicate comparison.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No predicate is skipped for a recognized path or kind; only the producer's private output subtree is excluded, and native-codec predicates, which a compiler population never carries, refuse the replay.
@@ -231,8 +235,15 @@ export namespace RuntimeInputProof {
     excluded: string,
     contents: RuntimeInputContents.Session,
     first: readonly string[] = [],
+    manifests?: Readonly<Record<string, string>>,
   ): string | undefined {
-    const steps = replaySteps(observations, excluded, contents, first);
+    const steps = replaySteps(
+      observations,
+      excluded,
+      contents,
+      first,
+      manifests,
+    );
     for (;;) {
       const next = steps.next();
       if (next.done === true) return next.value;
@@ -260,6 +271,7 @@ export namespace RuntimeInputProof {
     excluded: string,
     contents: RuntimeInputContents.Session,
     first: readonly string[] = [],
+    manifests?: Readonly<Record<string, string>>,
   ): Generator<void, string | undefined> {
     // The first moved answer ends the replay, so the questions most likely to
     // have moved are asked first: paths that moved in earlier proofs, since
@@ -322,7 +334,11 @@ export namespace RuntimeInputProof {
         // The session's row carries the file's physical path with its hash.
         if (observed.readFile !== undefined) {
           if (observed.readFile.ok) {
-            if (kind !== "file" || row![2] !== observed.readFile.hash)
+            if (
+              kind !== "file" ||
+              (row![2] !== observed.readFile.hash &&
+                !manifestHolds(file, manifests?.[file]))
+            )
               return file;
           } else if (kind === "file") return file;
         }
@@ -361,6 +377,21 @@ export namespace RuntimeInputProof {
     name: "compiler-text",
     digest: compilerInputTextHash,
   };
+
+  /**
+   * Whether a manifest whose whole text changed still holds every member the
+   * compiler reads as recorded. Only a manifest recorded with a projection can;
+   * any other changed file is a moved answer.
+   */
+  function manifestHolds(
+    file: string,
+    projection: string | undefined,
+  ): boolean {
+    return (
+      projection !== undefined &&
+      packageManifestProjection(fs.readFileSync(file)) === projection
+    );
+  }
 
   /** Compare a recorded directory listing with the compiler's current view. */
   function entriesHold(

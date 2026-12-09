@@ -1,9 +1,12 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { readJsoncFile } from "../project/readJsoncFile";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
+import { packageManifestProjection } from "./packageManifestProjection";
 
 /**
  * Turn what the upstream compiler says about one project into the filesystem
@@ -34,7 +37,10 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *   unless a later literal of an include names one, and directories a literal
  *   `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
- *   ancestor `package.json`, present or absent, is recorded.
+ *   ancestor `package.json`, present or absent, is recorded. Beside the whole
+ *   text of each manifest read, the members the compiler reads are hashed
+ *   (`packageManifestProjection`), so an edit to any other member, such as
+ *   `scripts`, is not a changed answer.
  * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
  *   type root, the declared `typeRoots` or else every ancestor
  *   `node_modules/@types`, and reads the manifest of each package there, so
@@ -62,6 +68,8 @@ export namespace CompilerTraceObservations {
    * @param props.compilerArgs The build's compiler arguments; restating the
    *   type options leaves the population unrecorded.
    * @param props.contents The content session hashing files as compiler text.
+   * @param props.manifests Receives, by path, the projection of each read
+   *   `package.json` taken from the bytes its recorded hash names.
    * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
@@ -77,6 +85,7 @@ export namespace CompilerTraceObservations {
     configInputs: readonly string[];
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
+    manifests?: Record<string, string>;
   }):
     | Record<string, ITtscCompilerTransformation.IInputObservation>
     | undefined {
@@ -107,6 +116,11 @@ export namespace CompilerTraceObservations {
     configInputs: readonly string[];
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
+    /**
+     * Receives, by path, the projection of each read `package.json` taken from
+     * the bytes its recorded hash names (`packageManifestProjection`).
+     */
+    manifests?: Record<string, string>;
   }): Generator<
     void,
     Record<string, ITtscCompilerTransformation.IInputObservation> | undefined
@@ -205,6 +219,11 @@ export namespace CompilerTraceObservations {
         observation.readFile = { ok: true, hash };
         observation.realpath = { ok: true, path: physical! };
         delete observation.fileExists;
+        if (
+          props.manifests !== undefined &&
+          path.basename(file) === "package.json"
+        )
+          recordManifest(file, hash, props.manifests);
       }
     }
 
@@ -212,6 +231,27 @@ export namespace CompilerTraceObservations {
     for (const { base, recursive } of project.includes)
       list(base, recursive ? project.descends : undefined, at, props.contents);
     return observations;
+  }
+
+  /**
+   * Record the projection of the manifest at `file` when the bytes read now are
+   * the ones `hash` names. A manifest that moved since its hash was taken, or
+   * that cannot be read, gets none, and its whole text alone stands for it.
+   */
+  function recordManifest(
+    file: string,
+    hash: string,
+    manifests: Record<string, string>,
+  ): void {
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(file);
+    } catch {
+      return;
+    }
+    if (compilerInputTextHash(bytes) !== hash) return;
+    const projection = packageManifestProjection(bytes);
+    if (projection !== undefined) manifests[file] = projection;
   }
 
   /** The package directories no include wildcard enters. */
