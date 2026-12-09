@@ -232,6 +232,8 @@ export class WatchTopology {
   private projectInputWatchRoots = new Map<string, string>();
   private projectInputWatchers = new Map<string, DirectoryWatcher>();
   private projectInputLinkWatchers = new Map<string, DirectoryWatcher>();
+  private projectInputEntryWatchers = new Map<string, DirectoryWatcher>();
+  private projectInputEntryCoverage = new Map<string, string>();
   private projectInputCompilerOutputOverlaps = new WeakMap<
     ProjectInputPathIdentityContext,
     Map<string, boolean>
@@ -1026,6 +1028,7 @@ export class WatchTopology {
     closeWatchers(this.extraWatchers);
     closeWatchers(this.projectInputWatchers);
     closeWatchers(this.projectInputLinkWatchers);
+    closeWatchers(this.projectInputEntryWatchers);
     this.beginLexicalTransaction();
   }
 
@@ -2021,9 +2024,16 @@ export class WatchTopology {
     if (this.closed) return;
     const previous = new Map(this.projectInputWatchers);
     const previousLinks = new Map(this.projectInputLinkWatchers);
+    const previousEntries = new Map(this.projectInputEntryWatchers);
     const identities = this.projectInputIdentities();
     const desired = new Map<string, string>();
     const required = new Map<string, string>();
+    // Declarations no recursive root may observe, by the directory whose
+    // immediate entries observe them instead. Globs never join it.
+    const entries = {
+      coverage: new Map<string, string>(),
+      directories: new Map<string, string>(),
+    };
     for (const file of this.projectInputDeclarations("file")) {
       if (this.isProjectInputCompilerOutput(file, identities)) continue;
       const location = this.projectInputWatchRoot(
@@ -2038,6 +2048,7 @@ export class WatchTopology {
         location,
         path.dirname(file),
         skipUnobservedProjectInputWatchRoots,
+        entries,
       );
     }
     for (const glob of this.projectInputDeclarations("glob")) {
@@ -2069,6 +2080,7 @@ export class WatchTopology {
         location,
         path.dirname(file),
         skipUnobservedProjectInputWatchRoots,
+        entries,
       );
     }
     for (const directory of this.projectInputDeclarations("reload-directory")) {
@@ -2087,6 +2099,7 @@ export class WatchTopology {
         location,
         directory,
         skipUnobservedProjectInputWatchRoots,
+        entries,
       );
     }
     const active = new Map<string, string>();
@@ -2098,6 +2111,7 @@ export class WatchTopology {
       active.set(identity.key, identity.path);
     }
     this.projectInputRequiredWatchRoots = required;
+    this.projectInputEntryCoverage = entries.coverage;
     syncWatchers(
       this.projectInputWatchers,
       active,
@@ -2129,6 +2143,8 @@ export class WatchTopology {
       () => this.closed === false,
     );
     if (this.closed) return;
+    this.syncProjectInputEntryWatchers(entries.directories);
+    if (this.closed) return;
     if (!this.projectInputRecoveryScheduled) {
       this.reportUnobservedProjectInputWatchRoots(required);
     }
@@ -2136,6 +2152,9 @@ export class WatchTopology {
     const watcherRegistered =
       [...this.projectInputWatchers].some(
         ([key, watcher]) => previous.get(key) !== watcher,
+      ) ||
+      [...this.projectInputEntryWatchers].some(
+        ([key, watcher]) => previousEntries.get(key) !== watcher,
       ) ||
       [...this.projectInputLinkWatchers].some(
         ([key, watcher]) => previousLinks.get(key) !== watcher,
@@ -2147,6 +2166,50 @@ export class WatchTopology {
       [...this.projectInputWatchers.keys()]
         .map((key) => active.get(key) ?? identities.resolve(key).path)
         .sort(),
+    );
+  }
+
+  /**
+   * Watch the immediate entries of each directory that observes a declaration
+   * no recursive root may cover.
+   *
+   * Such a directory holds the project, so a recursive watch there would
+   * displace the project's own root; a plain directory watch hears only its
+   * entries, which is all an exact file or a reload directory can change
+   * through. These are not roots: they are never reported as watch roots and
+   * never merged with them. A failure is reported as a watch error and leaves
+   * the declarations it covered unobserved until the next sync retries it.
+   */
+  private syncProjectInputEntryWatchers(
+    directories: ReadonlyMap<string, string>,
+  ): void {
+    syncWatchers(
+      this.projectInputEntryWatchers,
+      directories,
+      (location) =>
+        this.openDirectoryWatch(
+          watcherRegistrationPath(location),
+          false,
+          (_event, filename) =>
+            this.deferNotification({
+              gap: false,
+              lane: "project-input",
+              location,
+              changed:
+                filename === null
+                  ? undefined
+                  : path.resolve(location, filename),
+              rename: false,
+            }),
+        ),
+      (location, error) => {
+        this.callbacks.onError(location, error);
+        if (!this.closed && !this.projectInputRecoveryScheduled)
+          this.reportUnobservedProjectInputWatchRoots(
+            this.projectInputRequiredWatchRoots,
+          );
+      },
+      () => this.closed === false,
     );
   }
 
@@ -2219,6 +2282,7 @@ export class WatchTopology {
     // declarations still call for.
     for (const watchers of [
       this.projectInputWatchers,
+      this.projectInputEntryWatchers,
       this.projectInputLinkWatchers,
     ]) {
       const watcher = watchers.get(key);
@@ -2235,6 +2299,10 @@ export class WatchTopology {
     location: string | undefined,
     target: string,
     skipUnobservedProjectInputWatchRoots: boolean,
+    entries?: {
+      coverage: Map<string, string>;
+      directories: Map<string, string>;
+    },
   ): void {
     const requiredIdentity = identities.resolve(location ?? target);
     required.set(requiredIdentity.key, requiredIdentity.path);
@@ -2248,10 +2316,23 @@ export class WatchTopology {
       }
     }
     if (
-      location === undefined ||
-      (skipUnobservedProjectInputWatchRoots &&
-        this.projectInputUnobservedWatchRoots.has(requiredIdentity.key))
+      skipUnobservedProjectInputWatchRoots &&
+      this.projectInputUnobservedWatchRoots.has(requiredIdentity.key)
     ) {
+      return;
+    }
+    if (location === undefined) {
+      // Every recursive candidate holds the project. A declaration that
+      // changes only through one directory's immediate entries is observed
+      // there without a recursive watch; a glob, which passes no plan, stays
+      // unobserved and is reported.
+      if (entries === undefined) return;
+      const directory =
+        ProjectInputWatchRules.projectInputEntryWatchDirectory(target);
+      if (directory === undefined) return;
+      const identity = identities.resolve(directory);
+      entries.directories.set(identity.key, identity.path);
+      entries.coverage.set(requiredIdentity.key, identity.key);
       return;
     }
     const available = projectInputAvailableWatchDirectory(
@@ -2382,9 +2463,14 @@ export class WatchTopology {
   ): void {
     const active = [...this.projectInputWatchers.keys()];
     const unavailable = new Map(
-      [...required].filter(([key]) =>
-        active.every((root) => !isProjectInputPathIdentityWithin(root, key)),
-      ),
+      [...required].filter(([key]) => {
+        const entry = this.projectInputEntryCoverage.get(key);
+        if (entry !== undefined && this.projectInputEntryWatchers.has(entry))
+          return false;
+        return active.every(
+          (root) => !isProjectInputPathIdentityWithin(root, key),
+        );
+      }),
     );
     const newlyUnavailable = [...unavailable]
       .filter(([key]) => !this.projectInputUnobservedWatchRoots.has(key))

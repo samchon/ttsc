@@ -61,8 +61,10 @@ export namespace ProjectInputWatchRules {
    * existing directories of its declared parent and its own tree, in that
    * order. A candidate strictly containing the project is refused; one with the
    * project's own identity is allowed. If neither candidate is admitted, the
-   * result is undefined. This selects a root under current native observations;
-   * it starts no watcher and does not prove future event delivery.
+   * result is undefined, and an exact declaration is observed through
+   * {@link projectInputEntryWatchDirectory} instead. This selects a root under
+   * current native observations; it starts no watcher and does not prove future
+   * event delivery.
    *
    * @evidence contracts/common.md#principled-implementation Internal declarations select existing ancestry of the project root; external candidates cannot strictly contain the project and displace its distinct root selection, while equal physical identity is admitted.
    * @evidence contracts/common.md#clear-and-simple-design Internal and external ownership branches share one physical identity policy and nearest-existing-directory helper.
@@ -111,6 +113,38 @@ export namespace ProjectInputWatchRules {
       return candidate;
     }
     return undefined;
+  }
+
+  /**
+   * The directory whose immediate entries observe `target` when
+   * {@link projectInputRecursiveWatchRoot} admits no recursive root.
+   *
+   * Selection refuses only when the nearest existing directory of the target
+   * strictly contains the project, as the workspace root does for a nested
+   * member that consults its manifests. A declared file, a reload file or a
+   * reload directory changes only through that directory's immediate entries:
+   * the file itself, the reload directory's members, or the first missing
+   * component of a branch that does not exist yet, whose appearance re-selects
+   * a recursive root below it. A non-recursive watch there observes the
+   * declaration completely without covering the project's descendants, so it
+   * cannot displace the project's own root. A glob needs its root's descendants
+   * and must not use this directory. This selects a directory under current
+   * native observations; it starts no watcher.
+   *
+   * @evidence contracts/common.md#principled-implementation The refused recursive candidate is exactly the nearest existing directory of the target, and exact files and reload directories depend only on its immediate entries, so a non-recursive watch there is complete for them.
+   * @evidence contracts/common.md#clear-and-simple-design One nearest-existing-directory query; the refusal decision and the glob exclusion stay with their owners.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No recursive ancestor is installed and no workspace layout is assumed; the directory follows the declaration's own path.
+   * @evidence contracts/common.md#meaningful-documentation Native paragraphs state when the directory applies, why immediate entries suffice and which declarations it excludes, following the documentation skill.
+   * @evidence contracts/portability.md#os-neutral-implementation Native resolve and the shared nearest-existing-directory walk supply ancestry without separator assumptions.
+   * @evidence contracts/performance.md#efficient-algorithms One ancestor-stat walk bounded by the target's depth; no directory is enumerated.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The query keeps no cache; the topology asks it once per refused declaration per sync.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Selection returns an optional path without acquiring a watcher or retaining state.
+   */
+  export function projectInputEntryWatchDirectory(
+    target: string,
+  ): string | undefined {
+    return WatchPaths.nearestExistingDirectory(path.resolve(target));
   }
 
   /**
