@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { packageManifestProjection } from "../input/packageManifestProjection";
-import { readJsoncFile } from "../project/readJsoncFile";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
@@ -167,7 +167,10 @@ export namespace CompilerTraceObservations {
         listed.push(path.resolve(line));
     }
     if (listed.length === 0) return undefined;
-    const project = declarations(props.configPaths, props.compilerArgs);
+    const project = compilerIncludeDirectories(
+      props.configPaths,
+      props.compilerArgs,
+    );
     if (project === undefined) return undefined;
 
     // The files the Program read, the config chain and every package.json the
@@ -252,152 +255,6 @@ export namespace CompilerTraceObservations {
     if (compilerInputTextHash(bytes) !== hash) return;
     const projection = packageManifestProjection(bytes);
     if (projection !== undefined) manifests[file] = projection;
-  }
-
-  /** The package directories no include wildcard enters. */
-  const PACKAGE_FOLDERS = new Set([
-    "node_modules",
-    "bower_components",
-    "jspm_packages",
-  ]);
-
-  /**
-   * The directories the compiler lists for a project, as its config chain
-   * declares them, or undefined when the compiler arguments restate the type
-   * options, whose values only a compiler query could tell.
-   *
-   * Each declaration is taken from the config nearest the project that declares
-   * it, with its paths resolved against that config's directory, or against the
-   * project's own one for a `${configDir}` template, as the compiler resolves
-   * them. An include base is listed, and below a wildcard, or below a directory
-   * an include names, every directory the compiler's matcher could enter: it
-   * never enters a hidden or package directory there unless a later literal
-   * names one, nor a directory a literal `exclude` names. A default `exclude`
-   * is not applied: it consists of the output directories, which the runtime
-   * build moves out of the project. Type roots are listed only when `types`
-   * holds `"*"`, the only value that makes the compiler list them.
-   */
-  function declarations(
-    configPaths: readonly string[],
-    compilerArgs: readonly string[],
-  ):
-    | {
-        includes: { base: string; recursive: boolean }[];
-        descends: (directory: string, name: string) => boolean;
-        typeRoots: string[];
-      }
-    | undefined {
-    if (
-      configPaths.length === 0 ||
-      compilerArgs.some((arg) => /^--?(?:types|typeRoots)(?:=|$)/i.test(arg))
-    )
-      return undefined;
-    const chain = [...configPaths].reverse().map((file) => {
-      let config: unknown;
-      try {
-        config = readJsoncFile(file);
-      } catch {
-        config = undefined;
-      }
-      const declared = (
-        typeof config === "object" && config !== null ? config : {}
-      ) as {
-        include?: unknown;
-        exclude?: unknown;
-        files?: unknown;
-        compilerOptions?: unknown;
-      };
-      const options = (
-        typeof declared.compilerOptions === "object" &&
-        declared.compilerOptions !== null
-          ? declared.compilerOptions
-          : {}
-      ) as { types?: unknown; typeRoots?: unknown };
-      return { directory: path.dirname(path.resolve(file)), declared, options };
-    });
-    const configDir = chain[0]!.directory;
-    const resolve = (spec: string, directory: string): string =>
-      spec.toLowerCase().startsWith("${configdir}")
-        ? path.resolve(configDir, spec.replace("${configDir}", "./"))
-        : path.resolve(directory, spec);
-    const strings = (value: unknown): string[] =>
-      Array.isArray(value)
-        ? value.filter((entry): entry is string => typeof entry === "string")
-        : [];
-
-    const includeOwner = chain.find(({ declared }) =>
-      Array.isArray(declared.include),
-    );
-    const specs =
-      includeOwner !== undefined
-        ? strings(includeOwner.declared.include)
-        : chain.some(({ declared }) => declared.files !== undefined)
-          ? []
-          : ["**/*"];
-    const includes = specs.map((spec) => {
-      const segments = spec.split(/[\\/]/);
-      const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
-      if (wildcard !== -1)
-        return {
-          base: resolve(
-            segments.slice(0, wildcard).join("/") || ".",
-            (includeOwner ?? chain[0]!).directory,
-          ),
-          recursive: true,
-          afterWildcard: segments.slice(wildcard),
-        };
-      // A path whose last name has no extension is a directory and matches
-      // as `<path>/**/*`.
-      const base = resolve(spec, (includeOwner ?? chain[0]!).directory);
-      return {
-        base,
-        recursive: !path.basename(base).includes("."),
-        afterWildcard: [],
-      };
-    });
-    const afterWildcard = includes.flatMap((include) => include.afterWildcard);
-    const hidden = !afterWildcard.some((segment) => segment.startsWith("."));
-    const packages = !afterWildcard.some(
-      (segment) =>
-        !/[*?]/.test(segment) && PACKAGE_FOLDERS.has(segment.toLowerCase()),
-    );
-    const excludeOwner = chain.find(({ declared }) =>
-      Array.isArray(declared.exclude),
-    );
-    const excluded = new Set(
-      excludeOwner === undefined
-        ? []
-        : strings(excludeOwner.declared.exclude)
-            .map((spec) => spec.replace(/(?:[\\/]\*\*)+[\\/]?$/, ""))
-            .filter((spec) => !/[*?]/.test(spec))
-            .map((spec) => resolve(spec, excludeOwner.directory)),
-    );
-
-    const typesOwner = chain.find(({ options }) => options.types !== undefined);
-    const rootsOwner = chain.find(
-      ({ options }) => options.typeRoots !== undefined,
-    );
-    const typeRoots: string[] = [];
-    if (strings(typesOwner?.options.types).includes("*"))
-      if (Array.isArray(rootsOwner?.options.typeRoots))
-        for (const root of strings(rootsOwner.options.typeRoots))
-          typeRoots.push(resolve(root, rootsOwner.directory));
-      else
-        for (let directory = configDir; ; ) {
-          typeRoots.push(path.join(directory, "node_modules", "@types"));
-          const parent = path.dirname(directory);
-          if (parent === directory) break;
-          directory = parent;
-        }
-
-    return {
-      includes,
-      descends: (directory, name) =>
-        !(hidden && name.startsWith(".")) &&
-        !(packages && PACKAGE_FOLDERS.has(name.toLowerCase())) &&
-        !excluded.has(path.join(directory, name)),
-      typeRoots,
-    };
   }
 
   /**
