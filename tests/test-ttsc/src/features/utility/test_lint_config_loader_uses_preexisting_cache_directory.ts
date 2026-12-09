@@ -175,8 +175,9 @@ export function test_lint_config_loader_uses_preexisting_cache_directory(): void
   assert.equal(afterAncestor.mtimeNs, beforeAncestor.mtimeNs);
   assert.equal(afterAncestor.ctimeNs, beforeAncestor.ctimeNs);
   assert.deepEqual(fs.readdirSync(identities), []);
-  // The ancestor lies inside this repository's checkout, so even an
-  // independent evaluator must not leave scratch there for git to see.
+  // The ancestor lies inside this repository's marked project tree, which the
+  // shared selector refuses whatever git ignores, so even an independent
+  // evaluator must not leave scratch there.
   withDescriptorLoad("0", () => expectExternalOrRefusal(parent, "", parent));
 
   const externalConfigDir = TestProject.tmpdir("lint-external-config-", parent);
