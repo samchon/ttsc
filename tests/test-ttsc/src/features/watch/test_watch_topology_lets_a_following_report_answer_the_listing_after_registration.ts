@@ -40,12 +40,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Refresh with no following build: assert each project lists once, and twice
  *    when a source appeared between the listing and the registration.
  * 5. Start before a build that throws, then after another that throws: assert the
- *    first refresh after a throw lists both projects, and the second, with
- *    nothing waiting, lists nothing.
+ *    first refresh after a throw lists both projects and rebuilds nothing, and
+ *    the second, with nothing waiting, lists nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.
- * @evidence contracts/testing.md#distinguishing-cases A report begun after a write versus before it separates no rebuild from a rebuild; a registration window with versus without a new entry separates a kept listing from a second one; a missing report falls back to listing, and a throwing build lists only while something waits for a report; the created source's edit is heard only if the report was applied.
+ * @evidence contracts/testing.md#distinguishing-cases A report begun after a write versus before it separates no rebuild from a rebuild; a registration window with versus without a new entry separates a kept listing from a second one; a missing report falls back to listing, and a throwing build lists only while something waits for a report, its first listing a baseline that rebuilds nothing; the created source's edit is heard only if the report was applied.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lets_a_following_report_answer_the_listing_after_registration(): Promise<void> {
@@ -307,6 +307,13 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     failed.topology.refresh(true, undefined, "reportFailed");
     await settled();
     assert.deepEqual(failed.listed.sort(), ["app", "lib"]);
+    // The root project's first membership is the baseline the startup
+    // listing was; the next build reads whatever the thrown one missed.
+    assert.deepEqual(
+      failed.changes,
+      [],
+      `a first listing after a throw rebuilds nothing: ${JSON.stringify(failed.changes)}`,
+    );
     failed.listed.length = 0;
     failed.topology.refresh(true, undefined, "reportFailed");
     await settled();

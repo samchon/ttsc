@@ -303,7 +303,8 @@ export class WatchTopology {
    * `programFiles`, which lists. A build that throws passes the
    * `"reportFailed"` mode, which lists only while a registration still waits
    * for a report or the root project was never listed: the next build reads
-   * whatever a throwing one missed.
+   * whatever a throwing one missed, so a root project's first listing there is
+   * its baseline, as the startup listing was, and rebuilds nothing by itself.
    *
    * A report's `readSince` is a time at or before the build's first read, such
    * as when the caller's membership revision last moved. A member the report
@@ -338,6 +339,7 @@ export class WatchTopology {
     this.refreshCompilerInputs(notify, false, false, programFiles, {
       listPending: mode !== "reportFollows",
       readSince,
+      reportFailed: mode === "reportFailed",
       reportFollows: mode === "reportFollows",
     });
   }
@@ -391,6 +393,8 @@ export class WatchTopology {
    *   waits for a report. Only a caller that no report will answer passes it.
    * @param report.readSince When the build behind `programFiles` began, at the
    *   latest.
+   * @param report.reportFailed The build after the last refresh threw, so a
+   *   root project's first listing is its baseline rather than a change.
    * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
@@ -401,6 +405,7 @@ export class WatchTopology {
     report: {
       listPending?: boolean;
       readSince?: number;
+      reportFailed?: boolean;
       reportFollows?: boolean;
     } = {},
   ): Set<string> | undefined {
@@ -417,6 +422,11 @@ export class WatchTopology {
     // Whether the report answers a root project nothing listed: its first
     // membership, which the build that read it needs no rebuild for.
     let firstReport = false;
+    // Whether a listing after a build that threw answers a root project
+    // nothing listed or reported: its first membership is the baseline a
+    // startup listing was, not a change, and the next build reads whatever
+    // the thrown one missed.
+    let firstListing = false;
     let moved = false;
     // Whether a project the report does not cover listed other inputs than
     // before: the build that reported never compiled those.
@@ -474,6 +484,12 @@ export class WatchTopology {
               : `[ttsc:debug] compiler listing ${JSON.stringify(project.path)}\n`,
           );
         const listed = root === undefined && !reuse;
+        const first =
+          listed &&
+          isRoot &&
+          last?.pending === true &&
+          report.reportFailed === true;
+        if (first) firstListing = true;
         const since =
           root !== undefined
             ? (report.readSince ?? last?.since)
@@ -489,6 +505,7 @@ export class WatchTopology {
         if (
           root === undefined &&
           !reuse &&
+          !first &&
           (last === undefined || !sameInputs(last.inputs, inputs))
         )
           referencedMoved = true;
@@ -680,7 +697,10 @@ export class WatchTopology {
         reportedReloads = this.reconcileCompilerReloadFiles(true);
         if (reportedReloads.size !== 0) return reportedReloads;
       }
-      if (ownMembership) {
+      if (firstListing && !referencedMoved && !selectionChanged) {
+        // A baseline starts no build: the next one reads what the thrown one
+        // missed.
+      } else if (ownMembership) {
         // The build compiled this membership itself.
         for (const file of editedAfterRead)
           this.callbacks.onInputChange({
