@@ -15,6 +15,13 @@ const { deliverWatchEvent, recordWatchers } = await import(pathToFileURL(path.jo
 const gate = new Int32Array(shared);
 const recorder = recordWatchers(watchDirectoryThroughFsWatch);
 let revision = 0;
+// When the revision last moved, as the production worker reports it: a build
+// whose report still matches the revision began after this time.
+let since = Date.now();
+const move = () => {
+  since = Date.now();
+  return ++revision;
+};
 const wait = (operation) => {
   if (Atomics.load(gate, 0) !== operation) return;
   Atomics.store(gate, 1, 1);
@@ -24,10 +31,10 @@ const wait = (operation) => {
 const topology = new WatchTopology(options, {
   onError: (location, error) => parentPort.postMessage({ event: "error", location, error }),
   onInputChange: (change) => {
-    if (change.invalidate === true || change.kind === "config") ++revision;
+    if (change.invalidate === true || change.kind === "config") move();
     parentPort.postMessage({ event: "input", change, membershipRevision: revision });
   },
-  onTopologyChange: () => parentPort.postMessage({ event: "topology", membershipRevision: ++revision }),
+  onTopologyChange: () => parentPort.postMessage({ event: "topology", membershipRevision: move() }),
 }, recorder.openDirectoryWatch, recorder.openFileWatch, fs.readdirSync, () => {
   Atomics.add(gate, 2, 1);
   wait(1);
@@ -39,7 +46,7 @@ const topology = new WatchTopology(options, {
   wait(2);
   return undefined;
 });
-serveWatchTopologyWorker(topology, parentPort, () => revision);
+serveWatchTopologyWorker(topology, parentPort, () => ({ revision, since }));
 control.on("message", (command) => {
   deliverWatchEvent(recorder.watchers, command.path, command.event);
   control.postMessage("delivered");

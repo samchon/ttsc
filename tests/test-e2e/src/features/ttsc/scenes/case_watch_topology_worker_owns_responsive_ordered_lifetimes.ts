@@ -20,7 +20,8 @@ import type { WatchInputChange } from "../../../../../../packages/ttsc/lib/launc
  * 2. Run launcher timers while compiler/case operations remain blocked, then
  *    release them and join concurrent idle barriers with normal shutdown.
  * 3. Reject an older build's file list after a membership notification, then admit
- *    a current report after a content-only edit without listing again.
+ *    a current report after a content-only edit without listing again: the
+ *    source it adds rebuilds nothing and its next edit is heard as content.
  * 4. Reset the same project and open one replacement lifetime, terminate it during
  *    a blocked listing, and assert terminal ownership and joined close.
  *
@@ -190,8 +191,15 @@ export async function case_watch_topology_worker_owns_responsive_ordered_lifetim
       fs.writeFileSync(reported, "export const reported = 1;\n");
       await topology.refresh(true, [main, added, reported], currentBuild);
       await topology.whenIdle();
+      // The build compiled the source it reports, in a directory a watcher
+      // hears, so admitting it rebuilds nothing.
+      assert.deepEqual(changes.slice(beforeReport), []);
+      // The admitted member's edit is a tracked content edit; a dropped report
+      // would leave it unknown, and its event would list and reload instead.
+      fs.writeFileSync(reported, "export const reported = 2;\n");
+      await deliver(reported);
       assert.deepEqual(changes.slice(beforeReport), [
-        { invalidate: true, kind: "compiler", path: reported },
+        { kind: "compiler", path: reported },
       ]);
       assert.equal(Atomics.load(gate, 2), listings);
       await Promise.all([
