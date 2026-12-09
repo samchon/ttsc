@@ -23,9 +23,10 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * key is answering another generation, or dies; the caller then runs the
  * one-shot command, so concurrent generations keep their parallelism and a
  * crash costs one cold run. Each host retains at most one Program. At most
- * {@link MAX_HOSTS} hosts stay alive, the least recently used idle one retiring
- * first, and a host idle for {@link IDLE_MS} retires; hosts never keep the
- * process alive and end with it.
+ * {@link MAX_HOSTS} hosts are alive, busy ones included: a key without a host
+ * retires the least recently used idle host to make room, and when every host
+ * is busy it starts none and runs one-shot. A host idle for {@link IDLE_MS}
+ * retires; hosts never keep the process alive and end with it.
  *
  * @evidence contracts/common.md#principled-implementation The key holds every input that can change a host's answer other than the request-scoped arguments and variables, so a host only answers for invocations it reproduces; busy or dead hosts give way to the one-shot command.
  * @evidence contracts/common.md#clear-and-simple-design One registry owns keying, selection and retirement; the host client owns its process and protocol.
@@ -34,7 +35,7 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * @evidence contracts/portability.md#os-neutral-implementation Environment names are compared under the platform's own name identity through SidecarEnvironment, the variables libuv's Windows spawn supplies from the parent are named as that spawn would supply them, and the binary's identity comes from a native stat.
  * @evidence contracts/performance.md#efficient-algorithms A call stats the binary once, sorts the environment once to form its key and looks the key up in one map.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching invocation reuses the host process and, through it, the previous generation's parsed files and per-file diagnostics.
- * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS hosts live, each idle one for at most IDLE_MS behind an unreferenced timer, and none keeps the process alive.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS hosts live, busy ones included, because a host starts only after admission makes room for it; each idle one lives at most IDLE_MS behind an unreferenced timer, and none keeps the process alive.
  */
 export namespace ResidentTransformServeHosts {
   /** Variables each invocation allocates for itself, sent with its request. */
@@ -86,9 +87,9 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer.
    * @evidence contracts/common.md#meaningful-documentation The namespace paragraphs state the policy this function applies.
    * @evidence contracts/portability.md#os-neutral-implementation The environment split uses native name identity.
-   * @evidence contracts/performance.md#efficient-algorithms One stat, one sorted key and one map lookup per call, plus eviction over at most MAX_HOSTS entries.
+   * @evidence contracts/performance.md#efficient-algorithms One stat, one sorted key and one map lookup per call, plus admission over at most MAX_HOSTS entries before a host starts.
    * @evidence contracts/performance.md#reuse-equivalent-work A matching idle host answers the generation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Eviction and idle timers keep the population within MAX_HOSTS and IDLE_MS.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired.
    */
   export async function run(
     call: ICall,
@@ -120,6 +121,7 @@ export namespace ResidentTransformServeHosts {
     }
     if (entry?.host.busy) return undefined;
     if (entry === undefined) {
+      if (!admit()) return undefined;
       let host: ResidentTransformServeHost;
       try {
         host = new ResidentTransformServeHost({
@@ -137,7 +139,6 @@ export namespace ResidentTransformServeHosts {
     HOSTS.set(key, entry);
     if (entry.idle !== undefined) clearTimeout(entry.idle);
     entry.idle = undefined;
-    evict();
     const answer = await entry.host.run(call.args, environment);
     if (!entry.host.alive) {
       retire(key, entry);
@@ -168,12 +169,17 @@ export namespace ResidentTransformServeHosts {
     for (const [key, entry] of [...HOSTS]) retire(key, entry);
   }
 
-  /** Retire least recently used idle hosts beyond the bound. */
-  function evict(): void {
+  /**
+   * Make room for one more host by retiring least recently used idle hosts.
+   * Returns whether there is room; when every live host is busy there is none,
+   * and no host is started.
+   */
+  function admit(): boolean {
     for (const [key, entry] of HOSTS) {
-      if (HOSTS.size <= MAX_HOSTS) return;
+      if (HOSTS.size < MAX_HOSTS) break;
       if (!entry.host.busy) retire(key, entry);
     }
+    return HOSTS.size < MAX_HOSTS;
   }
 
   function retire(key: string, entry: IEntry): void {
