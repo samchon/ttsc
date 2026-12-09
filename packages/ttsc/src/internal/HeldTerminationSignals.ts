@@ -25,6 +25,17 @@
  * run instead of leaving them. Such a child often follows a wait in the same
  * stretch, as a compile follows the runtime build admission.
  *
+ * Setting the listeners aside costs one signal, and only by Node's own rule.
+ * Node hands a caught signal to its listeners when the event loop turns. Before
+ * that, no API reports it. When the last listener of a signal goes, Node closes
+ * that signal's handle (`stopListeningIfSignal` in
+ * `lib/internal/process/signal.js`), and libuv skips the message it had queued
+ * for the closed handle (`uv__signal_event` on POSIX, `uv__process_signal_req`
+ * on Windows). So a signal that arrives while synchronous work runs with the
+ * listeners installed is discarded when a later wait in the same stretch sets
+ * them aside. A child that signal interrupted has still ended, and the next
+ * signal ends the waiting process at once.
+ *
  * @evidence contracts/common.md#principled-implementation Only a process blocked on another process gives up its listeners, and only until its event loop can run them again or a child it waits for can be interrupted with it; the default action is the operating system's own way to end a process that cannot run a handler.
  * @evidence contracts/common.md#clear-and-simple-design Four operations: hold a listener, run a blocking callback, wait on a shared cell, the last two without the held listeners, and run a child wait with them.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No signal is emulated or polled; a listener installed by anyone else stays, and every held listener returns on the next turn of the event loop or before a child wait, whichever comes first.
