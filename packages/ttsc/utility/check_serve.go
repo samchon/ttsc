@@ -15,20 +15,6 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
-// answerMemoryReleaser releases the answers' garbage once the host idles
-// (#2017); the loop calls BeforeRequest when a request arrives and
-// AfterAnswer once its answer is written.
-type answerMemoryReleaser interface {
-  AfterAnswer()
-  BeforeRequest()
-}
-
-// newAnswerMemoryReleaser returns the loop's releaser; a test observes when
-// the loop calls it.
-var newAnswerMemoryReleaser = func() answerMemoryReleaser {
-  return residentmemory.New(nil, residentmemory.IdlePeriod)
-}
-
 // checkServeRequest is one analysis watch cycle: the filesystem transitions
 // since the previous cycle. Project, plugin and compiler options are fixed by
 // the command line the host was started with.
@@ -111,8 +97,10 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   state := &checkServeState{base: base}
   defer state.close()
   // A running release is not joined on return: exit returns the memory
-  // anyway, and the launcher allows a host one second to exit after EOF.
-  memory := newAnswerMemoryReleaser()
+  // anyway, and the launcher allows a host one second to exit after EOF. The
+  // loop calls BeforeRequest when a request arrives and AfterAnswer once its
+  // answer is written (#2017).
+  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
