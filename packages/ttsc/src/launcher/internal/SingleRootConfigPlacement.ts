@@ -7,17 +7,17 @@ import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resol
 /**
  * Where ttsx places the config of a checked single-root build on disk.
  *
- * The config must lie below the owning config's directory, with no dependency
- * installation in between, or the compiler would search other `@types` than the
- * owning project does (`buildSingleRootProject`). A run's cache root, which
- * `--cache-dir` or `TTSC_CACHE_DIR` can move anywhere, cannot hold it, so the
- * place is the default cache root below the owning config: its own
- * `node_modules/.cache/ttsc` when it has `node_modules`. That root is ttsc's
- * whatever the run's cache root is, so the configs kept there are collected
- * where they are kept, and `ttsc clean` removes them with the project's other
- * caches.
+ * The config's ancestors must meet the same dependency installations as the
+ * owning config's, or the compiler would search other `@types` than the owning
+ * project does (`KeptPrivateConfig.preservesTypeSearch`). A run's cache root,
+ * which `--cache-dir` or `TTSC_CACHE_DIR` can move anywhere, cannot promise
+ * that, so the place is the owning config's default cache root: its own
+ * `node_modules/.cache/ttsc` when it has `node_modules`, or else the one its
+ * workspace selects. That root is ttsc's whatever the run's cache root is, so
+ * the configs kept there are collected where they are kept, and `ttsc clean`
+ * removes them with the project's other caches.
  *
- * @evidence contracts/common.md#principled-implementation The type-search constraint fixes the place below the owning config; collection and clean follow the place instead of moving the config where its type search would change.
+ * @evidence contracts/common.md#principled-implementation The type-search constraint fixes the place at the owning config's default cache root; collection and clean follow the place instead of moving the config where its type search would change.
  * @evidence contracts/common.md#clear-and-simple-design One owner answers the placement for the build, its collection and clean.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The default layout is computed for the owning config's own directory, never borrowed from a caller-named cache root.
  * @evidence contracts/common.md#meaningful-documentation Native prose states why the place cannot follow the run's cache root and who collects it.

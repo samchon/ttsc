@@ -6,7 +6,6 @@ import { EmitOwnershipIndex } from "../../compiler/internal/EmitOwnershipIndex";
 import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { privateRuntimeRootDir } from "../../compiler/internal/build/privateRuntimeRootDir";
 import { runBuild } from "../../compiler/internal/build/runBuild";
-import { defaultExcludeOverlay } from "../../compiler/internal/project/defaultExcludeOverlay";
 import { projectConsumerRoots } from "../../compiler/internal/project/projectConsumerRoots";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveOwningProjectConfig } from "../../compiler/internal/project/resolveOwningProjectConfig";
@@ -17,10 +16,8 @@ import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
-import { recordCacheFileUse } from "../../plugin/internal/source/recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
-import { KeptPrivateConfig } from "./KeptPrivateConfig";
 import { assertTtsxNoWatch } from "./assertTtsxNoWatch";
 import { buildSingleRootProject } from "./buildSingleRootProject";
 import { resolveCacheDir } from "./resolveCacheDir";
@@ -488,20 +485,6 @@ function createProjectContext(
     options.binary,
     effectiveOptions,
   );
-  // The directories the project's own build writes into, which its config
-  // leaves out of the file set unless it declares an `exclude`. A forwarded
-  // path is relative to the build's working directory, the project root.
-  const outputDirectories = (["outDir", "declarationDir"] as const).flatMap(
-    (name) => {
-      const value =
-        effectiveOptions === null
-          ? project.compilerOptions[name]
-          : effectiveOptions(name);
-      return typeof value === "string" && value.length !== 0
-        ? [path.resolve(root, value)]
-        : [];
-    },
-  );
   const systemCache =
     cacheDirSpelling === undefined
       ? claimSystemRuntimeCacheDirectory(
@@ -537,7 +520,6 @@ function createProjectContext(
     // Lowered argv is build input, not authority for another effective-options
     // or completed-emit provenance observation. The reader remains call-local.
     runtimePassthrough,
-    outputDirectories,
     tsconfig,
     root,
     cacheDir,
@@ -702,12 +684,6 @@ function buildProject(
   if (context.canChangeRuntimeRun?.(context.emitDir) === false)
     throw new Error(`ttsx: unsafe system runtime output: ${context.emitDir}`);
   fs.mkdirSync(context.emitDir, { recursive: true });
-  // The build overrides `outDir`, so the compiler would leave out the private
-  // directory instead of the project's own outputs; a kept overlay states the
-  // project's default exclude. Its use is recorded as a kept single-root
-  // config's is: once no capture of the build can read its stamps.
-  const kept = keepDefaultExcludeConfig(context);
-  let pending = false;
   const result = runBuild({
     binary: options.binary,
     checkers: options.checkers,
@@ -739,48 +715,24 @@ function buildProject(
     // flag, so it never reaches a native plugin host's argument parser.
     forceRuntimeSourceMap: context.forceRuntimeSourceMap,
     forceEmitProvenance: true,
-    // Native plugins discover their config files from the original config's
-    // directory, not the overlay's.
-    pluginConfigDir:
-      options.pluginConfigDir ??
-      (kept === undefined ? undefined : path.dirname(context.tsconfig)),
+    pluginConfigDir: options.pluginConfigDir,
     plugins: options.plugins,
     quiet: true,
-    resolvedProject: kept?.project ?? context.project,
+    resolvedProject: context.project,
     singleThreaded: options.singleThreaded,
-    tsconfig: kept?.file ?? context.tsconfig,
+    tsconfig: context.tsconfig,
     // Stored while the program runs, not before it starts (samchon/ttsc#1859),
     // or parked when the run ends by a host that cannot advance it meanwhile.
     ...(options.parkRuntimeBuilds === true
-      ? {
-          runtimePublicationRunDir: context.processDir,
-          onRuntimePublicationParkRequest: () => {
-            pending = true;
-          },
-        }
+      ? { runtimePublicationRunDir: context.processDir }
       : {
           deferRuntimePublication: (
             publication: RuntimeBuildCache.Publication,
           ) => {
-            pending = true;
-            context.publications.push(
-              kept === undefined
-                ? publication
-                : {
-                    step: () => {
-                      const progress = publication.step();
-                      if (progress === true) recordCacheFileUse(kept.file);
-                      return progress;
-                    },
-                    park: () => publication.park(),
-                    request: () => publication.request(),
-                  },
-            );
+            context.publications.push(publication);
           },
         }),
   });
-  if (kept !== undefined && !pending && result.status === 0)
-    recordCacheFileUse(kept.file);
   if (result.status === 0) {
     context.bundledOutputs = result.bundledOutputs;
     context.outputs = EmitOwnershipIndex.listOutputs(
@@ -811,56 +763,6 @@ function buildProject(
     .filter((line) => line.trim().length !== 0)
     .join("\n");
   throw new Error(detail);
-}
-
-/**
- * The kept config that restates the project's default exclude for a build that
- * moves its outputs (`defaultExcludeOverlay`), with the project read through
- * it, or undefined when the original config selects the same files or no place
- * below it keeps the type search, in which case the original builds.
- */
-function keepDefaultExcludeConfig(
-  context: ReturnType<typeof createProjectContext>,
-): { file: string; project: ReturnType<typeof readProjectConfig> } | undefined {
-  const overlay = defaultExcludeOverlay({
-    configPaths: context.project.configPaths,
-    tsconfig: context.tsconfig,
-    templateOptions: () => {
-      const restated: Record<string, unknown> = {};
-      readProjectConfig(
-        {
-          cwd: context.root,
-          projectRoot: context.root,
-          tsconfig: context.tsconfig,
-        },
-        restated,
-      );
-      return restated;
-    },
-    outputs: context.outputDirectories,
-  });
-  if (overlay === undefined) return undefined;
-  // Named by its text, which names the original config, so runs that forward
-  // different output directories never rewrite each other's overlay.
-  const text = JSON.stringify(overlay, null, 2);
-  const file = KeptPrivateConfig.keep(
-    path.dirname(context.tsconfig),
-    `.ttsx-project.${crypto
-      .createHash("sha256")
-      .update(text)
-      .digest("hex")
-      .slice(0, 32)}.tsconfig.json`,
-    text,
-  );
-  if (file === undefined) return undefined;
-  return {
-    file,
-    project: readProjectConfig({
-      cwd: context.root,
-      projectRoot: context.root,
-      tsconfig: file,
-    }),
-  };
 }
 
 /**

@@ -45,8 +45,8 @@ import { singleRootProjectConfig } from "./singleRootProjectConfig";
  * TypeScript 7.1 can hold the overlay beside the real config in memory.
  * `buildSingleRootInMemory` takes that route first. The command-line fallback
  * needs a config file to combine an exact file list with project options. For a
- * checked root it uses a cache below the owning config directory whose
- * intervening directories add no dependency installations. When that layout is
+ * checked root it uses the owning config's default cache root when its
+ * ancestors meet the same dependency installations. When that layout is
  * unavailable, the project compiler can read the wrapper through a VFS view
  * beside the original config on its plugin-free snapshot route. Other compilers
  * use a private mirror of the original dependency search. The emit-only lane
@@ -80,7 +80,7 @@ import { singleRootProjectConfig } from "./singleRootProjectConfig";
  *   synthesized from maps.
  * @throws When the build fails. A checked build fails on any diagnostic; an
  *   emit-only build fails only when it produced no JavaScript at all.
- * @evidence contracts/common.md#principled-implementation The in-memory API route is tried first and owns its own admission. The transient extends overlay keeps configDir-sensitive anchors and starts its type search below the owning directory, through the plugin-free native VFS, or through a private mirror of the original ancestor dependencies. Effective rootDir is returned for output ownership rather than inferred from emitted filenames.
+ * @evidence contracts/common.md#principled-implementation The in-memory API route is tried first and owns its own admission. The transient extends overlay keeps configDir-sensitive anchors and starts its type search where the owning config's installations are met, through the plugin-free native VFS, or through a private mirror of the original ancestor dependencies. Effective rootDir is returned for output ownership rather than inferred from emitted filenames.
  * @evidence contracts/common.md#clear-and-simple-design This boundary selects the in-memory route when it is available and otherwise owns single-root overlay construction and cleanup, delegates project parsing/building, and isolates writable-directory diagnostics in a private helper.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Private emit layout, disabled declaration/composite products and checked versus installed-package diagnostics are runtime contract distinctions, not source patches or tests-only compiler modes.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the in-memory route and when it is unavailable, overlay placement, wide rootDir, diagnostics and cleanup, while separately documented input members preserve their ownership facts.

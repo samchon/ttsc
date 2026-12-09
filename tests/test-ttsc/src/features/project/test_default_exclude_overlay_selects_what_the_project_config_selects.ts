@@ -28,8 +28,9 @@ import { listCompilerRootFiles } from "../../internal/listCompilerRootFiles";
  * 3. Require the overlay to restate a reference and `files` beside an include
  *    against the original config.
  * 4. Require no overlay, and no read of the template options, when an `exclude`
- *    takes effect, when the project selects by `files` alone, or when no output
- *    directory lies below an include base.
+ *    takes effect or the project selects by `files` alone, both decided before
+ *    the output directories are read, or when no output directory lies below an
+ *    include base.
  *
  * @evidence contracts/testing.md#behavioral-verification The exported overlay is written to disk and compiled by the workspace's pinned TypeScript-Go with a private output directory.
  * @evidence contracts/testing.md#independent-expectations The selection expectation is the compiler's own listing of the original config; the restated reference and files are the authored paths resolved against the fixture.
@@ -75,7 +76,7 @@ export function test_default_exclude_overlay_selects_what_the_project_config_sel
         readProjectConfig({ cwd: root, tsconfig }, restated);
         return restated;
       },
-      outputs,
+      outputs: () => outputs,
     });
   };
   const selectsLikeOriginal = (tsconfig: string): void => {
@@ -93,8 +94,8 @@ export function test_default_exclude_overlay_selects_what_the_project_config_sel
     const overlay = overlayOf(tsconfig);
     assert.ok(overlay !== undefined);
     write(path.relative(root, kept), overlay);
-    // A runtime build always names its root directory, which the compiler
-    // would otherwise infer from the overlay's directory.
+    // An overlay is used only with a fixed root directory, which the compiler
+    // would otherwise take from the overlay's directory.
     assert.deepEqual(
       listCompilerRootFiles(root, kept, [
         "--outDir",
@@ -154,7 +155,11 @@ export function test_default_exclude_overlay_selects_what_the_project_config_sel
   ]);
 
   // 4. No overlay is needed.
-  const none = (config: Record<string, unknown>, name: string): void => {
+  const none = (
+    config: Record<string, unknown>,
+    name: string,
+    readsOutputs: boolean,
+  ): void => {
     const tsconfig = write(name, config);
     const project = readProjectConfig({ cwd: root, tsconfig });
     assert.equal(
@@ -162,7 +167,10 @@ export function test_default_exclude_overlay_selects_what_the_project_config_sel
         configPaths: project.configPaths,
         tsconfig,
         templateOptions: () => assert.fail("template options were read"),
-        outputs: [path.join(root, "dist")],
+        outputs: () =>
+          readsOutputs
+            ? [path.join(root, "dist")]
+            : assert.fail("output directories were read"),
       }),
       undefined,
       name,
@@ -174,13 +182,16 @@ export function test_default_exclude_overlay_selects_what_the_project_config_sel
       compilerOptions: { outDir: "dist" },
     },
     "excluded.tsconfig.json",
+    false,
   );
   none(
     { compilerOptions: { outDir: "dist" }, files: ["src/a.ts"] },
     "files.tsconfig.json",
+    false,
   );
   none(
     { compilerOptions: { outDir: "dist" }, include: ["src"] },
     "outside.tsconfig.json",
+    true,
   );
 }

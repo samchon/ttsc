@@ -1,6 +1,8 @@
+import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
+import { MovedOutputConfig } from "./MovedOutputConfig";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import { RuntimeBuildCache } from "./RuntimeBuildCache";
 import { RuntimeBuildInputs } from "./RuntimeBuildInputs";
@@ -11,7 +13,9 @@ import { WatchInputPublication } from "./WatchInputPublication";
  * decide how to surface diagnostics. Non-zero process exit is returned as a
  * result; configuration resolution and process-launch failures may throw.
  *
- * Project-free terminal flags bypass project/plugin setup when applicable.
+ * Project-free terminal flags bypass project/plugin setup when applicable. A
+ * build that moves its outputs into a private directory compiles through the
+ * overlay that keeps its project's default exclude (`MovedOutputConfig`).
  * Required emit provenance preserves compiler selection and exposes unknown
  * ownership when the selected producer cannot establish the requested relation.
  * Watch-input handlers must complete synchronously; use {@link runBuild.async}
@@ -59,13 +63,22 @@ export namespace runBuild {
    * back into it so the existing setup and cleanup policies apply.
    */
   export function* steps(
-    options: RunBuildOptions,
+    requested: RunBuildOptions,
   ): WatchInputPublication.Sequence<TtscBuildResult> {
-    const timing = BuildTiming.createBuildTiming(options);
-    const projectFree = BuildExecution.runProjectFreeTerminalFlag(options);
+    const timing = BuildTiming.createBuildTiming(requested);
+    const projectFree = BuildExecution.runProjectFreeTerminalFlag(requested);
     if (projectFree !== null)
       return BuildTiming.appendTimingOutput(projectFree, timing);
     const setupStartedAt = process.hrtime.bigint();
+    // A build that moves its outputs compiles through the overlay that keeps
+    // its project's default exclude. Its use is recorded once no capture of
+    // the build can read its stamps: at once, or when a deferred publication
+    // finishes; a parked one is recorded by the run that restores or adopts it.
+    const moved = MovedOutputConfig.select(requested);
+    const options = moved.options;
+    let pending = false;
+    const kept = moved.kept;
+    const defer = options.deferRuntimePublication;
     const execution =
       yield* BuildExecution.resolveExecutionContextSteps(options);
     const prepared = yield* BuildExecution.prepareBuildExecutionSteps(
@@ -106,11 +119,24 @@ export namespace runBuild {
             ...proof,
             // The observations a record needs are completed when it is
             // published, which a launcher defers until its program runs.
-            defer: options.deferRuntimePublication,
+            defer:
+              kept === undefined || defer === undefined
+                ? defer
+                : (publication) => {
+                    pending = true;
+                    defer(MovedOutputConfig.recording(publication, kept));
+                  },
             parkIn: options.runtimePublicationRunDir,
-            onParkRequest: options.onRuntimePublicationParkRequest,
+            onParkRequest:
+              kept === undefined
+                ? options.onRuntimePublicationParkRequest
+                : () => {
+                    pending = true;
+                    options.onRuntimePublicationParkRequest?.();
+                  },
             build,
           }));
+    if (kept !== undefined && !pending) recordCacheFileUse(kept);
     return BuildTiming.appendTimingOutput(result, timing);
   }
 }
