@@ -6,7 +6,7 @@ import path from "node:path";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
-import { packageManifestProjection } from "../../../../../packages/ttsc/src/compiler/internal/build/packageManifestProjection";
+import { packageManifestProjection } from "../../../../../packages/ttsc/src/compiler/internal/input/packageManifestProjection";
 import { resolveTsgo } from "../../../../../packages/ttsc/src/compiler/internal/resolveTsgo";
 import { TestProject } from "../../../../utils/src/TestProject";
 

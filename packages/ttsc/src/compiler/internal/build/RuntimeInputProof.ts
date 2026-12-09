@@ -9,9 +9,9 @@ import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
+import { packageManifestProjection } from "../input/packageManifestProjection";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
-import { packageManifestProjection } from "./packageManifestProjection";
 
 /**
  * Replay the compiler and native input witnesses of a completed runtime build.

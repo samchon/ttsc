@@ -9,8 +9,10 @@ import crypto from "node:crypto";
  * `typesVersions`, `imports`, `exports` and the four dependency maps
  * (`internal/packagejson` of the pinned TypeScript-Go for both supported
  * compiler versions). Editing `scripts`, `description` or any other member
- * therefore changes nothing a compile reads, yet a runtime build proven by the
- * manifest's whole text was rebuilt for it.
+ * therefore changes nothing a compile reads, yet a result proven by the
+ * manifest's whole text was compiled again for it. A cached result that read a
+ * file named `package.json` may stand for its projection instead: equal
+ * projections mean the compiler reads the same manifest.
  *
  * The projection is syntactic, so no rule of the compiler's decoder is
  * reproduced: it is the raw text of every top-level member whose name is one of

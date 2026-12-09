@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { packageManifestProjection } from "../../../../../packages/ttsc/src/compiler/internal/build/packageManifestProjection";
+import { packageManifestProjection } from "../../../../../packages/ttsc/src/internal/compilerInput";
 
 /**
  * Verifies that a manifest's projection changes with every member the compiler

@@ -4,9 +4,9 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
+import { packageManifestProjection } from "../input/packageManifestProjection";
 import { readJsoncFile } from "../project/readJsoncFile";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
-import { packageManifestProjection } from "./packageManifestProjection";
 
 /**
  * Turn what the upstream compiler says about one project into the filesystem
