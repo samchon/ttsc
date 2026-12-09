@@ -74,10 +74,10 @@ A rejected CLI/config load can fail before a Program exists. Native transform an
 `transform/transformTtsc.ts`, one loop iteration per attempt:
 
 1. Read the pass (`transformCacheEpoch`) and the cached generation.
-2. A **terminal** generation (`cache/TERMINAL_TRANSFORM_GENERATIONS.ts`) is replayed or evicted by `cache/replaysTerminalGeneration.ts`: a pass verdict (`errors/TtscPassVerdictError.ts`) only inside the pass that produced it; an unstable generation (`errors/TtscUnstableGenerationError.ts`) until `generation/failedGenerationEnvironmentChanged.ts` sees its recorded environment move.
+2. A **terminal** generation (`cache/TERMINAL_TRANSFORM_GENERATIONS.ts`) is replayed or retired by `cache/replaysTerminalGeneration.ts`: a pass verdict (`errors/TtscPassVerdictError.ts`) only inside the pass that produced it; an unstable generation (`errors/TtscUnstableGenerationError.ts`) until `generation/failedGenerationEnvironmentChanged.ts` sees its recorded environment move. A retired verdict over a compiler `"failure"` returns its generation to the admission of step 3; any other is evicted.
 3. A cached generation is awaited (`cache/awaitOrEvict.ts`), settled against pending notifications when there is no pass (`settleProjectMutationEvents`), and validated by `validation/matchesCachedSource.ts`. Valid: its output is selected (`cache/selectOrEvict.ts` over `envelope/selectTransformedSource.ts`) and its inputs registered (`watch/notifyWatchInputs.ts`). Invalid: evicted (`cache/evictGeneration.ts`), and the loop retries with whatever another caller installed meanwhile.
 4. No generation: `generation/transformProject.ts` captures one, with bounded retries for a project that moved under the compile.
-5. A failed envelope: `selectOrEvict` retains it as the pass verdict or evicts it, and `watch/notifyFailedGenerationInputs.ts` registers the recovery inputs before the error reaches the host.
+5. A failed envelope: inside a pass `selectOrEvict` retains it as the pass verdict; outside one it keeps a compiler `"failure"` for step 3 to prove on the next delivery and evicts an `"exception"`. `watch/notifyFailedGenerationInputs.ts` registers the recovery inputs before the error reaches the host.
 
 ## Capture
 
