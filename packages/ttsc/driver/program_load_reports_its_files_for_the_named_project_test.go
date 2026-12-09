@@ -61,8 +61,10 @@ func TestProgramLoadReportsItsFilesForTheNamedProject(t *testing.T) {
     command.Env = append(os.Environ(),
       "TTSC_PROGRAM_FILES_TEST_ROOT="+root,
       "TTSC_PROGRAM_FILES_TEST_POLICY="+policy,
-      ProgramFilesEnv+"="+report,
-      ProgramFilesConfigEnv+"="+named,
+      // The names the watch coordinator sets (BuildExecution.ts), spelled
+      // out so the protocol, not the host's own constants, is under test.
+      "TTSC_PROGRAM_FILES="+report,
+      "TTSC_PROGRAM_FILES_CONFIG="+named,
     )
     if out, err := command.CombinedOutput(); err != nil {
       t.Fatalf("child host failed: %v: %s", err, out)
