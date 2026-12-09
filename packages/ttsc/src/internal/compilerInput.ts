@@ -8,3 +8,4 @@ export * from "../compiler/internal/input/listCompilerEntries";
 export * from "../compiler/internal/input/nativeInputPredicateState";
 export * from "../compiler/internal/input/nativeCompilerInputFilesystem";
 export * from "../compiler/internal/input/packageManifestProjection";
+export * from "../plugin/internal/load/DiscoveryManifestProjection";

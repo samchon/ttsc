@@ -4,6 +4,7 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { discoveryManifestHolds } from "../inputs/discoveryManifestHolds";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
@@ -149,7 +150,11 @@ export function matchesCachedExternalInputs(
     }
     if (
       !Object.prototype.hasOwnProperty.call(recordedHashes, identity) ||
-      recordedHashes[identity] !== (hash ?? MISSING_INPUT_STATE)
+      (recordedHashes[identity] !== (hash ?? MISSING_INPUT_STATE) &&
+        // A manifest discovery alone read holds while its members do.
+        (graph ||
+          hash === null ||
+          !discoveryManifestHolds(cached.result, file, filesystem)))
     ) {
       return { matches: false, signatures: {} };
     }

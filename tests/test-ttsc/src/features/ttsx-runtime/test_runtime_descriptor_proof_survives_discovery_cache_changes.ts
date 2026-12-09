@@ -78,6 +78,7 @@ export function test_runtime_descriptor_proof_survives_discovery_cache_changes()
           deferredHostInputs: deferred ? [input] : [],
           discoveryInputsComplete: true,
           descriptorReadsDeclared: true,
+          discoveryManifestProjections: {},
           hostInputs: observed ? [input] : [],
           hostInputHashes:
             observed && !deferred && missing !== "hash"

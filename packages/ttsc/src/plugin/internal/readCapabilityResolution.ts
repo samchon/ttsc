@@ -4,6 +4,7 @@ import path from "node:path";
 import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
 import type { ITtscCapabilityResolutionEntry } from "./ITtscCapabilityResolutionEntry";
+import { DiscoveryManifestProjection } from "./load/DiscoveryManifestProjection";
 import { HostInputObservationPhase } from "./load/HostInputObservationPhase";
 import { hashHostInputPaths } from "./load/hashHostInputPaths";
 import { realpathHostInputPaths } from "./load/realpathHostInputPaths";
@@ -83,9 +84,10 @@ export function readCapabilityResolution(options: {
   if (entry.hostInputs.length === 0) return null;
   const observationPhase = HostInputObservationPhase.create();
   if (
-    !sameMap(
+    !sameHostInputHashes(
       entry.hostInputHashes,
       hashHostInputPaths(entry.hostInputs, observationPhase),
+      entry.discoveryManifestProjections ?? {},
     ) ||
     !sameMap(
       entry.hostInputRealpaths,
@@ -159,6 +161,11 @@ function isEntry(value: unknown): value is ITtscCapabilityResolutionEntry {
     Array.isArray(entry.hostInputs) &&
     entry.hostInputs.every((input) => typeof input === "string") &&
     isRecord(entry.hostInputHashes) &&
+    (entry.discoveryManifestProjections === undefined ||
+      (isRecord(entry.discoveryManifestProjections) &&
+        Object.values(entry.discoveryManifestProjections).every(
+          (projection) => typeof projection === "string",
+        ))) &&
     isRecord(entry.hostInputRealpaths) &&
     isRecord(entry.pluginSources) &&
     Object.values(entry.pluginSources).every(isPluginSource) &&
@@ -189,6 +196,28 @@ function isPluginSource(value: unknown): value is ITtscCapabilityPluginSource {
   return value.digest === undefined && value.signature === undefined
     ? true
     : typeof value.digest === "string" && typeof value.signature === "string";
+}
+
+/**
+ * Whether every recorded content hash is the current one, or, for a manifest
+ * discovery alone read, its current bytes keep the recorded discovery
+ * projection. Compared over the same key sets, like {@link sameMap}.
+ */
+function sameHostInputHashes(
+  recorded: Record<string, string | null>,
+  current: Record<string, string | null>,
+  projections: Record<string, string>,
+): boolean {
+  const keys = Object.keys(recorded);
+  if (keys.length !== Object.keys(current).length) return false;
+  return keys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(current, key) &&
+      (recorded[key] === current[key] ||
+        (typeof current[key] === "string" &&
+          Object.prototype.hasOwnProperty.call(projections, key) &&
+          DiscoveryManifestProjection.holds(key, projections[key]!))),
+  );
 }
 
 /**

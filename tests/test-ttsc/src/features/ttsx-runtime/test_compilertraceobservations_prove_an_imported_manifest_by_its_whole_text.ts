@@ -38,7 +38,9 @@ export function test_compilertraceobservations_prove_an_imported_manifest_by_its
       path.join(TestProject.WORKSPACE_ROOT, ".cache"),
     ),
   );
-  const tsc = resolveTsgo({ cwd: TestProject.WORKSPACE_ROOT }).binary;
+  const compiler = resolveTsgo({ cwd: TestProject.WORKSPACE_ROOT });
+  const tsc = compiler.binary;
+  assert.match(compiler.version, /^7\.[01]\./);
   try {
     const write = (file: string, value: unknown): string => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -90,6 +92,8 @@ export function test_compilertraceobservations_prove_an_imported_manifest_by_its
           compilerArgs: [],
           contents: recording,
           manifests,
+          // The workspace compiler's line, read from its own version.
+          manifestLine: /^7\.1\./.test(compiler.version) ? "7.1" : "7.0",
         });
       } finally {
         recording.close();

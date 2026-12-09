@@ -33,6 +33,7 @@ interface ProjectResult {
 interface ProjectTransformation {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  discoveryManifestProjections?: Record<string, string>;
   environmentInputs?: Record<string, string | null>;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   hostInputHashes?: Record<string, string | null>;
@@ -240,6 +241,7 @@ export function toCompilerTransformation(
   const {
     dependencies: reportedDependencies,
     dependenciesComplete,
+    discoveryManifestProjections,
     environmentInputs,
     graph,
     hostInputHashes,
@@ -279,6 +281,9 @@ export function toCompilerTransformation(
   const advisoryFields = {
     ...(dependencies === undefined ? {} : { dependencies }),
     ...(dependenciesComplete === undefined ? {} : { dependenciesComplete }),
+    ...(discoveryManifestProjections === undefined
+      ? {}
+      : { discoveryManifestProjections }),
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
     ...(graph === undefined ? {} : { graph }),
     ...(hostInputHashes === undefined ? {} : { hostInputHashes }),

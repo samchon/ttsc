@@ -13,6 +13,7 @@ import type { TtscGenerationProofFailures } from "../generation/TtscGenerationPr
 import { createGenerationProofFailures } from "../generation/createGenerationProofFailures";
 import { recordGenerationProofFailure } from "../generation/recordGenerationProofFailure";
 import { selectPersistentHostInputs } from "../generation/selectPersistentHostInputs";
+import { discoveryManifestHolds } from "../inputs/discoveryManifestHolds";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
@@ -170,7 +171,11 @@ export function captureUniversalHostInputValidation(
       }
     } else {
       const current = hostInputStateHash(input, filesystem);
-      if (expected !== current) {
+      if (
+        expected !== current &&
+        (current === null ||
+          !discoveryManifestHolds(cached.result, input, filesystem))
+      ) {
         recordGenerationProofFailure(failures, {
           domain: "host",
           kind: "content-changed",

@@ -80,6 +80,12 @@ export function writeCapabilityResolution(
   },
   answer: {
     /**
+     * Discovery projections of the host inputs discovery alone read, beside
+     * their hashes (loadProjectPlugins' discoveryManifestProjections).
+     */
+    discoveryManifestProjections?: Readonly<Record<string, string>>;
+
+    /**
      * The evaluation-time content hash or unavailable null state reported by
      * the load. A missing own key is not a recorded observation.
      */
@@ -189,7 +195,15 @@ export function writeCapabilityResolution(
   const evidence = PluginContentIdentities.sourceEvidence(
     PluginContentIdentities.mintReference(path.dirname(file)),
   );
+  const discoveryManifestProjections = Object.fromEntries(
+    Object.entries(answer.discoveryManifestProjections ?? {}).filter(
+      ([input]) => typeof hostInputHashes[input] === "string",
+    ),
+  );
   const entry: ITtscCapabilityResolutionEntry = {
+    ...(Object.keys(discoveryManifestProjections).length === 0
+      ? {}
+      : { discoveryManifestProjections }),
     hostInputHashes,
     hostInputRealpaths,
     hostInputs,

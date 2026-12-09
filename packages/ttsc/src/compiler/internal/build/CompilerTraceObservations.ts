@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
@@ -73,6 +74,9 @@ export namespace CompilerTraceObservations {
    * @param props.manifests Receives, by path, the projection of each
    *   `package.json` read as package metadata and not listed in the Program,
    *   taken from the bytes its recorded hash names.
+   * @param props.manifestLine The line of the pinned compiler whose decoder
+   *   read those manifests; without it no projection is taken, since only a
+   *   pinned decoder's members are known.
    * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
@@ -89,6 +93,7 @@ export namespace CompilerTraceObservations {
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
     manifests?: Record<string, string>;
+    manifestLine?: CompilerTarget.Line;
   }):
     | Record<string, ITtscCompilerTransformation.IInputObservation>
     | undefined {
@@ -122,9 +127,14 @@ export namespace CompilerTraceObservations {
     /**
      * Receives, by path, the projection of each `package.json` read as package
      * metadata and not listed in the Program, taken from the bytes its recorded
-     * hash names (`packageManifestProjection`).
+     * hash names (`packageManifestProjection`) under {@link manifestLine}.
      */
     manifests?: Record<string, string>;
+    /**
+     * The line of the pinned compiler that read the manifests, without which
+     * none is projected.
+     */
+    manifestLine?: CompilerTarget.Line;
   }): Generator<
     void,
     Record<string, ITtscCompilerTransformation.IInputObservation> | undefined
@@ -230,10 +240,11 @@ export namespace CompilerTraceObservations {
         // whole, so only its whole text stands for it.
         if (
           props.manifests !== undefined &&
+          props.manifestLine !== undefined &&
           path.basename(file) === "package.json" &&
           !members.has(file)
         )
-          recordManifest(file, hash, props.manifests);
+          recordManifest(file, hash, props.manifestLine, props.manifests);
       }
     }
 
@@ -244,13 +255,15 @@ export namespace CompilerTraceObservations {
   }
 
   /**
-   * Record the projection of the manifest at `file` when the bytes read now are
-   * the ones `hash` names. A manifest that moved since its hash was taken, or
-   * that cannot be read, gets none, and its whole text alone stands for it.
+   * Record the projection of the manifest at `file` under `line` when the bytes
+   * read now are the ones `hash` names. A manifest that moved since its hash
+   * was taken, or that cannot be read, gets none, and its whole text alone
+   * stands for it.
    */
   function recordManifest(
     file: string,
     hash: string,
+    line: CompilerTarget.Line,
     manifests: Record<string, string>,
   ): void {
     let bytes: Buffer;
@@ -260,7 +273,7 @@ export namespace CompilerTraceObservations {
       return;
     }
     if (compilerInputTextHash(bytes) !== hash) return;
-    const projection = packageManifestProjection(bytes);
+    const projection = packageManifestProjection(bytes, line);
     if (projection !== undefined) manifests[file] = projection;
   }
 

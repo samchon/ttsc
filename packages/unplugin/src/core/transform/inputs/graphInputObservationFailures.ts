@@ -1,5 +1,8 @@
 import type { ITtscCompilerTransformation } from "ttsc";
-import { listCompilerEntries } from "ttsc/internal/compiler-input";
+import {
+  listCompilerEntries,
+  packageManifestProjectionHolds,
+} from "ttsc/internal/compiler-input";
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
@@ -13,7 +16,9 @@ import { sameHostInputRealpath } from "./sameHostInputRealpath";
  * Replay the predicates recorded for one compiler-input spelling and collect
  * every mismatch. Only recorded predicates are observed; one following stat is
  * shared by kind, existence and read checks. Directory listings preserve sorted
- * compiler entry names, while realpaths compare through filesystem identity.
+ * compiler entry names, while realpaths compare through filesystem identity. A
+ * read that carries a manifest projection also holds when the text changed but
+ * still projects to it, since the compiler read only those members.
  *
  * @evidence contracts/common.md#principled-implementation Each present predicate compares its recorded result with compiler-compatible replay, preserving read failure, native kind, listing order and realpath identity as separate observations.
  * @evidence contracts/common.md#clear-and-simple-design The collector owns mismatch names and delegates stat, text normalization and physical equivalence to their single-purpose observers.
@@ -70,10 +75,21 @@ export function graphInputObservationFailures(
     failures.push("stat-changed");
   }
   if (observation.readFile !== undefined) {
+    const read = observation.readFile;
     const currentHash = graphInputReadHash(file, filesystem, kind);
     if (
-      (observation.readFile.ok && currentHash !== observation.readFile.hash) ||
-      (!observation.readFile.ok && currentHash !== null)
+      (read.ok &&
+        currentHash !== read.hash &&
+        // A manifest the compiler read as package metadata holds while the
+        // members its decoder reads do.
+        (currentHash === null ||
+          read.manifestProjection === undefined ||
+          !manifestProjectionHolds(
+            file,
+            read.manifestProjection,
+            filesystem,
+          ))) ||
+      (!read.ok && currentHash !== null)
     ) {
       failures.push("read-file-changed");
     }
@@ -94,4 +110,20 @@ export function graphInputObservationFailures(
     }
   }
   return failures;
+}
+
+/** Whether the manifest's current bytes project as the compiler's read did. */
+function manifestProjectionHolds(
+  file: string,
+  projection: string,
+  filesystem: TtscTransformFilesystemOperations,
+): boolean {
+  try {
+    return packageManifestProjectionHolds(
+      filesystem.readFile(file),
+      projection,
+    );
+  } catch {
+    return false;
+  }
 }

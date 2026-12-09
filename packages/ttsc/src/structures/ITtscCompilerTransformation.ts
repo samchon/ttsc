@@ -210,6 +210,19 @@ export namespace ITtscCompilerTransformation {
       | { ok: false }
       | {
           hash: string;
+
+          /**
+           * For a `package.json` only the compiler read, and only as package
+           * metadata, the projection of the members its decoder reads
+           * (`packageManifestProjection`), taken from the bytes {@link hash}
+           * names. A later text whose hash differs still answers the read as
+           * recorded while its projection is this one. Absent wherever the
+           * whole text alone stands for the read: a manifest the Program lists,
+           * a configuration or mapper manifest, a Program that ran plugin code,
+           * or a compiler whose decoder no target pins.
+           */
+          manifestProjection?: string;
+
           ok: true;
         };
 
@@ -402,6 +415,18 @@ export namespace ITtscCompilerTransformation {
      */
     hostInputHashes?: Record<string, string | null>;
 
+    /**
+     * Projections of package manifests that plugin discovery alone read, keyed
+     * like {@link hostInputHashes}: the hash of the members discovery reads
+     * (`DiscoveryManifestProjection.of` from `ttsc/internal/compiler-input`),
+     * taken from the bytes whose hash {@link hostInputHashes} records. A
+     * manifest whose content hash moved still holds while its projection is
+     * this one, since no reader of this generation read another member. Absent
+     * for a manifest a plugin descriptor, configuration or native stage also
+     * read.
+     */
+    discoveryManifestProjections?: Record<string, string>;
+
     /** Evaluation-time physical identities paired with {@link hostInputs}. */
     hostInputRealpaths?: Record<string, string | null>;
 
@@ -548,6 +573,12 @@ export namespace ITtscCompilerTransformation {
 
     /** Generation-time host-input fingerprints. */
     hostInputHashes?: Record<string, string | null>;
+
+    /**
+     * Discovery-read manifest projections; same contract as
+     * {@link ISuccess.discoveryManifestProjections}.
+     */
+    discoveryManifestProjections?: Record<string, string>;
 
     /** Generation-time physical host-input identities. */
     hostInputRealpaths?: Record<string, string | null>;

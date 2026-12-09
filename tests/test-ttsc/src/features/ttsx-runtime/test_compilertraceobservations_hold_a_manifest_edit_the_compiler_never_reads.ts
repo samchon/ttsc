@@ -24,10 +24,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    dependency's: the replay holds, and without the projections it moves.
  * 3. Edit the project's `type` and the dependency's `exports`: the replay moves
  *    and names that manifest.
+ * 4. Edit the project's `typescript`: the replay moves only when the workspace
+ *    compiler is a 7.1 one, the only line whose decoder reads it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real installed compiler produces the trace, and the production recorder and replay judge real edits on disk.
- * @evidence contracts/testing.md#independent-expectations Which members matter follows the pinned compiler's manifest fields, written literally; the recorded projection is compared with the projection of the bytes the test wrote.
- * @evidence contracts/testing.md#distinguishing-cases Unread members in the project's and in a dependency's manifest hold, the same edits without projections move, and read members in each move.
+ * @evidence contracts/testing.md#independent-expectations Which members matter follows the pinned compiler's manifest fields for the workspace compiler's own line, written literally; the recorded projection is compared with the projection of the bytes the test wrote.
+ * @evidence contracts/testing.md#distinguishing-cases Unread members in the project's and in a dependency's manifest hold, the same edits without projections move, read members in each move, and a member only the other line reads holds.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project below the checkout's ignored `.cache` and runs the workspace's TypeScript-Go compiler; no ttsc host or plugin runs.
  */
 export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler_never_reads(): void {
@@ -37,7 +39,11 @@ export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler
       path.join(TestProject.WORKSPACE_ROOT, ".cache"),
     ),
   );
-  const tsc = resolveTsgo({ cwd: TestProject.WORKSPACE_ROOT }).binary;
+  const compiler = resolveTsgo({ cwd: TestProject.WORKSPACE_ROOT });
+  const tsc = compiler.binary;
+  // The workspace compiler's line, read from its own version.
+  const line = /^7\.1\./.test(compiler.version) ? "7.1" : "7.0";
+  assert.match(compiler.version, /^7\.[01]\./);
   try {
     const write = (file: string, value: unknown): string => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -97,6 +103,7 @@ export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler
           compilerArgs: [],
           contents: recording,
           manifests,
+          manifestLine: line,
         });
       } finally {
         recording.close();
@@ -107,7 +114,7 @@ export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler
       assert.equal(observations[file]?.readFile?.ok, true, file);
       assert.equal(
         manifests[file],
-        packageManifestProjection(fs.readFileSync(file)),
+        packageManifestProjection(fs.readFileSync(file), line),
         file,
       );
     }
@@ -155,6 +162,15 @@ export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler
       } finally {
         restore();
       }
+    }
+    // Only a 7.1 compiler reads a content mapper from `typescript`.
+    const restore = edit(manifest, {
+      typescript: { contentMapper: "./mapper.js" },
+    });
+    try {
+      assert.equal(replay(true), line === "7.1" ? manifest : undefined);
+    } finally {
+      restore();
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

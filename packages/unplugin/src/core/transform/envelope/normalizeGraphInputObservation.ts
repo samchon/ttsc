@@ -9,9 +9,10 @@ import { graphInputObservationCompatible } from "./graphInputObservationCompatib
  *
  * Malformed, empty or contradictory records return undefined. Present directory
  * lists require a string in every slot and are copied. Successful read hashes
- * must be lowercase SHA-256 text, and successful realpaths must be absolute in
- * the producer's platform semantics. Unknown fields are ignored; absent
- * supported predicates remain unknown.
+ * must be lowercase SHA-256 text, a read's manifest projection must be text
+ * (its replay rejects one naming no compiler line), and successful realpaths
+ * must be absolute in the producer's platform semantics. Unknown fields are
+ * ignored; absent supported predicates remain unknown.
  *
  * @evidence contracts/common.md#principled-implementation Own-property checks distinguish an omitted predicate from an explicit result, schema checks establish supported value shapes, and compatibility rejects contradictory normalized states without adding new observations.
  * @evidence contracts/common.md#clear-and-simple-design Parsing produces one detached observation and delegates cross-predicate meaning to graphInputObservationCompatible, keeping host filesystem replay outside this boundary.
@@ -141,9 +142,18 @@ export function normalizeGraphInputObservation(
     } else if (
       result.ok === true &&
       typeof result.hash === "string" &&
-      /^[0-9a-f]{64}$/.test(result.hash)
+      /^[0-9a-f]{64}$/.test(result.hash) &&
+      (result.manifestProjection === undefined ||
+        typeof result.manifestProjection === "string")
     ) {
-      observation.readFile = { hash: result.hash, ok: true };
+      observation.readFile =
+        result.manifestProjection === undefined
+          ? { hash: result.hash, ok: true }
+          : {
+              hash: result.hash,
+              manifestProjection: result.manifestProjection,
+              ok: true,
+            };
     } else {
       return undefined;
     }

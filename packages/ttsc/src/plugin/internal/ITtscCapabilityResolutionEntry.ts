@@ -29,6 +29,13 @@ export interface ITtscCapabilityResolutionEntry {
   /** Content hash per host input, `null` for one that does not exist. */
   hostInputHashes: Record<string, string | null>;
 
+  /**
+   * The discovery projection (`DiscoveryManifestProjection`) of each host input
+   * plugin discovery alone read: while it holds, a moved content hash of that
+   * input changes nothing the answer was computed from.
+   */
+  discoveryManifestProjections?: Record<string, string>;
+
   /** Recorded resolved-path observation per host input, or null if unavailable. */
   hostInputRealpaths: Record<string, string | null>;
 

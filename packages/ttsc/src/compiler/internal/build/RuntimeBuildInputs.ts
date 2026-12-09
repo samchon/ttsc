@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
+import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -351,6 +352,7 @@ export namespace RuntimeBuildInputs {
           compilerArgs: inspected.args,
           contents,
           manifests,
+          manifestLine: pinnedCompilerLine(execution.tsgo.version),
         });
         tracedManifests = traced === undefined ? undefined : manifests;
       } catch (error) {
@@ -951,6 +953,24 @@ export namespace RuntimeBuildInputs {
         return accepted;
       },
     };
+  }
+
+  /**
+   * The line of an installed compiler `version` whose manifest decoder a
+   * compiler target pins, or `undefined` for a custom executable, an unreadable
+   * version or a line newer than every target, whose decoder no target pins.
+   */
+  function pinnedCompilerLine(
+    version: string,
+  ): CompilerTarget.Line | undefined {
+    const { line, newer } = CompilerTarget.lineOf(version);
+    return !newer &&
+      version
+        .trim()
+        .replace(/^Version\s+/, "")
+        .startsWith(`${line}.`)
+      ? line
+      : undefined;
   }
 
   /**

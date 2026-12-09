@@ -9,7 +9,7 @@ import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
-import { packageManifestProjection } from "../input/packageManifestProjection";
+import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
@@ -382,8 +382,9 @@ export namespace RuntimeInputProof {
 
   /**
    * Whether a manifest whose whole text changed still holds every member the
-   * compiler reads as recorded. Only a manifest recorded with a projection can,
-   * which a Program member never is; any other changed file is a moved answer.
+   * compiler reads as recorded, under the line its projection names. Only a
+   * manifest recorded with a projection can, which a Program member never is;
+   * any other changed file is a moved answer.
    */
   function manifestHolds(
     file: string,
@@ -391,7 +392,7 @@ export namespace RuntimeInputProof {
   ): boolean {
     return (
       projection !== undefined &&
-      packageManifestProjection(fs.readFileSync(file)) === projection
+      packageManifestProjectionHolds(fs.readFileSync(file), projection)
     );
   }
 
