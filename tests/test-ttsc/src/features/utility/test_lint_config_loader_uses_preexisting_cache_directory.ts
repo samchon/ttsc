@@ -12,7 +12,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * existed before a descriptor could observe missing project files.
  *
  * 1. Put a config and a blocked node_modules cache in a project on the current
- *    Windows volume; name another volume as the system temp location.
+ *    Windows volume; name another volume as the system temp location, and
+ *    withdraw the ambient user temp during each allocation so the checkout's
+ *    and runner temp's volumes decide no case.
  * 2. Use the project itself as a record root with a preexisting identities child,
  *    then assert scratch creation and removal leave project metadata
  *    unchanged.
@@ -62,11 +64,28 @@ export function test_lint_config_loader_uses_preexisting_cache_directory(): void
     "src",
     "createTtscPlugin.ts",
   );
-  const allocate = (
+  const allocateWithAmbient = (
     createRequire(import.meta.url)(filename) as {
       createConfigLoaderTempDirectory: typeof createConfigLoaderTempDirectory;
     }
   ).createConfigLoaderTempDirectory;
+  // The allocator also tries the ambient user temp before the nearest cache.
+  // Withdraw it so each case decides between the locations it names, whatever
+  // volume this checkout and the runner's temp share.
+  const ambient = ["TMPDIR", "TMP", "TEMP", "LOCALAPPDATA"] as const;
+  const allocate: typeof createConfigLoaderTempDirectory = (...args) => {
+    const previous = ambient.map((name) => process.env[name]);
+    try {
+      for (const name of ambient) delete process.env[name];
+      return allocateWithAmbient(...args);
+    } finally {
+      ambient.forEach((name, index) => {
+        const value = previous[index];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      });
+    }
+  };
   const expectParent = (
     systemTemp: string,
     recordRoot: string,
