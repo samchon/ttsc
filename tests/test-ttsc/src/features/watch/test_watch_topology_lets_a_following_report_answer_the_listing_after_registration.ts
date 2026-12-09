@@ -38,14 +38,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    report awaited or no build following: assert the inspection lists both
  *    projects again, rebuilding for the report, and that each project lists
  *    once when nothing appeared there.
- * 4. Let the first build throw, then another, or edit the root's member while the
- *    first runs before it throws: assert the first refresh after a throw lists
- *    both projects and rebuilds only for that member, as its edit, and the
- *    second, with nothing waiting, lists nothing.
+ * 4. Let the first build throw, then another, or complete without a report, or
+ *    edit the root's member while the first runs before it throws: assert the
+ *    first refresh after it lists both projects and rebuilds only for that
+ *    member, as its edit, and the second throw, with nothing waiting, lists
+ *    nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.
- * @evidence contracts/testing.md#distinguishing-cases A report begun after a write versus before it separates no rebuild from a rebuild; a registration window with versus without a new entry separates a kept listing from a second one; a missing report falls back to listing, and a throwing build lists only while something waits for a report, its first listing a baseline that rebuilds nothing; the created source's edit is heard only if the report was applied.
+ * @evidence contracts/testing.md#distinguishing-cases A report begun after a write versus before it separates no rebuild from a rebuild; a registration window with versus without a new entry separates a kept listing from a second one; a missing report falls back to listing, and a throwing build lists only while something waits for a report, its first listing a baseline that rebuilds nothing, as is the first listing after a build that completed without a report; the created source's edit is heard only if the report was applied.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lets_a_following_report_answer_the_listing_after_registration(): Promise<void> {
@@ -320,6 +321,26 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     assert.deepEqual(failed.listed, []);
   } finally {
     failed.topology.close();
+  }
+
+  // A build that completes without a report, such as one whose plugin failed
+  // to prepare, read the directories as a thrown one did: its listing is the
+  // root's baseline, and no build follows until an input changes.
+  const unreported = open();
+  try {
+    unreported.topology.refresh(false, undefined, "reportFollows");
+    await settled();
+    unreported.listed.length = 0;
+    unreported.topology.refresh(true);
+    await settled();
+    assert.deepEqual(unreported.listed.sort(), ["app", "lib"]);
+    assert.deepEqual(
+      unreported.changes,
+      [],
+      `a first listing after an unreported build rebuilds nothing: ${JSON.stringify(unreported.changes)}`,
+    );
+  } finally {
+    unreported.topology.close();
   }
 
   // An edit saved while the first build ran waited with the root, and the

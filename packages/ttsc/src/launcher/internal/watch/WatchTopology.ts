@@ -300,15 +300,16 @@ export class WatchTopology {
    * root project nothing listed yet is not listed at all: the build's report
    * answers its first membership, as tsc's watch reads it from its first
    * Program. Until then, events below the root project wait for that report. A
-   * build that completes without a report leaves the caller to refresh without
-   * `programFiles`, which lists. A build that throws passes the
-   * `"reportFailed"` mode, which lists only while a registration still waits
-   * for a report or the root project was never listed: the next build reads
-   * whatever a throwing one missed, so a root project's first listing there is
-   * its baseline, as the startup listing was, and rebuilds nothing by itself.
-   * Only a member changed since the refresh that left the root waiting, which
-   * the thrown build began after, rebuilds as its edit: events below the root
-   * waited, so nothing else hears it.
+   * build that completes without a report, such as one whose plugin failed to
+   * prepare, leaves the caller to refresh without `programFiles`, which lists.
+   * A build that throws passes the `"reportFailed"` mode, which lists only
+   * while a registration still waits for a report or the root project was never
+   * listed. Either way the next build reads whatever this one missed, so a root
+   * project's first listing is its baseline, as the startup listing was, and
+   * rebuilds nothing by itself, as tsc's watch starts no build after a failed
+   * one until an input changes. Only a member changed since the refresh that
+   * left the root waiting, which the build began after, rebuilds as its edit:
+   * events below the root waited, so nothing else hears it.
    *
    * A report's `readSince` is a time at or before the build's first read, such
    * as when the caller's membership revision last moved. A member the report
@@ -343,7 +344,6 @@ export class WatchTopology {
     this.refreshCompilerInputs(notify, false, false, programFiles, {
       listPending: mode !== "reportFollows",
       readSince,
-      reportFailed: mode === "reportFailed",
       reportFollows: mode === "reportFollows",
     });
   }
@@ -397,9 +397,6 @@ export class WatchTopology {
    *   waits for a report. Only a caller that no report will answer passes it.
    * @param report.readSince When the build behind `programFiles` began, at the
    *   latest.
-   * @param report.reportFailed The build after the last refresh threw, so a
-   *   root project's first listing is its baseline rather than a change, but
-   *   for a member changed since that build began.
    * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
@@ -410,7 +407,6 @@ export class WatchTopology {
     report: {
       listPending?: boolean;
       readSince?: number;
-      reportFailed?: boolean;
       reportFollows?: boolean;
     } = {},
   ): Set<string> | undefined {
@@ -427,10 +423,10 @@ export class WatchTopology {
     // Whether the report answers a root project nothing listed: its first
     // membership, which the build that read it needs no rebuild for.
     let firstReport = false;
-    // Whether a listing after a build that threw answers a root project
-    // nothing listed or reported: its first membership is the baseline a
-    // startup listing was, not a change, and the next build reads whatever
-    // the thrown one missed. A member changed after that build began is an
+    // Whether a listing answers a root project nothing listed or reported,
+    // after a build that threw or completed without a report: its first
+    // membership is the baseline a startup listing was, not a change, and the
+    // next build reads whatever that one missed. A member changed after that build began is an
     // edit nothing heard while the root waited, so it rebuilds; the build
     // began after the refresh that left the root waiting (`pendingSince`).
     let firstListing = false;
@@ -493,11 +489,7 @@ export class WatchTopology {
               : `[ttsc:debug] compiler listing ${JSON.stringify(project.path)}\n`,
           );
         const listed = root === undefined && !reuse;
-        const first =
-          listed &&
-          isRoot &&
-          last?.pending === true &&
-          report.reportFailed === true;
+        const first = listed && isRoot && last?.pending === true;
         if (first) {
           firstListing = true;
           firstListingSince = last.pendingSince;
