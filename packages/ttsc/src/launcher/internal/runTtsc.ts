@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { TtscCompiler } from "../../TtscCompiler";
+import { ResidentCheckProcessPool } from "../../compiler/internal/ResidentCheckProcessPool";
 import { ResidentCheckWatchSession } from "../../compiler/internal/build/ResidentCheckWatchSession";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import { CompilerProjectSelection } from "../../compiler/internal/project/CompilerProjectSelection";
@@ -70,8 +71,8 @@ import { WorkspaceProjectWatch } from "./watch/WorkspaceProjectWatch";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish synchronous dispatch from watch lifetime and explain cleanup authority; parameter and result descriptions are separated from acknowledgments following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution and physical identities anchor reporting, cache containment and deletion; environment lookup preserves native name identity, and process/watch behavior is delegated to supported package boundaries rather than shell commands.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argv tails and delegates parsing, project/plugin discovery, compiler/process work, native identity queries and cache traversal/deletion; these have input-byte/path/dependency and delegated callback costs beyond token cursors. Cleanup deduplicates accepted paths; watch adds topology discovery, fingerprinting and serialized rebuild work, not a fixed total-work bound.
- * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it. A build's reported files avoid another listing while the watcher's membership revision holds.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Watch retains uncapped input/topology/pending-change state and callbacks across cycles. Close marks closed, removes owned timers/listeners, attempts topology cleanup and awaits resident/active settlements; cleanup rejection is reported, not successful backend/descendant closure certification. Returned setup status does not end this lifetime; cache target/identity/output collections are call-local and uncapped.
+ * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. The root and delegated projects lease one process per multi-project check host and environment, whose Programs share parsed files. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it. A build's reported files avoid another listing while the watcher's membership revision holds.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Watch retains uncapped input/topology/pending-change state and callbacks across cycles. Close marks closed, removes owned timers/listeners, attempts topology cleanup, awaits resident/active settlements and then retires any pooled process the sessions left; cleanup rejection is reported, not successful backend/descendant closure certification. Returned setup status does not end this lifetime; cache target/identity/output collections are call-local and uncapped.
  */
 export function runTtsc(
   argv: readonly string[] = process.argv.slice(2),
@@ -696,8 +697,14 @@ function runWatch(
   let timer: NodeJS.Timeout | null = null;
   const settlement = new WatchSettlement();
   let completedBuilds = 0;
+  // The root project and every delegated project share the resident processes
+  // of hosts that serve several projects, so a source they all import is
+  // parsed once (#2087).
+  const residentCheckProcesses = new ResidentCheckProcessPool();
   const resident =
-    invocation.files.length === 0 ? new ResidentCheckWatchSession() : undefined;
+    invocation.files.length === 0
+      ? new ResidentCheckWatchSession(residentCheckProcesses)
+      : undefined;
   // The consumer's watch and every delegated project's watch report a lost
   // project-input root with the same line.
   const reportUnobservedProjectInputRoots = (
@@ -713,21 +720,24 @@ function runWatch(
   // and watches each one so its own edits start a cycle (#1994).
   const workspace =
     invocation.files.length === 0
-      ? new WorkspaceProjectWatch(invocation, {
-          onChange: () => triggerDelegated(),
-          onError: (location, error) => {
-            process.stderr.write(
-              `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
-            );
+      ? new WorkspaceProjectWatch(
+          { ...invocation, residentCheckProcesses },
+          {
+            onChange: () => triggerDelegated(),
+            onError: (location, error) => {
+              process.stderr.write(
+                `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
+              );
+            },
+            onFailure: (error) => {
+              if (closed) return;
+              lastStatus = lastStatus === 0 ? 2 : lastStatus;
+              process.stderr.write(`${formatError(error)}\n`);
+              void finish();
+            },
+            onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
           },
-          onFailure: (error) => {
-            if (closed) return;
-            lastStatus = lastStatus === 0 ? 2 : lastStatus;
-            process.stderr.write(`${formatError(error)}\n`);
-            void finish();
-          },
-          onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
-        })
+        )
       : undefined;
   const pendingChanges = new PendingResidentCheckWatchChanges();
   // Tracks the most recent build's exit code so the watch session can exit
@@ -921,11 +931,18 @@ function runWatch(
     const residentClosing = resident?.close() ?? Promise.resolve();
     const workspaceClosing = workspace?.close() ?? Promise.resolve();
     const activeClosing = active ?? Promise.resolve();
+    // The sessions return their leases first; the pool then retires whatever
+    // process a failed close left behind.
+    const poolClosing = Promise.allSettled([
+      residentClosing,
+      workspaceClosing,
+    ]).then(() => residentCheckProcesses.close());
     closing = Promise.allSettled([
       topologyClosing,
       residentClosing,
       workspaceClosing,
       activeClosing,
+      poolClosing,
     ]).then((results) => {
       const errors = results.flatMap((result) =>
         result.status === "rejected" ? [result.reason] : [],

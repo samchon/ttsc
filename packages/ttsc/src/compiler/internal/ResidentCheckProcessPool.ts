@@ -1,0 +1,194 @@
+import { ResidentCheckProcess } from "./ResidentCheckProcess";
+import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
+import type { ResidentCheckRequest } from "./ResidentCheckRequest";
+import type { ResidentCheckResult } from "./ResidentCheckResult";
+
+/**
+ * Resident `check-serve` processes one watch shares among its projects.
+ *
+ * A host that declares `residentCheckProjects` serves several projects from one
+ * process: each request names its project by the `check` argv after the
+ * subcommand, and the projects' Programs share the files they parse. A watch
+ * reaches one project per delegated workspace config, and one process per
+ * project held each shared source once per project (samchon/ttsc#2087). The
+ * pool keys a process by executable, plugin name and complete environment,
+ * because a host reads its environment for the whole process; projects whose
+ * environments differ get their own processes.
+ *
+ * {@link acquire} hands each project a lease. Releasing the last lease, or any
+ * lease of a failed process, retires the process; releasing another lease drops
+ * that project's state in the process. A later acquisition after a retirement
+ * starts a fresh process.
+ *
+ * @evidence contracts/common.md#principled-implementation A host answers each project's request as a process started for that project would: the argv travels with the request, the environment is part of the key, and the host enters the project's working directory. Retirement follows the last user or a transport failure, which fails every lease of the process at once.
+ * @evidence contracts/common.md#clear-and-simple-design The pool owns process identity and lease counting; each session keeps owning its requests, buffers and fallback through the same client shape a dedicated process has.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A second lease for a project the process already serves is refused, so two change streams never drive one project state; the caller then starts a dedicated process.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states sharing, keying, lease release and retirement.
+ * @evidence contracts/portability.md#os-neutral-implementation Spawning, pipes and termination stay in ResidentCheckProcess; the pool compares environment entries by their native names and values.
+ * @evidence contracts/performance.md#efficient-algorithms Acquisition is one map lookup and one set insertion after the caller's key; release is one set deletion and one request or retirement.
+ * @evidence contracts/performance.md#reuse-equivalent-work Projects that share an executable and environment share one process and its parse cache; a project's own state stays separate.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The pool holds one entry per live process and one argv key per leased project; the last release or a failure removes the entry, and close retires every process still held.
+ */
+export class ResidentCheckProcessPool {
+  private readonly entries = new Map<string, Entry>();
+
+  /**
+   * Create an empty pool.
+   *
+   * @param spawn Start one process; the default starts a real
+   *   {@link ResidentCheckProcess}.
+   */
+  public constructor(
+    private readonly spawn: (
+      options: ResidentCheckProcessOptions,
+    ) => ResidentCheckProcessPool.Process = (options) =>
+      new ResidentCheckProcess(options),
+  ) {}
+
+  /**
+   * Lease the process of `key` for `project`, starting it with `options` when
+   * none runs. Returns undefined when that process already serves `project`.
+   *
+   * @param key Identity from {@link ResidentCheckProcessPool.key}.
+   * @param options How to start the process; only the first lessee's are used.
+   * @param project The `check` argv after its subcommand.
+   */
+  public acquire(
+    key: string,
+    options: ResidentCheckProcessOptions,
+    project: readonly string[],
+  ): ResidentCheckProcessPool.Process | undefined {
+    const name = JSON.stringify(project);
+    let entry = this.entries.get(key);
+    if (entry?.projects.has(name) === true) return undefined;
+    if (entry === undefined) {
+      entry = { process: this.spawn(options), projects: new Set() };
+      this.entries.set(key, entry);
+    }
+    entry.projects.add(name);
+    return new Lease(this.entries, key, entry, name, [...project]);
+  }
+
+  /** Retire every process still held and await their close. */
+  public async close(): Promise<void> {
+    const entries = [...this.entries.values()];
+    this.entries.clear();
+    const results = await Promise.allSettled(
+      entries.map((entry) => entry.process.close()),
+    );
+    const errors = results.flatMap((result) =>
+      result.status === "rejected" ? [result.reason] : [],
+    );
+    if (errors.length !== 0)
+      throw new AggregateError(
+        errors,
+        "ttsc: resident check pool shutdown failed",
+      );
+  }
+}
+
+export namespace ResidentCheckProcessPool {
+  /**
+   * The client surface a session drives, shared by a dedicated process and a
+   * lease.
+   */
+  export type Process = Pick<
+    ResidentCheckProcess,
+    "close" | "dispose" | "request" | "waitForExit"
+  >;
+
+  /**
+   * The identity of the process a host may share: its executable, plugin name
+   * and complete environment.
+   *
+   * @param binary The host executable.
+   * @param name The plugin name, when it has one.
+   * @param env The complete environment the process starts with.
+   */
+  export function key(
+    binary: string,
+    name: string | undefined,
+    env: NodeJS.ProcessEnv,
+  ): string {
+    const entries = Object.entries(env)
+      .filter((entry): entry is [string, string] => entry[1] !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return JSON.stringify([binary, name, entries]);
+  }
+}
+
+/** One live process and the projects leased on it. */
+interface Entry {
+  process: ResidentCheckProcessPool.Process;
+  projects: Set<string>;
+  failed?: true;
+}
+
+/** One project's use of a pooled process. */
+class Lease implements ResidentCheckProcessPool.Process {
+  private released: Promise<void> | undefined;
+  private retiring = false;
+
+  public constructor(
+    private readonly entries: Map<string, Entry>,
+    private readonly key: string,
+    private readonly entry: Entry,
+    private readonly name: string,
+    private readonly project: string[],
+  ) {}
+
+  public request(payload: ResidentCheckRequest): Promise<ResidentCheckResult> {
+    if (this.released !== undefined)
+      return Promise.reject(new Error("ttsc: resident check lease released"));
+    return this.entry.process
+      .request({ ...payload, project: this.project })
+      .catch((error: unknown) => {
+        this.fail();
+        throw error;
+      });
+  }
+
+  public dispose(): void {
+    if (this.released !== undefined) return;
+    this.entry.projects.delete(this.name);
+    if (this.entry.failed === true || this.entry.projects.size === 0) {
+      this.released = this.retire();
+      return;
+    }
+    this.released = this.entry.process
+      .request({ project: this.project, release: true })
+      .then(
+        () => {},
+        () => {
+          this.fail();
+          return this.entry.process.waitForExit();
+        },
+      );
+  }
+
+  public waitForExit(): Promise<void> {
+    return this.released ?? this.entry.process.waitForExit();
+  }
+
+  public async close(): Promise<void> {
+    this.dispose();
+    await this.released;
+    if (this.retiring) await this.entry.process.close();
+  }
+
+  /** Mark the process failed, so every lease retires instead of releasing. */
+  private fail(): void {
+    this.entry.failed = true;
+    if (this.entries.get(this.key) === this.entry)
+      this.entries.delete(this.key);
+    this.entry.process.dispose();
+  }
+
+  private retire(): Promise<void> {
+    this.retiring = true;
+    if (this.entries.get(this.key) === this.entry)
+      this.entries.delete(this.key);
+    this.entry.process.dispose();
+    return this.entry.process.waitForExit();
+  }
+}

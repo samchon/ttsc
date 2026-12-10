@@ -129,6 +129,10 @@ func NewIncrementalProgram(p0 *tsccompiler.Program, p1 *tsccompiler.IncrementalP
   return tsccompiler.NewIncrementalProgram(p0, p1)
 }
 
+func NewParsedFileCache() *tsccompiler.ParsedFileCache {
+  return tsccompiler.NewParsedFileCache()
+}
+
 func NewProgram(p0 tsccompiler.ProgramOptions) *tsccompiler.Program {
   return tsccompiler.NewProgram(p0)
 }
@@ -146,6 +150,8 @@ type OutputPaths = tsccompiler.OutputPaths
 // OutputPathsFor holds the bridge function: its signature uses a type no bridge
 // exposes (github.com/microsoft/TypeScript/tsc/internal/outputpaths.OutputPathsHost).
 var OutputPathsFor = tsccompiler.OutputPathsFor
+
+type ParsedFileCache = tsccompiler.ParsedFileCache
 
 func PrintFileWithSourceMap(p0 *tscprinter.EmitContext, p1 *tscast.Node, p2 *tscast.SourceFile, p3 *tsccore.CompilerOptions, p4 tsccompiler.SourceMapHost, p5 tsctspath.RootedFilePath, p6 tsctspath.RootedFilePath) tsccompiler.PrintedFile {
   return tsccompiler.PrintFileWithSourceMap(p0, p1, p2, p3, p4, p5, p6)
@@ -198,6 +204,10 @@ func ReplayProgramResolutions(p0 []tsccompiler.ProgramResolutionTask, p1 tscvfs.
 // ResolveModuleName holds the bridge function: its signature uses a type no bridge
 // exposes (github.com/microsoft/TypeScript/tsc/internal/module.ResolvedModule).
 var ResolveModuleName = tsccompiler.ResolveModuleName
+
+func ShareParsedFiles(p0 *tsccompiler.ParsedFileCache, p1 tsccompiler.CompilerHost) tsccompiler.CompilerHost {
+  return tsccompiler.ShareParsedFiles(p0, p1)
+}
 
 func SortAndDeduplicateDiagnostics(p0 []*tscast.Diagnostic) []*tscast.Diagnostic {
   return tsccompiler.SortAndDeduplicateDiagnostics(p0)

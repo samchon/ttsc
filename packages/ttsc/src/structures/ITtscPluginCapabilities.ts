@@ -166,6 +166,22 @@ export interface ITtscPluginCapabilities {
   residentCheck?: boolean;
 
   /**
+   * Whether a `residentCheck` host serves several projects from one
+   * `check-serve` process.
+   *
+   * Each request then carries `project`, the `check` argv after its subcommand,
+   * and the host keeps one resident state per distinct argv; a request with
+   * `release: true` drops that project's state. The host answers each project
+   * as a process started for it alone would, in the directory its `--cwd`
+   * names, and should share parsed files among the projects' Programs. A watch
+   * then sends its root and delegated workspace projects to one process per
+   * executable and environment instead of one process per project.
+   *
+   * @default false
+   */
+  residentCheckProjects?: boolean;
+
+  /**
    * Whether a transform-stage host implements the newline-delimited
    * `transform-serve` protocol.
    *

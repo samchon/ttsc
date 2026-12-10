@@ -81,6 +81,9 @@ type program struct {
   // fileCache optionally supplies per-file AST lint caching for resident
   // check-serve cycles; nil in one-shot and LSP invocations.
   fileCache *residentFileLintCache
+  // parsedFiles is the parse cache the Program was loaded over, which its
+  // updates use too; nil outside resident check-serve.
+  parsedFiles *shimcompiler.ParsedFileCache
   // retainIncremental makes programDiagnostics carry upstream per-file
   // semantic diagnostics from one Program generation to the next, as
   // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
@@ -132,10 +135,13 @@ type loadProgramOptions struct {
   // TTSC_BATCH=1 is set. Only one-shot check sets this; resident paths leave it
   // false.
   batch bool
-  // lendFrom is a resident check's dropped Program, whose parsed files this
-  // load takes wherever they still read the same text, as tsc's watch builds
-  // its next Program from the files it parsed. The load does not close it.
-  lendFrom *program
+  // parsedFiles is the resident check process's parse cache. The load and
+  // every later update of the Program take each file another Program of the
+  // process parsed that still reads the same text under the same parse
+  // options: the project's own previous generation, as tsc's watch builds its
+  // next Program from the files it parsed, and the other projects the process
+  // serves. Nil parses every file.
+  parsedFiles *shimcompiler.ParsedFileCache
 }
 
 // loadProgram parses the given tsconfig and builds a Program. When
@@ -246,9 +252,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   // Semantic diagnostics and built-in file rules use the Program pool.
   // The standalone checker lets project rules query multiple files in one
   // type graph and preserves the checker shared by contributor file rules.
-  constructionHost, endLending := options.lendFrom.lend(host)
-  tsProgram := shimcompiler.NewProgram(shimcompiler.NewProgramOptions(parsed, constructionHost, true))
-  endLending()
+  tsProgram := shimcompiler.NewProgram(shimcompiler.NewProgramOptions(parsed, shareParsedFiles(options.parsedFiles, host), true))
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
   }
@@ -271,7 +275,17 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     identity:          normalizeProjectIdentity(options.projectIdentity, cwd, resolved),
     argumentIdentity:  arguments.identity,
     argumentsReusable: arguments.reusable,
+    parsedFiles:       options.parsedFiles,
   }, nil, nil
+}
+
+// shareParsedFiles wraps host over cache, or returns host itself when there
+// is no cache.
+func shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  if cache == nil {
+    return host
+  }
+  return shimcompiler.ShareParsedFiles(cache, host)
 }
 
 // parseSemanticConfig makes the user-authored config the parsed project when
@@ -564,16 +578,6 @@ func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*F
   }, serial)
 }
 
-// lend wraps host so a Program built over it takes the files p parsed that
-// still read the same text; the returned release ends the lending. A nil p
-// lends nothing. Lint never changes a parsed tree in place.
-func (p *program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHost, func()) {
-  if p == nil || p.tsProgram == nil {
-    return host, func() {}
-  }
-  return shimcompiler.LendParsedFiles(p.tsProgram, host)
-}
-
 // close drops the standalone lint checker and stops the project's
 // content-mapper processes. Safe to call on a nil receiver and idempotent after
 // the first call. A mapper that fails to stop has already been killed, and no
@@ -696,13 +700,12 @@ func (p *program) applyChange(absPath string) bool {
   // still transformed by the processes the first generation started.
   host := p.hosts.Host(shimtspath.RootedDirectoryPath(p.cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
   // An edit that moves imports reconstructs the Program; it takes every file
-  // this generation parsed that still reads the same, as tsc's watch does,
-  // rather than parsing the whole Program again. The second result is the
-  // changed file as parsed, returned so a host with a parse cache can release
-  // it; lending owns no cache to release.
-  updateHost, endLending := p.lend(host)
-  newProg, _, reused := shimcompiler.UpdateProgram(p.tsProgram, shimcompiler.ProgramPathKey(p.tsProgram, name), updateHost)
-  endLending()
+  // the process parsed that still reads the same, as tsc's watch does, rather
+  // than parsing the whole Program again, and the changed file, once another
+  // project of the process parsed its new text. The second result is the
+  // changed file as parsed, returned so a host with a reference-counted parse
+  // cache can release it; the weak cache needs no release.
+  newProg, _, reused := shimcompiler.UpdateProgram(p.tsProgram, shimcompiler.ProgramPathKey(p.tsProgram, name), shareParsedFiles(p.parsedFiles, host))
   if newProg != nil {
     // An updated generation cannot inherit a one-shot check's observed inputs.
     // Resident commands currently negotiate no check sidecar; keep an explicit
