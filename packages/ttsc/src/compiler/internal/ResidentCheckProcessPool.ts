@@ -52,6 +52,14 @@ export class ResidentCheckProcessPool {
    * @param key Identity from {@link ResidentCheckProcessPool.key}.
    * @param options How to start the process; only the first lessee's are used.
    * @param project The `check` argv after its subcommand.
+   * @evidence contracts/common.md#principled-implementation A process is shared only under its full key, and one project holds at most one lease on it.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup selects or starts the process and one lease object carries the project.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A duplicate project is refused rather than merged into another session's change stream.
+   * @evidence contracts/common.md#meaningful-documentation Prose states the start, reuse and refusal cases.
+   * @evidence contracts/portability.md#os-neutral-implementation The project name is the JSON of its argv; spawning stays in the injected starter.
+   * @evidence contracts/performance.md#efficient-algorithms One map lookup, one set lookup and insertion, and one argv serialization.
+   * @evidence contracts/performance.md#reuse-equivalent-work A later project with the same key reuses the running process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An entry exists only while a lease holds it; the lease's release removes the project and the last one removes the entry.
    */
   public acquire(
     key: string,
@@ -69,7 +77,18 @@ export class ResidentCheckProcessPool {
     return new Lease(this.entries, key, entry, name, [...project]);
   }
 
-  /** Retire every process still held and await their close. */
+  /**
+   * Retire every process still held and await their close.
+   *
+   * @evidence contracts/common.md#principled-implementation Every held process closes, and each failure is reported after all have settled.
+   * @evidence contracts/common.md#clear-and-simple-design The pool clears its entries before closing, so no lease can reach a closing process through it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed close is reported, not swallowed.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the retirement and the join.
+   * @evidence contracts/portability.md#os-neutral-implementation Termination stays in each process client.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the live entries.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shutdown computes nothing to share.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Every process still held is closed and the map is emptied.
+   */
   public async close(): Promise<void> {
     const entries = [...this.entries.values()];
     this.entries.clear();
@@ -91,6 +110,15 @@ export namespace ResidentCheckProcessPool {
   /**
    * The client surface a session drives, shared by a dedicated process and a
    * lease.
+   *
+   * @evidence contracts/common.md#principled-implementation The type is the subset of the process client a session calls.
+   * @evidence contracts/common.md#clear-and-simple-design A session drives a lease and a dedicated process through the same members.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The members come from the real client by Pick, not a parallel declaration.
+   * @evidence contracts/common.md#meaningful-documentation The summary states who implements it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation A type performs no operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A type runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type shares no work.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type holds no resource.
    */
   export type Process = Pick<
     ResidentCheckProcess,
@@ -104,6 +132,14 @@ export namespace ResidentCheckProcessPool {
    * @param binary The host executable.
    * @param name The plugin name, when it has one.
    * @param env The complete environment the process starts with.
+   * @evidence contracts/common.md#principled-implementation The key holds every input the host reads for the whole process, so projects share a process only when a process of their own would see the same values.
+   * @evidence contracts/common.md#clear-and-simple-design One JSON tuple of binary, name and sorted entries.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No variable is dropped from the key by name.
+   * @evidence contracts/common.md#meaningful-documentation The summary names each part of the identity.
+   * @evidence contracts/portability.md#os-neutral-implementation Names compare exactly as the environment spells them, so a spelling difference only costs sharing, never a wrong answer.
+   * @evidence contracts/performance.md#efficient-algorithms One sort of the environment entries and one serialization.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The key is computed once per process start by its caller.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
    */
   export function key(
     binary: string,

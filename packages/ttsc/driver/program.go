@@ -442,6 +442,14 @@ type LoadProgramOptions struct {
   // its next Program from the files it parsed. A Program whose linked plugins
   // may have changed its ASTs lends nothing. The load does not close it.
   LendFrom *Program
+
+  // ParsedFiles is a parse cache a resident host shares among the Programs of
+  // several projects, as TypeScript-Go's language server shares parsed files
+  // across its projects: the load takes any file another Program parsed from
+  // the same text under the same parse options, and offers the files it
+  // parses. A load whose linked plugins may change ASTs in place neither takes
+  // nor offers a file, so no project sees another's rewritten tree.
+  ParsedFiles *shimcompiler.ParsedFileCache
 }
 
 // lend wraps host so a Program built over it takes the files p parsed that
@@ -909,7 +917,11 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if allowBatch {
     onProgramBound = beginBatchOnce()
   }
-  constructionHost, endLending := options.LendFrom.lend(host)
+  constructionHost := host
+  if options.ParsedFiles != nil && pluginState.keepsASTs() {
+    constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
+  }
+  constructionHost, endLending := options.LendFrom.lend(constructionHost)
   tsProgram, _, _ := createProgramFromConfig(parsed, constructionHost, pooled)
   endLending()
   if onProgramBound != nil && tsProgram != nil {

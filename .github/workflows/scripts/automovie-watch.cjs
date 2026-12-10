@@ -458,6 +458,14 @@ function cycleWindow(watch, from, to) {
   return { events, cycle, replies, markers, rootLint, typia, durations, firstMarker, output };
 }
 
+/**
+ * A resident project's identity. One lint process serves every project of the
+ * watch (#2087), so a reply names its project by the config it checked.
+ */
+function projectKey(event) {
+  return `${event.data.pid}\0${event.data.tsconfig}`;
+}
+
 function countBy(values) {
   const counts = new Map();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -501,14 +509,19 @@ function analyze(watch, measures) {
   assert("startup: root project's membership came from its check", [...reported].some((file) => roots.has(file)),
     [...reported].map((file) => path.relative(automovie, file)).join(", "));
   assert("startup: delegated workspace projects reached", delegated.length !== 0, measures.delegated.join(", "));
-  const byPid = countBy(startup.replies.map((event) => event.data.pid));
-  const lintPids = new Set(startup.replies.filter((e) => e.data.plugin === LINT).map((e) => e.data.pid));
+  const byProject = countBy(startup.replies.map(projectKey));
+  const lintReplies = startup.replies.filter((e) => e.data.plugin === LINT);
+  const lintPids = new Set(lintReplies.map((e) => e.data.pid));
+  const lintProjects = new Set(lintReplies.map((e) => e.data.tsconfig));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
-  assert("startup: each resident host checked once", [...byPid.values()].every((count) => count === 1),
-    JSON.stringify(Object.fromEntries(byPid)));
-  assert("startup: one lint host per reported project", lintPids.size === reported.size,
-    `${lintPids.size} lint hosts, ${reported.size} projects`);
+  assert("startup: each resident project checked once", [...byProject.values()].every((count) => count === 1),
+    JSON.stringify(Object.fromEntries(byProject)));
+  assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
+    startup.rootLint?.data.tsconfig);
+  assert("startup: one lint host serves every reported project",
+    lintPids.size === 1 && lintProjects.size === reported.size,
+    `${lintPids.size} lint hosts, ${lintProjects.size} lint projects, ${reported.size} reported projects`);
   assert("startup: one typia host", typiaPids.size === 1, `${typiaPids.size}`);
   assert("startup: each host loaded its Program once",
     startup.replies.every((event) => event.data.programLoads === 1 && event.data.reused === false), "");
@@ -525,8 +538,8 @@ function analyze(watch, measures) {
   // Edits: one cycle each, carrying only the edited path to the consumer's own
   // warm hosts; delegated projects replay their stored results.
   const targets = new Set([target, fs.realpathSync(target)]);
-  const last = new Map(startup.replies.map((event) => [event.data.pid, event.data]));
-  const rootLintPid = startup.rootLint?.data.pid;
+  const last = new Map(startup.replies.map((event) => [projectKey(event), event.data]));
+  const rootLint = startup.rootLint === undefined ? undefined : projectKey(startup.rootLint);
   for (const edit of measures.edits) {
     const cycle = cycleWindow(watch, edit.from, edit.to);
     edit.durations = cycle.durations;
@@ -545,20 +558,20 @@ function analyze(watch, measures) {
     // buffered for the next cycle (`runCheckPlugins`).
     assert(`${label}: resident checks ${expected.join(" + ")}`,
       JSON.stringify(plugins) === JSON.stringify(expected), plugins.join(" + "));
-    assert(`${label}: each host checked at most once`,
-      [...countBy(cycle.replies.map((event) => event.data.pid)).values()].every((count) => count === 1), "");
+    assert(`${label}: each project checked at most once`,
+      [...countBy(cycle.replies.map(projectKey)).values()].every((count) => count === 1), "");
     assert(`${label}: the consumer's hosts answered`,
-      rootLintPid !== undefined && cycle.rootLint?.data.pid === rootLintPid &&
+      rootLint !== undefined && cycle.rootLint !== undefined && projectKey(cycle.rootLint) === rootLint &&
         (cycle.typia === undefined || typiaPids.has(cycle.typia.data.pid)),
       cycle.replies.map((event) => `${event.data.plugin}@${event.data.pid}`).join(", "));
     const warm = cycle.replies.every((event) => {
-      const previous = last.get(event.data.pid);
+      const previous = last.get(projectKey(event));
       return event.data.reused === true && previous !== undefined &&
         event.data.programLoads === previous.programLoads && event.data.programUpdates > previous.programUpdates;
     });
     assert(`${label}: hosts reused their Programs`, warm,
       cycle.replies.map((event) => JSON.stringify(event.data)).join("; "));
-    for (const event of cycle.replies) last.set(event.data.pid, event.data);
+    for (const event of cycle.replies) last.set(projectKey(event), event.data);
     const refreshes = cycle.events.filter((event) => event.kind === "directoryRefresh");
     const unnamed = refreshes.filter((event) => event.data.changed === null);
     const listed = cycle.events.filter((event) => event.kind === "listing");

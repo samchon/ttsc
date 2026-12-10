@@ -100,6 +100,8 @@ export class ResidentTransformServeHost {
    * @param args The `transform` command's arguments after the verb.
    * @param environment The variables this invocation sets for itself, `null`
    *   for one it leaves unset.
+   * @param scope For a host that serves several projects, the generation's
+   *   project and working directory, and the projects to release first.
    * @evidence contracts/common.md#principled-implementation A fresh nonce frames this generation on both streams, so only its own reply settles it.
    * @evidence contracts/common.md#clear-and-simple-design One request line out, one settlement in.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A busy or dead host resolves undefined instead of queueing or guessing.
@@ -112,6 +114,42 @@ export class ResidentTransformServeHost {
   public run(
     args: readonly string[],
     environment: Readonly<Record<string, string | null>>,
+    scope?: ResidentTransformServeHost.IScope,
+  ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+    return this.send({
+      args,
+      environment,
+      ...(scope === undefined
+        ? {}
+        : {
+            project: scope.project,
+            cwd: scope.cwd,
+            ...(scope.release.length === 0 ? {} : { release: scope.release }),
+          }),
+    });
+  }
+
+  /**
+   * Have a host that serves several projects drop the Programs it keeps for
+   * `projects`. Resolves whether it did; a busy or dead host does nothing.
+   *
+   * @param projects The projects to release.
+   * @evidence contracts/common.md#principled-implementation A release is a framed request like a generation, so its answer cannot be confused with one.
+   * @evidence contracts/common.md#clear-and-simple-design It shares the generation's request path.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A busy or dead host reports false instead of queueing.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the effect and the result.
+   * @evidence contracts/portability.md#os-neutral-implementation The request is one JSON line over a pipe on every platform.
+   * @evidence contracts/performance.md#efficient-algorithms One JSON encoding and one pipe write.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A release computes nothing to share.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The host closes the named Programs, which bounds what an idle host keeps.
+   */
+  public async release(projects: readonly string[]): Promise<boolean> {
+    return (await this.send({ release: projects })) !== undefined;
+  }
+
+  /** Send one framed request and resolve its answer. */
+  private send(
+    request: Record<string, unknown>,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     const stdin = this.child.stdin;
     if (
@@ -134,12 +172,9 @@ export class ResidentTransformServeHost {
         resolve,
       };
       this.hold(true);
-      stdin.write(
-        `${JSON.stringify({ nonce, args, environment })}\n`,
-        (error) => {
-          if (error) this.fail();
-        },
-      );
+      stdin.write(`${JSON.stringify({ nonce, ...request })}\n`, (error) => {
+        if (error) this.fail();
+      });
     });
   }
 
@@ -224,6 +259,29 @@ export class ResidentTransformServeHost {
   }
 }
 export namespace ResidentTransformServeHost {
+  /**
+   * Where a generation runs in a host that serves several projects.
+   *
+   * @evidence contracts/common.md#principled-implementation The fields are what the host needs to keep each project's Program apart and run it where a one-shot run would start.
+   * @evidence contracts/common.md#clear-and-simple-design A plain record travels in the request line.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No field is derived from a plugin name or fixture.
+   * @evidence contracts/common.md#meaningful-documentation Members state their meaning.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation A record performs no operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A record shares no work.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the values.
+   */
+  export interface IScope {
+    /** The project whose kept Program the generation borrows and replaces. */
+    project: string;
+
+    /** The working directory a one-shot run would start in. */
+    cwd: string;
+
+    /** Projects whose kept Programs the host drops before the generation. */
+    release: readonly string[];
+  }
+
   /**
    * What one `transform` run produced.
    *

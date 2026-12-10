@@ -199,6 +199,24 @@ export interface ITtscPluginCapabilities {
    */
   residentTransform?: boolean;
 
+  /**
+   * Whether a `residentTransform` host serves several projects from one
+   * `transform-serve` process.
+   *
+   * Each request then also carries `project`, which names the project whose
+   * kept Program the generation borrows and replaces, `cwd`, the directory a
+   * `transform` process for it would start in, and optionally `release`, the
+   * projects whose kept Programs the host drops first; a request without `args`
+   * only releases. The host answers each generation as a `transform` process
+   * started in `cwd` would, and should share parsed files among the projects'
+   * Programs. `TtscCompiler.transformAsync` then sends the generations of every
+   * project with the same executable and environment to the same hosts, and
+   * bounds the Programs they keep together.
+   *
+   * @default false
+   */
+  residentTransformProjects?: boolean;
+
   /** Whether a check host can delegate reached pnpm projects to the CLI. */
   workspaceProjectChecks?: true;
 

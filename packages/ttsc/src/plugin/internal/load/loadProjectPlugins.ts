@@ -1079,7 +1079,8 @@ export namespace loadProjectPlugins {
           // This fallback is compiled from our utility-host, whose actual writer
           // publishes provenance and supports a separate compiler argument cwd,
           // and which serves the resident analysis check (`check-serve`, #1864)
-          // and resident transform generations (`transform-serve`, #2057).
+          // and resident transform generations (`transform-serve`, #2057) of
+          // every project with the same environment in one process (#2087).
           // A separately selected executable host must opt in itself; a linked
           // library cannot certify that foreign host. An undeclared capability
           // only withholds the optional protocol: build execution still runs such
@@ -1095,6 +1096,7 @@ export namespace loadProjectPlugins {
                   emitObservations: true,
                   residentCheck: true,
                   residentTransform: true,
+                  residentTransformProjects: true,
                 }
               : record.capabilities,
           config: record.config,

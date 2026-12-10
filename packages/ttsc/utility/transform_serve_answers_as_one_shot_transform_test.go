@@ -117,7 +117,7 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
   if committedFile(t, state, other) != otherFile || committedLibrary(t, state) != library {
     t.Fatal("the edit parsed an unchanged file again")
   }
-  if !state.committed.IncrementalDiagnostics() {
+  if !state.committed[""].IncrementalDiagnostics() {
     t.Fatal("the resident generation left the incremental diagnostic path")
   }
 
@@ -139,11 +139,11 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
 // committedFile is the committed Program's parsed file for name.
 func committedFile(t *testing.T, state *transformServeState, name string) any {
   t.Helper()
-  if state.committed == nil {
+  if state.committed[""] == nil {
     t.Fatal("the host kept no Program")
   }
   want := filepath.ToSlash(name)
-  for _, file := range state.committed.TSProgram.SourceFiles() {
+  for _, file := range state.committed[""].TSProgram.SourceFiles() {
     if strings.EqualFold(string(file.FileName()), want) {
       return file
     }
@@ -155,10 +155,10 @@ func committedFile(t *testing.T, state *transformServeState, name string) any {
 // committedLibrary is one default library file of the committed Program.
 func committedLibrary(t *testing.T, state *transformServeState) any {
   t.Helper()
-  if state.committed == nil {
+  if state.committed[""] == nil {
     t.Fatal("the host kept no Program")
   }
-  for _, file := range state.committed.TSProgram.SourceFiles() {
+  for _, file := range state.committed[""].TSProgram.SourceFiles() {
     if strings.HasSuffix(string(file.FileName()), ".d.ts") &&
       strings.Contains(filepath.Base(string(file.FileName())), "lib.") {
       return file
