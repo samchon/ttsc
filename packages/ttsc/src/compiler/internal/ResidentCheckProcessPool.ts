@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { ResidentCheckProcess } from "./ResidentCheckProcess";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";
@@ -11,9 +14,9 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * subcommand, and the projects' Programs share the files they parse. A watch
  * reaches one project per delegated workspace config, and one process per
  * project held each shared source once per project (samchon/ttsc#2087). The
- * pool keys a process by executable, plugin name and complete environment,
- * because a host reads its environment for the whole process; projects whose
- * environments differ get their own processes.
+ * pool keys a process by executable identity, plugin name and complete
+ * environment, because a host reads its environment for the whole process;
+ * projects whose environments differ get their own processes.
  *
  * {@link acquire} hands each project a lease. Releasing the last lease, or any
  * lease of a failed process, retires the process; releasing another lease drops
@@ -49,7 +52,8 @@ export class ResidentCheckProcessPool {
    * Lease the process of `key` for `project`, starting it with `options` when
    * none runs. Returns undefined when that process already serves `project`.
    *
-   * @param key Identity from {@link ResidentCheckProcessPool.key}.
+   * @param key Identity from {@link ResidentCheckProcessPool.key}, or undefined
+   *   if the executable could not be identified for sharing.
    * @param options How to start the process; only the first lessee's are used.
    * @param project The `check` argv after its subcommand.
    * @evidence contracts/common.md#principled-implementation A process is shared only under its full key, and one project holds at most one lease on it.
@@ -62,10 +66,11 @@ export class ResidentCheckProcessPool {
    * @evidence contracts/performance.md#bound-retention-and-release-resources An entry exists only while a lease holds it; the lease's release removes the project and the last one removes the entry.
    */
   public acquire(
-    key: string,
+    key: string | undefined,
     options: ResidentCheckProcessOptions,
     project: readonly string[],
   ): ResidentCheckProcessPool.Process | undefined {
+    if (key === undefined) return undefined;
     const name = JSON.stringify(project);
     let entry = this.entries.get(key);
     if (entry?.projects.has(name) === true) return undefined;
@@ -126,18 +131,18 @@ export namespace ResidentCheckProcessPool {
   >;
 
   /**
-   * The identity of the process a host may share: its executable, plugin name
-   * and complete environment.
+   * Identify a shareable process from its executable, plugin name and
+   * environment. If stat cannot identify it, use the dedicated spawn path.
    *
    * @param binary The host executable.
    * @param name The plugin name, when it has one.
    * @param env The complete environment the process starts with.
    * @evidence contracts/common.md#principled-implementation The key holds every input the host reads for the whole process, so projects share a process only when a process of their own would see the same values.
-   * @evidence contracts/common.md#clear-and-simple-design One JSON tuple of binary, name and sorted entries.
+   * @evidence contracts/common.md#clear-and-simple-design One JSON tuple of executable path and metadata, plugin name and sorted environment entries.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No variable is dropped from the key by name.
    * @evidence contracts/common.md#meaningful-documentation The summary names each part of the identity.
-   * @evidence contracts/portability.md#os-neutral-implementation Names compare exactly as the environment spells them, so a spelling difference only costs sharing, never a wrong answer.
-   * @evidence contracts/performance.md#efficient-algorithms One sort of the environment entries and one serialization.
+   * @evidence contracts/portability.md#os-neutral-implementation The executable identity comes from the native stat. Environment names retain their supplied spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One stat, one sort of the environment entries and one serialization.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The key is computed once per process start by its caller.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
    */
@@ -145,11 +150,18 @@ export namespace ResidentCheckProcessPool {
     binary: string,
     name: string | undefined,
     env: NodeJS.ProcessEnv,
-  ): string {
+  ): string | undefined {
+    let identity: string;
+    try {
+      const stat = fs.statSync(binary, { bigint: true });
+      identity = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    } catch {
+      return undefined;
+    }
     const entries = Object.entries(env)
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-    return JSON.stringify([binary, name, entries]);
+    return JSON.stringify([path.resolve(binary), identity, name, entries]);
   }
 }
 

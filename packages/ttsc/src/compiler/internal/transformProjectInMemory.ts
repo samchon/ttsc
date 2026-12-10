@@ -680,7 +680,6 @@ function runNativeTransform(
       args: args.slice(1),
       cwd: project.root,
       env,
-      projects: plugin.capabilities?.residentTransformProjects === true,
     });
     if (answer !== undefined) return answer;
   }

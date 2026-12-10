@@ -230,6 +230,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   opts := s.base
   // A resident Program re-checks only what upstream marks affected (#2011).
   opts.incrementalDiagnostics = true
+  opts.checkLinkedPluginsOnly = true
   opts.stdout = &stdout
   opts.stderr = &stderr
   opts.diagnosticReport = diagnosticcompletion.Request{}

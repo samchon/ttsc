@@ -16,6 +16,12 @@ func (sharedFilesMutatingProbe) ApplyProgram(*driver.Program, driver.PluginConte
   return nil
 }
 
+type sharedFilesCheckingProbe struct{ sharedFilesMutatingProbe }
+
+func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginContext) error {
+  return nil
+}
+
 // TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms verifies that
 // LoadProgramOptions.ParsedFiles shares parsed files between Programs of
 // different projects only when no linked plugin can change their ASTs.
@@ -28,9 +34,10 @@ func (sharedFilesMutatingProbe) ApplyProgram(*driver.Program, driver.PluginConte
 //  1. Load a project and then a second one importing its source over one
 //     cache; require the second to take the first's source and default
 //     library.
-//  2. Register a ProgramPlugin and load the second project again; require it
-//     to parse its own copy.
-//  3. Unregister the plugin and load a third project over the cache; require it
+//  2. Register a ProgramPlugin and load the second project again with a clean
+//     donor; require it to parse its own copy.
+//  3. Borrow the clean tree for a declared read-only check and reject apply.
+//  4. Unregister the plugin and load a third project over the cache; require it
 //     to take the first project's tree, not the copy the plugin's Program made.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs load over one parse cache, and sharing is observed through their SourceFile pointers.
@@ -49,9 +56,9 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     writeProjectFile(t, root, name+"/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const value = alpha;\n")
   }
   cache := shimcompiler.NewParsedFileCache()
-  load := func(name string) *driver.Program {
+  load := func(name string, donor *driver.Program, checkOnly bool) *driver.Program {
     t.Helper()
-    prog, diags, err := driver.LoadProgram(filepath.Join(root, name), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache})
+    prog, diags, err := driver.LoadProgram(filepath.Join(root, name), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, LendFrom: donor, CheckLinkedPluginsOnly: checkOnly})
     if err != nil || len(diags) != 0 {
       t.Fatalf("%s: load: %v %v", name, err, diags)
     }
@@ -60,8 +67,8 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
   }
   alphaSource := filepath.Join(root, "alpha", "src", "index.ts")
 
-  alpha := load("alpha")
-  beta := load("beta")
+  alpha := load("alpha", nil, false)
+  beta := load("beta", nil, false)
   if sourceFile(t, beta, alphaSource) != sourceFile(t, alpha, alphaSource) {
     t.Fatal("a second project parsed the first project's source again")
   }
@@ -71,14 +78,27 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
 
   t.Setenv(driver.LinkedPluginsEnv, `[{"name":"mutating","stage":"transform"}]`)
   driver.RegisterPlugin(sharedFilesMutatingProbe{})
-  mutating := load("beta")
+  mutating := load("beta", beta, false)
   if sourceFile(t, mutating, alphaSource) == sourceFile(t, alpha, alphaSource) {
     t.Fatal("a Program whose plugin may rewrite ASTs took another project's tree")
   }
 
   resetLinkedPluginRegistry()
+  driver.RegisterPlugin(sharedFilesCheckingProbe{})
+  checked := load("beta", beta, true)
+  if sourceFile(t, checked, alphaSource) != sourceFile(t, beta, alphaSource) {
+    t.Fatal("the read-only check did not borrow an unchanged source")
+  }
+  if err := checked.CheckLinkedPlugins(); err != nil {
+    t.Fatalf("read-only linked check: %v", err)
+  }
+  if err := checked.ApplyLinkedPlugins(); err == nil {
+    t.Fatal("the read-only borrower accepted mutating hooks")
+  }
+
+  resetLinkedPluginRegistry()
   t.Setenv(driver.LinkedPluginsEnv, "")
-  gamma := load("gamma")
+  gamma := load("gamma", nil, false)
   if got := sourceFile(t, gamma, alphaSource); got != sourceFile(t, alpha, alphaSource) || got == sourceFile(t, mutating, alphaSource) {
     t.Fatal("a later project did not take the tree of the Program without plugins")
   }

@@ -343,10 +343,13 @@ type Program struct {
   inputObserver       *inputObservationFS
 
   // SourcePreamble is the injected text used when correcting authored positions.
-  SourcePreamble  string
-  plugins         linkedPluginState
-  pluginsApplied  bool
-  pluginsApplyErr error
+  SourcePreamble string
+  plugins        linkedPluginState
+  pluginsApplied bool
+  // borrowedForCheck keeps mutation off a Program that borrowed trees for a
+  // check whose declared hooks leave them untouched.
+  borrowedForCheck bool
+  pluginsApplyErr  error
 
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
   incrementalDiagnostics bool
@@ -440,8 +443,14 @@ type LoadProgramOptions struct {
   // LendFrom is a resident host's previous Program, whose parsed files this
   // load takes wherever they still read the same text, as tsc's watch builds
   // its next Program from the files it parsed. A Program whose linked plugins
-  // may have changed its ASTs lends nothing. The load does not close it.
+  // may have changed its ASTs lends nothing. A load that may mutate its
+  // trees borrows nothing. The load does not close the donor.
   LendFrom *Program
+
+  // CheckLinkedPluginsOnly permits a read-only checking hook to borrow from
+  // LendFrom. A Program loaded this way cannot apply the mutating form of a
+  // hook after borrowing. Checks that must mutate still load private trees.
+  CheckLinkedPluginsOnly bool
 
   // ParsedFiles is a parse cache a resident host shares among the Programs of
   // several projects, as TypeScript-Go's language server shares parsed files
@@ -918,10 +927,20 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     onProgramBound = beginBatchOnce()
   }
   constructionHost := host
-  if options.ParsedFiles != nil && pluginState.keepsASTs() {
-    constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
+  var lender *Program
+  borrowedForCheck := false
+  if options.ParsedFiles != nil || options.LendFrom != nil {
+    if pluginState.keepsASTs() {
+      lender = options.LendFrom
+      if options.ParsedFiles != nil {
+        constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
+      }
+    } else if options.CheckLinkedPluginsOnly && options.LendFrom.lends() && !pluginState.hasMutatingCheckPlugins() {
+      lender = options.LendFrom
+      borrowedForCheck = true
+    }
   }
-  constructionHost, endLending := options.LendFrom.lend(constructionHost)
+  constructionHost, endLending := lender.lend(constructionHost)
   tsProgram, _, _ := createProgramFromConfig(parsed, constructionHost, pooled)
   endLending()
   if onProgramBound != nil && tsProgram != nil {
@@ -948,12 +967,13 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     inputObserver:          inputObserver,
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
+    borrowedForCheck:       borrowedForCheck,
   }
   prog.plugins = pluginState
   // The lent files keep their per-file diagnostics, as a generation that
   // Session.Apply moves forward keeps them.
-  if options.LendFrom.lends() && prog.IncrementalDiagnostics() && options.LendFrom.IncrementalDiagnostics() {
-    prog.incremental = options.LendFrom.incremental
+  if lender.lends() && prog.IncrementalDiagnostics() && lender.IncrementalDiagnostics() {
+    prog.incremental = lender.incremental
   }
   e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", false, tsProgram)
   loaded = true
@@ -1181,6 +1201,7 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // swallows the error by contract, so without the latch a lookup that happened
 // to run first would consume the only report and let a later emit proceed over
 // the half-applied program as if nothing failed.
+// A generation that borrowed trees for read-only checks rejects mutating hooks.
 //
 // @evidence contracts/common.md#principled-implementation Completed dispatch success or failure is latched for later serial consumers of that Program; setting applied before callbacks prevents reentrant redispatch without pretending reentry waits for the final outcome.
 // @evidence contracts/common.md#clear-and-simple-design One applied bit and stored error define the once-only transition.
@@ -1198,6 +1219,10 @@ func (p *Program) ApplyLinkedPlugins() error {
     return p.pluginsApplyErr
   }
   p.pluginsApplied = true
+  if p.borrowedForCheck {
+    p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that borrowed ASTs for read-only checks")
+    return p.pluginsApplyErr
+  }
   p.pluginsApplyErr = p.plugins.apply(p)
   return p.pluginsApplyErr
 }

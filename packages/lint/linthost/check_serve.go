@@ -12,6 +12,7 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -341,9 +342,8 @@ func (s *checkServeProjects) close() {
 }
 
 // project returns the project args names, creating its state on first use. A
-// nil args names the base project. The argv is parsed in the directory the
-// process started in, so a relative or absent --cwd means what it means for
-// the process argv.
+// nil args names the base project. Relative --cwd uses the startup directory
+// as its base even after that directory disappears.
 func (s *checkServeProjects) project(args []string) (*checkServeProject, error) {
   if len(args) == 0 {
     args = nil
@@ -354,10 +354,7 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
   }
   opts, directory := s.base, s.directory
   if args != nil {
-    if err := s.enter(s.directory); err != nil {
-      return nil, err
-    }
-    parsed, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
+    parsed, err := parseSubcommandFlagsWithDirectory("check-serve", args, io.Discard, io.Discard, s.resolveDirectory)
     if err != nil {
       return nil, err
     }
@@ -373,12 +370,22 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
   return project, nil
 }
 
+// resolveDirectory anchors a request the same way as process argv. Absolute
+// and ordinary relative paths need no filesystem access to the startup cwd.
+func (s *checkServeProjects) resolveDirectory(override string) (string, error) {
+  if filepath.IsAbs(override) {
+    return resolveCwd(override)
+  }
+  directory, err := residentcwd.Resolve(s.directory, override, func() error { return s.enter(s.directory) })
+  if err != nil {
+    return "", err
+  }
+  return filepath.Clean(directory), nil
+}
+
 // enter makes directory the process working directory, as a process started
 // for its project alone would have it.
 func (s *checkServeProjects) enter(directory string) error {
-  if directory == s.current {
-    return nil
-  }
   if err := os.Chdir(directory); err != nil {
     return err
   }
@@ -433,12 +440,16 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     return
   }
   state = project.state
-  if err := s.enter(project.directory); err != nil {
-    response.Stderr = fmt.Sprintf(
-      "@ttsc/lint check-serve: cwd: %v\n",
-      err,
-    )
-    return
+  // An explicit project can re-enter a path whose target changed while a
+  // different lease or an earlier generation used that spelling.
+  if len(req.Project) != 0 || project.directory != s.current {
+    if err := s.enter(project.directory); err != nil {
+      response.Stderr = fmt.Sprintf(
+        "@ttsc/lint check-serve: cwd: %v\n",
+        err,
+      )
+      return
+    }
   }
   response = state.run(project.opts, state.apply(req))
   return

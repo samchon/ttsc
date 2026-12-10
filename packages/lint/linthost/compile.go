@@ -304,6 +304,12 @@ func parseSubcommandFlags(name string, args []string) (*subcommandOpts, error) {
 }
 
 func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Writer) (*subcommandOpts, error) {
+  return parseSubcommandFlagsWithDirectory(name, args, stdout, stderr, resolveCwd)
+}
+
+// parseSubcommandFlagsWithDirectory lets a resident request resolve its cwd
+// against the startup directory without changing the process directory.
+func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stderr io.Writer, resolveDirectory func(string) (string, error)) (*subcommandOpts, error) {
   semanticConfigPath := os.Getenv(semanticConfigPathEnv)
   if stdout == nil {
     stdout = io.Discard
@@ -355,7 +361,7 @@ func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Wr
   if err != nil {
     return nil, err
   }
-  resolvedCwd, err := resolveCwd(*cwd)
+  resolvedCwd, err := resolveDirectory(*cwd)
   if err != nil {
     return nil, err
   }

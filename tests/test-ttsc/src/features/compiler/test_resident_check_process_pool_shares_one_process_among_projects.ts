@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 
 import type { ResidentCheckProcessOptions } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessOptions";
 import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
@@ -38,16 +39,17 @@ export const test_resident_check_process_pool_shares_one_process_among_projects 
       return process;
     });
     const env = { PATH: "bin", TTSC_TSGO_ARGS: "[]" };
-    const key = ResidentCheckProcessPool.key("lint", "@ttsc/lint", env);
+    const binary = fileURLToPath(import.meta.url);
+    const key = ResidentCheckProcessPool.key(binary, "@ttsc/lint", env);
     assert.equal(
-      ResidentCheckProcessPool.key("lint", "@ttsc/lint", {
+      ResidentCheckProcessPool.key(binary, "@ttsc/lint", {
         TTSC_TSGO_ARGS: "[]",
         PATH: "bin",
         UNSET: undefined,
       }),
       key,
     );
-    const other = ResidentCheckProcessPool.key("lint", "@ttsc/lint", {
+    const other = ResidentCheckProcessPool.key(binary, "@ttsc/lint", {
       ...env,
       TTSC_PLUGIN_CONFIG_DIR: "config",
     });
