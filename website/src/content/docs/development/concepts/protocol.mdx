@@ -336,7 +336,7 @@ The SDK keeps separate resident hosts for different working directories or plugi
 { "nonce": "9b1c…", "args": ["…"], "environment": {}, "project": "/workspace/packages/a", "cwd": "/workspace/packages/a", "release": ["/workspace/packages/b"] }
 ```
 
-The host keeps one Program per `project` and closes the projects named in `release` before handling the generation. A request without `args` only releases and returns an empty success. An unavailable `cwd` fails that request while the other projects stay resident. AST-keeping Programs share live parsed sources whose text and parse options match. Direct clients decide when to release their projects.
+The host resolves a relative or omitted `cwd` against its startup directory. It keeps one Program per `project` and closes the projects named in `release` before handling the generation. A request without `args` only releases and returns an empty success. An unavailable `cwd` fails that request while the other projects stay resident. AST-keeping Programs share live parsed sources whose text and parse options match. Direct clients decide when to release their projects.
 
 ## LSP sidecar verbs
 

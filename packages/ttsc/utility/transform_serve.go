@@ -11,6 +11,7 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
 )
 
 // transformServeRequest asks the resident transform host for one generation:
@@ -34,8 +35,8 @@ type transformServeRequest struct {
   // and replaces. Each project keeps its own; absent names one shared slot.
   Project string `json:"project,omitempty"`
 
-  // Cwd is the working directory the one-shot run would start in. Absent
-  // keeps the directory the host started in.
+  // Cwd is the working directory the one-shot run would start in. Relative
+  // and empty values use the directory the host started in.
   Cwd string `json:"cwd,omitempty"`
 
   // Release names projects whose kept Programs the host closes before the
@@ -171,11 +172,13 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
   }
   status, envelope := 0, ""
   if request.Args != nil {
-    directory := request.Cwd
-    if directory == "" {
-      directory = s.directory
+    directory, err := residentcwd.Resolve(s.directory, request.Cwd, func() error { return s.enter(s.directory) })
+    // An explicit path can be redirected between requests even when its
+    // spelling stays the same. The dedicated SDK path omits cwd.
+    if err == nil && (request.Cwd != "" || directory != s.current) {
+      err = s.enter(directory)
     }
-    if err := s.enter(directory); err != nil {
+    if err != nil {
       if _, err := fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", err); err != nil {
         return fmt.Errorf("write error: %w", err)
       }
@@ -200,9 +203,6 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
 
 // enter makes directory the process working directory.
 func (s *transformServeState) enter(directory string) error {
-  if directory == s.current {
-    return nil
-  }
   if err := os.Chdir(directory); err != nil {
     return fmt.Errorf("cwd: %w", err)
   }

@@ -12,6 +12,7 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -372,32 +373,19 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
 // resolveDirectory anchors a request the same way as process argv. Absolute
 // and ordinary relative paths need no filesystem access to the startup cwd.
 func (s *checkServeProjects) resolveDirectory(override string) (string, error) {
-  if override == "" {
-    return s.directory, nil
-  }
   if filepath.IsAbs(override) {
     return resolveCwd(override)
   }
-  if filepath.VolumeName(override) == "" {
-    if os.IsPathSeparator(override[0]) {
-      // On Windows a rooted path without a volume uses the current volume.
-      return filepath.Clean(filepath.VolumeName(s.directory) + override), nil
-    }
-    return filepath.Join(s.directory, override), nil
-  }
-  // Windows drive-relative paths depend on the OS's per-drive directories.
-  if err := s.enter(s.directory); err != nil {
+  directory, err := residentcwd.Resolve(s.directory, override, func() error { return s.enter(s.directory) })
+  if err != nil {
     return "", err
   }
-  return resolveCwd(override)
+  return filepath.Clean(directory), nil
 }
 
 // enter makes directory the process working directory, as a process started
 // for its project alone would have it.
 func (s *checkServeProjects) enter(directory string) error {
-  if directory == s.current {
-    return nil
-  }
   if err := os.Chdir(directory); err != nil {
     return err
   }
@@ -452,12 +440,16 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     return
   }
   state = project.state
-  if err := s.enter(project.directory); err != nil {
-    response.Stderr = fmt.Sprintf(
-      "@ttsc/lint check-serve: cwd: %v\n",
-      err,
-    )
-    return
+  // An explicit project can re-enter a path whose target changed while a
+  // different lease or an earlier generation used that spelling.
+  if len(req.Project) != 0 || project.directory != s.current {
+    if err := s.enter(project.directory); err != nil {
+      response.Stderr = fmt.Sprintf(
+        "@ttsc/lint check-serve: cwd: %v\n",
+        err,
+      )
+      return
+    }
   }
   response = state.run(project.opts, state.apply(req))
   return
