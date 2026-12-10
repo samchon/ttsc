@@ -1,6 +1,6 @@
 {
   "name": "@ttsc/graph-linux-x64",
-  "version": "0.39.5",
+  "version": "0.39.6",
   "description": "Linux x64 native ttscgraph binary for @ttsc/graph.",
   "os": [
     "linux"
