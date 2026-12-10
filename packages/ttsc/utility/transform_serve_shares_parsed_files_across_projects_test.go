@@ -8,7 +8,6 @@ import (
   "strings"
   "testing"
 
-  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
@@ -27,12 +26,13 @@ import (
 //     and default library.
 //  2. Edit beta and answer it again; require it to keep its own Program's
 //     unchanged files and alpha's kept Program to stay.
-//  3. Release alpha with a request without arguments; require an empty
+//  3. Require a missing directory to fail its request and keep both Programs.
+//  4. Release alpha with a request without arguments; require an empty
 //     success and alpha's Program closed while beta's stays.
 //
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each project's generation; status and envelope are compared with a one-shot run, the working directory with os.Getwd, and sharing through the kept Programs' SourceFile pointers.
 // @evidence contracts/testing.md#independent-expectations The one-shot command over each project is the oracle, and the expected directories and shared files are the fixture's own paths.
-// @evidence contracts/testing.md#distinguishing-cases A first project, a second importing it, an edit of the second and a release-only request each change a different part of the host's state.
+// @evidence contracts/testing.md#distinguishing-cases The first two projects share, an edit retains the other Program, a missing directory fails without retiring either Program, and release drops one.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects; the one-shot oracle runs in the test binary re-executed for one test, and t.Chdir restores the working directory the handler changes.
 func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   t.Chdir(t.TempDir())
@@ -55,10 +55,9 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   betaOther := write("beta/src/other.ts", "export const other = 1;\n")
   alpha, beta := filepath.Join(root, "alpha"), filepath.Join(root, "beta")
   state := &transformServeState{
-    committed:   make(map[string]*driver.Program),
-    parsedFiles: shimcompiler.NewParsedFileCache(),
-    directory:   start,
-    current:     start,
+    committed: make(map[string]*driver.Program),
+    directory: start,
+    current:   start,
   }
   defer state.close()
 
@@ -137,6 +136,13 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   generation("beta edit", beta)
   if kept(beta, betaOther) != other || state.committed[alpha] != alphaProgram {
     t.Fatal("a generation of beta disturbed an unchanged file or alpha's Program")
+  }
+
+  betaProgram := state.committed[beta]
+  missing := filepath.Join(root, "missing")
+  failure := answer("missing", transformServeRequest{Args: []string{}, Project: missing, Cwd: missing})
+  if failure.Status != 2 || failure.Stdout != "" || state.committed[alpha] != alphaProgram || state.committed[beta] != betaProgram {
+    t.Fatalf("missing directory disturbed a project: %#v", failure)
   }
 
   released := answer("release", transformServeRequest{Release: []string{alpha}})

@@ -64,6 +64,8 @@ type hostOptions struct {
   // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
   // dropped Program, whose unchanged files its reload takes.
   lendFrom *driver.Program
+  // checkLinkedPluginsOnly restricts a resident check to the analysis hooks.
+  checkLinkedPluginsOnly bool
   // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
   // resident transform-serve shares among the projects it serves.
   parsedFiles *shimcompiler.ParsedFileCache
@@ -709,6 +711,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     OnFailureInputs:        opts.failureInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
     LendFrom:               opts.lendFrom,
+    CheckLinkedPluginsOnly: opts.checkLinkedPluginsOnly,
     ParsedFiles:            opts.parsedFiles,
   })
   if err != nil {

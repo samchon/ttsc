@@ -81,8 +81,8 @@ func transformServeStderrFrame(nonce string) string {
 //
 // One host may serve several projects, each named by its request's project
 // and run in its request's working directory, so the generation sees what a
-// one-shot run started there would. Every load of the host shares one parse
-// cache: a project takes a file another project's Program parsed from the
+// one-shot run started there would. Explicit projects share one parse cache:
+// a project takes a file another project's Program parsed from the
 // same text under the same parse options, as TypeScript-Go's language server
 // shares files across its projects (samchon/ttsc#2087). A project whose linked
 // plugins may change ASTs in place neither takes nor offers a file. The
@@ -95,10 +95,9 @@ func transformServeStderrFrame(nonce string) string {
 // as the host, as it does in the resident serve and check-serve hosts; a
 // one-shot run starts it fresh. The host never starts the batch runtime hook,
 // which belongs to a process that ends with its batch, so the launcher starts
-// it and sends requests without TTSC_BATCH. A request that cannot be decoded
-// or applied, or an output stream that fails, ends the host with status 2;
-// the launcher then retires it and answers that generation with a one-shot
-// run.
+// it and sends requests without TTSC_BATCH. A missing request directory
+// returns a framed status 2 and keeps the other projects available. A
+// request that cannot be decoded or an output stream that fails ends the host.
 //
 // @evidence contracts/common.md#principled-implementation One shared transformProject writes the envelope and diagnostics for both commands under the invocation's own arguments, environment and working directory, so a resident answer is the one-shot answer for the same inputs; reuse is the driver's text-proven lending, its text-proven parse cache and upstream's incremental diagnostics, all refused for ASTs a linked plugin may change.
 // @evidence contracts/common.md#clear-and-simple-design The loop decodes requests, scopes their environment and directory and frames answers; the state keys kept Programs by project; transformProject owns the generation and the driver owns reuse.
@@ -119,10 +118,9 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
     return 2
   }
   state := &transformServeState{
-    committed:   make(map[string]*driver.Program),
-    parsedFiles: shimcompiler.NewParsedFileCache(),
-    directory:   directory,
-    current:     directory,
+    committed: make(map[string]*driver.Program),
+    directory: directory,
+    current:   directory,
   }
   defer state.close()
   encoder := json.NewEncoder(out)
@@ -157,7 +155,7 @@ type transformServeState struct {
   // committed is each project's last generation's Program, kept only when it
   // can lend.
   committed map[string]*driver.Program
-  // parsedFiles is the parse cache every load of the host shares.
+  // parsedFiles is allocated when the first explicit project loads.
   parsedFiles *shimcompiler.ParsedFileCache
   // directory is the working directory the host started in; current is the
   // one it is in.
@@ -178,14 +176,18 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
       directory = s.directory
     }
     if err := s.enter(directory); err != nil {
-      return err
+      if _, err := fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", err); err != nil {
+        return fmt.Errorf("write error: %w", err)
+      }
+      status = 2
+    } else {
+      restore, err := applyRequestEnvironment(request.Environment)
+      if err != nil {
+        return err
+      }
+      status, envelope = s.transform(request.Project, request.Args, errOut)
+      restore()
     }
-    restore, err := applyRequestEnvironment(request.Environment)
-    if err != nil {
-      return err
-    }
-    status, envelope = s.transform(request.Project, request.Args, errOut)
-    restore()
   }
   if _, err := io.WriteString(errOut, transformServeStderrFrame(request.Nonce)); err != nil {
     return fmt.Errorf("write error: %w", err)
@@ -218,7 +220,12 @@ func (s *transformServeState) transform(project string, args []string, errOut io
   }
   opts.incrementalDiagnostics = true
   opts.lendFrom = s.committed[project]
-  opts.parsedFiles = s.parsedFiles
+  if project != "" {
+    if s.parsedFiles == nil {
+      s.parsedFiles = shimcompiler.NewParsedFileCache()
+    }
+    opts.parsedFiles = s.parsedFiles
+  }
   status, prog := transformProject(opts)
   if prog != nil {
     // The invocation ends with this answer and its coordinator removes the

@@ -5,6 +5,7 @@ import (
   "errors"
   "os"
   "path/filepath"
+  "slices"
   "sort"
   "sync"
   "sync/atomic"
@@ -231,7 +232,7 @@ func (h *lendingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *inner
 // parsed and bound instead of parsing it again. The TypeScript-Go language
 // server shares files among the Programs of its projects the same way: a
 // parsed file depends only on its text and parse options, and binding reads
-// nothing else. The cache refers to each file weakly. A file stays shared
+// nothing else. The cache stores each live version separately and refers to it weakly. A file stays shared
 // while some Program keeps it and is dropped once none does. A file a content
 // mapper produced belongs to its project's mapper and is never shared. The
 // zero value is not ready; use NewParsedFileCache.
@@ -241,12 +242,12 @@ func (h *lendingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *inner
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is shared on a path match alone; every hit is proven by its current text.
 // @evidence contracts/common.md#meaningful-documentation Native prose states what is shared, why it is equivalent, the mapped-file exclusion, the weak retention and the constructor requirement.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no filesystem, path or process operation.
-// @evidence contracts/performance.md#efficient-algorithms Lookup and insertion are one map operation under one lock; a sweep runs only when the map doubles past its last live count, so its cost is amortized per insertion.
+// @evidence contracts/performance.md#efficient-algorithms Lookup takes one lock and inspects live versions of one parse key. Insertion prunes prior versions of that key. A sweep runs when the map doubles past its last live count.
 // @evidence contracts/performance.md#reuse-equivalent-work Every file parsed under the same options and text is parsed and bound once while any Program keeps it.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Entries hold weak pointers, so the cache never keeps a file alive; a sweep removes entries whose file was collected, bounding the map to twice the live entries plus a constant.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Entries hold weak pointers, so the cache never keeps a file alive; a sweep removes entries whose file was collected, so growth periodically removes keys with no live tree.
 type ParsedFileCache struct {
   mu    sync.Mutex
-  files map[innerast.SourceFileParseOptions]weak.Pointer[innerast.SourceFile]
+  files map[innerast.SourceFileParseOptions]parsedFileVersions
   live  int
 }
 
@@ -261,7 +262,7 @@ type ParsedFileCache struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The constructor coordinates no shared work.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the cache; it holds no file strongly.
 func NewParsedFileCache() *ParsedFileCache {
-  return &ParsedFileCache{files: make(map[innerast.SourceFileParseOptions]weak.Pointer[innerast.SourceFile])}
+  return &ParsedFileCache{files: make(map[innerast.SourceFileParseOptions]parsedFileVersions)}
 }
 
 // ShareParsedFiles wraps host so a Program built or updated over it takes each
@@ -290,9 +291,18 @@ type sharingHost struct {
 }
 
 func (h *sharingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
-  if file := h.cache.lookup(opts); file != nil {
-    if text, ok := h.FS().ReadFile(opts.FileName); ok && text == file.Text() {
-      return file
+  versions := h.cache.lookup(opts)
+  latest := versions.latest.Value()
+  if latest != nil || len(versions.older) != 0 {
+    if text, ok := h.FS().ReadFile(opts.FileName); ok {
+      if latest != nil && text == latest.Text() {
+        return latest
+      }
+      for _, entry := range versions.older {
+        if file := entry.Value(); file != nil && text == file.Text() {
+          return file
+        }
+      }
     }
   }
   file := h.CompilerHost.GetSourceFile(opts)
@@ -302,21 +312,41 @@ func (h *sharingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *inner
   return file
 }
 
-func (c *ParsedFileCache) lookup(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+// Keep the usual single live version inline. Older slices stay immutable so
+// readers can verify text after dropping the cache lock.
+type parsedFileVersions struct {
+  latest weak.Pointer[innerast.SourceFile]
+  older  []weak.Pointer[innerast.SourceFile]
+}
+
+func (c *ParsedFileCache) lookup(opts innerast.SourceFileParseOptions) parsedFileVersions {
   c.mu.Lock()
   defer c.mu.Unlock()
-  return c.files[opts].Value()
+  return c.files[opts]
 }
 
 func (c *ParsedFileCache) store(opts innerast.SourceFileParseOptions, file *innerast.SourceFile) {
   c.mu.Lock()
   defer c.mu.Unlock()
-  c.files[opts] = weak.Make(file)
+  previous := c.files[opts]
+  next := parsedFileVersions{latest: weak.Make(file)}
+  if previous.latest == next.latest {
+    return
+  }
+  if previous.latest.Value() != nil {
+    next.older = append(next.older, previous.latest)
+  }
+  for _, entry := range previous.older {
+    if entry != next.latest && entry.Value() != nil {
+      next.older = append(next.older, entry)
+    }
+  }
+  c.files[opts] = next
   if len(c.files) < 2*max(c.live, 1024) {
     return
   }
-  for key, entry := range c.files {
-    if entry.Value() == nil {
+  for key, versions := range c.files {
+    if versions.latest.Value() == nil && !slices.ContainsFunc(versions.older, func(entry weak.Pointer[innerast.SourceFile]) bool { return entry.Value() != nil }) {
       delete(c.files, key)
     }
   }

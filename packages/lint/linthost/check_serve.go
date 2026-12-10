@@ -341,9 +341,8 @@ func (s *checkServeProjects) close() {
 }
 
 // project returns the project args names, creating its state on first use. A
-// nil args names the base project. The argv is parsed in the directory the
-// process started in, so a relative or absent --cwd means what it means for
-// the process argv.
+// nil args names the base project. Relative --cwd uses the startup directory
+// as its base even after that directory disappears.
 func (s *checkServeProjects) project(args []string) (*checkServeProject, error) {
   if len(args) == 0 {
     args = nil
@@ -354,10 +353,7 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
   }
   opts, directory := s.base, s.directory
   if args != nil {
-    if err := s.enter(s.directory); err != nil {
-      return nil, err
-    }
-    parsed, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
+    parsed, err := parseSubcommandFlagsWithDirectory("check-serve", args, io.Discard, io.Discard, s.resolveDirectory)
     if err != nil {
       return nil, err
     }
@@ -371,6 +367,29 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
   }
   s.projects[key] = project
   return project, nil
+}
+
+// resolveDirectory anchors a request the same way as process argv. Absolute
+// and ordinary relative paths need no filesystem access to the startup cwd.
+func (s *checkServeProjects) resolveDirectory(override string) (string, error) {
+  if override == "" {
+    return s.directory, nil
+  }
+  if filepath.IsAbs(override) {
+    return resolveCwd(override)
+  }
+  if filepath.VolumeName(override) == "" {
+    if os.IsPathSeparator(override[0]) {
+      // On Windows a rooted path without a volume uses the current volume.
+      return filepath.Clean(filepath.VolumeName(s.directory) + override), nil
+    }
+    return filepath.Join(s.directory, override), nil
+  }
+  // Windows drive-relative paths depend on the OS's per-drive directories.
+  if err := s.enter(s.directory); err != nil {
+    return "", err
+  }
+  return resolveCwd(override)
 }
 
 // enter makes directory the process working directory, as a process started
