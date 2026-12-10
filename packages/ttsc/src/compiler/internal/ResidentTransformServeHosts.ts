@@ -32,8 +32,9 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * the host it left.
  *
  * {@link run} resolves `undefined` instead of an answer when the host for the
- * key is answering another generation, or dies; the caller then runs the
- * one-shot command, so concurrent generations keep their parallelism and a
+ * key is answering another generation, or dies, and when a shared host's
+ * project directory is missing, which would end that host; the caller then runs
+ * the one-shot command, so concurrent generations keep their parallelism and a
  * crash costs one cold run. At most {@link MAX_HOSTS} Programs are kept across
  * all hosts, the least recently used project's released first, and at most
  * {@link MAX_HOSTS} hosts are alive, busy ones included: a key without a free
@@ -46,7 +47,7 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is cached; each generation runs in a host. Batch tuning, which belongs to a process that ends with its batch, is withheld from resident hosts rather than started in them.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the key, the request-scoped variables, the shared projects, fallback, bounds and lifetime.
  * @evidence contracts/portability.md#os-neutral-implementation Environment names are compared under the platform's own name identity through SidecarEnvironment, the variables libuv's Windows spawn supplies from the parent are named as that spawn would supply them, and the binary's identity comes from a native stat.
- * @evidence contracts/performance.md#efficient-algorithms A call stats the binary once, sorts the environment once to form its key and looks the key up in one map.
+ * @evidence contracts/performance.md#efficient-algorithms A call stats the binary once, and a shared project's directory once, sorts the environment once to form its key and looks the key up in one map.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching invocation reuses the host process and, through it, its project's previous generation's parsed files and per-file diagnostics and the files other projects of the host parsed.
  * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS hosts live, busy ones included, because a host starts only after admission makes room for it, and at most MAX_HOSTS Programs are kept across them, the bound one Program per host gave; each idle one lives at most IDLE_MS behind an unreferenced timer, and none keeps the process alive.
  */
@@ -106,7 +107,7 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer, and a project is never run in two hosts at once from one call.
    * @evidence contracts/common.md#meaningful-documentation The namespace paragraphs state the policy this function applies.
    * @evidence contracts/portability.md#os-neutral-implementation The environment split uses native name identity.
-   * @evidence contracts/performance.md#efficient-algorithms One stat, one sorted key and one map lookup per call, plus scans over at most MAX_HOSTS hosts for a free one and for admission, and over at most MAX_HOSTS kept projects for the bound.
+   * @evidence contracts/performance.md#efficient-algorithms One stat of the binary, one of a shared project's directory, one sorted key and one map lookup per call, plus scans over at most MAX_HOSTS hosts for a free one and for admission, and over at most MAX_HOSTS kept projects for the bound.
    * @evidence contracts/performance.md#reuse-equivalent-work A free host that keeps the project's Program answers the generation; otherwise a free host of the key answers it over the files its other projects parsed.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired. At most MAX_HOSTS project Programs are kept across all hosts, the bound one Program per host gave, and a project moved to another host is released from the first.
    */
@@ -135,6 +136,13 @@ export namespace ResidentTransformServeHosts {
       return undefined;
     }
     const project = projects ? path.resolve(call.cwd) : "";
+    // A host that cannot enter a request's directory ends, and with it the
+    // Programs it keeps for other projects; the one-shot command reports it.
+    if (
+      projects &&
+      fs.statSync(project, { throwIfNoEntry: false })?.isDirectory() !== true
+    )
+      return undefined;
     for (const entry of [...ENTRIES])
       if (entry.key === key && !entry.host.alive) retire(entry);
     let entry: IEntry | undefined;

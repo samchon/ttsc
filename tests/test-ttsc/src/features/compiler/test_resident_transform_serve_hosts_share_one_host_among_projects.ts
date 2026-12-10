@@ -25,11 +25,13 @@ import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/co
  *    released with the request that exceeded the bound.
  * 4. Hold the second host's release of an evicted project and require its own
  *    project's next generation to wait for that host instead of moving.
- * 5. Answer two directories without the capability and require one host each.
+ * 5. Route a project whose directory is missing to the one-shot command, and
+ *    require its neighbor's next generation on the same host.
+ * 6. Answer two directories without the capability and require one host each.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual registry starts real peer processes, and the cases read the requests each process received.
  * @evidence contracts/testing.md#independent-expectations Process identities, request fields and release lists are compared with literal project directories, not with the registry's own state.
- * @evidence contracts/testing.md#distinguishing-cases Sequential projects, an unshared host, a busy owner, an owner only sending a release and the Program bound each produce a different routing or release record.
+ * @evidence contracts/testing.md#distinguishing-cases Sequential projects, an unshared host, a busy owner, an owner only sending a release, a missing project directory and the Program bound each produce a different routing or release record.
  * @evidence contracts/testing.md#execution-ownership The unit-module executor discovers this unit/compiler export and invokes the source registry; the peer processes are created under a temporary directory removed at the end.
  */
 export async function test_resident_transform_serve_hosts_share_one_host_among_projects(): Promise<void> {
@@ -158,7 +160,20 @@ export async function test_resident_transform_serve_hosts_share_one_host_among_p
     fs.rmSync(hold);
     assert.equal((await kept)?.stdout, moved!.stdout);
 
-    // 5. A host without the capability keeps one process per directory.
+    // 5. A missing project directory runs one-shot and keeps the hosts.
+    assert.equal(
+      await ResidentTransformServeHosts.run(
+        call(["echo"], path.join(root, "missing")),
+      ),
+      undefined,
+    );
+    assert.equal(
+      (await ResidentTransformServeHosts.run(call(["echo"], extra[1]!)))
+        ?.stdout,
+      moved!.stdout,
+    );
+
+    // 6. A host without the capability keeps one process per directory.
     const lone = await ResidentTransformServeHosts.run(
       call(["echo"], alpha, false),
     );
@@ -171,7 +186,25 @@ export async function test_resident_transform_serve_hosts_share_one_host_among_p
   } finally {
     ResidentTransformServeHosts.dispose();
     await Promise.all(held);
+    // Disposal signals the hosts without joining them, and a host's working
+    // directory is inside root, which Windows refuses to remove while the
+    // host runs. Every host logged its first request under its process id.
+    const pids = fs
+      .readdirSync(root)
+      .filter((name) => name.endsWith(".jsonl"))
+      .map((name) => Number(name.slice(0, -".jsonl".length)));
+    await waitFor(() => pids.every((pid) => !running(pid))).catch(() => {});
     fs.rmSync(root, { force: true, maxRetries: 10, recursive: true });
+  }
+}
+
+/** Whether the process `pid` still runs. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
