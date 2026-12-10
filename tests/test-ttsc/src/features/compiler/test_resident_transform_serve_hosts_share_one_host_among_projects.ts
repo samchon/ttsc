@@ -9,7 +9,7 @@ import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/co
 /**
  * Verifies that resident transform hosts declaring `residentTransformProjects`
  * serve several projects from one process, move a project to a free host when
- * its own is busy, and bound the Programs they keep.
+ * its own is busy with a generation, and bound the Programs they keep.
  *
  * Each workspace package that selects its own tsconfig used to get its own
  * resident host, and each host parsed the sources the packages share
@@ -23,11 +23,13 @@ import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/co
  *    require the first host to release the project that moved once it is free.
  * 3. Answer more projects than MAX_HOSTS and require the least recently used one
  *    released with the request that exceeded the bound.
- * 4. Answer two directories without the capability and require one host each.
+ * 4. Hold the second host's release of an evicted project and require its own
+ *    project's next generation to wait for that host instead of moving.
+ * 5. Answer two directories without the capability and require one host each.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual registry starts real peer processes, and the cases read the requests each process received.
  * @evidence contracts/testing.md#independent-expectations Process identities, request fields and release lists are compared with literal project directories, not with the registry's own state.
- * @evidence contracts/testing.md#distinguishing-cases Sequential projects, an unshared host, a busy owner and the Program bound each produce a different routing or release record.
+ * @evidence contracts/testing.md#distinguishing-cases Sequential projects, an unshared host, a busy owner, an owner only sending a release and the Program bound each produce a different routing or release record.
  * @evidence contracts/testing.md#execution-ownership The unit-module executor discovers this unit/compiler export and invokes the source registry; the peer processes are created under a temporary directory removed at the end.
  */
 export async function test_resident_transform_serve_hosts_share_one_host_among_projects(): Promise<void> {
@@ -124,7 +126,39 @@ export async function test_resident_transform_serve_hosts_share_one_host_among_p
         project,
       );
 
-    // 4. A host without the capability keeps one process per directory.
+    // 4. An owner sending a release keeps its project's next generation.
+    const last = extra[extra.length - 1]!;
+    const gate2 = path.join(root, "gate-2");
+    let finish2!: () => void;
+    const finished2 = new Promise<void>((resolve) => (finish2 = resolve));
+    held.push(
+      ResidentTransformServeHosts.run(call(["wait", gate2], last)).finally(
+        finish2,
+      ),
+    );
+    // The owner is busy, so this project joins the other host, and the bound
+    // queues a release of the owner's least recently used project.
+    assert.equal(
+      (await ResidentTransformServeHosts.run(call(["echo"], directory("late"))))
+        ?.stdout,
+      shared,
+    );
+    const hold = path.join(root, "hold-releases");
+    fs.writeFileSync(hold, "");
+    fs.writeFileSync(gate2, "");
+    await finished2;
+    const kept = ResidentTransformServeHosts.run(call(["echo"], extra[1]!));
+    await waitFor(() =>
+      requests(moved!.stdout).some(
+        (request) =>
+          request.args === undefined &&
+          JSON.stringify(request.release) === JSON.stringify([extra[0]]),
+      ),
+    );
+    fs.rmSync(hold);
+    assert.equal((await kept)?.stdout, moved!.stdout);
+
+    // 5. A host without the capability keeps one process per directory.
     const lone = await ResidentTransformServeHosts.run(
       call(["echo"], alpha, false),
     );
@@ -169,6 +203,15 @@ const answer = (nonce) => {
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
   fs.appendFileSync(log, JSON.stringify(request) + "\\n");
+  const hold = path.join(process.env.TTSC_TRANSFORM_PROJECTS_LOG, "hold-releases");
+  if (request.args === undefined && fs.existsSync(hold)) {
+    const timer = setInterval(() => {
+      if (fs.existsSync(hold)) return;
+      clearInterval(timer);
+      answer(request.nonce);
+    }, 10);
+    return;
+  }
   if (request.args !== undefined && request.args[0] === "wait") {
     const timer = setInterval(() => {
       if (!fs.existsSync(request.args[1])) return;

@@ -26,9 +26,10 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * packages each select their own tsconfig then parses a shared source once per
  * host instead of once per project. Such a key may have several hosts, so
  * concurrent generations keep their parallelism: a generation goes to the host
- * that keeps its project's Program when that host is free, and otherwise to the
- * free host of the key keeping the most projects, or to a new host. A project
- * that moves releases its Program from the host it left.
+ * that keeps its project's Program when that host is free, after any release it
+ * is sending, and otherwise to the free host of the key keeping the most
+ * projects, or to a new host. A project that moves releases its Program from
+ * the host it left.
  *
  * {@link run} resolves `undefined` instead of an answer when the host for the
  * key is answering another generation, or dies; the caller then runs the
@@ -139,7 +140,13 @@ export namespace ResidentTransformServeHosts {
     let entry: IEntry | undefined;
     if (projects) {
       const owned = `${key}\0${project}`;
-      const owner = OWNERS.get(owned);
+      let owner = OWNERS.get(owned);
+      // A host sending a release is busy only for that release. Wait for it
+      // rather than move the project off the Program the host keeps for it.
+      while (owner?.flushing !== undefined) {
+        await owner.flushing;
+        owner = OWNERS.get(owned);
+      }
       entry = owner !== undefined && !owner.host.busy ? owner : free(key);
       if (entry === undefined) {
         if (!admit()) return undefined;
@@ -233,6 +240,7 @@ export namespace ResidentTransformServeHosts {
           cwd: call.cwd,
           env,
         }),
+        flushing: undefined,
         idle: undefined,
         key,
         projects: new Set(),
@@ -280,11 +288,13 @@ export namespace ResidentTransformServeHosts {
     if (entry.release.size === 0) return;
     const release = [...entry.release];
     entry.release.clear();
-    void entry.host.release(release).then((released) => {
+    const flushing = entry.host.release(release).then((released) => {
+      if (entry.flushing === flushing) entry.flushing = undefined;
       if (!entry.host.alive) retire(entry);
       else if (!released)
         for (const project of release) entry.release.add(project);
     });
+    entry.flushing = flushing;
   }
 
   /**
@@ -353,6 +363,8 @@ export namespace ResidentTransformServeHosts {
   ] as const;
 
   interface IEntry {
+    /** The release the host is answering, while it answers one. */
+    flushing: Promise<void> | undefined;
     host: ResidentTransformServeHost;
     idle: NodeJS.Timeout | undefined;
     /** The invocation key the host answers. */
