@@ -4,6 +4,7 @@ import (
   "os"
   "sync"
   "sync/atomic"
+  "weak"
 
   innerast "github.com/microsoft/typescript-go/internal/ast"
   innercompiler "github.com/microsoft/typescript-go/internal/compiler"
@@ -167,6 +168,101 @@ func (h *lendingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *inner
     }
   }
   return h.CompilerHost.GetSourceFile(opts)
+}
+
+// ParsedFileCache holds the files the Programs of one process parsed, so a
+// Program built over ShareParsedFiles takes a file another Program already
+// parsed and bound instead of parsing it again. The TypeScript-Go language
+// server shares files among the Programs of its projects the same way: a
+// parsed file depends only on its text and parse options, and binding reads
+// nothing else. The cache refers to each file weakly. A file stays shared
+// while some Program keeps it and is dropped once none does. The zero value
+// is not ready; use NewParsedFileCache.
+//
+// @evidence contracts/common.md#principled-implementation A file is keyed by the parse options the compiler parsed it under, and binding takes only the file, so two Programs that request the same options and read the same text get the same tree the compiler would have built for either.
+// @evidence contracts/common.md#clear-and-simple-design One cache value per process is the only state; ShareParsedFiles wraps each host over it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No file is shared on a path match alone; every hit is proven by its current text.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is shared, why it is equivalent, the weak retention and the constructor requirement.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no filesystem, path or process operation.
+// @evidence contracts/performance.md#efficient-algorithms Lookup and insertion are one map operation under one lock; a sweep runs only when the map doubles past its last live count, so its cost is amortized per insertion.
+// @evidence contracts/performance.md#reuse-equivalent-work Every file parsed under the same options and text is parsed and bound once while any Program keeps it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Entries hold weak pointers, so the cache never keeps a file alive; a sweep removes entries whose file was collected, bounding the map to twice the live entries plus a constant.
+type ParsedFileCache struct {
+  mu    sync.Mutex
+  files map[innerast.SourceFileParseOptions]weak.Pointer[innerast.SourceFile]
+  live  int
+}
+
+// NewParsedFileCache returns an empty cache for the Programs of one process.
+//
+// @evidence contracts/common.md#principled-implementation An empty map holds no file, so the first Program parses everything it reads.
+// @evidence contracts/common.md#clear-and-simple-design One constructor initializes the only field that needs it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No file is preloaded.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the scope of one cache.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The constructor performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The constructor allocates one map.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The constructor coordinates no shared work.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the cache; it holds no file strongly.
+func NewParsedFileCache() *ParsedFileCache {
+  return &ParsedFileCache{files: make(map[innerast.SourceFileParseOptions]weak.Pointer[innerast.SourceFile])}
+}
+
+// ShareParsedFiles wraps host so a Program built or updated over it takes each
+// file cache holds that still reads the same text under the same parse
+// options, and adds every file host parses to cache. Several Programs, of the
+// same project or of different projects, then share one tree per file. No
+// Program may change a parsed tree in place, since only its text is compared.
+//
+// @evidence contracts/common.md#principled-implementation A shared file is the one the compiler parsed from the same text under the same parse options, as the language server's parse cache shares it among projects; a changed or new file goes to host unchanged.
+// @evidence contracts/common.md#clear-and-simple-design One host wrapper keeps reuse beside the compiler's own GetSourceFile, as LendParsedFiles does for one Program.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Every shared file is proven by its current text, not by an event, a time or the caller's report.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is taken, what is added and the in-place mutation precondition.
+// @evidence contracts/portability.md#os-neutral-implementation The text is read through host's own filesystem, the read the compiler's host makes, and the key is the compiler's own parse options.
+// @evidence contracts/performance.md#efficient-algorithms A cached file costs one lookup and one read of its text; only a file whose text or options changed, or that no Program keeps, is parsed.
+// @evidence contracts/performance.md#reuse-equivalent-work Each file parsed once serves every Program built over the cache while one of them keeps it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper keeps host and cache; the files belong to the Programs that took them.
+func ShareParsedFiles(cache *ParsedFileCache, host innercompiler.CompilerHost) innercompiler.CompilerHost {
+  return &sharingHost{CompilerHost: host, cache: cache}
+}
+
+// sharingHost answers GetSourceFile from its cache before its host.
+type sharingHost struct {
+  innercompiler.CompilerHost
+  cache *ParsedFileCache
+}
+
+func (h *sharingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+  if file := h.cache.lookup(opts); file != nil {
+    if text, ok := h.FS().ReadFile(opts.FileName); ok && text == file.Text() {
+      return file
+    }
+  }
+  file := h.CompilerHost.GetSourceFile(opts)
+  if file != nil && file.ParseOptions() == opts {
+    h.cache.store(opts, file)
+  }
+  return file
+}
+
+func (c *ParsedFileCache) lookup(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  return c.files[opts].Value()
+}
+
+func (c *ParsedFileCache) store(opts innerast.SourceFileParseOptions, file *innerast.SourceFile) {
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  c.files[opts] = weak.Make(file)
+  if len(c.files) < 2*max(c.live, 1024) {
+    return
+  }
+  for key, entry := range c.files {
+    if entry.Value() == nil {
+      delete(c.files, key)
+    }
+  }
+  c.live = len(c.files)
 }
 
 // ProgramCaseSensitivity reports the case policy the Program compares file

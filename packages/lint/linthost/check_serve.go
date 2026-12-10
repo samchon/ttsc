@@ -10,14 +10,22 @@ import (
   "path/filepath"
   "strings"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
-// serveCheckRequest is one check-watch cycle. Base compiler, project, plugin,
-// and threading options are fixed in RunCheckServe's argv; only filesystem
-// state transitions travel over the resident line protocol.
+// serveCheckRequest is one check-watch cycle of one project. A project's
+// compiler, plugin and threading options are fixed by its argv: RunCheckServe's
+// own for a request without Project, and Project otherwise. Only filesystem
+// state transitions travel with each cycle.
 type serveCheckRequest struct {
+  // Project is the `check` argv, without its subcommand, of the project this
+  // request checks. Each distinct argv names one project with its own
+  // resident state. Absent names the project of RunCheckServe's argv.
+  Project []string `json:"project,omitempty"`
+  // Release drops the project's resident state instead of checking it.
+  Release    bool     `json:"release,omitempty"`
   Invalidate bool     `json:"invalidate,omitempty"`
   Changed    []string `json:"changed,omitempty"`
   External   []string `json:"external,omitempty"`
@@ -55,17 +63,22 @@ type serveCheckResponse struct {
   TypeScriptDiagnosticsReported bool `json:"typeScriptDiagnosticsReported,omitempty"`
 }
 
-// residentCheckState owns the one warm Program, validated rule/engine memo and
-// bounded per-file AST lint cache in a check-serve process. Project cycles,
-// diagnostics writers, and output buffers remain request-scoped so no rule or
-// reporter state leaks between watch cycles.
+// residentCheckState owns one project's warm Program, validated rule/engine
+// memo and bounded per-file AST lint cache in a check-serve process. Project
+// cycles, diagnostics writers, and output buffers remain request-scoped so no
+// rule or reporter state leaks between watch cycles.
 type residentCheckState struct {
-  program          *program
-  // retired is the Program apply dropped. The next load takes its unchanged
-  // files, as tsc's watch builds a new Program after files were added or
+  program *program
+  // retired is the Program apply dropped. It stays reachable until the next
+  // load finishes, so that load takes its unchanged files from the parse
+  // cache, as tsc's watch builds a new Program after files were added or
   // removed, and then closes it; the per-file lint cache keyed by those files
   // stays with them.
-  retired          *program
+  retired *program
+  // parsedFiles is the parse cache of the process, shared with every other
+  // project it serves. A state made without one makes its own on first load,
+  // so a reload still takes the files of its dropped Program.
+  parsedFiles      *shimcompiler.ParsedFileCache
   programLoads     int
   programUpdates   int
   rules            residentRuleCache
@@ -95,6 +108,15 @@ func (s *residentCheckState) retire() {
   s.closeRetired()
   s.retired = s.program
   s.program = nil
+}
+
+// files returns the parse cache the state's Programs load over, making a
+// state-local one when the process supplied none.
+func (s *residentCheckState) files() *shimcompiler.ParsedFileCache {
+  if s.parsedFiles == nil {
+    s.parsedFiles = shimcompiler.NewParsedFileCache()
+  }
+  return s.parsedFiles
 }
 
 func (s *residentCheckState) closeRetired() {
@@ -201,19 +223,25 @@ func residentCheckPath(location string) (string, bool) {
 // arguments as `check`, reads one JSON request per line, and emits one response
 // per request until stdin closes.
 //
-// One invocation owns one warm Program and drops its reference on exit or incompatible
-// changes. Requests are served serially; callers supply nonnil streams. Exit
-// status 2 reports startup, input or response-write failure, while request
-// failures appear in each response.
+// A request without a project checks the project of args. A request whose
+// project names another `check` argv checks that project, so one process
+// serves every project a watch reaches with the same executable and
+// environment. Each project keeps its own warm Program and drops its reference
+// on release, exit or incompatible changes, and the Programs of all projects
+// share one parse cache, so a file several projects read is parsed and bound
+// once. Requests are served serially in the working directory of their
+// project, the directory a process started for that project alone would run
+// in. Callers supply nonnil streams. Exit status 2 reports startup, input or
+// response-write failure, while request failures appear in each response.
 //
-// @evidence contracts/common.md#principled-implementation The line protocol separates fixed compiler options from filesystem transitions, resets rule state per cycle and rebuilds when an unknown non-external path changes program topology.
-// @evidence contracts/common.md#clear-and-simple-design The loop owns protocol lifetime and one state object owns the warm Program, validated rule/engine memo and bounded per-file AST cache. Project cycles and output buffers remain request-scoped; the Program can retain its latest project-cycle memo until update, the next diagnostic run or close.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source.
-// @evidence contracts/common.md#meaningful-documentation Native prose states serial stream ownership, Program release and exit-versus-response failures; tags are separated.
-// @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure built-in AST walks and directive parsing via exact SourceFile pointer caching while type-aware, external-state, contributor and project rules still evaluate current state. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves the fixed-option session when the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes. Invalidation, incompatible transition, recovered request panic and loop exit close the Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/common.md#principled-implementation The line protocol separates each project's fixed compiler options from filesystem transitions, resets rule state per cycle and rebuilds when an unknown non-external path changes program topology. A project request runs in its project's working directory under the process environment, which the launcher shares only among projects with an identical environment, so it answers what a process of its own answers.
+// @evidence contracts/common.md#clear-and-simple-design The loop owns protocol lifetime and checkServeProjects owns one state per project and the shared parse cache; each state owns its warm Program, validated rule/engine memo and bounded per-file AST cache. Project cycles and output buffers remain request-scoped; a Program can retain its latest project-cycle memo until update, the next diagnostic run or close.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source. Shared files are proven by their text, not by the project that parsed them.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the project selection, shared parsing, per-project working directory, serial stream ownership, Program release and exit-versus-response failures; tags are separated.
+// @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure built-in AST walks and directive parsing via exact SourceFile pointer caching while type-aware, external-state, contributor and project rules still evaluate current state. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Invalidation, incompatible transition, recovered request panic and loop exit close a Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced, since the parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return runCheckServeWithIO(in, out, os.Stderr, args)
 }
@@ -240,8 +268,13 @@ func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int
     return 2
   }
   base.noEmit = true
-  state := &residentCheckState{}
-  defer state.close()
+  directory, err := os.Getwd()
+  if err != nil {
+    fmt.Fprintf(errOut, "@ttsc/lint check-serve: cwd: %v\n", err)
+    return 2
+  }
+  projects := newCheckServeProjects(base, directory)
+  defer projects.close()
   // A running release is not joined on return: exit returns the memory
   // anyway, and the launcher allows a host one second to exit after EOF. The
   // loop calls BeforeRequest when a request arrives and AfterAnswer once its
@@ -254,7 +287,7 @@ func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
-      if err := handleServeCheckLine(line, base, state, encoder); err != nil {
+      if err := projects.handle(line, encoder); err != nil {
         fmt.Fprintf(errOut, "@ttsc/lint check-serve: write error: %v\n", err)
         return 2
       }
@@ -270,26 +303,106 @@ func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int
   }
 }
 
-func handleServeCheckLine(
-  line string,
-  base *subcommandOpts,
-  state *residentCheckState,
-  encoder *json.Encoder,
-) (writeErr error) {
+// checkServeProjects is the resident state of every project one check-serve
+// process serves, keyed by the argv that names it, and the parse cache all
+// their Programs share. The project of the process argv has the empty key.
+type checkServeProjects struct {
+  base *subcommandOpts
+  // directory is the working directory the process started in, which is the
+  // base project's.
+  directory   string
+  current     string
+  projects    map[string]*checkServeProject
+  parsedFiles *shimcompiler.ParsedFileCache
+}
+
+// checkServeProject is one project's options, working directory and state.
+type checkServeProject struct {
+  opts      *subcommandOpts
+  directory string
+  state     *residentCheckState
+}
+
+func newCheckServeProjects(base *subcommandOpts, directory string) *checkServeProjects {
+  return &checkServeProjects{
+    base:        base,
+    directory:   directory,
+    current:     directory,
+    projects:    make(map[string]*checkServeProject),
+    parsedFiles: shimcompiler.NewParsedFileCache(),
+  }
+}
+
+func (s *checkServeProjects) close() {
+  for key, project := range s.projects {
+    project.state.close()
+    delete(s.projects, key)
+  }
+}
+
+// project returns the project args names, creating its state on first use. A
+// nil args names the base project. The argv is parsed in the directory the
+// process started in, so a relative or absent --cwd means what it means for
+// the process argv.
+func (s *checkServeProjects) project(args []string) (*checkServeProject, error) {
+  if len(args) == 0 {
+    args = nil
+  }
+  key := strings.Join(args, "\x00")
+  if project, ok := s.projects[key]; ok {
+    return project, nil
+  }
+  opts, directory := s.base, s.directory
+  if args != nil {
+    if err := s.enter(s.directory); err != nil {
+      return nil, err
+    }
+    parsed, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
+    if err != nil {
+      return nil, err
+    }
+    parsed.noEmit = true
+    opts, directory = parsed, parsed.cwd
+  }
+  project := &checkServeProject{
+    opts:      opts,
+    directory: directory,
+    state:     &residentCheckState{parsedFiles: s.parsedFiles},
+  }
+  s.projects[key] = project
+  return project, nil
+}
+
+// enter makes directory the process working directory, as a process started
+// for its project alone would have it.
+func (s *checkServeProjects) enter(directory string) error {
+  if directory == s.current {
+    return nil
+  }
+  if err := os.Chdir(directory); err != nil {
+    return err
+  }
+  s.current = directory
+  return nil
+}
+
+func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeErr error) {
   response := serveCheckResponse{Status: 2}
+  var state *residentCheckState
   defer func() {
     if recovered := recover(); recovered != nil {
-      state.close()
+      if state != nil {
+        state.close()
+      }
       response.Stderr = fmt.Sprintf(
         "@ttsc/lint check-serve: request panicked: %v\n",
         recovered,
       )
     }
-    response.Telemetry = serveCheckTelemetry{
-      PID:            os.Getpid(),
-      ProgramLoads:   state.programLoads,
-      ProgramUpdates: state.programUpdates,
-      Reused:         response.Telemetry.Reused,
+    response.Telemetry.PID = os.Getpid()
+    if state != nil {
+      response.Telemetry.ProgramLoads = state.programLoads
+      response.Telemetry.ProgramUpdates = state.programUpdates
     }
     writeErr = encoder.Encode(response)
   }()
@@ -302,7 +415,32 @@ func handleServeCheckLine(
     )
     return
   }
-  response = state.run(base, state.apply(req))
+  if req.Release {
+    key := strings.Join(req.Project, "\x00")
+    if project, ok := s.projects[key]; ok {
+      project.state.close()
+      delete(s.projects, key)
+    }
+    response = serveCheckResponse{}
+    return
+  }
+  project, err := s.project(req.Project)
+  if err != nil {
+    response.Stderr = fmt.Sprintf(
+      "@ttsc/lint check-serve: invalid project: %v\n",
+      err,
+    )
+    return
+  }
+  state = project.state
+  if err := s.enter(project.directory); err != nil {
+    response.Stderr = fmt.Sprintf(
+      "@ttsc/lint check-serve: cwd: %v\n",
+      err,
+    )
+    return
+  }
+  response = state.run(project.opts, state.apply(req))
   return
 }
 
@@ -347,7 +485,7 @@ func (s *residentCheckState) run(
         tsgoArgs:           opts.tsgoArgs,
         tsgoArgsCwd:        opts.tsgoArgsCwd,
         projectIdentity:    opts.projectIdentity,
-        lendFrom:           retired,
+        parsedFiles:        s.files(),
       },
     )
     if err == nil && len(parseDiags) == 0 && prog != nil && retired != nil {

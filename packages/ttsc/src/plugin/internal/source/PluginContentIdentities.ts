@@ -612,7 +612,8 @@ export namespace PluginContentIdentities {
    * device.
    *
    * @param file The file the caller wrote.
-   * @param directory A cache-owned directory on the file's device for the probe.
+   * @param directory A cache-owned directory on the file's device for the
+   *   probe.
    * @param limit The most milliseconds to wait.
    * @returns Whether the file is separable from the last probe.
    * @evidence contracts/common.md#principled-implementation The predicate is the same strict separation (`separable`, both stamps) every bracketed proof applies, against a real probe minted after the write; the loop ends when that holds or the bound passes.

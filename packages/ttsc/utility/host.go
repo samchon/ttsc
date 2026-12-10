@@ -64,6 +64,9 @@ type hostOptions struct {
   // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
   // dropped Program, whose unchanged files its reload takes.
   lendFrom *driver.Program
+  // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
+  // resident transform-serve shares among the projects it serves.
+  parsedFiles *shimcompiler.ParsedFileCache
 }
 
 // transformResult is the JSON envelope written to stdout by RunTransform.
@@ -706,6 +709,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     OnFailureInputs:        opts.failureInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
     LendFrom:               opts.lendFrom,
+    ParsedFiles:            opts.parsedFiles,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)

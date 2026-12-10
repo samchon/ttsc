@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import type { ResidentCheckProcessPool } from "../../../compiler/internal/ResidentCheckProcessPool";
 import type { ResidentCheckWatchChange } from "../../../compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../compiler/internal/build/ResidentCheckWatchSession";
 import type { RunBuildOptions } from "../../../compiler/internal/build/RunBuildOptions";
@@ -61,22 +62,25 @@ export class WorkspaceProjectWatch {
   /**
    * Create an owner with no watched project; the first cycle's hook adds them.
    *
-   * @param options The base options every delegated check and watch receives.
+   * @param options The base options every delegated check and watch receives,
+   *   and the process pool the watch's resident sessions share.
    * @param callbacks Change requests, errors and terminal topology failures.
    * @param operations The delegated checks, resident session factory and
    *   topology factory; the defaults run real one-shot checks,
-   *   `ResidentCheckWatchSession` instances and worker topologies.
+   *   `ResidentCheckWatchSession` instances over the shared pool and worker
+   *   topologies.
    */
   public constructor(
     private readonly options: Pick<
       RunBuildOptions,
       "cacheDir" | "checkers" | "singleThreaded"
-    >,
+    > & { residentCheckProcesses?: ResidentCheckProcessPool },
     private readonly callbacks: WorkspaceProjectWatch.Callbacks,
     private readonly operations: WorkspaceProjectWatch.Operations = {
       check: runBuild,
       checkAsync: runBuild.async,
-      createSession: () => new ResidentCheckWatchSession(),
+      createSession: () =>
+        new ResidentCheckWatchSession(options.residentCheckProcesses),
       createTopology: (options, callbacks) =>
         new AsyncWatchTopology(options, callbacks),
     },

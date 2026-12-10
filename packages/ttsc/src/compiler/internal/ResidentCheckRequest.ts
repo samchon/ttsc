@@ -36,4 +36,18 @@ export interface ResidentCheckRequest {
    * cannot localize, so the request that carries it rebuilds from scratch.
    */
   invalidate?: boolean;
+
+  /**
+   * The `check` argv, without its subcommand, of the project this request
+   * checks, sent only to a host that declares `residentCheckProjects`. Each
+   * distinct argv names one project with its own resident state; absent names
+   * the project of the process argv.
+   */
+  project?: readonly string[];
+
+  /**
+   * Drop the resident state of {@link project} instead of checking it, when its
+   * last watch session releases it and other projects keep the process.
+   */
+  release?: true;
 }

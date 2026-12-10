@@ -14,8 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * such as Windows' fifteen-millisecond tick, that build could never be stored
  * or adopted until the writer waits for the tick to end.
  *
- * 1. A file written just now settles, and a reference minted afterwards
- *    separates both of its stamps.
+ * 1. A file written just now settles, and a reference minted afterwards separates
+ *    both of its stamps.
  * 2. A file stamped in the future never separates; the wait gives up within its
  *    bound.
  * 3. A missing file does not settle.

@@ -8,6 +8,7 @@ import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtsc
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
+import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
 import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
@@ -77,9 +78,16 @@ export class ResidentCheckWatchSession {
   /** Sorted paths workspace ownership consulted, watched beside the rules'. */
   private workspaceInputFiles: readonly string[] = [];
 
-  /** Sidecars acquired for the stable invocation; reset releases every key. */
-  private readonly processes = new Map<string, ResidentCheckProcess>();
-  private readonly retiringProcesses = new Set<ResidentCheckProcess>();
+  /**
+   * Sidecars acquired for the stable invocation, dedicated or leased from the
+   * shared pool; reset releases every key.
+   */
+  private readonly processes = new Map<
+    string,
+    ResidentCheckProcessPool.Process
+  >();
+  private readonly retiringProcesses =
+    new Set<ResidentCheckProcessPool.Process>();
   private retirement: Promise<void> = Promise.resolve();
   private closed = false;
   private generation = 0;
@@ -108,6 +116,17 @@ export class ResidentCheckWatchSession {
 
   /** Whether the current cycle reused {@link root} instead of checking. */
   private replayed = false;
+
+  /**
+   * Create a session with no selection yet.
+   *
+   * @param pool Processes the watch shares among its sessions. A check host
+   *   that declares `residentCheckProjects` leases its process there, so every
+   *   project of the watch with the same host and environment shares one
+   *   process; without a pool, or for any other host, the session starts
+   *   dedicated processes.
+   */
+  public constructor(private readonly pool?: ResidentCheckProcessPool) {}
 
   /**
    * Run one serialized watch cycle through the shared build/check policies.
@@ -607,7 +626,9 @@ export class ResidentCheckWatchSession {
     return this.retirement;
   }
 
-  private trackRetirement(child: ResidentCheckProcess): Promise<void> {
+  private trackRetirement(
+    child: ResidentCheckProcessPool.Process,
+  ): Promise<void> {
     this.retiringProcesses.add(child);
     child.dispose();
     const joined = child.waitForExit();
@@ -901,12 +922,24 @@ export class ResidentCheckWatchSession {
     const startedAt = process.hrtime.bigint();
     let resident = this.processes.get(key);
     if (resident === undefined) {
-      resident = new ResidentCheckProcess({
+      const options = {
         args: ["check-serve", ...props.args.slice(1)],
         binary: plugin.binary,
         cwd: execution.projectRoot,
         env: props.env,
-      });
+      };
+      resident =
+        (plugin.capabilities?.residentCheckProjects === true
+          ? this.pool?.acquire(
+              ResidentCheckProcessPool.key(
+                plugin.binary,
+                plugin.name,
+                props.env,
+              ),
+              options,
+              props.args.slice(1),
+            )
+          : undefined) ?? new ResidentCheckProcess(options);
       this.processes.set(key, resident);
     }
     let result: TtscBuildResult;
@@ -918,6 +951,8 @@ export class ResidentCheckWatchSession {
         process.stdout.write(
           `[ttsc:debug] resident reply ${JSON.stringify({
             plugin: plugin.name,
+            // A shared process answers several projects under one pid.
+            tsconfig: execution.tsconfig,
             ...reply.telemetry,
           })}\n`,
         );

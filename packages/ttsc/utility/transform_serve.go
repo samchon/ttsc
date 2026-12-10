@@ -9,11 +9,13 @@ import (
   "os"
   "strings"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 // transformServeRequest asks the resident transform host for one generation:
-// the answer one `transform` run would give at this moment.
+// the answer one `transform` run would give at this moment. A request without
+// Args only releases the projects Release names and answers an empty success.
 type transformServeRequest struct {
   // Nonce frames this generation's answer on both output streams. It must be
   // nonempty and should be unique, so plugin output cannot imitate a frame.
@@ -27,6 +29,18 @@ type transformServeRequest struct {
   // ones it allocates per invocation: the temporary directories and the
   // compilation-snapshot document.
   Environment map[string]*string `json:"environment,omitempty"`
+
+  // Project names the project whose kept Program this generation borrows from
+  // and replaces. Each project keeps its own; absent names one shared slot.
+  Project string `json:"project,omitempty"`
+
+  // Cwd is the working directory the one-shot run would start in. Absent
+  // keeps the directory the host started in.
+  Cwd string `json:"cwd,omitempty"`
+
+  // Release names projects whose kept Programs the host closes before the
+  // generation runs, because their next generation will run elsewhere.
+  Release []string `json:"release,omitempty"`
 }
 
 // transformServeResponse is a generation's answer on standard output. Stdout is
@@ -57,13 +71,23 @@ func transformServeStderrFrame(nonce string) string {
 // see the invocation's temporary directory, and is restored afterwards.
 //
 // Each request loads a fresh Program, as `tsc --watch` does for each change,
-// and the host keeps that Program for the next request when the driver would
-// lend it: the next load then takes every parsed file whose text is unchanged,
-// default libraries included, and upstream incremental diagnostics recheck
-// only the files an edit affects (#2011). A Program whose linked plugins may
-// have changed its ASTs lends nothing, so such a project parses and checks
-// everything per request, as a one-shot run does, and the host retains no
-// Program between its requests. A kept Program's content-mapper processes stop
+// and the host keeps that Program for its project's next request when the
+// driver would lend it: the next load then takes every parsed file whose text
+// is unchanged, default libraries included, and upstream incremental
+// diagnostics recheck only the files an edit affects (#2011). A Program whose
+// linked plugins may have changed its ASTs lends nothing, so such a project
+// parses and checks everything per request, as a one-shot run does, and the
+// host retains no Program for it between its requests.
+//
+// One host may serve several projects, each named by its request's project
+// and run in its request's working directory, so the generation sees what a
+// one-shot run started there would. Every load of the host shares one parse
+// cache: a project takes a file another project's Program parsed from the
+// same text under the same parse options, as TypeScript-Go's language server
+// shares files across its projects (samchon/ttsc#2087). A project whose linked
+// plugins may change ASTs in place neither takes nor offers a file. The
+// launcher bounds how many projects a host keeps by naming the ones to
+// release. A kept Program's content-mapper processes stop
 // before its request is answered, as a one-shot run's do before it exits:
 // lending never takes a mapped file, and the next load opens its own mappers.
 //
@@ -76,20 +100,30 @@ func transformServeStderrFrame(nonce string) string {
 // the launcher then retires it and answers that generation with a one-shot
 // run.
 //
-// @evidence contracts/common.md#principled-implementation One shared transformProject writes the envelope and diagnostics for both commands under the invocation's own arguments and environment, so a resident answer is the one-shot answer for the same inputs; reuse is the driver's text-proven lending and upstream's incremental diagnostics, both refused for ASTs a linked plugin may have mutated.
-// @evidence contracts/common.md#clear-and-simple-design The loop decodes requests, scopes their environment and frames answers; transformProject owns the generation and the driver owns reuse.
+// @evidence contracts/common.md#principled-implementation One shared transformProject writes the envelope and diagnostics for both commands under the invocation's own arguments, environment and working directory, so a resident answer is the one-shot answer for the same inputs; reuse is the driver's text-proven lending, its text-proven parse cache and upstream's incremental diagnostics, all refused for ASTs a linked plugin may change.
+// @evidence contracts/common.md#clear-and-simple-design The loop decodes requests, scopes their environment and directory and frames answers; the state keys kept Programs by project; transformProject owns the generation and the driver owns reuse.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is cached: every request loads, checks and prints a fresh Program, and a malformed request or broken stream ends the host instead of answering for an unknown request.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the scoped environment, the reuse rule, the retained plugin state difference from a one-shot run, the batch hook and failure handling.
-// @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the scoped environment, the reuse rule, the projects one host serves and their shared parsing, the retained plugin state difference from a one-shot run, the batch hook and failure handling.
+// @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules; the working directory changes through os.Chdir to the request's native path.
 // @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
-// @evidence contracts/performance.md#reuse-equivalent-work The kept Program lends its unchanged parsed files and per-file diagnostics to the next request under the driver's and upstream's proofs; nothing else is shared between requests.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; each request's snapshot document is published and its content mappers stop before its answer, the replaced Program is closed when the next commits, and EOF closes the last.
+// @evidence contracts/performance.md#reuse-equivalent-work A project's kept Program lends its unchanged parsed files and per-file diagnostics to its next request, and every project takes the files another parsed from the same text, under the driver's and upstream's proofs; nothing else is shared between requests.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
   if len(args) != 0 {
     fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
     return 2
   }
-  state := &transformServeState{}
+  directory, err := os.Getwd()
+  if err != nil {
+    fmt.Fprintf(errOut, "ttsc utility transform-serve: cwd: %v\n", err)
+    return 2
+  }
+  state := &transformServeState{
+    committed:   make(map[string]*driver.Program),
+    parsedFiles: shimcompiler.NewParsedFileCache(),
+    directory:   directory,
+    current:     directory,
+  }
   defer state.close()
   encoder := json.NewEncoder(out)
   // ReadString imposes no line-length limit; a cap would be an arbitrary
@@ -118,21 +152,41 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
   }
 }
 
-// transformServeState holds the Program the next request borrows from.
+// transformServeState holds the Programs the next requests borrow from.
 type transformServeState struct {
-  // committed is the last generation's Program, kept only when it can lend.
-  committed *driver.Program
+  // committed is each project's last generation's Program, kept only when it
+  // can lend.
+  committed map[string]*driver.Program
+  // parsedFiles is the parse cache every load of the host shares.
+  parsedFiles *shimcompiler.ParsedFileCache
+  // directory is the working directory the host started in; current is the
+  // one it is in.
+  directory string
+  current   string
 }
 
 // answer runs one generation under the request's environment and writes its
 // frame and response.
 func (s *transformServeState) answer(request transformServeRequest, encoder *json.Encoder, errOut io.Writer) error {
-  restore, err := applyRequestEnvironment(request.Environment)
-  if err != nil {
-    return err
+  for _, project := range request.Release {
+    s.release(project)
   }
-  status, envelope := s.transform(request.Args, errOut)
-  restore()
+  status, envelope := 0, ""
+  if request.Args != nil {
+    directory := request.Cwd
+    if directory == "" {
+      directory = s.directory
+    }
+    if err := s.enter(directory); err != nil {
+      return err
+    }
+    restore, err := applyRequestEnvironment(request.Environment)
+    if err != nil {
+      return err
+    }
+    status, envelope = s.transform(request.Project, request.Args, errOut)
+    restore()
+  }
   if _, err := io.WriteString(errOut, transformServeStderrFrame(request.Nonce)); err != nil {
     return fmt.Errorf("write error: %w", err)
   }
@@ -142,47 +196,70 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
   return nil
 }
 
-// transform runs `transform` with args, borrowing from the committed Program,
-// and commits the Program it loads.
-func (s *transformServeState) transform(args []string, errOut io.Writer) (int, string) {
+// enter makes directory the process working directory.
+func (s *transformServeState) enter(directory string) error {
+  if directory == s.current {
+    return nil
+  }
+  if err := os.Chdir(directory); err != nil {
+    return fmt.Errorf("cwd: %w", err)
+  }
+  s.current = directory
+  return nil
+}
+
+// transform runs `transform` with args, borrowing from the project's committed
+// Program and the shared parse cache, and commits the Program it loads.
+func (s *transformServeState) transform(project string, args []string, errOut io.Writer) (int, string) {
   var envelope bytes.Buffer
   opts, ok := parseHostOptions("transform", args, &envelope, errOut)
   if !ok {
     return 2, envelope.String()
   }
   opts.incrementalDiagnostics = true
-  opts.lendFrom = s.committed
+  opts.lendFrom = s.committed[project]
+  opts.parsedFiles = s.parsedFiles
   status, prog := transformProject(opts)
   if prog != nil {
     // The invocation ends with this answer and its coordinator removes the
     // document. A publication failure is not part of the answer, as a one-shot
     // run discards the same failure from Close.
     _ = prog.PublishCompilationSnapshot()
-    s.commit(prog)
+    s.commit(project, prog)
   }
   return status, envelope.String()
 }
 
-// commit makes prog the Program the next request borrows from, or closes it
-// when no load would. A generation that loaded no Program keeps the last one,
-// whose files are still lent only where their text is unchanged. A kept
-// Program's content mappers stop before the answer, as a one-shot run's Close
-// stops them before it exits: the next load opens its own.
-func (s *transformServeState) commit(prog *driver.Program) {
-  s.close()
+// commit makes prog the Program the project's next request borrows from, or
+// closes it when no load would. A generation that loaded no Program keeps the
+// last one, whose files are still lent only where their text is unchanged. A
+// kept Program's content mappers stop before the answer, as a one-shot run's
+// Close stops them before it exits: the next load opens its own.
+func (s *transformServeState) commit(project string, prog *driver.Program) {
+  s.release(project)
   if prog.CanLend() {
     _ = prog.ReleaseContentMappers()
-    s.committed = prog
+    if s.committed == nil {
+      s.committed = make(map[string]*driver.Program)
+    }
+    s.committed[project] = prog
     return
   }
   _ = prog.Close()
 }
 
-// close releases the committed Program.
+// release closes the project's committed Program.
+func (s *transformServeState) release(project string) {
+  if prog, ok := s.committed[project]; ok {
+    _ = prog.Close()
+    delete(s.committed, project)
+  }
+}
+
+// close releases every committed Program.
 func (s *transformServeState) close() {
-  if s.committed != nil {
-    _ = s.committed.Close()
-    s.committed = nil
+  for project := range s.committed {
+    s.release(project)
   }
 }
 

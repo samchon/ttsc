@@ -17,12 +17,12 @@ import (
 // watch cost a cold load, and the new ASTs withdrew every file's diagnostic
 // reuse. tsc's watch builds its next Program from the files it parsed.
 //
-// 1. Open a resident Session on three listed files, one with a type error, and
-//    a fourth file on disk that nothing imports yet.
-// 2. Apply an edit that imports the fourth file and misuses its export.
-// 3. Assert the update reconstructed the Program, the unchanged files are the
-//    same parsed files, the edited and newly imported files are new, and the
-//    diagnostics are those a cold load of the same text reports.
+//  1. Open a resident Session on three listed files, one with a type error, and
+//     a fourth file on disk that nothing imports yet.
+//  2. Apply an edit that imports the fourth file and misuses its export.
+//  3. Assert the update reconstructed the Program, the unchanged files are the
+//     same parsed files, the edited and newly imported files are new, and the
+//     diagnostics are those a cold load of the same text reports.
 //
 // @evidence contracts/testing.md#behavioral-verification The real Session's Apply result, the current generation's SourceFile pointers and its diagnostics are the observed behavior, compared against a cold NewSession over the edited text.
 // @evidence contracts/testing.md#independent-expectations Adding an import cannot be replaced in place, so the update reconstructs; the unchanged files' text is unchanged, so they are the parsed files; the two errors follow from the authored assignments.

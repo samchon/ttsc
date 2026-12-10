@@ -1028,6 +1028,13 @@ func (state linkedPluginState) hasMutatingCheckPlugins() bool {
   return false
 }
 
+// keepsASTs reports that no linked plugin can change a loaded Program's ASTs
+// in place: none is a ProgramPlugin, so neither a check nor an apply mutates.
+// Only such a Program may share its parsed files with another project's.
+func (state linkedPluginState) keepsASTs() bool {
+  return !state.hasProgramPlugins()
+}
+
 func (state linkedPluginState) hasProgramPlugins() bool {
   for index := range state.entries {
     plugin, ok := registeredPlugin(index)

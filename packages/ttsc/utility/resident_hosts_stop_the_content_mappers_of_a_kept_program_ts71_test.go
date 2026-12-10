@@ -95,7 +95,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
       t.Fatalf("%s: response %q %q: %v", label, out.String(), errOut.String(), err)
     }
     requireClosed(label, index+1)
-    if state.committed == nil {
+    if state.committed[""] == nil {
       t.Fatalf("%s: the host kept no Program to lend", label)
     }
   }
