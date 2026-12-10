@@ -17,9 +17,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  * HeldTerminationSignals, so the viewer ignored a signal for that long.
  *
  * 1. Start the real viewer on an ephemeral port in a child process.
- * 2. Run the shared sleep a plugin build wait runs: the viewer's two listeners
- *    are installed before it, aside right after it, and back once the event
- *    loop turned.
+ * 2. Run the shared sleep a plugin build wait runs: the viewer's two listeners are
+ *    installed before it, aside right after it, and back once the event loop
+ *    turned.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored viewer entry installs its own listeners and the production sleep that waitForPluginBinary and the plugin build lock run sets them aside; process.listeners is Node's own record of what a signal would reach.
  * @evidence contracts/testing.md#independent-expectations Two listeners, SIGINT and SIGTERM, follow from the viewer's documented Ctrl+C and termination handling, not from the code under test.

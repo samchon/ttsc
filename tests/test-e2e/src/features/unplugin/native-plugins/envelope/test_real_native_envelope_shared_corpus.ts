@@ -650,16 +650,16 @@ async function test_real_native_envelope_input_race_stabilizes_within_shared_gen
  * reproof, same-pass replay, next-pass reproof and corrected-project recovery.
  * A type error is a function of the inputs its generation recorded, as a
  * success is, so like `tsc --watch` the adapter compiles the unchanged broken
- * project once and proves that generation again on later deliveries and
- * passes; only a changed input compiles again (samchon/ttsc#2053). Repeating
- * the initial failing capture in three independent projects added no boundary;
- * the already retained verdict supplies the next positive scenario's baseline.
+ * project once and proves that generation again on later deliveries and passes;
+ * only a changed input compiles again (samchon/ttsc#2053). Repeating the
+ * initial failing capture in three independent projects added no boundary; the
+ * already retained verdict supplies the next positive scenario's baseline.
  *
  * 1. Deliver every module without a pass and assert each proves the one failed
  *    generation instead of compiling again.
  * 2. Open a pass and assert every remaining module replays its one verdict.
- * 3. Open another pass and assert the same generation settles a new verdict,
- *    which the remaining modules replay.
+ * 3. Open another pass and assert the same generation settles a new verdict, which
+ *    the remaining modules replay.
  * 4. Fix the type error, open a new pass and assert actual transformed output.
  *
  * Behavioral verification: Actual built public adapter and linked native
@@ -669,37 +669,36 @@ async function test_real_native_envelope_input_race_stabilizes_within_shared_gen
  * source correction. Independent expectations: Literal number-versus-string
  * source and assignability diagnostic, one cache entry and exact same/different
  * Promise and verdict identities specify the independent lifetime oracle; a
- * recompile would replace the cached Promise, and corrected numeric source
- * must actually return transformed output. Distinguishing cases: Persistent
- * no-pass reproof contrasts with per-pass verdict retention; sibling modules
- * repeat the same verdict, a new pass settles a different verdict over the
- * same generation, and changed source recovers on the next pass. Execution
- * ownership: The private terminal-verdict scenario in the
- * shared corpus owns all four former terminal-verdict entries and their
- * original assertions; each phase records its failure identity and later
- * independent phases still execute. The real Go contributor and compiler are
- * retained because their diagnostic envelope is the boundary under test.
- * Necessary boundary: A native linked contributor shares the compiler's actual
- * program and returns structured diagnostic failure; the executable sidecar
- * fixture cannot stand in because it does not type-check. Real successful
- * recovery confirms the changed source reaches that same connection. Shared
- * execution: The common experiment fixture root and contributor are reused; one
- * local options/cache pair serves the diagnostic phases. The no-pass phase
- * needs one actual failed capture that every module proves, the pass phases
- * one more capture whose generation two passes prove with different verdicts,
- * and one corrected capture establishes recovery; repeated initial seeds are
- * replaced by actual retained verdicts. State isolation and reuse validity:
- * The broken source and options remain fixed until the recovery phase; reset
- * after the no-pass phase clears its retained generation before opening a
- * pass. Positive phases intentionally share the exact retained generation;
- * only the corrected source requests another capture, and finally releases
- * the cache after success or failure. Preserved coverage: Every original
- * rejection, exact cached-Promise replay and recovered-result assertion
- * remains in its corresponding phase; the former no-pass cache-empty and
- * next-pass replacement assertions now assert the reproof samchon/ttsc#2053
- * made the contract. No-pass behavior stays actual E2E, and phase errors are
- * aggregated rather than allowing the first assertion failure to hide later
- * independent cases.
+ * recompile would replace the cached Promise, and corrected numeric source must
+ * actually return transformed output. Distinguishing cases: Persistent no-pass
+ * reproof contrasts with per-pass verdict retention; sibling modules repeat the
+ * same verdict, a new pass settles a different verdict over the same
+ * generation, and changed source recovers on the next pass. Execution
+ * ownership: The private terminal-verdict scenario in the shared corpus owns
+ * all four former terminal-verdict entries and their original assertions; each
+ * phase records its failure identity and later independent phases still
+ * execute. The real Go contributor and compiler are retained because their
+ * diagnostic envelope is the boundary under test. Necessary boundary: A native
+ * linked contributor shares the compiler's actual program and returns
+ * structured diagnostic failure; the executable sidecar fixture cannot stand in
+ * because it does not type-check. Real successful recovery confirms the changed
+ * source reaches that same connection. Shared execution: The common experiment
+ * fixture root and contributor are reused; one local options/cache pair serves
+ * the diagnostic phases. The no-pass phase needs one actual failed capture that
+ * every module proves, the pass phases one more capture whose generation two
+ * passes prove with different verdicts, and one corrected capture establishes
+ * recovery; repeated initial seeds are replaced by actual retained verdicts.
+ * State isolation and reuse validity: The broken source and options remain
+ * fixed until the recovery phase; reset after the no-pass phase clears its
+ * retained generation before opening a pass. Positive phases intentionally
+ * share the exact retained generation; only the corrected source requests
+ * another capture, and finally releases the cache after success or failure.
+ * Preserved coverage: Every original rejection, exact cached-Promise replay and
+ * recovered-result assertion remains in its corresponding phase; the former
+ * no-pass cache-empty and next-pass replacement assertions now assert the
+ * reproof samchon/ttsc#2053 made the contract. No-pass behavior stays actual
+ * E2E, and phase errors are aggregated rather than allowing the first assertion
+ * failure to hide later independent cases.
  */
 async function test_real_native_envelope_terminal_verdict_batch(
   fixture: IRealNativeEnvelopeFixture,

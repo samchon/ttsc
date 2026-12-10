@@ -14,9 +14,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * members.
  *
  * A plugin load keeps its answer across an edit of a manifest member discovery
- * never reads (`DiscoveryManifestProjection`). The session capture compared
- * the manifest's whole hash and sent only its whole digest, so editing
- * `scripts` refused the selection at startup and ended a running session.
+ * never reads (`DiscoveryManifestProjection`). The session capture compared the
+ * manifest's whole hash and sent only its whole digest, so editing `scripts`
+ * refused the selection at startup and ended a running session.
  *
  * 1. Capture a load that recorded the manifest's discovery projection: the
  *    manifest is named with the discovery members beside its digest.
@@ -52,9 +52,7 @@ export function test_ttscserver_selection_holds_the_project_manifest_by_what_dis
   assert.notEqual(projection, undefined, "the manifest is projected");
   const load = (projected: boolean) => ({
     deferredHostInputs: [],
-    discoveryManifestProjections: projected
-      ? { [manifest]: projection! }
-      : {},
+    discoveryManifestProjections: projected ? { [manifest]: projection! } : {},
     hostInputHashes: { [manifest]: hash },
     hostInputRealpaths: {},
     hostInputs: [manifest],

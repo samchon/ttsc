@@ -10,13 +10,13 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  * Verifies stopping the ttsx dependency prebuild also ends the compiler each
  * worker runs (#2043).
  *
- * A prebuild worker runs the compiler as its own child, synchronously.
- * Stopping only the worker's own process left that compiler running on POSIX,
- * writing into the run directory the launcher removes next.
+ * A prebuild worker runs the compiler as its own child, synchronously. Stopping
+ * only the worker's own process left that compiler running on POSIX, writing
+ * into the run directory the launcher removes next.
  *
- * 1. Record a served dependency project and start the next run's prebuild,
- *    whose worker environment preloads a module that runs a long-lived child
- *    with `spawnSync`, as the worker runs the compiler; wait for its pid.
+ * 1. Record a served dependency project and start the next run's prebuild, whose
+ *    worker environment preloads a module that runs a long-lived child with
+ *    `spawnSync`, as the worker runs the compiler; wait for its pid.
  * 2. Stop the prebuild while the worker waits on that child.
  * 3. Require the child to end well before its own lifetime would.
  *

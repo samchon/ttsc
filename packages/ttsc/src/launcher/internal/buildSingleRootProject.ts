@@ -307,11 +307,11 @@ export function buildSingleRootProject(props: {
  * are waited on until they predate a fresh clock reference, whichever run last
  * wrote or used it, so the build that reads it at once can still be stored.
  * Removing it after the build, as a per-run config is, would make every later
- * run miss. Its use is recorded only once no capture of the build can still read its stamps
- * (`compile`), since a capture refuses an input that moved after the store's
- * clock reference. That part lies below the owning config whatever the run's
- * cache root is (`SingleRootConfigPlacement`), so it is collected here, where
- * configs are kept, as the run collects its own root.
+ * run miss. Its use is recorded only once no capture of the build can still
+ * read its stamps (`compile`), since a capture refuses an input that moved
+ * after the store's clock reference. That part lies below the owning config
+ * whatever the run's cache root is (`SingleRootConfigPlacement`), so it is
+ * collected here, where configs are kept, as the run collects its own root.
  */
 function keepConfig(
   props: Parameters<typeof buildSingleRootProject>[0],

@@ -51,8 +51,8 @@ export namespace DiscoveryManifestProjection {
    * The discovery projection of manifest bytes, or `undefined`.
    *
    * @param bytes The manifest's raw bytes.
-   * @returns The projection of the members discovery reads, or `undefined`
-   *   when the shared parser cannot project the text.
+   * @returns The projection of the members discovery reads, or `undefined` when
+   *   the shared parser cannot project the text.
    * @evidence contracts/common.md#principled-implementation The shared manifest projection keeps each occurrence of the discovery members verbatim.
    * @evidence contracts/common.md#clear-and-simple-design One call to the shared projection with this owner's member set and version label.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Text the shared parser cannot project yields `undefined`, so the caller keeps its whole-text proof.

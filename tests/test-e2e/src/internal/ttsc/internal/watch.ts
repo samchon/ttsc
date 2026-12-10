@@ -24,10 +24,10 @@ import {
  * ownedInputRoots. A supplied installed launcher resolves its own compiler and
  * platform package. Watch failure retains the installation through its caller.
  *
- * A completed build marker follows the launcher's final topology refresh, so
- * an edit made after it is watched. When a caller must also know no queued
- * cycle is still pending, waitForIdle correlates its actual IPC idle receipt
- * with every stdout marker already observed, including a newer pending start.
+ * A completed build marker follows the launcher's final topology refresh, so an
+ * edit made after it is watched. When a caller must also know no queued cycle
+ * is still pending, waitForIdle correlates its actual IPC idle receipt with
+ * every stdout marker already observed, including a newer pending start.
  *
  * @evidence contracts/common.md#principled-implementation Native build markers distinguish completed cycles from starts. Shutdown requires the supported launcher nonce receipt plus actual close and matching exit status, rather than assuming signal termination joined native descendants.
  * @evidence contracts/common.md#clear-and-simple-design One live child forwards original output/error/close events to its concrete observation owner; one memoized close operation supplies all callers with the same join result, and exitResult exposes only the real close event.

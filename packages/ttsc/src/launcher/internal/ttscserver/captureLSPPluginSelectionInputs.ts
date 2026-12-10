@@ -39,13 +39,13 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * (`DiscoveryManifestProjection`): this capture accepts it so, and names it
  * with those members for the native host to hold the same way.
  *
- * A regular file with a recorded content proof is read once: its digest and
- * its proof come from the same bytes. Other non-deferred inputs are
- * fingerprinted, then recorded content/target proofs and plugin-source states
- * are checked again. Only paths with a recorded proof participate in that proof
- * comparison. These sequential observations reject detected drift; unavailable
- * markers or changes between reads are not a proof that the complete
- * filesystem stayed fixed throughout capture.
+ * A regular file with a recorded content proof is read once: its digest and its
+ * proof come from the same bytes. Other non-deferred inputs are fingerprinted,
+ * then recorded content/target proofs and plugin-source states are checked
+ * again. Only paths with a recorded proof participate in that proof comparison.
+ * These sequential observations reject detected drift; unavailable markers or
+ * changes between reads are not a proof that the complete filesystem stayed
+ * fixed throughout capture.
  *
  * @param loaded The plugin load of the session, with the project whose plugin
  *   cache proves its plugin sources from records.
