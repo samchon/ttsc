@@ -1033,6 +1033,7 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
   if !state.checkDiagnostics || !prog.TSProgram.Options().NoEmit.IsTrue() {
     return nil
   }
+  defer prog.beginLinkedAnalysis()()
   var diagnostics []Diagnostic
   for index, entry := range state.entries {
     if entry.Stage != "check" {

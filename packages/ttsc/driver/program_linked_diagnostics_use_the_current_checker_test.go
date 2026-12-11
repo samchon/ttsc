@@ -8,11 +8,11 @@ import "testing"
 //  1. Check a project with a native type error and a linked finding.
 //  2. Repeat the check and require the same answer from one contributor call.
 //  3. Update the project and require both checks to see the changed source.
-//  4. Load the original input without the private protocol.
+//  4. Apply after checking, then load the original input without the private protocol.
 //
-// @evidence contracts/testing.md#behavioral-verification A real driver Session runs native diagnostics and a registered checker-backed contributor over each generation. The test observes both findings, callback counts and the current Program and checker pointers.
+// @evidence contracts/testing.md#behavioral-verification A real driver Session runs native diagnostics and a registered checker-backed contributor over each generation. The test observes both findings, callback counts and the current Program and checker pointers. Its contributor requires public source access to leave the apply latch unset.
 // @evidence contracts/testing.md#independent-expectations The literal type mismatch produces TS2322. The authored boolean-to-number edit changes the type queried by the contributor and removes the linked finding.
-// @evidence contracts/testing.md#distinguishing-cases Full diagnostics run a check contributor, a selected-file query reads compiler diagnostics alone, repeat reuses both answers and an updated generation obtains its own answer. Without the private opt-in, only compiler diagnostics appear.
+// @evidence contracts/testing.md#distinguishing-cases Full diagnostics run a check contributor, a selected-file query reads compiler diagnostics alone, repeat reuses both answers and an updated generation obtains its own answer. Applying afterwards must still work. Without the private opt-in, only compiler diagnostics appear.
 // @evidence contracts/testing.md#execution-ownership The Go driver runner loads real temporary project inputs with the usual linked manifest and releases the Session after assertions.
 func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
   registry := pluginRegistry
@@ -53,6 +53,9 @@ func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
   if len(diagnostic) != 0 || probe.calls != 2 {
     t.Fatalf("after edit: diagnostics=%v calls=%d", diagnostic, probe.calls)
   }
+  if err := program.ApplyLinkedPlugins(); err != nil || !program.pluginsApplied {
+    t.Fatalf("apply after analysis: applied=%v err=%v", program.pluginsApplied, err)
+  }
 
   t.Setenv(linkedCheckDiagnosticsEnv, "")
   write("index.ts", original)
@@ -75,7 +78,10 @@ func (p *linkedDiagnosticsProbe) CheckDiagnostics(program *Program, context Plug
   if program != p.program || program.Checker == nil || context.Entry.Name != "probe" {
     p.t.Fatal("linked diagnostics did not receive the owning Program and manifest entry")
   }
-  file := program.sourceFilesRaw()[0]
+  file := program.SourceFiles()[0]
+  if program.SourceFile(string(file.FileName())) != file || program.pluginsApplied {
+    p.t.Fatal("source access changed the linked apply state during diagnostics")
+  }
   statement := file.Statements.Nodes[0].AsVariableStatement()
   declaration := statement.DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
   typ := program.Checker.GetTypeAtLocation(declaration)

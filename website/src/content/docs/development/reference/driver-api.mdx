@@ -39,6 +39,8 @@ checker := prog.Checker                  // type-aware queries
 
 `Program.SourceFiles()` returns the Program's resident non-declaration implementation files. Imported raw TypeScript or JavaScript dependencies can be present, so a consumer that needs project-owned files must apply its own root predicate. `Program.Diagnostics()` runs `GetDiagnosticsOfAnyProgram` + `SortAndDeduplicateDiagnostics` and drops the unused-overload-signature noise that tsgo emits internally. **Always `defer prog.Close()`**, without it the checker pool fills up and subsequent loads stall.
 
+Source access inside a linked analysis hook reads the current Program without starting a second plugin pass.
+
 ## Emit
 
 ```go

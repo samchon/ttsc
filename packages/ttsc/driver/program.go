@@ -172,8 +172,8 @@ func NewLintDiagnostic(
 // as a whole-project walk.
 // Paths are resolved against the compiler's project directory and canonicalized
 // with its actual case policy through the compiler's resident file index.
-// The first access can run plugin callbacks. Their latched error is not returned
-// by this accessor, so a returned mutable tree is not a successful-hook receipt.
+// The first access outside a linked analysis callback can run plugin callbacks.
+// A returned tree carries no guarantee that those callbacks succeeded.
 //
 // @evidence contracts/common.md#principled-implementation The compiler's indexed lookup applies its project anchor and case policy, while the latched plugin pass keeps single-file reads consistent with whole-program consumers.
 // @evidence contracts/common.md#clear-and-simple-design Lookup delegates source identity to the compiler instead of maintaining a second driver index.
@@ -346,6 +346,8 @@ type Program struct {
   SourcePreamble string
   plugins        linkedPluginState
   pluginsApplied bool
+  // Source access from an analysis hook must not start the apply hooks.
+  linkedAnalysisActive bool
   // borrowedForCheck keeps mutation off a Program that borrowed trees for a
   // check whose declared hooks leave them untouched.
   borrowedForCheck bool
@@ -1161,10 +1163,9 @@ func ApplySourcePreamble(text string, preamble string) string {
 // Imported implementation files from source-distributed dependencies can be
 // present; consumers that need project-owned files must apply their own root
 // predicate.
-// First use can dispatch linked program hooks; this accessor ignores their
-// latched error and returns the currently resident AST references, so obtaining
-// a list does not certify successful transformation. A nil or unloaded Program
-// yields an empty slice, and the returned slice does not clone the ASTs.
+// First use outside a linked analysis callback can dispatch linked program
+// hooks. This accessor returns the resident AST references and ignores any
+// hook error. A nil or unloaded Program yields an empty slice.
 //
 // @evidence contracts/common.md#principled-implementation Resident dependency sources remain distinct from project-owned files.
 // @evidence contracts/common.md#clear-and-simple-design One hook owner runs before one declaration-file filter.
@@ -1206,13 +1207,14 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // to run first would consume the only report and let a later emit proceed over
 // the half-applied program as if nothing failed.
 // A generation that borrowed trees for read-only checks rejects mutating hooks.
+// Calls from linked analysis hooks return without starting the apply pass.
 //
 // @evidence contracts/common.md#principled-implementation Completed dispatch success or failure is latched for later serial consumers of that Program; setting applied before callbacks prevents reentrant redispatch without pretending reentry waits for the final outcome.
-// @evidence contracts/common.md#clear-and-simple-design One applied bit and stored error define the once-only transition.
+// @evidence contracts/common.md#clear-and-simple-design One applied bit and stored error define the once-only transition. A separate analysis guard defers it until an apply consumer asks outside analysis.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil/already-applied calls return the stored outcome without entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. Context metadata/report bytes and plugin effects have no processing ceiling supplied by this scheduler.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
 func (p *Program) ApplyLinkedPlugins() error {
@@ -1221,6 +1223,9 @@ func (p *Program) ApplyLinkedPlugins() error {
   }
   if p.pluginsApplied {
     return p.pluginsApplyErr
+  }
+  if p.linkedAnalysisActive {
+    return nil
   }
   p.pluginsApplied = true
   if p.borrowedForCheck {
@@ -1237,21 +1242,30 @@ func (p *Program) ApplyLinkedPlugins() error {
 // untouched; any other ProgramPlugin runs ApplyProgram. Unlike
 // ApplyLinkedPlugins nothing is latched, so a resident host can call it once
 // per watch cycle. When HasMutatingLinkedCheckPlugins is false the Program
-// stays reusable afterwards.
+// stays reusable afterwards. A hook can use the Program's source accessors
+// without also starting the linked apply pass.
 //
 // @evidence contracts/common.md#principled-implementation Each plugin's declared analysis outcome is used, and a plugin that can only answer by mutation still runs its real hook.
-// @evidence contracts/common.md#clear-and-simple-design A guarded delegation to the linked state, beside ApplyLinkedPlugins.
+// @evidence contracts/common.md#clear-and-simple-design One analysis guard serves both analysis-hook interfaces and keeps source access from dispatching the apply pass.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No hook is skipped: every ProgramPlugin answers through CheckProgram or ApplyProgram.
-// @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, the missing latch and the reuse condition.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, source-access behavior and conditions for later reuse.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
 // @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; hooks do their own work.
 // @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger as for ApplyLinkedPlugins; nothing else is retained.
 func (p *Program) CheckLinkedPlugins() error {
-  if p == nil {
+  if p == nil || p.linkedAnalysisActive {
     return nil
   }
+  defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
+}
+
+// beginLinkedAnalysis prevents source access from starting the apply pass.
+// Callers enter only from outside analysis and defer the returned cleanup.
+func (p *Program) beginLinkedAnalysis() func() {
+  p.linkedAnalysisActive = true
+  return func() { p.linkedAnalysisActive = false }
 }
 
 // HasMutatingLinkedCheckPlugins reports whether answering CheckLinkedPlugins
@@ -1577,10 +1591,10 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   // preamble correction happens inside convertProgramDiagnostics, once the
   // positions are no longer used to look anything up.
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
-  if files == nil {
+  if files == nil && !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
-      p.linkedDiagnosticsCurrent = true
       p.linkedDiagnostics = p.plugins.diagnostics(p)
+      p.linkedDiagnosticsCurrent = true
     }
     out = append(out, p.linkedDiagnostics...)
   }

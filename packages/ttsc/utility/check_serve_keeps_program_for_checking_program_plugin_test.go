@@ -14,7 +14,8 @@ import (
 //
 // CheckProgram promises ApplyProgram's analysis outcome without mutating the
 // ASTs, which is what lets `@ttsc/paths` and `@ttsc/strip` stay resident. The
-// host must call it on every cycle, never ApplyProgram.
+// host calls it on every cycle. Reading the Program's sources inside the hook
+// must leave ApplyProgram uncalled.
 //
 //  1. Select the checking probe, whose ApplyProgram panics, by a one-entry
 //     manifest.

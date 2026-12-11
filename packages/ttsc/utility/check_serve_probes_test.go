@@ -18,6 +18,7 @@ func init() {
 
 // checkServeCheckingFailure makes the checking probe fail its next answers.
 var checkServeCheckingFailure bool
+var checkServeProgramPluginCalls int
 
 // checkServeCheckingProbe would panic if mutated through ApplyProgram, and
 // answers CheckProgram with the configured outcome.
@@ -27,16 +28,23 @@ func (checkServeCheckingProbe) ApplyProgram(*driver.Program, driver.PluginContex
   panic("check-serve must answer through CheckProgram")
 }
 
-func (checkServeCheckingProbe) CheckProgram(*driver.Program, driver.PluginContext) error {
+func (checkServeCheckingProbe) CheckProgram(program *driver.Program, _ driver.PluginContext) error {
+  if len(program.SourceFiles()) != 1 {
+    return errors.New("probe: missing source")
+  }
   if checkServeCheckingFailure {
     return errors.New("probe: configured failure")
   }
   return nil
 }
 
-// checkServeProgramPluginProbe is a no-op ProgramPlugin without CheckProgram.
+// checkServeProgramPluginProbe reads the current source from its ApplyProgram hook.
 type checkServeProgramPluginProbe struct{}
 
-func (checkServeProgramPluginProbe) ApplyProgram(*driver.Program, driver.PluginContext) error {
+func (checkServeProgramPluginProbe) ApplyProgram(program *driver.Program, _ driver.PluginContext) error {
+  checkServeProgramPluginCalls++
+  if len(program.SourceFiles()) != 1 {
+    return errors.New("probe: missing source")
+  }
   return nil
 }
