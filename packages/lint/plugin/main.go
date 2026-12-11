@@ -60,7 +60,11 @@ func main() {
       profileFile = f
     }
   }
+  stopWatchHeapProfiles := startWatchHeapProfiles(os.Args[1:])
   code := linthost.Main(os.Args[1:])
+  if stopWatchHeapProfiles != nil {
+    stopWatchHeapProfiles()
+  }
   if profileFile != nil {
     pprof.StopCPUProfile()
     profileFile.Close()
@@ -70,12 +74,16 @@ func main() {
     if err != nil {
       fmt.Fprintf(os.Stderr, "@ttsc/lint: cannot create memprofile %q: %v\n", path, err)
     } else {
-      runtime.GC()
-      if err := pprof.WriteHeapProfile(f); err != nil {
+      if err := writeHeapProfile(f); err != nil {
         fmt.Fprintf(os.Stderr, "@ttsc/lint: pprof.WriteHeapProfile: %v\n", err)
       }
       f.Close()
     }
   }
   os.Exit(code)
+}
+
+func writeHeapProfile(file *os.File) error {
+  runtime.GC()
+  return pprof.WriteHeapProfile(file)
 }

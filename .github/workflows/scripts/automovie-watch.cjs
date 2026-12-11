@@ -3,7 +3,9 @@
 // session's cache, listing, check and diagnostic behavior from the
 // TTSC_WATCH_DEBUG_INPUTS transcript.
 //
-// Usage: node automovie-watch.cjs <automovie checkout> <log directory>
+// Usage: node automovie-watch.cjs <automovie checkout> <log directory> [--profile]
+// Profile mode replays the workload on Linux and captures lint's CPU profile
+// and its live Go heap at the two settled boundaries.
 //
 // `packages/human` is the only automovie package that loads typia, beside
 // `@ttsc/lint`, and it delegates other workspace projects (#2012). A root
@@ -49,9 +51,14 @@ const RSS_BUDGET_KIB = 12 * 1024 * 1024;
  */
 const MAX_EDIT_RATIO = { [LINT]: 0.35 };
 
-const [automovieArgument, logArgument] = process.argv.slice(2);
-if (!automovieArgument || !logArgument) {
-  console.error("usage: automovie-watch.cjs <automovie checkout> <log directory>");
+const [automovieArgument, logArgument, option, ...extra] = process.argv.slice(2);
+if (!automovieArgument || !logArgument || (option !== undefined && option !== "--profile") || extra.length !== 0) {
+  console.error("usage: automovie-watch.cjs <automovie checkout> <log directory> [--profile]");
+  process.exit(2);
+}
+const profiling = option === "--profile";
+if (profiling && process.platform !== "linux") {
+  console.error("AutoMovie watch profiling requires Linux.");
   process.exit(2);
 }
 const producerRoot = path.resolve(__dirname, "../../..");
@@ -59,6 +66,7 @@ const automovie = path.resolve(automovieArgument);
 const logs = path.resolve(logArgument);
 const project = path.join(automovie, PROJECT);
 const target = path.join(project, EDIT_TARGET);
+const cpuProfile = path.join(logs, "lint.cpu.pb.gz");
 fs.mkdirSync(logs, { recursive: true });
 
 const started = process.hrtime.bigint();
@@ -102,7 +110,10 @@ async function main() {
     if (watch !== undefined) await watch.stop();
     fs.writeFileSync(target, original);
   }
-  if (watch !== undefined) analyze(watch, measures);
+  if (watch !== undefined) {
+    analyze(watch, measures);
+    if (profiling) summarizeProfiles(measures);
+  }
   report(watch, measures);
   return assertions.every((assertion) => assertion.pass) ? 0 : 1;
 }
@@ -120,6 +131,8 @@ function verifyCandidate() {
     throw new Error(`installed ttsc utility host is not the candidate: ${ttscRoot}`);
   if (!same(path.join(lintRoot, "linthost/check_serve.go"), "packages/lint/linthost/check_serve.go"))
     throw new Error(`installed @ttsc/lint is not the candidate: ${lintRoot}`);
+  if (profiling && !same(path.join(lintRoot, "plugin/watch_profile_linux.go"), "packages/lint/plugin/watch_profile_linux.go"))
+    throw new Error(`installed @ttsc/lint does not have the candidate heap profiler: ${lintRoot}`);
   const bin = JSON.parse(fs.readFileSync(path.join(ttscRoot, "package.json"), "utf8")).bin.ttsc;
   progress(`candidate ttsc ${ttscRoot}`);
   return path.join(ttscRoot, bin);
@@ -183,10 +196,15 @@ class WatchSession {
     this.phase = "startup";
     this.peaks = {};
     this.peak = { totalKiB: 0 };
+    this.heapCaptures = new Map();
     this.spawnedAt = clock();
     this.child = cp.fork(ttsc, ["--watch", "--noEmit", "--preserveWatchOutput", "-p", config], {
       cwd: project,
-      env: { ...process.env, TTSC_WATCH_DEBUG_INPUTS: "1" },
+      env: {
+        ...process.env,
+        TTSC_WATCH_DEBUG_INPUTS: "1",
+        ...(profiling ? { TTSC_LINT_CPUPROFILE: cpuProfile, TTSC_LINT_WATCH_HEAP_DIR: logs } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     this.exited = undefined;
@@ -280,6 +298,24 @@ class WatchSession {
       const after = await this.settle(label);
       if (after === before) return after;
     }
+  }
+
+  async captureHeap(label) {
+    const lintPids = new Set(this.events
+      .filter((event) => event.kind === "reply" && event.data.plugin === LINT)
+      .map((event) => event.data.pid));
+    const hosts = sampleTree(this.child.pid).processes.filter((entry) => lintPids.has(entry.pid));
+    if (hosts.length !== 1) throw new Error(`${label}: expected one live lint host, found ${hosts.length}`);
+    const [{ pid, rssKiB }] = hosts;
+    const sequence = (this.heapCaptures.get(pid) ?? 0) + 1;
+    const name = `${pid}-${sequence}.heap.pb.gz`;
+    const file = path.join(logs, name);
+    if (fs.existsSync(file)) throw new Error(`heap profile already exists: ${file}`);
+    process.kill(pid, "SIGUSR1");
+    await this.until(`${label} live lint heap`, STOP_TIMEOUT_MS, () => fs.existsSync(file));
+    this.heapCaptures.set(pid, sequence);
+    progress(`${label} live lint heap captured from pid ${pid}`);
+    return { name, pid, rssKiB };
   }
 
   async stop() {
@@ -409,6 +445,7 @@ async function runScenario(watch, original, measures) {
   measures.startupEnd = watch.events.length;
   measures.idleAfterStartupKiB = watch.idle?.totalKiB;
   progress(`quiet after first build at ${seconds(clock())}`);
+  if (profiling) measures.heapProfiles = { startup: await watch.captureHeap("startup") };
 
   measures.edits = [];
   const edits = [
@@ -432,6 +469,7 @@ async function runScenario(watch, original, measures) {
     progress(`${edit.name}: ${marker.status} after ${seconds(marker.at - writtenAt)}`);
   }
   measures.idleAfterEditsKiB = watch.idle?.totalKiB;
+  if (profiling) measures.heapProfiles.afterEdits = await watch.captureHeap("after edits");
 }
 
 /** One cycle's window: its events, replies by plugin and per-host durations. */
@@ -601,21 +639,37 @@ function analyze(watch, measures) {
     for (const [plugin, ratio] of Object.entries(MAX_EDIT_RATIO)) {
       const edited = cycle.durations[plugin];
       const cold = startup.durations[plugin];
-      if (edited === undefined || cold === undefined) continue;
+      if (profiling || edited === undefined || cold === undefined) continue;
       assert(`${label}: ${plugin} re-check within ${ratio} of its cold check`, edited <= cold * ratio,
         `${seconds(edited)} vs ${seconds(cold)}`);
     }
   }
 
-  if (process.platform === "linux")
+  if (process.platform === "linux" && !profiling)
     assert("peak RSS within budget", watch.peak.totalKiB <= RSS_BUDGET_KIB,
       `${(watch.peak.totalKiB / 1048576).toFixed(2)} GiB`);
+}
+
+function summarizeProfiles(measures) {
+  const { startup, afterEdits } = measures.heapProfiles ?? {};
+  const top = (name, args) => {
+    const result = cp.spawnSync("go", ["tool", "pprof", "-top", "-nodecount=20", ...args], { cwd: logs, encoding: "utf8" });
+    const output = result.status === 0 ? result.stdout : result.error?.message || result.stderr;
+    fs.writeFileSync(path.join(logs, `${name}.txt`), output ?? "");
+    assert(`${name} profile readable`, result.status === 0, result.status === 0 ? "" : output);
+    if (result.status === 0) progress(`${name}\n${output}`);
+  };
+  top("lint-cpu", [cpuProfile]);
+  if (startup) top("lint-heap-startup", ["-sample_index=inuse_space", startup.name]);
+  if (afterEdits) top("lint-heap-after-edits", ["-sample_index=inuse_space", afterEdits.name]);
+  if (startup && afterEdits && startup.pid === afterEdits.pid)
+    top("lint-heap-change", ["-sample_index=inuse_space", "-base", startup.name, afterEdits.name]);
 }
 
 function report(watch, measures) {
   const gib = (kib) => (kib === undefined ? "n/a" : `${(kib / 1048576).toFixed(2)} GiB`);
   const lines = [
-    "## automovie watch experiment",
+    profiling ? "## automovie watch profile replay" : "## automovie watch experiment",
     "",
     `Scope: \`${PROJECT}/${CONFIG}\`, \`ttsc --watch --noEmit\`.`,
     `Edit target: \`${PROJECT}/${EDIT_TARGET}\`.`,
@@ -649,6 +703,11 @@ function report(watch, measures) {
         edit.replies ?? "n/a"
       } | ${edit.listings ?? "n/a"} | ${edit.unnamedRefreshes ?? "n/a"} |`,
     );
+  if (measures.heapProfiles) {
+    lines.push("", "| Lint heap capture | PID | RSS before capture | Profile |", "| --- | --- | --- | --- |");
+    for (const [label, profile] of Object.entries(measures.heapProfiles))
+      lines.push(`| ${label} | ${profile.pid} | ${gib(profile.rssKiB)} | \`${profile.name}\` |`);
+  }
   lines.push("", "| Assertion | Result | Detail |", "| --- | --- | --- |");
   for (const assertion of assertions)
     lines.push(`| ${assertion.name} | ${assertion.pass ? "pass" : "**fail**"} | ${assertion.detail.replace(/\|/g, "\\|").slice(0, 300)} |`);
