@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      compare:
+        description: Compare two ordinary watches per revision on the same runner
+        type: boolean
+        default: false
       profile:
         description: Replay the watch with Go CPU and live heap profiles from lint
         type: boolean
@@ -23,6 +27,9 @@ jobs:
   watch:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      AUTOMOVIE_FIXTURE: db8bca053c840840fd15e6354cd0fc0e4eec9593
+      AUTOMOVIE_RELEASE: 0.39.8
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -40,8 +47,14 @@ jobs:
         with:
           repository: samchon/automovie
           # The commit the asserted counts were measured on.
-          ref: db8bca053c840840fd15e6354cd0fc0e4eec9593
+          ref: ${{ env.AUTOMOVIE_FIXTURE }}
           path: experimental/automovie
+      - uses: actions/checkout@v7
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        with:
+          repository: samchon/automovie
+          ref: ${{ env.AUTOMOVIE_FIXTURE }}
+          path: experimental/automovie-release
       - name: Locate Go caches
         id: go-cache
         run: |
@@ -77,9 +90,23 @@ jobs:
       - run: node .github/workflows/scripts/consumer.cjs experimental/automovie --package=@ttsc/lint
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/automovie
+      - name: Pin the released toolchain
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        run: node .github/workflows/scripts/automovie-watch.cjs --pin-release experimental/automovie-release $env:AUTOMOVIE_RELEASE
+      - name: Install the released toolchain
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        run: pnpm install --no-frozen-lockfile
+        working-directory: experimental/automovie-release
       - name: Run the watch experiment
         id: measure-watch
-        run: node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
+        env:
+          AUTOMOVIE_COMPARE: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        run: |
+          if ($env:AUTOMOVIE_COMPARE -eq 'true') {
+            node .github/workflows/scripts/automovie-watch.cjs --compare experimental/automovie-release experimental/automovie experimental/automovie-watch-logs $env:AUTOMOVIE_RELEASE
+          } else {
+            node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
+          }
       - name: Profile the resident lint host
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.profile && (steps.measure-watch.outcome == 'success' || steps.measure-watch.outcome == 'failure') }}
         run: node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs/profile --profile

@@ -21,6 +21,8 @@
 const cp = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const { createRequire } = require("node:module");
+const os = require("node:os");
 const path = require("node:path");
 
 const PROJECT = "packages/human";
@@ -28,6 +30,7 @@ const CONFIG = "tsconfig.json";
 const EDIT_TARGET = "src/index.ts";
 const LINT = "@ttsc/lint";
 const TYPIA = "typia";
+const producerRoot = path.resolve(__dirname, "../../..");
 
 /** Generous bounds; a slower run fails by timeout instead of hanging the job. */
 const ONE_SHOT_TIMEOUT_MS = 60 * 60_000;
@@ -51,9 +54,22 @@ const RSS_BUDGET_KIB = 12 * 1024 * 1024;
  */
 const MAX_EDIT_RATIO = { [LINT]: 0.35 };
 
-const [automovieArgument, logArgument, option, ...extra] = process.argv.slice(2);
+const arguments_ = process.argv.slice(2);
+if (arguments_[0] === "--pin-release" && arguments_.length === 3) {
+  pinRelease(arguments_[1], arguments_[2]);
+  return;
+}
+if (arguments_[0] === "--compare" && arguments_.length === 5) {
+  compare(...arguments_.slice(1));
+  return;
+}
+const [automovieArgument, logArgument, option, ...extra] = arguments_;
 if (!automovieArgument || !logArgument || (option !== undefined && option !== "--profile") || extra.length !== 0) {
-  console.error("usage: automovie-watch.cjs <automovie checkout> <log directory> [--profile]");
+  console.error([
+    "usage: automovie-watch.cjs <fixture> <log directory> [--profile]",
+    "       automovie-watch.cjs --pin-release <fixture> <version>",
+    "       automovie-watch.cjs --compare <release fixture> <candidate fixture> <log directory> <version>",
+  ].join("\n"));
   process.exit(2);
 }
 const profiling = option === "--profile";
@@ -61,7 +77,6 @@ if (profiling && process.platform !== "linux") {
   console.error("AutoMovie watch profiling requires Linux.");
   process.exit(2);
 }
-const producerRoot = path.resolve(__dirname, "../../..");
 const automovie = path.resolve(automovieArgument);
 const logs = path.resolve(logArgument);
 const project = path.join(automovie, PROJECT);
@@ -94,9 +109,9 @@ main().then(
 async function main() {
   const config = path.join(project, CONFIG);
   if (!fs.existsSync(target)) throw new Error(`edit target is missing: ${target}`);
-  const ttsc = verifyCandidate();
+  const { launcher: ttsc, identity } = verifyInstallation();
   const original = fs.readFileSync(target, "utf8");
-  const measures = {};
+  const measures = { identity };
   let watch;
   try {
     const baseline = await runOneShot(ttsc, config);
@@ -118,24 +133,225 @@ async function main() {
   return assertions.every((assertion) => assertion.pass) ? 0 : 1;
 }
 
-/** Resolve the installed launcher and prove it and the lint host are this checkout's. */
-function verifyCandidate() {
+/** Verify the installed release versions or the candidate's packaged sources. */
+function verifyInstallation() {
   const installed = (name) => fs.realpathSync(path.join(project, "node_modules", name));
   const ttscRoot = installed("ttsc");
   const lintRoot = installed("@ttsc/lint");
-  const same = (installedFile, producerFile) =>
-    fs.readFileSync(installedFile).equals(fs.readFileSync(path.join(producerRoot, producerFile)));
-  if (!same(path.join(ttscRoot, "lib/launcher/internal/runTtsc.js"), "packages/ttsc/lib/launcher/internal/runTtsc.js"))
-    throw new Error(`installed ttsc is not the candidate: ${ttscRoot}`);
-  if (!same(path.join(ttscRoot, "utility/check_serve.go"), "packages/ttsc/utility/check_serve.go"))
-    throw new Error(`installed ttsc utility host is not the candidate: ${ttscRoot}`);
-  if (!same(path.join(lintRoot, "linthost/check_serve.go"), "packages/lint/linthost/check_serve.go"))
-    throw new Error(`installed @ttsc/lint is not the candidate: ${lintRoot}`);
-  if (profiling && !same(path.join(lintRoot, "plugin/watch_profile_linux.go"), "packages/lint/plugin/watch_profile_linux.go"))
-    throw new Error(`installed @ttsc/lint does not have the candidate heap profiler: ${lintRoot}`);
-  const bin = JSON.parse(fs.readFileSync(path.join(ttscRoot, "package.json"), "utf8")).bin.ttsc;
-  progress(`candidate ttsc ${ttscRoot}`);
-  return path.join(ttscRoot, bin);
+  const manifest = (directory) => readJson(path.join(directory, "package.json"));
+  const ttsc = manifest(ttscRoot);
+  const lint = manifest(lintRoot);
+  const release = process.env.TTSC_AUTOMOVIE_RELEASE;
+  let revision;
+  if (release) {
+    if (profiling) throw new Error("Live heap profiling requires the candidate lint host.");
+    const native = `@ttsc/${process.platform}-${process.arch}`;
+    const platform = createRequire(path.join(ttscRoot, "package.json"))(`${native}/package.json`);
+    for (const { name, version } of [ttsc, lint, platform])
+      if (version !== release) throw new Error(`expected ${name}@${release}, installed ${version}`);
+    revision = `release ${release}`;
+  } else {
+    const same = (installedFile, producerFile) =>
+      fs.readFileSync(installedFile).equals(fs.readFileSync(path.join(producerRoot, producerFile)));
+    if (!same(path.join(ttscRoot, "lib/launcher/internal/runTtsc.js"), "packages/ttsc/lib/launcher/internal/runTtsc.js"))
+      throw new Error(`installed ttsc is not the candidate: ${ttscRoot}`);
+    if (!same(path.join(ttscRoot, "utility/check_serve.go"), "packages/ttsc/utility/check_serve.go"))
+      throw new Error(`installed ttsc utility host is not the candidate: ${ttscRoot}`);
+    if (!same(path.join(lintRoot, "linthost/check_serve.go"), "packages/lint/linthost/check_serve.go"))
+      throw new Error(`installed @ttsc/lint is not the candidate: ${lintRoot}`);
+    if (profiling && !same(path.join(lintRoot, "plugin/watch_profile_linux.go"), "packages/lint/plugin/watch_profile_linux.go"))
+      throw new Error(`installed @ttsc/lint does not have the candidate heap profiler: ${lintRoot}`);
+    revision = gitObject(producerRoot, "HEAD");
+  }
+  const compilerModule = fs.readFileSync(path.join(ttscRoot, "go.mod"), "utf8")
+    .match(/^\s*github\.com\/microsoft\/typescript-go\s+(\S+)/m)?.[1];
+  if (!compilerModule) throw new Error("installed ttsc does not pin the TypeScript-Go module");
+  const identity = {
+    revision,
+    profiling,
+    fixture: gitObject(automovie, "HEAD"),
+    lockfile: gitObject(automovie, "HEAD:pnpm-lock.yaml"),
+    compilerModule,
+    ttsc: ttsc.version,
+    lint: lint.version,
+    typia: manifest(installed(TYPIA)).version,
+    typescript: manifest(installed("typescript")).version,
+    node: process.version,
+    go: cp.execFileSync(process.env.TTSC_GO_BINARY || "go", ["version"], { cwd: project, encoding: "utf8" }).trim(),
+  };
+  progress(`ttsc ${revision} from ${ttscRoot}`);
+  return { launcher: path.join(ttscRoot, ttsc.bin.ttsc), identity };
+}
+
+function gitObject(directory, revision) {
+  return cp.execFileSync("git", ["-C", directory, "rev-parse", revision], { encoding: "utf8" }).trim();
+}
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+/** Override only the compiler packages replaced by the candidate's tarballs. */
+function pinRelease(fixture, version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected an exact release version, got ${version}`);
+  const YAML = createRequire(path.join(producerRoot, "packages/evidence/package.json"))("yaml");
+  const workspaceFile = path.join(fixture, "pnpm-workspace.yaml");
+  const workspace = YAML.parseDocument(fs.readFileSync(workspaceFile, "utf8"));
+  if (workspace.errors.length !== 0) throw workspace.errors[0];
+  for (const name of ["ttsc", LINT, "@ttsc/unplugin", `@ttsc/${process.platform}-${process.arch}`])
+    workspace.setIn(["overrides", name], version);
+  fs.writeFileSync(workspaceFile, workspace.toString());
+}
+
+/** Run both orders on this machine, with a fresh watch process per sample. */
+function compare(releaseFixture, candidateFixture, directory, version) {
+  if (process.platform !== "linux") throw new Error("AutoMovie RSS measurement requires Linux.");
+  const root = path.resolve(directory);
+  fs.mkdirSync(root, { recursive: true });
+  const env = { ...process.env, GOTOOLCHAIN: "local", GITHUB_STEP_SUMMARY: "" };
+  const goRoot = cp.execFileSync("go", ["env", "GOROOT"], { env, encoding: "utf8" }).trim();
+  const go = path.join(goRoot, "bin", "go");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-automovie-compare-"));
+  try {
+    const variants = [
+      { name: "release", fixture: releaseFixture, release: version },
+      { name: "candidate", fixture: candidateFixture, release: "" },
+    ].map((variant) => {
+      const cache = path.join(scratch, variant.name, "cache");
+      const temp = path.join(scratch, variant.name, "build");
+      const plugin = path.join(scratch, variant.name, "plugin");
+      fs.mkdirSync(cache, { recursive: true });
+      fs.mkdirSync(temp, { recursive: true });
+      return { ...variant, cache, temp, plugin };
+    });
+    const order = [...variants, ...variants.toReversed()];
+    const runs = order.map((variant, index) => {
+      const output = path.join(root, `sample-${index + 1}-${variant.name}`);
+      const result = cp.spawnSync(process.execPath, [__filename, variant.fixture, output], {
+        env: {
+          ...env,
+          TTSC_AUTOMOVIE_RELEASE: variant.release,
+          TTSC_AUTOMOVIE_COMPARE_SAMPLE: "1",
+          TTSC_CACHE_DIR: variant.plugin,
+          TTSC_GO_BINARY: go,
+          TTSC_GO_CACHE_DIR: variant.cache,
+          GOCACHE: variant.cache,
+          GOTMPDIR: variant.temp,
+        },
+        stdio: "inherit",
+      });
+      const summary = path.join(output, "summary.json");
+      const report = fs.existsSync(summary) ? readJson(summary) : undefined;
+      return {
+        variant: variant.name, output: path.basename(output),
+        status: result.error?.message ?? result.status ?? result.signal ?? 1,
+        report,
+      };
+    });
+    const failures = runs.filter((run) => run.status !== 0 || !run.report);
+    if (failures.length !== 0) {
+      const detail = failures.map((run) => `${run.output}: ${run.status}`).join(", ");
+      throw new Error(`watch samples failed, so no comparison was published (${detail})`);
+    }
+    publishComparison(root, runs);
+  } finally {
+    fs.rmSync(scratch, { recursive: true });
+  }
+}
+
+function publishComparison(directory, runs) {
+  const { text, result } = describeComparison(runs);
+  fs.writeFileSync(path.join(directory, "comparison.md"), text);
+  fs.writeFileSync(path.join(directory, "comparison.json"), `${JSON.stringify(result, null, 2)}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+  console.log(text);
+}
+
+function describeComparison(runs) {
+  const [first] = runs;
+  const identical = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  const identity = first.report.measures.identity;
+  const residentToolchains = (report) => [...new Set(report.measures.residentToolchains.map((host) => (
+    JSON.stringify({ go: host.go, compiler: host.compiler })
+  )))].sort();
+  const toolchains = residentToolchains(first.report);
+  const diagnostics = first.report.measures.oneShot;
+  for (const { report, output } of runs) {
+    const current = report.measures.identity;
+    const differing = ["fixture", "lockfile", "compilerModule", "typia", "typescript", "node", "go"]
+      .filter((key) => current[key] !== identity[key]);
+    if (current.profiling || differing.length !== 0)
+      throw new Error(`${output}: incomparable watch input (${differing.join(", ") || "profiled"})`);
+    const observed = residentToolchains(report);
+    if (!identical(observed, toolchains))
+      throw new Error(`${output}: resident native toolchains ${observed.join(", ")}, expected ${toolchains.join(", ")}`);
+    if (report.measures.oneShot.status !== diagnostics.status ||
+      !identical(report.measures.oneShot.diagnostics, diagnostics.diagnostics))
+      throw new Error(`${output}: one-shot diagnostics differ from the first sample`);
+    if (!identical(report.measures.delegated.toSorted(), first.report.measures.delegated.toSorted()))
+      throw new Error(`${output}: delegated project scope differs from the first sample`);
+  }
+  const release = runs.filter(({ variant }) => variant === "release");
+  const candidate = runs.filter(({ variant }) => variant === "candidate");
+  const metrics = [
+    { name: "First watch build", unit: "s", read: ({ measures }) => measures.firstBuildMs, scale: 1000 },
+    { name: "Peak process-tree RSS", unit: "GiB", read: ({ peak }) => peak.totalKiB, scale: 1048576 },
+    { name: "RSS after startup", unit: "GiB", read: ({ measures }) => measures.idleAfterStartupKiB, scale: 1048576 },
+    { name: "RSS after edits", unit: "GiB", read: ({ measures }) => measures.idleAfterEditsKiB, scale: 1048576 },
+    ...first.report.measures.edits.map(({ name }) => ({
+      name: `${name} latency`, unit: "s", scale: 1000,
+      read: ({ measures }) => measures.edits.find((edit) => edit.name === name)?.latencyMs,
+    })),
+  ];
+  const values = metrics.map(({ name, unit, read, scale }) => {
+    const sample = (group) => group.map(({ report }) => read(report) / scale).sort((a, b) => a - b);
+    const before = sample(release);
+    const after = sample(candidate);
+    if (![...before, ...after].every((value) => Number.isFinite(value) && value > 0))
+      throw new Error(`missing measurement for ${name}`);
+    const median = ([low, high]) => (low + high) / 2;
+    return { name, unit, before, after, base: median(before), current: median(after) };
+  });
+  const label = (group) => group[0].report.measures.identity.revision;
+  const fmt = (value) => value.toFixed(2);
+  const change = (before, after) => `${fmt(after - before)} (${fmt((after / before - 1) * 100)}%)`;
+  const spread = (median, [low, high]) => `${fmt(median)} [${fmt(low)}, ${fmt(high)}]`;
+  const checks = ["Cold one-shot, including plugin builds", "Warm one-shot"].map((name, index) => ({
+    name,
+    before: release[index].report.measures.oneShot.durationMs / 1000,
+    after: candidate[index].report.measures.oneShot.durationMs / 1000,
+  }));
+  if (!checks.every(({ before, after }) => [before, after].every((value) => Number.isFinite(value) && value > 0)))
+    throw new Error("missing one-shot measurement");
+  const text = [
+    "## AutoMovie release comparison",
+    "",
+    `Release \`${label(release)}\`, candidate \`${label(candidate)}\`, fixture \`${identity.fixture}\`.`,
+    `TypeScript-Go \`${identity.compilerModule}\`, Node \`${identity.node}\`, Go \`${identity.go}\`, and typia \`${identity.typia}\`.`,
+    "",
+    "Two runs per revision on one runner in release, candidate, candidate, release order.",
+    "Each revision starts with empty native binary and Go object caches. Go module downloads are shared.",
+    "Each watch starts with a fresh Program after a one-shot check warms its plugin executables.",
+    "",
+    "| One-shot check (s) | Release | Candidate | Change |",
+    "| --- | --- | --- | --- |",
+    ...checks.map(({ name, before, after }) => `| ${name} | ${fmt(before)} | ${fmt(after)} | ${change(before, after)} |`),
+    "",
+    "| Watch metric | Release median [range] | Candidate median [range] | Change |",
+    "| --- | --- | --- | --- |",
+    ...values.map(({ name, unit, before, after, base, current }) =>
+      `| ${name} (${unit}) | ${spread(base, before)} | ${spread(current, after)} | ${change(base, current)} |`),
+    "",
+  ].join("\n");
+  const result = {
+    runs: runs.map(({ variant, output, report }) => ({
+      variant, output, identity: report.measures.identity, programs: report.measures.startupPrograms,
+      residentToolchains: report.measures.residentToolchains,
+    })),
+    checks,
+    values,
+  };
+  return { text, result };
 }
 
 /**
@@ -469,7 +685,26 @@ async function runScenario(watch, original, measures) {
     progress(`${edit.name}: ${marker.status} after ${seconds(marker.at - writtenAt)}`);
   }
   measures.idleAfterEditsKiB = watch.idle?.totalKiB;
+  if (process.env.TTSC_AUTOMOVIE_COMPARE_SAMPLE === "1")
+    measures.residentToolchains = inspectResidentToolchains(watch, measures);
   if (profiling) measures.heapProfiles.afterEdits = await watch.captureHeap("after edits");
+}
+
+/** Read the compiler module and Go version embedded in each checked host. */
+function inspectResidentToolchains(watch, measures) {
+  const hosts = new Map(watch.events.slice(0, measures.startupEnd)
+    .filter((event) => event.kind === "reply")
+    .map(({ data }) => [data.pid, data.plugin]));
+  if (hosts.size === 0) throw new Error("watch did not report a resident host");
+  return [...hosts].map(([pid, plugin]) => {
+    const info = JSON.parse(cp.execFileSync(process.env.TTSC_GO_BINARY,
+      ["version", "-m", "-json", `/proc/${pid}/exe`], { encoding: "utf8" }));
+    const dependency = info.Deps?.find(({ Path }) => Path === "github.com/microsoft/typescript-go");
+    const compiler = dependency?.Replace ?? dependency;
+    if (compiler?.Version !== measures.identity.compilerModule || !compiler.Sum)
+      throw new Error(`${plugin}@${pid}: resolved TypeScript-Go module ${JSON.stringify(compiler)}, expected ${measures.identity.compilerModule} with a module checksum`);
+    return { pid, plugin, go: info.GoVersion, compiler };
+  });
 }
 
 /** One cycle's window: its events, replies by plugin and per-host durations. */
@@ -553,6 +788,7 @@ function analyze(watch, measures) {
   const lintProjects = new Set(lintReplies.map((e) => e.data.tsconfig));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
+  measures.startupPrograms = Object.fromEntries(countBy(startup.replies.map((event) => event.data.plugin)));
   assert("startup: each resident project checked once", [...byProject.values()].every((count) => count === 1),
     JSON.stringify(Object.fromEntries(byProject)));
   assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
@@ -673,6 +909,7 @@ function report(watch, measures) {
     "",
     `Scope: \`${PROJECT}/${CONFIG}\`, \`ttsc --watch --noEmit\`.`,
     `Edit target: \`${PROJECT}/${EDIT_TARGET}\`.`,
+    `Revision: \`${measures.identity.revision}\`. Fixture: \`${measures.identity.fixture}\`.`,
     "",
     "| Measure | Value |",
     "| --- | --- |",
@@ -690,6 +927,7 @@ function report(watch, measures) {
     `| Unobserved project-input roots | ${(measures.unavailable ?? []).join(", ") || "none"} |`,
     `| Startup listings per project | ${JSON.stringify(measures.listings ?? {})} |`,
     `| Startup resident hosts | ${JSON.stringify(measures.startupReplies ?? {})} |`,
+    `| Startup Programs | ${JSON.stringify(measures.startupPrograms ?? {})} |`,
     "",
     "| Cycle | lint | typia | Resident checks | Listings | Unnamed refreshes |",
     "| --- | --- | --- | --- | --- | --- |",
