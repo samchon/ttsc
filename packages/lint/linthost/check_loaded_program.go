@@ -72,12 +72,12 @@ func CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCo
     identity:        normalizeProjectIdentity(opts.projectIdentity, opts.cwd, opts.tsconfig),
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
   }
-  findings := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
+  findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),
     UnknownRules:     engine.UnknownRules(),
     WorkspaceOwner:   prog.workspaceOwner,
     WorkspaceConfigs: prog.workspaceConfigs,
     WorkspaceInputs:  prog.workspaceInputs,
-  }, nil
+  }, err
 }

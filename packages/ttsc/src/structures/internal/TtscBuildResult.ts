@@ -125,8 +125,9 @@ export interface TtscBuildResult {
   /**
    * Each absolute path workspace ownership consulted, mapped to what it found:
    * `sha256:<hex>` of the bytes read, the `file`, `directory` or `other` kind
-   * of a stat, `missing`, or `unavailable`. A watch observes these paths, since
-   * their changes can move a delegation without touching the Program.
+   * of a stat, `missing`, `unavailable`, or `realpath:` and the resolved path.
+   * A watch observes these paths, since their changes can move a delegation
+   * without touching the Program.
    */
   workspaceInputs?: Readonly<Record<string, string>>;
 

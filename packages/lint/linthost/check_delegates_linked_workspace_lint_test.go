@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real check reports the expected package configs and filters their sources, or retains a no-var diagnostic under the consumer config. Its observations also hash the workspace manifest it consulted.
 // @evidence contracts/testing.md#independent-expectations Each case authors its workspace manifest, import, config and expectation independently of the check's resolution output.
-// @evidence contracts/testing.md#distinguishing-cases Ordinary, JSON5 and YAML manifests, explicitly named hidden packages, escaped literal names, transitively reached junctions, and injected packages in a custom store delegate. A declaration-only linked package delegates nothing. A cycle from a delegated sibling back to an alternate-config caller delegates only the sibling, reports the caller's default config as owner, and retains consumer lint on the cycled-back caller source. A backslash cannot replace a pattern separator. Wildcard-hidden, ignored, malformed-manifest and same-package alternate-config cases retain consumer lint.
+// @evidence contracts/testing.md#distinguishing-cases Manifest variants, extglobs, explicit hidden names, escaped names, and injected packages delegate. A transitive import reaches a listed directory link whose target is outside the workspace. Declaration-only imports and excluded packages stay on the existing paths. A cycle to the caller's alternate-config package does not delegate back to its default config.
 // @evidence contracts/testing.md#execution-ownership Each subtest invokes RunCheckWithIO directly and reads its own observation file. The launcher and child checks are covered at the E2E boundary.
 func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -34,6 +34,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     packageManifest           string
   }{
     {"ordinary", "packages/api", "packages: [app, packages/*]\n", false, true, "package.json"},
+    {"extglob", "packages/api", "packages: [app, 'packages/@(api|common)']\n", false, true, "package.json"},
     {"json5-package", "packages/api", "packages: [app, packages/*]\n", false, true, "package.json5"},
     {"yaml-package", "packages/api", "packages: [app, packages/*]\n", false, true, "package.yaml"},
     {"wildcard-hidden", "packages/.hidden", "packages: [app, packages/**]\n", false, false, "package.json"},
@@ -118,7 +119,8 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     manifest := "packages: [app, packages/*]\n"
     app := filepath.Join(root, "app")
     api := filepath.Join(root, "packages", "api")
-    dep := filepath.Join(root, "packages", "dep")
+    dep := filepath.Join(t.TempDir(), "dep")
+    depAlias := filepath.Join(root, "packages", "dep")
     appConfig := filepath.Join(app, "tsconfig.json")
     report := filepath.Join(root, "check.json")
 
@@ -139,6 +141,12 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
 
     linkWorkspaceDirectory(t, filepath.Join(root, "node_modules", "api"), api)
     linkWorkspaceDirectory(t, filepath.Join(root, "node_modules", "dep"), dep)
+    linkWorkspaceDirectory(t, depAlias, dep)
+    t.Cleanup(func() {
+      if err := os.Remove(depAlias); err != nil {
+        t.Error(err)
+      }
+    })
 
     var stdout, stderr bytes.Buffer
     status := RunCheckWithIO([]string{
@@ -155,6 +163,9 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     slices.Sort(expected)
     if status != 0 || stderr.Len() != 0 || !slices.Equal(result.WorkspaceConfigs, expected) {
       t.Fatalf("check status %d, workspace configs %v, want %v\n%s", status, result.WorkspaceConfigs, expected, stderr.String())
+    }
+    if observed := workspaceInputObservation(result.WorkspaceInputs, depAlias); observed != "realpath:"+realProjectPath(dep) {
+      t.Fatalf("linked member observation %q, want target %s", observed, dep)
     }
     if owner := filepath.Join(realProjectPath(root), "tsconfig.json"); result.WorkspaceOwner != owner {
       t.Fatalf("workspace owner %q, want %q", result.WorkspaceOwner, owner)

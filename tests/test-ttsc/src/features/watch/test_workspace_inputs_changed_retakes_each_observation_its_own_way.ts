@@ -7,8 +7,8 @@ import { workspaceInputsChanged } from "../../../../../packages/ttsc/src/compile
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the stale-input check re-takes a digest by reading and a kind by
- * stat, so a workspace input edited before its watcher registered is noticed.
+ * Verifies the stale-input check re-observes workspace paths using the check
+ * host's observation kind.
  *
  * The watch publishes the paths a check consulted only after the check, so an
  * edit in between is visible only by comparing the current filesystem with what
@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production predicate against real files and compares its verdict after each authored transition.
  * @evidence contracts/testing.md#independent-expectations The digest comes from node:crypto over the authored bytes and the kinds from what the test created, not from the predicate.
- * @evidence contracts/testing.md#distinguishing-cases Same-size different bytes change a digest; a file replaced by a directory changes a kind; creating a missing path and finding a recorded unavailable path present each report a change, while unchanged entries do not.
+ * @evidence contracts/testing.md#distinguishing-cases Same-size content changes, file-kind changes, a new file, a recovered path, and a directory link pointing to a different target each invalidate. Unchanged inputs do not.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export over a TestProject allocation; no watcher or host starts.
  */
 export function test_workspace_inputs_changed_retakes_each_observation_its_own_way(): void {
@@ -84,4 +84,19 @@ export function test_workspace_inputs_changed_retakes_each_observation_its_own_w
     }),
     false,
   );
+
+  const alias = path.join(root, "linked-member");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(packages, alias, linkType);
+  try {
+    const observation = {
+      [alias]: "realpath:" + fs.realpathSync.native(packages),
+    };
+    assert.equal(workspaceInputsChanged(observation), false);
+    fs.unlinkSync(alias);
+    fs.symlinkSync(config, alias, linkType);
+    assert.equal(workspaceInputsChanged(observation), true);
+  } finally {
+    if (fs.existsSync(alias)) fs.unlinkSync(alias);
+  }
 }

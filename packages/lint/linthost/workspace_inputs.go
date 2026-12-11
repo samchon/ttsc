@@ -9,20 +9,14 @@ import (
   "strings"
 )
 
-// workspaceInputReader is the filesystem view workspace ownership consults.
-type workspaceInputReader interface {
-  ReadFile(name string) ([]byte, error)
-  Stat(name string) (os.FileInfo, error)
-}
-
 // consultedWorkspaceInputs records what workspace ownership consulted, so a
 // watch can observe every file whose change could move a delegation.
 //
 // Each absolute path maps to its observation when consulted: "sha256:<hex>" of
 // the bytes read, the "file", "directory" or "other" kind of a stat, "missing",
-// or "unavailable" for any other failure. A read outranks a stat of the same
-// path. Reads go through the generation's project input reader when one exists,
-// so a one-shot check keeps its cache observations.
+// or "unavailable" for any other failure. An alias stores its resolved path.
+// A read outranks a stat of the same path. Reads use the generation's project
+// input reader when one exists, so a one-shot check keeps its cache observations.
 type consultedWorkspaceInputs struct {
   next     *projectInputReader
   observed map[string]string
@@ -82,6 +76,13 @@ func (c *consultedWorkspaceInputs) record(name string, observation string, read 
     return
   }
   c.observed[key] = observation
+}
+
+// recordAlias keeps the identity the membership scan used. Stat also records
+// the alias in the native generation's regular input proof.
+func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
+  c.Stat(name)
+  c.record(name, "realpath:"+physical, false)
 }
 
 // snapshot returns a copy of the observations, or nil when none were made.

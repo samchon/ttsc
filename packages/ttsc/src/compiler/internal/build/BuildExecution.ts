@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
@@ -219,6 +220,11 @@ export namespace BuildExecution {
     );
     SidecarEnvironment.write(env, BATCH_ENV, batch ? "1" : undefined);
     SidecarEnvironment.write(env, "TTSC_NODE_BINARY", nodeBinary);
+    SidecarEnvironment.write(
+      env,
+      "TTSC_PNPM_WORKSPACE_HELPER",
+      PnpmWorkspace.helperPath,
+    );
     SidecarEnvironment.write(env, "TTSC_TSGO_BINARY", execution.tsgo.binary);
     SidecarEnvironment.write(
       env,

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
+import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 import { realPath } from "./realPath";
 
@@ -35,7 +36,6 @@ export namespace RuntimeProjectOwnership {
     hasPackage: (directory: string) => boolean;
   }
 
-  const packageManifests = ["package.json", "package.json5", "package.yaml"];
   const workspaceScopes = new Map<string, WorkspaceScope | null>();
   const preparedScopes = new Map<string, WorkspaceScope | null>();
 
@@ -88,7 +88,7 @@ export namespace RuntimeProjectOwnership {
         scope = cached;
         break;
       }
-      if (isInstalledDirectory(current)) {
+      if (PnpmWorkspace.isInstalledDirectory(current)) {
         scope = null;
         break;
       }
@@ -107,7 +107,7 @@ export namespace RuntimeProjectOwnership {
       const current = visited[index]!;
       if (
         scope !== null &&
-        packageManifests.some((file) =>
+        PnpmWorkspace.manifestNames.some((file) =>
           RuntimeFilesystem.isFile(path.join(current, file)),
         )
       )
@@ -119,57 +119,25 @@ export namespace RuntimeProjectOwnership {
 
   function readWorkspace(root: string, manifest: string): Workspace | null {
     try {
-      const { parse } = require("yaml") as typeof import("yaml");
-      const packages: unknown = parse(
+      const patterns = PnpmWorkspace.parsePatterns(
         fs.readFileSync(manifest, "utf8"),
-      )?.packages;
-      if (
-        packages !== undefined &&
-        (!Array.isArray(packages) ||
-          packages.some((pattern) => typeof pattern !== "string"))
-      )
-        return null;
-      const patterns = (packages ?? []) as string[];
-      if (
-        patterns.some((pattern) => path.isAbsolute(pattern.replace(/^!/, "")))
-      )
-        return null;
+      );
+      if (patterns === null) return null;
       let members: Set<string> | undefined;
       return {
         hasPackage(directory) {
-          members ??= workspaceMembers(root, patterns);
+          members ??= new Set([
+            root,
+            ...PnpmWorkspace.discoverPackages(root, patterns).map(
+              (member) => member.physical,
+            ),
+          ]);
           return members.has(directory);
         },
       };
     } catch {
       return null;
     }
-  }
-
-  function workspaceMembers(
-    root: string,
-    patterns: readonly string[],
-  ): Set<string> {
-    const { globSync } = require("tinyglobby") as typeof import("tinyglobby");
-    // Use pnpm 10.6's manifest patterns and directory traversal rules.
-    // https://github.com/pnpm/pnpm/blob/v10.6.4/fs/find-packages/src/index.ts
-    const manifests = patterns.flatMap((pattern) =>
-      packageManifests.map((file) => pattern.replace(/\/?$/, `/${file}`)),
-    );
-    const matches = globSync(manifests, {
-      cwd: root,
-      expandDirectories: false,
-      ignore: ["**/node_modules/**", "**/bower_components/**"],
-    });
-    const directories = new Set(
-      matches.map((file) => path.dirname(path.resolve(root, file))),
-    );
-    const members = new Set([root]);
-    for (const directory of directories) {
-      const physical = realPath(directory);
-      if (!hasInstalledAncestor(physical)) members.add(physical);
-    }
-    return members;
   }
 
   /**
@@ -193,7 +161,7 @@ export namespace RuntimeProjectOwnership {
 
   function hasInstalledAncestor(directory: string): boolean {
     for (let current = directory; ; current = path.dirname(current)) {
-      if (isInstalledDirectory(current)) return true;
+      if (PnpmWorkspace.isInstalledDirectory(current)) return true;
       if (path.dirname(current) === current) return false;
     }
   }
@@ -225,17 +193,20 @@ export namespace RuntimeProjectOwnership {
     let directory = path.dirname(file);
     const chain: string[] = [];
     for (;;) {
-      if (isInstalledDirectory(directory, observe))
+      if (PnpmWorkspace.isInstalledDirectory(directory, observe))
         return remember(chain, null, [], directory);
       const cached = cache.get(directory);
       if (cached !== undefined) {
         observe(cached.candidates);
         const topologyCurrent =
           (cached.boundary === undefined ||
-            isInstalledDirectory(cached.boundary, observe)) &&
+            PnpmWorkspace.isInstalledDirectory(cached.boundary, observe)) &&
           cached.candidates.every(
             (candidate) =>
-              !isInstalledDirectory(path.dirname(candidate), observe),
+              !PnpmWorkspace.isInstalledDirectory(
+                path.dirname(candidate),
+                observe,
+              ),
           );
         const current = nearestExisting(cached.candidates);
         observe(cached.candidates);
@@ -256,27 +227,6 @@ export namespace RuntimeProjectOwnership {
       const parent = path.dirname(directory);
       if (parent === directory) return remember(chain, null);
       directory = parent;
-    }
-  }
-
-  function isInstalledDirectory(
-    directory: string,
-    observe: (inputs: readonly string[]) => void = () => {},
-  ): boolean {
-    const basename = path.basename(directory);
-    if (basename === "node_modules") return true;
-    if (basename.toLowerCase() !== "node_modules") return false;
-    const lowercase = path.join(path.dirname(directory), "node_modules");
-    const inputs = [directory, lowercase];
-    observe(inputs);
-    try {
-      return (
-        fs.realpathSync.native(directory) === fs.realpathSync.native(lowercase)
-      );
-    } catch {
-      return false;
-    } finally {
-      observe(inputs);
     }
   }
 

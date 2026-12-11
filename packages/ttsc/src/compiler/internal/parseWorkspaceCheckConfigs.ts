@@ -51,7 +51,11 @@ function parseWorkspaceInputs(value: unknown): {
     if (
       !isAbsoluteLocalProjectInputPath(file) ||
       typeof observation !== "string" ||
-      !WORKSPACE_INPUT_OBSERVATION.test(observation)
+      (!WORKSPACE_INPUT_OBSERVATION.test(observation) &&
+        !(
+          observation.startsWith("realpath:") &&
+          isAbsoluteLocalProjectInputPath(observation.slice("realpath:".length))
+        ))
     )
       throw new Error("invalid workspace input observation");
     inputs[file] = observation;

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { PnpmWorkspace } from "../../internal/PnpmWorkspace";
 import { resolveNodeBinary } from "../../internal/resolveNodeBinary";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { HostInputObservationPhase } from "../../plugin/internal/load/HostInputObservationPhase";
@@ -1059,6 +1060,11 @@ function nativePluginEnv(
   const node = resolveNodeBinary(env, projectRoot, identities);
   SidecarEnvironment.write(env, BATCH_ENV, "1");
   SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
+  SidecarEnvironment.write(
+    env,
+    "TTSC_PNPM_WORKSPACE_HELPER",
+    PnpmWorkspace.helperPath,
+  );
   SidecarEnvironment.write(
     env,
     "TTSC_NATIVE_PLUGIN_RECORD_ROOT",

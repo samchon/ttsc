@@ -3,9 +3,13 @@
 package linthost
 
 import (
+  "bytes"
+  "encoding/json"
+  "fmt"
   "os"
-  "path"
+  "os/exec"
   "path/filepath"
+  "runtime"
   "sort"
   "strings"
 
@@ -18,10 +22,11 @@ import (
 type workspaceProjects struct {
   root           string
   configDir      string
-  inputs         workspaceInputReader
+  inputs         *consultedWorkspaceInputs
   consumerConfig string
-  enabled        []string
-  excluded       []string
+  manifestNames  []string
+  members        map[string][]string
+  outsideMembers bool
   byDirectory    map[string]string
   reached        map[string]struct{}
   modules        map[string]*workspaceModules
@@ -31,45 +36,84 @@ type workspaceProjects struct {
 // the selected config directory. An unreadable or malformed manifest leaves
 // the ordinary lint scope in effect. The selected config belongs to its own
 // package even when the invocation uses an alternate config file.
-func discoverWorkspaceProjects(config string, inputs workspaceInputReader) *workspaceProjects {
+func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs) (*workspaceProjects, error) {
   configDir := realProjectPath(filepath.Dir(config))
   for dir := configDir; ; dir = filepath.Dir(dir) {
     file := filepath.Join(dir, "pnpm-workspace.yaml")
     data, err := inputs.ReadFile(file)
     if err == nil {
-      var manifest struct {
-        Packages []string `yaml:"packages"`
-      }
-      if err := yaml.Unmarshal(data, &manifest); err != nil {
-        return nil
+      discovery, err := discoverPnpmPackages(config, dir, data)
+      if err != nil || discovery == nil {
+        return nil, err
       }
       projects := &workspaceProjects{
-        root:        dir,
-        configDir:   configDir,
-        inputs:      inputs,
-        byDirectory: make(map[string]string),
-        reached:     make(map[string]struct{}),
-        modules:     make(map[string]*workspaceModules),
+        root:          dir,
+        configDir:     configDir,
+        inputs:        inputs,
+        manifestNames: discovery.ManifestNames,
+        members:       make(map[string][]string),
+        byDirectory:   make(map[string]string),
+        reached:       make(map[string]struct{}),
+        modules:       make(map[string]*workspaceModules),
       }
-      for _, pattern := range manifest.Packages {
-        include := !strings.HasPrefix(pattern, "!")
-        normalized := path.Clean(strings.TrimPrefix(pattern, "!"))
-        if include {
-          projects.enabled = append(projects.enabled, normalized)
-        } else {
-          projects.excluded = append(projects.excluded, normalized)
-        }
+      for _, member := range discovery.Packages {
+        directory, physical := filepath.Clean(member.Directory), filepath.Clean(member.Physical)
+        projects.members[physical] = append(projects.members[physical], directory)
+        projects.outsideMembers = projects.outsideMembers || !workspaceContainsFile(dir, physical)
       }
       projects.consumerConfig = projects.owner(configDir)
-      return projects
+      return projects, nil
     }
     if !os.IsNotExist(err) {
-      return nil
+      return nil, nil
     }
     if dir == filepath.Dir(dir) {
-      return &workspaceProjects{}
+      return &workspaceProjects{}, nil
     }
   }
+}
+
+type pnpmPackageDiscovery struct {
+  ManifestNames []string
+  Packages      []struct {
+    Directory string
+    Physical  string
+  }
+}
+
+// discoverPnpmPackages parses the already observed manifest through the same
+// installed Node entry ttsx uses. A missing helper is a failed check, since a
+// different matcher could apply one project's rules to another project's files.
+func discoverPnpmPackages(config, root string, manifest []byte) (*pnpmPackageDiscovery, error) {
+  helper := os.Getenv("TTSC_PNPM_WORKSPACE_HELPER")
+  if helper == "" {
+    if installed := nodePackageManifestFrom(config, "ttsc"); installed != "" {
+      helper = filepath.Join(filepath.Dir(installed), "internal", "pnpm-workspace.cjs")
+    } else if _, source, _, ok := runtime.Caller(0); ok && filepath.IsAbs(source) {
+      // Direct Go invocations from the source checkout have no launcher.
+      helper = filepath.Join(filepath.Dir(source), "..", "..", "ttsc", "internal", "pnpm-workspace.cjs")
+    } else {
+      return nil, fmt.Errorf("@ttsc/lint: cannot locate ttsc's pnpm workspace helper")
+    }
+  }
+  node := os.Getenv("TTSC_NODE_BINARY")
+  if node == "" {
+    node = "node"
+  }
+  command := exec.Command(node, helper, root)
+  command.Stdin = bytes.NewReader(manifest)
+  output, err := command.Output()
+  if err != nil {
+    if failure, ok := err.(*exec.ExitError); ok && len(failure.Stderr) != 0 {
+      return nil, fmt.Errorf("@ttsc/lint: discover pnpm packages: %w: %s", err, bytes.TrimSpace(failure.Stderr))
+    }
+    return nil, fmt.Errorf("@ttsc/lint: discover pnpm packages: %w", err)
+  }
+  var result *pnpmPackageDiscovery
+  if err := json.Unmarshal(output, &result); err != nil {
+    return nil, fmt.Errorf("@ttsc/lint: decode pnpm package discovery: %w", err)
+  }
+  return result, nil
 }
 
 // skipConsumerLint assigns an implicit implementation source. A source in a
@@ -236,8 +280,7 @@ func (p *workspaceProjects) owner(dir string) string {
   if config, seen := p.byDirectory[dir]; seen {
     return config
   }
-  relative, inside := workspaceRelativePath(p.root, dir)
-  if !inside {
+  if filepath.Dir(dir) == dir && dir != p.root || !p.outsideMembers && !workspaceContainsFile(p.root, dir) {
     p.byDirectory[dir] = ""
     return ""
   }
@@ -245,10 +288,15 @@ func (p *workspaceProjects) owner(dir string) string {
   if dir == p.root || !p.fileExists(filepath.Join(dir, "pnpm-workspace.yaml")) {
     if p.hasPackageManifest(dir) {
       candidate := filepath.Join(dir, "tsconfig.json")
-      included := p.includes(filepath.ToSlash(relative))
+      included := dir == p.root || len(p.members[dir]) != 0
       exists := p.fileExists(candidate)
       if included && exists {
         config = candidate
+        for _, spelling := range p.members[dir] {
+          if spelling != dir {
+            p.inputs.recordAlias(spelling, dir)
+          }
+        }
       } else if !included && !exists && dir != p.root {
         config = p.owner(filepath.Dir(dir))
       }
@@ -263,30 +311,8 @@ func (p *workspaceProjects) owner(dir string) string {
 // hasPackageManifest uses pnpm's supported manifest names. The input reader
 // observes absent candidates too, so a new manifest can change watch ownership.
 func (p *workspaceProjects) hasPackageManifest(dir string) bool {
-  for _, name := range [...]string{"package.json", "package.json5", "package.yaml"} {
+  for _, name := range p.manifestNames {
     if p.fileExists(filepath.Join(dir, name)) {
-      return true
-    }
-  }
-  return false
-}
-
-// includes matches an already reached directory without enumerating the
-// workspace. The root belongs to the workspace independently of globs.
-func (p *workspaceProjects) includes(relative string) bool {
-  if relative == "." {
-    return true
-  }
-  if strings.Contains("/"+relative+"/", "/bower_components/") {
-    return false
-  }
-  for _, pattern := range p.excluded {
-    if matchWorkspacePackageGlob(pattern, relative) {
-      return false
-    }
-  }
-  for _, pattern := range p.enabled {
-    if matchWorkspacePackageGlob(pattern, relative) {
       return true
     }
   }

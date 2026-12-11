@@ -6,10 +6,10 @@ import fs from "node:fs";
  * the check observed.
  *
  * Each observation is re-taken the way the host took it: a `sha256:` digest by
- * reading and hashing the file, any other observation by a stat that yields
- * `file`, `directory`, `other`, `missing` or `unavailable`.
+ * reading and hashing the file, a `realpath:` witness by resolving the path,
+ * and any other observation by taking the native path's kind.
  *
- * @evidence contracts/common.md#principled-implementation A digest is compared against the bytes now on disk, not metadata, and a kind against the current stat, matching how the host recorded each.
+ * @evidence contracts/common.md#principled-implementation Compare digests against bytes, aliases against the resolved path and kinds against the current stat, matching the host's observations.
  * @evidence contracts/common.md#clear-and-simple-design One predicate re-observes a host's record without knowing which ownership decision consulted each path.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure other than absence re-observes as unavailable instead of being treated as unchanged.
  * @evidence contracts/common.md#meaningful-documentation The comment states how each observation spelling is re-taken.
@@ -22,13 +22,15 @@ export function workspaceInputsChanged(
   inputs: Readonly<Record<string, string>>,
 ): boolean {
   for (const [file, observed] of Object.entries(inputs))
-    if (observe(file, observed.startsWith("sha256:")) !== observed) return true;
+    if (observe(file, observed) !== observed) return true;
   return false;
 }
 
-function observe(file: string, read: boolean): string {
+function observe(file: string, expected: string): string {
   try {
-    if (read)
+    if (expected.startsWith("realpath:"))
+      return "realpath:" + fs.realpathSync.native(file);
+    if (expected.startsWith("sha256:"))
       return (
         "sha256:" +
         crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")

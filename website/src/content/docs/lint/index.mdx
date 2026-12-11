@@ -53,7 +53,7 @@ The lint pass reads your `tsconfig.json` file list and imported `.ts`, `.tsx`, `
 
 A one-shot check identifies workspace links by their physical path and recognizes injected copies through pnpm's installation metadata. Explicitly selected files and files owned by the invoking package use the selected configuration. Installed implementation files stay available for TypeScript analysis and can be selected explicitly for lint. A workspace manifest or installation map that cannot establish a boundary leaves the source in the consumer's lint scope.
 
-The lint pass recognizes `package.json`, `package.json5`, and `package.yaml` as pnpm package manifests. Workspace package patterns use forward slashes between path components and backslashes for glob escapes on every platform.
+Lint and `ttsx` use the same pnpm workspace package discovery. It recognizes `package.json`, `package.json5`, and `package.yaml`. Use forward slashes between path components and backslashes for glob escapes.
 
 A `files` selector scopes an entry to paths under the config directory. A global `ignores` entry removes matching files from the walk. Both use paths relative to the lint config. Without a selector, the entry applies throughout that invocation's lint scope.
 
