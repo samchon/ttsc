@@ -1093,16 +1093,9 @@ func (state linkedPluginState) hasProgramPlugins() bool {
 // EmitTransformPlugin, in registration order. Entries that do not implement
 // EmitTransformPlugin, or whose transform is nil, are skipped.
 func (state linkedPluginState) emitTransforms(program *Program) ([]PluginTransform, error) {
-  var scopedNames []map[string]struct{}
-  if state.transformScopes != nil {
-    scopedNames = make([]map[string]struct{}, len(state.transformScopes.Projects))
-    for index, project := range state.transformScopes.Projects {
-      names, err := project.sourceNames(program)
-      if err != nil {
-        return nil, err
-      }
-      scopedNames[index] = names
-    }
+  owners, err := state.transformScopes.sourceProjects(program)
+  if err != nil {
+    return nil, err
   }
   var out []PluginTransform
   for index, entry := range state.entries {
@@ -1129,7 +1122,7 @@ func (state linkedPluginState) emitTransforms(program *Program) ([]PluginTransfo
     }
     if transform != nil {
       if project >= 0 {
-        transform = scopeLinkedTransform(scopedNames[project], transform)
+        transform = scopeLinkedTransform(owners, project, transform)
       }
       out = append(out, transform)
     }

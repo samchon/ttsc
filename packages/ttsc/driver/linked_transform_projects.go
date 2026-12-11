@@ -71,26 +71,37 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
   return &plan, nil
 }
 
-// sourceNames resolves the planned files to the Program's own source names.
-func (project linkedTransformProject) sourceNames(program *Program) (map[string]struct{}, error) {
-  names := make(map[string]struct{}, len(project.Sources))
-  for _, source := range project.Sources {
-    if !filepath.IsAbs(source) {
-      return nil, fmt.Errorf("ttsc driver: file transform source is not absolute: %s", source)
-    }
-    file := program.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(source, program.TSProgram.GetCurrentDirectory()))
-    if file == nil {
-      return nil, fmt.Errorf("ttsc driver: file transform source is absent from the Program: %s", source)
-    }
-    names[string(file.FileName())] = struct{}{}
+// sourceProjects resolves the plan against the current Program and assigns
+// each source a single owning project before any transform factory runs.
+func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[string]int, error) {
+  if plan == nil {
+    return nil, nil
   }
-  return names, nil
+  owners := make(map[string]int)
+  cwd := program.TSProgram.GetCurrentDirectory()
+  for index, project := range plan.Projects {
+    for _, source := range project.Sources {
+      if !filepath.IsAbs(source) {
+        return nil, fmt.Errorf("ttsc driver: file transform source is not absolute: %s", source)
+      }
+      file := program.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(source, cwd))
+      if file == nil {
+        return nil, fmt.Errorf("ttsc driver: file transform source is absent from the Program: %s", source)
+      }
+      name := string(file.FileName())
+      if owner, exists := owners[name]; exists && owner != index {
+        return nil, fmt.Errorf("ttsc driver: source %q belongs to multiple file transform projects: %q and %q", name, plan.Projects[owner].Tsconfig, project.Tsconfig)
+      }
+      owners[name] = index
+    }
+  }
+  return owners, nil
 }
 
 // scopeLinkedTransform gates one transform in the existing ordered chain.
-func scopeLinkedTransform(names map[string]struct{}, next PluginTransform) PluginTransform {
+func scopeLinkedTransform(owners map[string]int, project int, next PluginTransform) PluginTransform {
   return func(ec *shimprinter.EmitContext, file *shimast.SourceFile) *shimast.SourceFile {
-    if _, selected := names[string(file.FileName())]; selected {
+    if owner, selected := owners[string(file.FileName())]; selected && owner == project {
       return next(ec, file)
     }
     return file

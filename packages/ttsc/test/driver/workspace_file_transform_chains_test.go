@@ -21,11 +21,11 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 //  1. Load one CommonJS graph with source maps and declarations enabled.
 //  2. Assign the dependencies different options and ordered rewrites.
 //  3. Check JavaScript, maps and declarations for each file.
-//  4. Reject project-wide mutation from the file-scoped selection.
+//  4. Reject overlapping project ownership and project-wide mutation.
 //
 // @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
 // @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Declaration inference still uses the original zero.
-// @evidence contracts/testing.md#distinguishing-cases The entry has an empty chain. The dependencies use the same implementation with different options and ordering. A Program mutation registration is refused before load.
+// @evidence contracts/testing.md#distinguishing-cases The entry has an empty chain. The dependencies use the same implementation with different options and ordering. Repeating a source in its own scope preserves one chain. Overlapping scopes fail before emit, and a Program mutation registration is refused before load.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -49,7 +49,8 @@ export const value = 0;`)
     config := filepath.Join(directory, "tsconfig.json")
     writeProjectFile(t, root, project.name+"/index.ts", "export const value = 0;\n")
     writeProjectFile(t, root, project.name+"/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts"]}`)
-    scopes = append(scopes, map[string]any{"cwd": directory, "tsconfig": config, "sources": []string{filepath.Join(directory, "index.ts")}})
+    source := filepath.Join(directory, "index.ts")
+    scopes = append(scopes, map[string]any{"cwd": directory, "tsconfig": config, "sources": []string{source, source}})
     for _, rewrite := range [][2]string{{"0", project.intermediate}, {project.intermediate, project.result}} {
       driver.RegisterPlugin(workspaceNumberTransform{directory, config})
       entries = append(entries, driver.PluginEntry{
@@ -94,6 +95,26 @@ export const value = 0;`)
       !strings.Contains(outputs[key+".d.ts"], "export declare const value = 0;") {
       t.Fatalf("%s: js=%q map=%q declarations=%q", key, outputs[key+".js"], outputs[key+".js.map"], outputs[key+".d.ts"])
     }
+  }
+
+  scopes[1]["sources"] = []string{filepath.Join(root, "alpha", "index.ts")}
+  projects, err = json.Marshal(map[string]any{"projects": scopes, "entries": selection})
+  if err != nil {
+    t.Fatal(err)
+  }
+  writeProjectFile(t, root, "transform-projects.json", string(projects))
+  overlapping, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  if err != nil || len(diagnostics) != 0 || overlapping == nil {
+    t.Fatalf("load overlapping scopes: diagnostics=%v err=%v", diagnostics, err)
+  }
+  defer overlapping.Close()
+  writes := 0
+  _, err = overlapping.EmitLinkedTransforms(func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error {
+    writes++
+    return nil
+  })
+  if err == nil || !strings.Contains(err.Error(), "belongs to multiple file transform projects") || writes != 0 {
+    t.Fatalf("overlapping scopes: writes=%d err=%v", writes, err)
   }
 
   resetLinkedPluginRegistry()
