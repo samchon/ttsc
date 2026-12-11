@@ -494,6 +494,7 @@ export namespace BuildExecution {
           consumer,
           buildOptions,
           execution.tsconfig,
+          execution.projectRoot,
         );
       }
 
@@ -502,6 +503,7 @@ export namespace BuildExecution {
         consumer,
         buildOptions,
         execution.tsconfig,
+        execution.projectRoot,
       );
       if (checked.status !== 0) return checked;
 
@@ -1672,7 +1674,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#clear-and-simple-design One completion step serves the one-shot pipeline and the resident watch, so both lanes append delegated output identically.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Delegated checks run after a consumer failure instead of being skipped, and keep the consumer's result metadata.
    * @evidence contracts/common.md#meaningful-documentation The paragraphs state where delegation comes from, the ordering of output and the shared lanes.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Configs pass through as the check reported them; the hook owns path handling.
+   * @evidence contracts/portability.md#os-neutral-implementation The consumer supplies the selected execution's native root for interpreting its own diagnostic paths. Configs pass through as reported. The hook owns path identity.
    * @evidence contracts/performance.md#efficient-algorithms Appending copies the two outputs once; the hook's checks are its own cost.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reuse of delegated results belongs to the supplied hook.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The step returns a new result and retains nothing.
@@ -1682,6 +1684,7 @@ export namespace BuildExecution {
     consumer: TtscBuildResult,
     options: RunBuildOptions,
     tsconfig: string,
+    projectRoot = path.dirname(tsconfig),
   ): TtscBuildResult {
     if (
       !consumer.workspaceConfigs?.length ||
@@ -1692,6 +1695,7 @@ export namespace BuildExecution {
       tsconfig,
       consumer.workspaceConfigs,
       consumer.workspaceOwner,
+      { result, cwd: projectRoot },
     );
     return mergeWorkspaceCheckResult(result, workspace);
   }
@@ -1706,7 +1710,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#clear-and-simple-design Shares `mergeWorkspaceCheckResult` with the synchronous step so output assembly cannot drift.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Delegated checks still run after a consumer failure and gate the final status without dropping consumer metadata.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies async hook precedence and sync fallback.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Config paths pass through untouched; the hook owns path resolution.
+   * @evidence contracts/portability.md#os-neutral-implementation The consumer passes native config paths and its diagnostic directory to the hook, which owns path resolution.
    * @evidence contracts/performance.md#efficient-algorithms One await on the delegated hook plus one result merge; lets watch sessions keep delegated projects resident off the synchronous blocking path.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reuse belongs to the supplied workspace watch hook.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a new merged result and retains nothing.
@@ -1716,6 +1720,7 @@ export namespace BuildExecution {
     consumer: TtscBuildResult,
     options: RunBuildOptions,
     tsconfig: string,
+    projectRoot = path.dirname(tsconfig),
   ): Promise<TtscBuildResult> {
     if (!consumer.workspaceConfigs?.length) return result;
     if (options.checkWorkspaceProjectsAsync !== undefined) {
@@ -1723,10 +1728,17 @@ export namespace BuildExecution {
         tsconfig,
         consumer.workspaceConfigs,
         consumer.workspaceOwner,
+        { result, cwd: projectRoot },
       );
       return mergeWorkspaceCheckResult(result, workspace);
     }
-    return completeWorkspaceChecks(result, consumer, options, tsconfig);
+    return completeWorkspaceChecks(
+      result,
+      consumer,
+      options,
+      tsconfig,
+      projectRoot,
+    );
   }
 
   function mergeWorkspaceCheckResult(

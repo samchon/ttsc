@@ -21,6 +21,8 @@ npx ttsc check     # same thing, named subcommand
 
 No files written. Non-zero exit on failure. This is the CI form.
 
+When linked workspace projects report the same TypeScript source diagnostic with matching details, `ttsc` prints one copy per run or watch cycle. Each project still checks with its own compiler options and reports its own lint findings.
+
 ## Watch
 
 ```bash

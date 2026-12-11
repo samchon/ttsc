@@ -22,11 +22,15 @@ import type { RuntimeBuildCache } from "./RuntimeBuildCache";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export type RunBuildOptions = TtscBuildOptions & {
-  /** Run checks for the sibling projects delegated by a CLI check host. */
+  /**
+   * Run checks for sibling projects delegated by a CLI check host. The consumer
+   * report, when supplied, establishes which diagnostics it printed.
+   */
   checkWorkspaceProjects?: (
     consumerConfig: string,
     configs: readonly string[],
     ownerConfig?: string,
+    consumerReport?: { result: TtscBuildResult; cwd: string },
   ) => TtscBuildResult;
   /**
    * Asynchronous counterpart to `checkWorkspaceProjects` used by watch cycles
@@ -37,6 +41,7 @@ export type RunBuildOptions = TtscBuildOptions & {
     consumerConfig: string,
     configs: readonly string[],
     ownerConfig?: string,
+    consumerReport?: { result: TtscBuildResult; cwd: string },
   ) => Promise<TtscBuildResult>;
   /**
    * Receives what workspace ownership consulted in this build's checks, keyed
