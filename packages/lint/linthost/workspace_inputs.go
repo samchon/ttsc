@@ -78,10 +78,15 @@ func (c *consultedWorkspaceInputs) record(name string, observation string, read 
   c.observed[key] = observation
 }
 
-// recordAlias keeps the identity the membership scan used. Stat also records
-// the alias in the native generation's regular input proof.
+// recordAlias gives the watch and the native input proof the same realpath
+// witness from membership discovery. A later filesystem lookup could observe
+// a different target from the one that decided ownership.
 func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
-  c.Stat(name)
+  if c.next != nil {
+    c.next.observe(name, observedInput{proof: transformInputObservation{
+      Realpath: &transformInputRealpathObservation{OK: true, Path: physical},
+    }})
+  }
   c.record(name, "realpath:"+physical, false)
 }
 

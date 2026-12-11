@@ -105,6 +105,11 @@ func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inpu
     directory, physical := filepath.Clean(member.Directory), filepath.Clean(member.Physical)
     projects.members[physical] = append(projects.members[physical], directory)
     projects.outsideMembers = projects.outsideMembers || !workspaceContainsFile(root, physical)
+    // A matched alias can bring an imported source into the workspace on a
+    // later check, even when its current target contributes no Program files.
+    if directory != physical {
+      inputs.recordAlias(directory, physical)
+    }
   }
   return projects, nil
 }
@@ -331,9 +336,6 @@ func (p *workspaceProjects) owner(dir string) string {
         var alias string
         external := !workspaceContainsFile(p.root, dir)
         for _, spelling := range p.members[dir] {
-          if spelling != dir {
-            p.inputs.recordAlias(spelling, dir)
-          }
           if external && workspaceContainsFile(p.root, spelling) && (alias == "" || spelling < alias) {
             alias = spelling
           }

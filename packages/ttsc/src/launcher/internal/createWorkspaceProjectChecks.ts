@@ -10,16 +10,18 @@ import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult"
  * Create the delegated project check operation for one CLI build cycle. Each
  * reached physical config is checked once using the project's ordinary plugin
  * discovery and compiler options. Newly reached projects join the same queue.
- * Claiming a config's physical identity before checking it terminates cycles.
- * The check still receives the first reported spelling so a workspace alias
+ * Claiming a config's physical identity before checking it terminates cycles. A
+ * reported default config prevents a cycle back to the selected project. The
+ * check still receives the first reported spelling so a workspace alias
  * supplies the logical config. Diagnostics use the physical project directory
- * and suppress equivalent TypeScript reports from later checks.
+ * and suppress equivalent TypeScript reports from later checks. A config whose
+ * resolved path cannot be represented reports one error in queue order.
  *
  * `check` runs one delegated config and forwards the configs it reaches to the
  * given hook. The default is an ordinary one-shot check; a watch supplies one
  * that reuses a project's result until that project's inputs change.
  *
- * @evidence contracts/common.md#principled-implementation Native checks report reached projects. Each delegated config goes through the established check pipeline with emission disabled and no consumer compiler-option overlay.
+ * @evidence contracts/common.md#principled-implementation Native checks report reached projects. Each representable delegated config goes through the established check pipeline with emission disabled and no consumer compiler-option overlay. A path resolution failure affects its own queue entry.
  * @evidence contracts/common.md#clear-and-simple-design A per-cycle closure shares visited identities between transitively reached checks without involving runtime or bundler entry points.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Independent plugin discovery selects each project's contributor build. No consumer plugin binary is assumed to implement another project's rules.
  * @evidence contracts/common.md#meaningful-documentation The comment identifies selection, lifetime and cycle handling, including which compiler options apply.
@@ -57,7 +59,12 @@ export function createWorkspaceProjectChecks(
     const reports = new CompilerDiagnosticReports();
     if (consumerReport !== undefined && queue.length !== 0)
       reports.keepNew(consumerReport.result, consumerReport.cwd);
-    for (const { config, diagnosticRoot } of queue) {
+    for (const item of queue) {
+      const { config } = item;
+      if ("error" in item) {
+        appendWorkspaceError(result, config, item.error);
+        continue;
+      }
       let checked: TtscBuildResult;
       try {
         checked = check(config, enqueue);
@@ -68,7 +75,7 @@ export function createWorkspaceProjectChecks(
       appendWorkspaceChecked(
         result,
         config,
-        reports.keepNew(checked, diagnosticRoot),
+        reports.keepNew(checked, item.diagnosticRoot),
       );
     }
     return result;
@@ -116,8 +123,13 @@ export namespace createWorkspaceProjectChecks {
       const reports = new CompilerDiagnosticReports();
       if (consumerReport !== undefined && queue.length !== 0)
         reports.keepNew(consumerReport.result, consumerReport.cwd);
-      for (const { config, diagnosticRoot } of queue) {
+      for (const item of queue) {
         if (shouldStop?.()) break;
+        const { config } = item;
+        if ("error" in item) {
+          appendWorkspaceError(result, config, item.error);
+          continue;
+        }
         let checked: TtscBuildResult;
         try {
           checked = await check(config, enqueue);
@@ -130,7 +142,7 @@ export namespace createWorkspaceProjectChecks {
         appendWorkspaceChecked(
           result,
           config,
-          reports.keepNew(checked, diagnosticRoot),
+          reports.keepNew(checked, item.diagnosticRoot),
         );
       }
       return result;
@@ -147,10 +159,9 @@ function emptyWorkspaceResult(): TtscBuildResult {
   };
 }
 
-type WorkspaceCheck = {
-  config: string;
-  diagnosticRoot: string;
-};
+type WorkspaceCheck =
+  | { config: string; diagnosticRoot: string }
+  | { config: string; error: unknown };
 
 function beginWorkspaceQueue(
   visited: Set<string>,
@@ -159,8 +170,16 @@ function beginWorkspaceQueue(
   owner: string | undefined,
 ): WorkspaceCheck[] {
   visited.add(resolvePhysicalProjectPath(consumer, "selected config"));
-  if (owner !== undefined)
-    visited.add(resolvePhysicalProjectPath(owner, "selected config"));
+  visited.add(consumer);
+  if (owner !== undefined && !visited.has(owner)) {
+    visited.add(owner);
+    try {
+      visited.add(resolvePhysicalProjectPath(owner, "selected config"));
+    } catch {
+      // The default config is a cycle boundary. Its spelling is still
+      // claimed when its physical path cannot cross the config protocol.
+    }
+  }
   const queue: WorkspaceCheck[] = [];
   enqueueWorkspaceConfigs(visited, queue, configs);
   return queue;
@@ -182,10 +201,16 @@ function enqueueWorkspaceConfigs(
   configs: readonly string[],
 ): void {
   for (const config of configs) {
-    const physical = resolvePhysicalProjectPath(config, "selected config");
-    if (visited.has(physical)) continue;
-    visited.add(physical);
-    queue.push({ config, diagnosticRoot: path.dirname(physical) });
+    if (visited.has(config)) continue;
+    visited.add(config);
+    try {
+      const physical = resolvePhysicalProjectPath(config, "selected config");
+      if (physical !== config && visited.has(physical)) continue;
+      visited.add(physical);
+      queue.push({ config, diagnosticRoot: path.dirname(physical) });
+    } catch (error) {
+      queue.push({ config, error });
+    }
   }
 }
 
