@@ -25,9 +25,9 @@ export namespace RuntimeProjectOwnership {
   }
   const cache = new Map<string, Lookup>();
 
-  /** The local package namespace inside one pnpm workspace. */
+  /** The nearest workspace and package boundaries of a physical directory. */
   interface WorkspaceScope {
-    workspace: Workspace;
+    workspace: Workspace | null;
     packageRoot: string | null;
   }
 
@@ -45,7 +45,7 @@ export namespace RuntimeProjectOwnership {
    * and workspace boundaries are stable for the runtime process. Package
    * membership uses workspace-relative patterns.
    *
-   * @evidence contracts/common.md#principled-implementation Both sides share a pnpm workspace. Relative patterns select the source's package manifest, and the nearest compiler config is within that package. A rooted pattern leaves the existing entry selection in place because its meaning varies with pnpm versions and hosts.
+   * @evidence contracts/common.md#principled-implementation The prepared project's workspace must discover the source package, including through a link. The nearest compiler config is within that package. An installed target or a rooted pattern leaves the existing entry selection in place.
    * @evidence contracts/common.md#clear-and-simple-design This predicate owns the exception to checked build selection. The ordinary dependency lane still resolves project references and builds its own output.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical installed boundaries, package manifests and actual nearest configs drive selection without predicting plugin output.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
@@ -63,11 +63,10 @@ export namespace RuntimeProjectOwnership {
       prepared = workspaceScope(realPath(path.dirname(tsconfig)));
       preparedScopes.set(tsconfig, prepared);
     }
-    if (prepared === null) return false;
+    if (prepared?.workspace == null) return false;
     const source = workspaceScope(path.dirname(real));
     if (
       source === null ||
-      source.workspace !== prepared.workspace ||
       source.packageRoot === null ||
       source.packageRoot === prepared.packageRoot
     )
@@ -76,25 +75,30 @@ export namespace RuntimeProjectOwnership {
     return (
       ownConfig !== null &&
       !isOutsideRelativePath(path.relative(source.packageRoot, ownConfig)) &&
-      source.workspace.hasPackage(source.packageRoot)
+      prepared.workspace.hasPackage(source.packageRoot)
     );
   }
 
   function workspaceScope(directory: string): WorkspaceScope | null {
     const visited: string[] = [];
-    let scope: WorkspaceScope | null = null;
+    let scope: WorkspaceScope | null = { workspace: null, packageRoot: null };
     for (let current = directory; ; current = path.dirname(current)) {
       const cached = workspaceScopes.get(current);
       if (cached !== undefined) {
         scope = cached;
         break;
       }
+      if (isInstalledDirectory(current)) {
+        scope = null;
+        break;
+      }
       visited.push(current);
-      if (isInstalledDirectory(current)) break;
       const manifest = path.join(current, "pnpm-workspace.yaml");
       if (RuntimeFilesystem.isFile(manifest)) {
-        const workspace = readWorkspace(current, manifest);
-        if (workspace !== null) scope = { workspace, packageRoot: null };
+        scope = {
+          workspace: readWorkspace(current, manifest),
+          packageRoot: null,
+        };
         break;
       }
       if (path.dirname(current) === current) break;
@@ -157,12 +161,13 @@ export namespace RuntimeProjectOwnership {
       expandDirectories: false,
       ignore: ["**/node_modules/**", "**/bower_components/**"],
     });
-    return new Set([
-      root,
-      ...matches.map((file) =>
-        realPath(path.dirname(path.resolve(root, file))),
-      ),
-    ]);
+    const members = new Set([root]);
+    for (const file of matches) {
+      const directory = realPath(path.dirname(path.resolve(root, file)));
+      if (!isInstalledPackageSource(path.join(directory, path.basename(file))))
+        members.add(directory);
+    }
+    return members;
   }
 
   /**
