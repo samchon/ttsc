@@ -188,11 +188,18 @@ func RunCheckWithIO(args []string, stdout, stderr io.Writer) (status int) {
   if !ok {
     return 2
   }
+  return reportAnalysisCheck(opts, prog, diags)
+}
+
+// reportAnalysisCheck reports a complete diagnostic batch before running the
+// linked analysis hooks. The token acknowledges the batch even if a hook
+// fails afterward. Both cold and resident checks use this order.
+func reportAnalysisCheck(opts hostOptions, prog *driver.Program, diags []driver.Diagnostic) int {
   writeProgramDiagnostics(opts, prog, diags)
   if driver.CountErrors(diags) != 0 {
     return 2
   }
-  if err := prog.ApplyLinkedPlugins(); err != nil {
+  if err := prog.CheckLinkedPlugins(); err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2
   }
@@ -245,7 +252,7 @@ func RunBuild(args []string) int {
 // The native environment supplies the token; command status stays independent.
 //
 // @evidence contracts/common.md#principled-implementation A loaded build delegates withholding to native noEmitOnError while retaining project and emit diagnostics with status two. Completed emission publishes the same generation's successful writer ownership even when another output failed; failed metadata alone returns three, and successful noEmit publishes an empty map. The shared report helper acknowledges a loaded Program's fully delivered diagnostic batch with the current PID and captured command fingerprint; configuration, partial delivery and another command cannot certify completion.
-// @evidence contracts/common.md#clear-and-simple-design One loaded program delegates linked emission and shared diagnostic classification; successful writer keys supply the verbose count. Check and build share one completion-aware diagnostic writer before their later hook or emission work.
+// @evidence contracts/common.md#clear-and-simple-design Explicit no-emit builds delegate to the shared analysis check. Emitting builds use the same completion-aware diagnostic writer before dispatching emit. Successful writer keys supply the verbose count.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler error output is not converted into success; banner handling follows the source-preamble contract rather than expected fixture output.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs identify stream ownership, failure statuses, private metadata admission and caller artifact removal following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Driver loading and DefaultWriteFile own native paths and filesystem APIs; output streams are not replaced globally.
@@ -270,10 +277,9 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
       }
     }
   }()
-  writeProgramDiagnostics(opts, prog, diags)
   if opts.noEmit {
-    if driver.CountErrors(diags) != 0 {
-      return 2
+    if status := reportAnalysisCheck(opts, prog, diags); status != 0 {
+      return status
     }
     if opts.provenanceJSON != "" {
       if err := driver.WriteEmitProvenanceJSON(opts.provenanceJSON, map[string][]string{}); err != nil {
@@ -283,6 +289,7 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
     }
     return 0
   }
+  writeProgramDiagnostics(opts, prog, diags)
   if opts.verbose {
     opts.quiet = false // --verbose overrides the default --quiet=true
   }

@@ -7,6 +7,7 @@ import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext
 import type { ITtscLoadedNativePlugin } from "../../structures/internal/ITtscLoadedNativePlugin";
 import { ResidentTransformProcess } from "./ResidentTransformProcess";
 import type { StartedResidentTransform } from "./StartedResidentTransform";
+import { NativePluginArguments } from "./build/NativePluginArguments";
 import { readProjectConfig } from "./project/readProjectConfig";
 import { resolveBinary } from "./resolveBinary";
 import { resolveTsgo } from "./resolveTsgo";
@@ -98,7 +99,7 @@ export function startResidentTransform(
     args: [
       "serve",
       `--tsconfig=${project.path}`,
-      `--plugins-json=${serializeNativePlugins(transformers)}`,
+      `--plugins-json=${NativePluginArguments.serializeNativePlugins(transformers)}`,
       `--cwd=${project.root}`,
     ],
     binary: host.binary,
@@ -174,21 +175,4 @@ function residentEnv(
     linkedTransformPlugins(nativePlugins),
   );
   return env;
-}
-
-/**
- * Serialize the plugin list to the `--plugins-json` /
- * `TTSC_LINKED_PLUGINS_JSON` shape the native host reads: only the fields it
- * needs, to keep the arg short.
- */
-function serializeNativePlugins(
-  plugins: readonly ITtscLoadedNativePlugin[],
-): string {
-  return JSON.stringify(
-    plugins.map((plugin) => ({
-      config: plugin.config,
-      name: plugin.name,
-      stage: plugin.stage,
-    })),
-  );
 }

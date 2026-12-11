@@ -6,21 +6,21 @@ import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResu
 import { CompilerDiagnostics } from "./CompilerDiagnostics";
 
 /**
- * Suppress complete TypeScript reports repeated by a later project in a cycle.
+ * Suppress complete TypeScript reports repeated by a later project or phase.
  * The caller supplies each original result with its own diagnostic directory.
  * Earlier reports retain their output and each project retains its exit
  * status.
  *
  * @evidence contracts/common.md#principled-implementation A report must match one structured diagnostic and one rendered block. The comparison includes source identity, point, category, code, message chain, rendered excerpt and related locations, and any structured span. Ambiguous or unrecognized output is retained.
- * @evidence contracts/common.md#clear-and-simple-design One collector pairs structured and rendered diagnostics while each project still owns its relative paths. Both check lanes use it before adding project headers.
+ * @evidence contracts/common.md#clear-and-simple-design One collector pairs structured and rendered diagnostics while each producer still owns its relative paths. Workspace checks use it before adding project headers and phase merging uses it before concatenating streams.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts It leaves config and global errors, lint rule reports, incompatible spans and project exit status intact. A matching headline alone cannot suppress a report.
  * @evidence contracts/common.md#meaningful-documentation The description identifies the lifecycle, report order and required path anchor. The filter describes how it handles compiler summaries.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths resolve against the producer's directory and use the shared filesystem identity resolver with best-effort unavailable handling. Reported coordinates and surviving text keep their producer's spelling.
  * @evidence contracts/performance.md#efficient-algorithms A project with candidates indexes its structured headers and scans its two streams, plus one reconstruction of a changed stream. Maps and sets avoid cross-project pairwise report comparisons. Cost includes output and diagnostic text, key hashing and filesystem identity lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work A cycle shares path observations and the identities of reports it has already seen. A new cycle builds fresh state without storing filtered results in a resident project cache.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The collector retains only its identity keys and path observations until the workspace queue completes. Per-project arrays and indexes are temporary and grow with the report, without a fixed byte ceiling.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The collector retains its identity keys and path observations for a workspace cycle or pair of phases. Arrays and indexes are temporary and grow with each report, without a fixed byte ceiling.
  */
-export class WorkspaceDiagnosticReports {
+export class CompilerDiagnosticReports {
   private readonly files = createFilesystemPathIdentityContext({
     throwOnRealpathError: false,
   });

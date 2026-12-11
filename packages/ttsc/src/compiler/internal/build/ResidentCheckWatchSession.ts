@@ -730,11 +730,22 @@ export class ResidentCheckWatchSession {
       stderr: "",
       stdout: "",
     };
-    const tsgoArgs = TsgoArguments.createNativeTsgoArgs(options);
+    const tsgoArgs = TsgoArguments.createNativeCheckTsgoArgs(
+      execution,
+      options,
+    );
+    let pluginsJSON: string | undefined;
     const checks = planResidentCheckEntries(
       execution.nativePlugins,
       (plugin) =>
-        NativePluginArguments.createNativeCheckArgs(execution, options, plugin),
+        NativePluginArguments.createNativeCheckArgs(
+          execution,
+          options,
+          plugin,
+          (pluginsJSON ??= NativePluginArguments.serializeNativePlugins(
+            execution.nativePlugins,
+          )),
+        ),
       tsgoArgs,
       execution.compilerSelection.compilerArgsCwd,
     );
@@ -821,7 +832,7 @@ export class ResidentCheckWatchSession {
         });
       }
       workspace.add(result);
-      out = appendBuildOutput(out, result);
+      out = appendBuildOutput(out, result, execution.projectRoot);
       if (result.status !== 0) break;
     }
     return workspace.finish(out, options);
@@ -878,7 +889,7 @@ export class ResidentCheckWatchSession {
         )!),
     });
     if (fallen !== undefined) return fallen;
-    const result = appendBuildOutput(checked, compiled);
+    const result = appendBuildOutput(checked, compiled, execution.projectRoot);
     return compiled.status === 0 ||
       compiled.typeScriptDiagnosticsReported === true
       ? result

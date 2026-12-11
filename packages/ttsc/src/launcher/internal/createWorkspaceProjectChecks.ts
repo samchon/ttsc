@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { CompilerDiagnosticReports } from "../../compiler/internal/build/CompilerDiagnosticReports";
 import type { RunBuildOptions } from "../../compiler/internal/build/RunBuildOptions";
-import { WorkspaceDiagnosticReports } from "../../compiler/internal/build/WorkspaceDiagnosticReports";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 
@@ -53,7 +53,7 @@ export function createWorkspaceProjectChecks(
     const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
     const enqueue = createWorkspaceEnqueuer(visited, queue);
     const result = emptyWorkspaceResult();
-    const reports = new WorkspaceDiagnosticReports();
+    const reports = new CompilerDiagnosticReports();
     if (consumerReport !== undefined && queue.length !== 0)
       reports.keepNew(consumerReport.result, consumerReport.cwd);
     for (const config of queue) {
@@ -112,7 +112,7 @@ export namespace createWorkspaceProjectChecks {
       const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
       const enqueue = createWorkspaceEnqueuer(visited, queue);
       const result = emptyWorkspaceResult();
-      const reports = new WorkspaceDiagnosticReports();
+      const reports = new CompilerDiagnosticReports();
       if (consumerReport !== undefined && queue.length !== 0)
         reports.keepNew(consumerReport.result, consumerReport.cwd);
       for (const config of queue) {

@@ -265,18 +265,11 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     diags = prog.Diagnostics()
   }
   response := checkServeResponse{
-    Status:                        0,
     ProgramFiles:                  programFileNames(prog),
     TypeScriptDiagnosticsReported: true,
   }
   response.Telemetry.Reused = reused
-  driver.WritePrettyDiagnostics(&stderr, diags, opts.cwd)
-  if driver.CountErrors(diags) != 0 {
-    response.Status = 2
-  } else if err := prog.CheckLinkedPlugins(); err != nil {
-    fmt.Fprintln(&stderr, err)
-    response.Status = 2
-  }
+  response.Status = reportAnalysisCheck(opts, prog, diags)
   // Read after the plugins ran: a hook that applies linked plugins withdraws
   // the Program from the incremental path for every later generation.
   response.Telemetry.IncrementalDiagnostics = s.session != nil && prog.IncrementalDiagnostics()

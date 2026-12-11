@@ -602,7 +602,11 @@ export namespace BuildExecution {
         compilers,
         timing,
       );
-      const result = appendBuildOutput(checked, compiled);
+      const result = appendBuildOutput(
+        checked,
+        compiled,
+        execution.projectRoot,
+      );
       if (
         compiled.status !== 0 &&
         compiled.typeScriptDiagnosticsReported !== true
@@ -631,6 +635,7 @@ export namespace BuildExecution {
       return appendBuildOutput(
         checked,
         runSnapshotCompilerBuild(execution, buildOptions),
+        execution.projectRoot,
       );
     }
     let programChecked = reported;
@@ -707,7 +712,7 @@ export namespace BuildExecution {
       compilers,
       timing,
     );
-    const result = appendBuildOutput(checked, compiled);
+    const result = appendBuildOutput(checked, compiled, execution.projectRoot);
     return compiled.status === 0 ||
       compiled.typeScriptDiagnosticsReported === true
       ? result
@@ -1610,13 +1615,23 @@ export namespace BuildExecution {
       stdout: "",
       stderr: "",
     };
-    for (const plugin of execution.nativePlugins.filter(
+    const checks = execution.nativePlugins.filter(
       (plugin) => plugin.stage === "check",
-    )) {
+    );
+    if (checks.length === 0) return out;
+    const pluginsJSON = NativePluginArguments.serializeNativePlugins(
+      execution.nativePlugins,
+    );
+    const tsgoArgs = TsgoArguments.createNativeCheckTsgoArgs(
+      execution,
+      options,
+    );
+    for (const plugin of checks) {
       const args = NativePluginArguments.createNativeCheckArgs(
         execution,
         options,
         plugin,
+        pluginsJSON,
       );
       const result = runNativeCheckWithObservations(
         plugin,
@@ -1629,7 +1644,7 @@ export namespace BuildExecution {
             "ttsc.check",
             timing,
             `ttsc check plugin ${plugin.name} time`,
-            TsgoArguments.createNativeCheckTsgoArgs(execution, options),
+            tsgoArgs,
           ),
         args[0],
         execution.projectRoot,
@@ -1643,7 +1658,7 @@ export namespace BuildExecution {
           args.includes("--workspace-projects"),
       );
       workspace.add(result);
-      out = appendBuildOutput(out, result);
+      out = appendBuildOutput(out, result, execution.projectRoot);
       if (out.status !== 0) break;
     }
     return workspace.finish(out, options);

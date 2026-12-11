@@ -17,6 +17,7 @@ import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscPa
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { CompilationSnapshot } from "./CompilationSnapshot";
 import { ResidentTransformChannel } from "./ResidentTransformChannel";
+import { NativePluginArguments } from "./build/NativePluginArguments";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./build/normalizeBuildOutput";
@@ -553,7 +554,7 @@ function transformProjectWithPlugins(
         ...(checked.hostInputs ?? []),
         ...transformed.nativeHostInputs,
       ],
-      result: appendBuildOutput(checked, transformed.result),
+      result: appendBuildOutput(checked, transformed.result, project.root),
       typescript: transformed.typescript,
     };
   }
@@ -648,7 +649,7 @@ function transformProjectWithPlugins(
       ...(checked.hostInputs ?? []),
       ...(output.hostInputs ?? []),
     ],
-    result: appendBuildOutput(checked, result),
+    result: appendBuildOutput(checked, result, project.root),
     typescript: output.typescript,
   };
 }
@@ -909,6 +910,10 @@ function runNativeChecks(
     stdout: "",
     stderr: "",
   };
+  if (checks.length === 0) return result;
+  const pluginsJSON =
+    NativePluginArguments.serializeNativePlugins(nativePlugins);
+  const configOrigin = resolvePluginConfigDir(options);
   let snapshotsComplete = true;
   for (const plugin of checks) {
     const checked = runNativeCheckWithObservations(
@@ -919,9 +924,9 @@ function runNativeChecks(
           [
             ...createNativeCheckArgs(
               project,
-              nativePlugins,
+              pluginsJSON,
               plugin,
-              resolvePluginConfigDir(options),
+              configOrigin,
             ),
             ...extraArgs,
           ],
@@ -964,7 +969,7 @@ function runNativeChecks(
       ],
     );
     snapshotsComplete &&= checked.graph?.compilationSnapshot !== undefined;
-    result = appendBuildOutput(result, checked);
+    result = appendBuildOutput(result, checked, project.root);
     if (!snapshotsComplete && result.graph?.compilationSnapshot !== undefined) {
       const { compilationSnapshot: _snapshot, ...unqualified } = result.graph;
       result.graph = unqualified;
@@ -985,7 +990,7 @@ function createNativeTransformArgs(
   const args = [
     "transform",
     "--tsconfig=" + project.path,
-    "--plugins-json=" + serializeNativePlugins(plugins),
+    "--plugins-json=" + NativePluginArguments.serializeNativePlugins(plugins),
     "--cwd=" + project.root,
   ];
   if (
@@ -999,36 +1004,20 @@ function createNativeTransformArgs(
 /** Build the CLI argument list for the `check` subcommand. */
 function createNativeCheckArgs(
   project: ITtscParsedProjectConfig,
-  plugins: readonly ITtscLoadedNativePlugin[],
+  pluginsJSON: string,
   plugin: ITtscLoadedNativePlugin,
   pluginConfigOrigin?: string,
 ): string[] {
   const args = [
     "check",
     "--tsconfig=" + project.path,
-    "--plugins-json=" + serializeNativePlugins(plugins),
+    "--plugins-json=" + pluginsJSON,
     "--cwd=" + project.root,
   ];
   if (plugin.capabilities?.projectContextArgs === true) {
     args.push(...createNativeProjectContextArgs(project, pluginConfigOrigin));
   }
   return args;
-}
-
-/**
- * Serialize the plugin list to a JSON string for `--plugins-json=`. Only the
- * fields the native binary needs are included to keep the arg short.
- */
-function serializeNativePlugins(
-  plugins: readonly ITtscLoadedNativePlugin[],
-): string {
-  return JSON.stringify(
-    plugins.map((plugin) => ({
-      config: plugin.config,
-      name: plugin.name,
-      stage: plugin.stage,
-    })),
-  );
 }
 
 /**
