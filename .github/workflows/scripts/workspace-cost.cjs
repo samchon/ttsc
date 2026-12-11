@@ -292,6 +292,11 @@ async function run(fixture, logs, scratch) {
     "Edits change only the second transform config. Driver Program constructions and separate native check starts are recorded in samples.json.",
     "",
   );
+  // The temporary consumers live outside the checkout. Give them the same
+  // native compiler and platform dependency as the workspace installation.
+  const modules = path.join(scratch, "node_modules");
+  fs.mkdirSync(modules);
+  fs.symlinkSync(path.dirname(require.resolve("typescript/package.json")), path.join(modules, "typescript"), "dir");
   for (const lane of ["check", "emit", "ttsx", "unplugin", "metro"]) {
     await collect(lane, async () => {
       if (lane === "emit") emitPlugin(scratch);

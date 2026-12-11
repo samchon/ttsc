@@ -13,6 +13,8 @@ import (
   "time"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  // The ordinary AutoMovie host links the Evidence contributor for its rules.
+  _ "github.com/samchon/ttsc/packages/evidence/native"
   "github.com/samchon/ttsc/packages/lint/linthost"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
