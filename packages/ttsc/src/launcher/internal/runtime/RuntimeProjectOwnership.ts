@@ -33,10 +33,10 @@ export namespace RuntimeProjectOwnership {
 
   interface Workspace {
     root: string;
-    included: readonly string[];
-    excluded: readonly string[];
+    includes: (manifest: string) => boolean;
   }
 
+  const packageManifests = ["package.json", "package.json5", "package.yaml"];
   const workspaceScopes = new Map<string, WorkspaceScope | null>();
   const preparedScopes = new Map<string, WorkspaceScope | null>();
 
@@ -50,7 +50,7 @@ export namespace RuntimeProjectOwnership {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical installed boundaries, package manifests and actual nearest configs drive selection without predicting plugin output.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and path traversal preserve case and alias behavior. Relative containment uses the shared native path predicate.
-   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares visited suffixes and reads each workspace manifest once. Only observed package directories are matched against the pattern lists. Only a cross-package candidate consults the nearest config lookup.
+   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares visited suffixes and compiles each workspace manifest's patterns once. It checks only manifests on observed ancestors without enumerating the workspace. Only a cross-package candidate consults the nearest config lookup.
    * @evidence contracts/performance.md#reuse-equivalent-work Cached directories and prepared config scopes share stable runtime package observations. Nearest config selection retains its own validation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config, plus the patterns from each reached workspace. Reads leave no open handle.
    */
@@ -100,13 +100,16 @@ export namespace RuntimeProjectOwnership {
     }
     for (let index = visited.length - 1; index >= 0; --index) {
       const current = visited[index]!;
-      if (
-        scope !== null &&
-        RuntimeFilesystem.isFile(path.join(current, "package.json"))
-      ) {
+      const manifests =
+        scope === null
+          ? []
+          : packageManifests.filter((file) =>
+              RuntimeFilesystem.isFile(path.join(current, file)),
+            );
+      if (scope !== null && manifests.length !== 0) {
         scope = {
           workspace: scope.workspace,
-          packageRoot: workspaceIncludes(scope.workspace, current)
+          packageRoot: workspaceIncludes(scope.workspace, current, manifests)
             ? current
             : null,
         };
@@ -128,31 +131,47 @@ export namespace RuntimeProjectOwnership {
           packages.some((pattern) => typeof pattern !== "string"))
       )
         return null;
+      const picomatch = require("picomatch") as (
+        patterns: string[],
+        options: { posix: true },
+      ) => (file: string) => boolean;
       const included: string[] = [];
       const excluded: string[] = [];
       for (const pattern of (packages ?? []) as string[]) {
-        const negated = pattern.startsWith("!");
-        const normalized = path.posix.normalize(
-          negated ? pattern.slice(1) : pattern,
-        );
-        // pnpm accepts directory patterns with a trailing slash.
-        (negated ? excluded : included).push(normalized.replace(/\/$/, ""));
+        const negated = pattern.startsWith("!") && pattern[1] !== "(";
+        const normalized = path.posix
+          .normalize(negated ? pattern.slice(1) : pattern)
+          .replace(/\/$/, "");
+        // pnpm expands globs against each supported manifest name before
+        // tinyglobby matches the paths. The same matcher can test just the
+        // ancestors already visited by the runtime's ownership lookup.
+        // https://github.com/pnpm/pnpm/blob/v10.6.4/fs/find-packages/src/index.ts
+        const target = negated ? excluded : included;
+        for (const manifest of packageManifests)
+          target.push(`${normalized}/${manifest}`);
       }
-      return { root, included, excluded };
+      const include = picomatch(included, { posix: true });
+      const exclude = picomatch(excluded, { posix: true });
+      return {
+        root,
+        includes: (manifest) => include(manifest) && !exclude(manifest),
+      };
     } catch {
       return null;
     }
   }
 
-  function workspaceIncludes(workspace: Workspace, directory: string): boolean {
+  function workspaceIncludes(
+    workspace: Workspace,
+    directory: string,
+    manifests: readonly string[],
+  ): boolean {
     if (directory === workspace.root) return true;
     const segments = path.relative(workspace.root, directory).split(path.sep);
     if (segments.includes("bower_components")) return false;
     const relative = segments.join("/");
-    const matches = (pattern: string) =>
-      path.posix.matchesGlob(relative, pattern);
-    return (
-      workspace.included.some(matches) && !workspace.excluded.some(matches)
+    return manifests.some((manifest) =>
+      workspace.includes(`${relative}/${manifest}`),
     );
   }
 

@@ -139,7 +139,7 @@ export namespace RuntimeManifestRegistry {
    * A manifest's prepared root is matched first, by its recorded source, so a
    * root keeps precedence over other preparations. The optional predicate
    * qualifies output from other roots. Every match, including the prepared
-   * root, root, requires the ownership index's actual compiler output-to-source
+   * root, requires the ownership index's actual compiler output-to-source
    * observations and physical source identity. A file no manifest compiled gets
    * `null` and belongs to another lane, however many emitted files share its
    * name. Producer observations and immutable emit are trusted preparation
