@@ -23,7 +23,7 @@
     "README.md",
     "lib",
     "native/*.go",
-    "!native/*_test.go"
+    "!**/*_test.go"
   ],
   "scripts": {
     "build": "rimraf lib && tsc",

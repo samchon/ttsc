@@ -154,7 +154,8 @@
     "src",
     "targets",
     "tools",
-    "utility"
+    "utility",
+    "!**/*_test.go"
   ],
   "keywords": [
     "tsgo",

@@ -36,7 +36,8 @@
     "linthost",
     "plugin",
     "rule",
-    "src"
+    "src",
+    "!**/*_test.go"
   ],
   "peerDependencies": {
     "ttsc": "workspace:^"

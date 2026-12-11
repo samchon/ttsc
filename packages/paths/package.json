@@ -29,7 +29,8 @@
     "src",
     "go.mod",
     "plugin/main.go",
-    "plugin/paths.go"
+    "plugin/paths.go",
+    "!**/*_test.go"
   ],
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",

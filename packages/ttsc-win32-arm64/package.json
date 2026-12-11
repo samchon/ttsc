@@ -2,8 +2,12 @@
   "name": "@ttsc/win32-arm64",
   "version": "0.39.9",
   "description": "Windows arm64 native ttsc/ttscserver binaries and bundled Go compiler for ttsc.",
-  "os": ["win32"],
-  "cpu": ["arm64"],
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "arm64"
+  ],
   "scripts": {
     "evidence": "evidence",
     "build": "node ../ttsc/build/platform-package.cjs"
@@ -14,7 +18,12 @@
   },
   "author": "Jeongho Nam",
   "license": "MIT",
-  "files": ["bin", "package.json", "README.md"],
+  "files": [
+    "bin",
+    "package.json",
+    "README.md",
+    "!**/*_test.go"
+  ],
   "publishConfig": {
     "access": "public"
   },
