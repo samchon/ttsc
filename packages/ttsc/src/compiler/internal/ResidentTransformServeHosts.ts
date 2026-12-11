@@ -15,9 +15,10 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * the per-invocation ones match an earlier generation, a resident host answers
  * instead, as `tsc --watch` keeps one compiler across changes: the generation's
  * own arguments and per-invocation variables (the temporary directories and the
- * compilation-snapshot document) travel with its request, and the answer is the
- * one-shot run's. The binary is identified by its path and its file identity,
- * so a rebuilt binary gets a new host.
+ * compilation snapshot) travel with its request. Generated utility hosts also
+ * receive the linked manifest in argv and semantic config with each request.
+ * The binary is identified by its path and its file identity, so a rebuilt
+ * binary gets a new host.
  *
  * {@link run} resolves `undefined` instead of an answer when the host for the
  * key is answering another generation, or dies; the caller then runs the
@@ -44,6 +45,11 @@ export namespace ResidentTransformServeHosts {
     "TMP",
     "TMPDIR",
     "TTSC_COMPILATION_SNAPSHOT",
+  ] as const;
+
+  const LINKED_REQUEST_SCOPED = [
+    ...REQUEST_SCOPED,
+    "TTSC_SEMANTIC_CONFIG_PATH",
   ] as const;
 
   /** Most hosts alive at once, the bound the transform worker pool keeps. */
@@ -76,8 +82,53 @@ export namespace ResidentTransformServeHosts {
 
     /** The command's complete environment. */
     env: NodeJS.ProcessEnv;
+
+    /** Generated utility hosts install the linked manifest from each command. */
+    linkedProjects?: boolean;
   }
 
+  /**
+   * Split one command into the reusable process identity and the request's
+   * environment. Generated utility hosts install their manifest from argv.
+   *
+   * @evidence contracts/common.md#principled-implementation Every process input except the explicit request fields participates in the invocation key.
+   * @evidence contracts/common.md#clear-and-simple-design The same preparation returns the key and both environment layers to the dispatcher.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only generated utility commands omit the duplicated manifest. An unidentifiable executable falls back to one-shot dispatch.
+   * @evidence contracts/common.md#meaningful-documentation The comment describes what crosses the request boundary.
+   * @evidence contracts/portability.md#os-neutral-implementation The native environment helper handles Windows aliases and the spawn-inherited Windows variables.
+   * @evidence contracts/performance.md#efficient-algorithms One binary stat and one sort of the process environment produce the key.
+   * @evidence contracts/performance.md#reuse-equivalent-work Request-local fields can vary without forcing another equivalent compiler process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned strings and copied environment. No process starts during preparation.
+   */
+  export function prepare(call: ICall) {
+    const env: NodeJS.ProcessEnv = { ...call.env };
+    if (process.platform === "win32")
+      // The one-shot spawn would receive these from this process when its
+      // environment omits them; name them so the host and each request see
+      // the same values. This thread's environment is the process's own.
+      for (const name of WINDOWS_SPAWN_INHERITED)
+        if (SidecarEnvironment.read(env, name) === undefined)
+          SidecarEnvironment.write(env, name, process.env[name]);
+    const environment: Record<string, string | null> = {};
+    if (call.linkedProjects)
+      SidecarEnvironment.write(env, "TTSC_LINKED_PLUGINS_JSON", undefined);
+    for (const name of call.linkedProjects
+      ? LINKED_REQUEST_SCOPED
+      : REQUEST_SCOPED) {
+      environment[name] = SidecarEnvironment.read(env, name) ?? null;
+      SidecarEnvironment.write(env, name, undefined);
+    }
+    SidecarEnvironment.write(env, BATCH_ENV, undefined);
+    try {
+      return {
+        key: invocationKey(call.binary, call.cwd, env),
+        env,
+        environment,
+      };
+    } catch {
+      return undefined;
+    }
+  }
   /**
    * Answer one generation from a resident host, or resolve `undefined` for the
    * caller to run the one-shot command.
@@ -94,26 +145,9 @@ export namespace ResidentTransformServeHosts {
   export async function run(
     call: ICall,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
-    const env: NodeJS.ProcessEnv = { ...call.env };
-    if (process.platform === "win32")
-      // The one-shot spawn would receive these from this process when its
-      // environment omits them; name them so the host and each request see
-      // the same values. This thread's environment is the process's own.
-      for (const name of WINDOWS_SPAWN_INHERITED)
-        if (SidecarEnvironment.read(env, name) === undefined)
-          SidecarEnvironment.write(env, name, process.env[name]);
-    const environment: Record<string, string | null> = {};
-    for (const name of REQUEST_SCOPED) {
-      environment[name] = SidecarEnvironment.read(env, name) ?? null;
-      SidecarEnvironment.write(env, name, undefined);
-    }
-    SidecarEnvironment.write(env, BATCH_ENV, undefined);
-    let key: string;
-    try {
-      key = invocationKey(call.binary, call.cwd, env);
-    } catch {
-      return undefined;
-    }
+    const prepared = prepare(call);
+    if (!prepared) return undefined;
+    const { key, env, environment } = prepared;
     let entry = HOSTS.get(key);
     if (entry !== undefined && !entry.host.alive) {
       retire(key, entry);

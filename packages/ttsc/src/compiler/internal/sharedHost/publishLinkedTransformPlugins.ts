@@ -13,7 +13,8 @@ import { SidecarEnvironment } from "./SidecarEnvironment";
  * per-invocation state the spawning host owns, the rule the forwarded tsgo
  * payload already follows. A caller that named the variable explicitly keeps
  * it. The file transform plan and linked check toggle also belong to the
- * current invocation and may come only from its caller.
+ * current invocation and may come only from its caller. A command that already
+ * serialized this exact linked list can pass its manifest string directly.
  *
  * @evidence contracts/common.md#principled-implementation A selected linked list supplies the manifest. Otherwise each channel comes from the current caller, so an outer host's analysis and transform settings cannot steer a new invocation.
  * @evidence contracts/common.md#clear-and-simple-design Publication delegates the wire shape to NativePluginArguments and native name identity to the environment boundary; this helper owns only which invocation may supply the manifest.
@@ -28,14 +29,16 @@ import { SidecarEnvironment } from "./SidecarEnvironment";
 export function publishLinkedTransformPlugins(
   env: NodeJS.ProcessEnv,
   callerEnv: NodeJS.ProcessEnv | undefined,
-  linked: readonly ITtscLoadedNativePlugin[],
+  linked: readonly ITtscLoadedNativePlugin[] | string,
 ): void {
   SidecarEnvironment.write(
     env,
     LINKED_PLUGINS_ENV,
-    linked.length !== 0
-      ? NativePluginArguments.serializeNativePlugins(linked)
-      : SidecarEnvironment.read(callerEnv, LINKED_PLUGINS_ENV),
+    typeof linked === "string"
+      ? linked
+      : linked.length !== 0
+        ? NativePluginArguments.serializeNativePlugins(linked)
+        : SidecarEnvironment.read(callerEnv, LINKED_PLUGINS_ENV),
   );
   for (const option of LINKED_PLUGIN_OPTIONS)
     SidecarEnvironment.write(

@@ -341,6 +341,9 @@ type Program struct {
   FS                  vfs.FS
   compilationSnapshot *compilationSnapshotFS
   inputObserver       *inputObservationFS
+  sourceInputs        *inputObservationFS
+  sourceTransforms    []sourceTransformPlugin
+  projectedSources    []*ast.SourceFile
 
   // SourcePreamble is the injected text used when correcting authored positions.
   SourcePreamble string
@@ -385,6 +388,15 @@ type Program struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This input value does not establish whether loaded work can be shared.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value does not acquire or release the filesystem or checker resources it references.
 type LoadProgramOptions struct {
+  // LinkedPlugins supplies the command's decoded manifest. A nil pointer
+  // requests environment discovery. The entries belong to this load.
+  LinkedPlugins *[]PluginEntry
+
+  // SourceOutput allows a serial resident source printer to reuse a checked
+  // Program. Only plugins that project immutable trees qualify. JS and
+  // declaration emit must continue to use the ordinary Program hooks.
+  SourceOutput bool
+
   // ForceEmit clears noEmit and emitDeclarationOnly for this load.
   ForceEmit bool
 
@@ -486,11 +498,10 @@ func (p *Program) lends() bool {
 }
 
 // astsClean reports whether every AST p parsed still holds what the compiler
-// parsed: no check plugin answers by mutation, and no ProgramPlugin was
-// applied. Applying linked plugins runs only ProgramPlugins, so an apply
-// without one leaves the ASTs as parsed.
+// parsed. Source projections write to separate trees. Other programs can
+// lend only before a ProgramPlugin runs and without mutating checks.
 func (p *Program) astsClean() bool {
-  return !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+  return p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
 }
 
 // CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
@@ -510,7 +521,7 @@ func (p *Program) CanLend() bool {
 }
 
 // ReleaseContentMappers stops the project's content-mapper processes, as
-// Close does, and keeps the rest of the Program. A resident host calls it on a
+// Close does. It also discards any completed source projection. A resident host calls it on a
 // Program it keeps only to lend (LoadProgramOptions.LendFrom) once the
 // invocation that loaded it has answered. Such a Program loads no file again,
 // lending never takes a content-mapped file, and every load opens its own
@@ -519,14 +530,15 @@ func (p *Program) CanLend() bool {
 // stops them, rather than when the host ends, which can be much later.
 //
 // @evidence contracts/common.md#principled-implementation The mapper project and host are released exactly as Close releases them; the parsed files, checker lease and incremental diagnostics a later load borrows are untouched, and no later use of the Program reaches a mapper.
-// @evidence contracts/common.md#clear-and-simple-design One method detaches the one field Close would release for mappers, so Close later releases only the rest.
+// @evidence contracts/common.md#clear-and-simple-design The resident host retires invocation-only source projections and mapper processes together before retaining the checked generation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Mapper shutdown is the upstream project's and host's own Close, not a killed process, so each mapper receives closeProject as it does at the end of a one-shot run.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the caller, why the mappers have no later use and when they stop.
 // @evidence contracts/portability.md#os-neutral-implementation Mapper shutdown uses the shim's os/exec boundary.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Release closes two handles and chooses no algorithm.
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Every mapper process of the Program stops before the call returns; Close afterwards releases the checker lease and snapshot owner only. TypeScript 7.0 has no mappers, so the call releases nothing there.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
+  p.projectedSources, p.sourceTransforms = nil, nil
   hosts := p.hosts
   p.hosts = nil
   return hosts.Close()
@@ -548,6 +560,7 @@ func (p *Program) Close() error {
   p.incremental = nil
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   p.InvalidateLinkedDiagnostics()
+  p.plugins.checkState = nil
   if p.checkerRelease != nil {
     p.checkerRelease()
     p.checkerRelease = nil
@@ -708,22 +721,20 @@ func parseTsgoArgs(args []string, host shimcompiler.CompilerHost, cwd tspath.Roo
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Construction creates a new compiler generation and does not coordinate reuse across callers.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned native Program transfers parsed trees, resolution state and checker-pool ownership to its caller without a byte cap here; acquiring a checker lease is a later LoadProgram responsibility, and releasing that lease does not reclaim all caller-reachable Program state.
 func CreateProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost) (*shimcompiler.Program, []Diagnostic, error) {
-  return createProgramFromConfig(parsed, host, false)
-}
-
-func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost, pooled bool) (*shimcompiler.Program, []Diagnostic, error) {
   if parsed == nil {
     return nil, nil, fmt.Errorf("driver: nil parsed command line")
   }
-  if !pooled {
-    forceSingleChecker(parsed)
-  }
+  forceSingleChecker(parsed)
+  return createProgramFromConfig(parsed, host), nil, nil
+}
+
+func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost) *shimcompiler.Program {
   opts := shimcompiler.NewProgramOptions(parsed, host, true)
   p := shimcompiler.NewProgram(opts)
   if p != nil {
     e2etrace.Program("program-construction", "driver-create", "constructor-returned", false, p)
   }
-  return p, nil, nil
+  return p
 }
 
 // forceSingleChecker pins the TypeScript-Go checker pool to a single checker.
@@ -786,7 +797,7 @@ func (p *Program) requireSingleCheckerForEmit() error {
 // @evidence contracts/common.md#meaningful-documentation Native prose and options document one-shot load, path anchoring, batch hook behavior, force overrides and checker ownership under documentation-skill guidance.
 // @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution uses filepath/tspath and the chosen VFS provides actual case and path capabilities; semantic wrapper ownership uses an explicit config path.
 // @evidence contracts/performance.md#efficient-algorithms One load composes plugin/preamble work, config/CLI parsing, native Program processing and checker acquisition with VFS observation. A requested failed-load graph additionally snapshots, projects and sorts the observed predicate population and invokes the caller's sink. An enabled snapshot also parses the preceding full document and publishes its dirty complete captured population. Read-text hashing runs on each observed read, including repeated reads; config/source bytes, native resolution and directory work, plugin callbacks and retained observation maps govern cost rather than only facade construction.
-// @evidence contracts/performance.md#reuse-equivalent-work An enabled private document shares first-read answers only across sequential stages of its invocation; fresh invocations start empty. Session and resident hosts retain ownership of cross-request Program reuse.
+// @evidence contracts/performance.md#reuse-equivalent-work Each invocation snapshot shares first reads across stages. A serial source host can retain a checked Program when fresh compiler options, root order and replayed observations agree. Failed replay feeds the same snapshot into construction.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Errors before checker acquisition return no lease; an optional synchronous sink receives call-owned recovery metadata once after observation starts. Successful loading transfers checker and mapper ownership plus input/plugin ledgers to Program; Close releases owned native resources and detaches snapshot publication; FS/caller reachability controls captured-memory lifetime, and the invocation coordinator removes transport storage.
 func LoadProgram(cwd, tsconfigPath string, options LoadProgramOptions) (program *Program, diagnostics []Diagnostic, loadError error) {
   return loadProgram(cwd, tsconfigPath, options, true)
@@ -803,7 +814,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if err != nil {
     return nil, nil, err
   }
-  pluginState, err := loadLinkedPluginState(cwd, tsconfigPath)
+  pluginState, err := loadLinkedPluginState(cwd, tsconfigPath, options.LinkedPlugins)
   if err != nil {
     return nil, nil, err
   }
@@ -839,6 +850,10 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
           program = nil
         }
         loadError = errors.Join(loadError, fmt.Errorf("compilation snapshot publication: %w", err))
+      } else if program != nil && program.sourceInputs != nil {
+        // Transfer a reused compiler's backing store only after publication.
+        // A failed load leaves the lender on its previous snapshot.
+        program.sourceInputs.FS = snapshot
       }
     }()
   }
@@ -911,6 +926,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
       return nil, diags, nil
     }
   }
+  if scopes := pluginState.transformScopes; scopes != nil && scopes.Default != nil && !scopes.inactive {
+    scopes.validateProjects(parsed, fs, commandLine)
+  }
   if options.ForceNoEmit {
     forceNoEmit(parsed)
   }
@@ -930,32 +948,53 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
 
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
+  if !pooled {
+    forceSingleChecker(parsed)
+  }
   hosts := shimcompiler.NewProjectHosts(parsed)
-  host = projectHost(hosts, cwd, fs)
-  var onProgramBound func()
-  if allowBatch {
-    onProgramBound = beginBatchOnce()
+  var sourceTransforms []sourceTransformPlugin
+  if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil && options.SourcePreamble == "" && len(parsed.ProjectReferences()) == 0 {
+    sourceTransforms = pluginState.sourceTransforms()
   }
-  constructionHost := host
-  var lender *Program
-  borrowedForCheck := false
-  if options.ParsedFiles != nil || options.LendFrom != nil {
-    if pluginState.keepsASTs() {
-      lender = options.LendFrom
-      if options.ParsedFiles != nil {
-        constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
-      }
-    } else if options.CheckLinkedPluginsOnly && options.LendFrom.lends() && !pluginState.hasMutatingCheckPlugins() {
-      lender = options.LendFrom
-      borrowedForCheck = true
+  var sourceInputs *inputObservationFS
+  var tsProgram *shimcompiler.Program
+  lender := options.LendFrom
+  if len(sourceTransforms) != 0 {
+    if lender.reuseSourceProgram(cwd, parsed, snapshot) {
+      sourceInputs, tsProgram, host = lender.sourceInputs, lender.TSProgram, lender.Host
+    } else {
+      sourceInputs = newInputObservationFS(snapshot)
+      host = DefaultHost(cwd, sourceInputs)
     }
+  } else {
+    host = projectHost(hosts, cwd, fs)
   }
-  constructionHost, endLending := lender.lend(constructionHost)
-  tsProgram, _, _ := createProgramFromConfig(parsed, constructionHost, pooled)
-  endLending()
-  if onProgramBound != nil && tsProgram != nil {
-    tsProgram.BindSourceFiles()
-    onProgramBound()
+  borrowedForCheck := false
+  reused := tsProgram != nil
+  if !reused {
+    var onProgramBound func()
+    if allowBatch {
+      onProgramBound = beginBatchOnce()
+    }
+    constructionHost := host
+    if options.ParsedFiles != nil || options.LendFrom != nil {
+      if sourceInputs != nil || pluginState.keepsASTs() {
+        if options.ParsedFiles != nil {
+          constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
+        }
+      } else if options.CheckLinkedPluginsOnly && options.LendFrom.lends() && !pluginState.hasMutatingCheckPlugins() {
+        borrowedForCheck = true
+      } else {
+        lender = nil
+      }
+    }
+    constructionHost, endLending := lender.lend(constructionHost)
+    tsProgram = createProgramFromConfig(parsed, constructionHost)
+    endLending()
+    if onProgramBound != nil && tsProgram != nil {
+      tsProgram.BindSourceFiles()
+      onProgramBound()
+    }
   }
   mapperDependencies, mapperDependencyError := hosts.Dependencies()
 
@@ -975,17 +1014,23 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     FS:                     fs,
     compilationSnapshot:    snapshot,
     inputObserver:          inputObserver,
+    sourceInputs:           sourceInputs,
+    sourceTransforms:       sourceTransforms,
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
     borrowedForCheck:       borrowedForCheck,
   }
   prog.plugins = pluginState
+  if reused {
+    prog.wholeDiagnosticsOf = tsProgram
+    inputObserver.mergeFrom(sourceInputs)
+  }
   // The lent files keep their per-file diagnostics, as a generation that
   // Session.Apply moves forward keeps them.
   if lender.lends() && prog.IncrementalDiagnostics() && lender.IncrementalDiagnostics() {
     prog.incremental = lender.incremental
   }
-  e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", false, tsProgram)
+  e2etrace.Program("program-load-outcome", "driver-create", "facade-installed", reused, tsProgram)
   loaded = true
   if programFiles != "" {
     writeProgramFiles(programFiles, tsProgram)
@@ -1188,6 +1233,9 @@ func (p *Program) SourceFiles() []*ast.SourceFile {
 // sourceFilesRaw returns the program's non-declaration source files without
 // running ApplyLinkedPlugins. Used internally to avoid a re-entrant apply.
 func (p *Program) sourceFilesRaw() []*ast.SourceFile {
+  if p != nil && p.projectedSources != nil {
+    return p.projectedSources
+  }
   out := make([]*ast.SourceFile, 0)
   if p == nil || p.TSProgram == nil {
     return out
@@ -1236,7 +1284,11 @@ func (p *Program) ApplyLinkedPlugins() error {
     p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that borrowed ASTs for read-only checks")
     return p.pluginsApplyErr
   }
-  p.pluginsApplyErr = p.plugins.apply(p)
+  if p.sourceInputs != nil {
+    p.pluginsApplyErr = p.projectSources()
+  } else {
+    p.pluginsApplyErr = p.plugins.apply(p)
+  }
   return p.pluginsApplyErr
 }
 
@@ -1586,6 +1638,9 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     }
   }
   if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
+    if p.sourceInputs != nil {
+      p.inputObserver.mergeFrom(p.sourceInputs)
+    }
     p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {

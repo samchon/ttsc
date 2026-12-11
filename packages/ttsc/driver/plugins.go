@@ -1032,36 +1032,54 @@ func RegisterPlugin(plugin any) {
   pluginRegistry = append(pluginRegistry, plugin)
 }
 
-// loadLinkedPluginState reads the linked-plugin manifest from the environment
-// and returns the hydrated state. Returns a zero-entry state (not an error)
-// when the environment variable is absent or empty.
-func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) {
-  input := strings.TrimSpace(os.Getenv(LinkedPluginsEnv))
+// ParsePluginEntries decodes a linked manifest in registration order. Blank
+// input means no manifest. An explicit empty list still participates in
+// validation of the caller's linked transform plan.
+//
+// @evidence contracts/common.md#principled-implementation JSON decoding targets PluginEntry directly, preserving positions and native JSON value types.
+// @evidence contracts/common.md#clear-and-simple-design The command line and environment use one decoder and add their own error context.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed input never becomes a partial registration list.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes absent input from a supplied empty manifest.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No paths or environment names are interpreted here.
+// @evidence contracts/performance.md#efficient-algorithms One JSON decode reads the supplied bytes and allocates the resulting entries and their configurations.
+// @evidence contracts/performance.md#reuse-equivalent-work A utility command passes its decoded entries to LoadProgram and uses their count for verbose reporting.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The invocation owns the returned list. The decoder holds no process-wide cache.
+func ParsePluginEntries(input string) ([]PluginEntry, error) {
+  input = strings.TrimSpace(input)
   if input == "" {
-    return linkedPluginState{
-      cwd:          cwd,
-      declarations: newPluginFileDeclarations(),
-      inputs:       newPluginHostInputScopes(),
-      tsconfig:     tsconfigPath,
-    }, nil
+    return nil, nil
   }
   var entries []PluginEntry
   if err := json.Unmarshal([]byte(input), &entries); err != nil {
-    return linkedPluginState{}, fmt.Errorf("ttsc driver: invalid %s: %w", LinkedPluginsEnv, err)
+    return nil, err
   }
-  scopes, err := loadLinkedTransformProjects(entries)
-  if err != nil {
-    return linkedPluginState{}, err
+  if entries == nil {
+    entries = []PluginEntry{}
   }
-  return linkedPluginState{
-    cwd:              cwd,
-    declarations:     newPluginFileDeclarations(),
-    entries:          entries,
-    inputs:           newPluginHostInputScopes(),
-    transformScopes:  scopes,
-    tsconfig:         tsconfigPath,
-    checkDiagnostics: os.Getenv(linkedCheckDiagnosticsEnv),
-  }, nil
+  return entries, nil
+}
+
+func loadLinkedPluginState(cwd, tsconfigPath string, prepared *[]PluginEntry) (linkedPluginState, error) {
+  state := linkedPluginState{
+    cwd:          cwd,
+    declarations: newPluginFileDeclarations(),
+    inputs:       newPluginHostInputScopes(),
+    tsconfig:     tsconfigPath,
+  }
+  var err error
+  if prepared != nil {
+    state.entries = *prepared
+  } else {
+    state.entries, err = ParsePluginEntries(os.Getenv(LinkedPluginsEnv))
+    if err != nil {
+      return linkedPluginState{}, fmt.Errorf("ttsc driver: invalid %s: %w", LinkedPluginsEnv, err)
+    }
+  }
+  if state.entries != nil {
+    state.transformScopes, err = loadLinkedTransformProjects(state.entries)
+    state.checkDiagnostics = os.Getenv(linkedCheckDiagnosticsEnv)
+  }
+  return state, err
 }
 
 // sourcePreamble calls SourcePreamble on every SourcePreamblePlugin in

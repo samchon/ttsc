@@ -71,9 +71,10 @@ func transformServeStderrFrame(nonce string) string {
 // process environment while it runs, so plugins and the processes they start
 // see the invocation's temporary directory, and is restored afterwards.
 //
-// Each request loads a fresh Program, as `tsc --watch` does for each change,
-// and the host keeps that Program for its project's next request when the
-// driver would lend it: the next load then takes every parsed file whose text
+// Each request loads fresh project and plugin state. Immutable source hooks
+// can project from the preceding checked Program when its options, ordered
+// roots and compiler input observations still agree. Otherwise the next load
+// constructs a Program and takes every eligible parsed file whose text
 // is unchanged, default libraries included, and upstream incremental
 // diagnostics recheck only the files an edit affects (#2011). A Program whose
 // linked plugins may have changed its ASTs lends nothing, so such a project
@@ -102,11 +103,11 @@ func transformServeStderrFrame(nonce string) string {
 //
 // @evidence contracts/common.md#principled-implementation One shared transformProject writes the envelope and diagnostics for both commands under the invocation's own arguments, environment and working directory, so a resident answer is the one-shot answer for the same inputs; reuse is the driver's text-proven lending, its text-proven parse cache and upstream's incremental diagnostics, all refused for ASTs a linked plugin may change.
 // @evidence contracts/common.md#clear-and-simple-design The loop decodes requests, scopes their environment and directory and frames answers; the state keys kept Programs by project; transformProject owns the generation and the driver owns reuse.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is cached: every request loads, checks and prints a fresh Program, and a malformed request or broken stream ends the host instead of answering for an unknown request.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Each request selects its own plugins and prints its own output. A malformed request or broken stream ends the host.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the scoped environment, the reuse rule, the projects one host serves and their shared parsing, the retained plugin state difference from a one-shot run, the batch hook and failure handling.
 // @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules; the working directory changes through os.Chdir to the request's native path.
 // @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
-// @evidence contracts/performance.md#reuse-equivalent-work A project's kept Program lends its unchanged parsed files and per-file diagnostics to its next request, and every project takes the files another parsed from the same text, under the driver's and upstream's proofs; nothing else is shared between requests.
+// @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. Other loads retain parsed-file and diagnostic lending under the driver's and upstream's proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
   if len(args) != 0 {
@@ -219,6 +220,10 @@ func (s *transformServeState) transform(project string, args []string, errOut io
     return 2, envelope.String()
   }
   opts.incrementalDiagnostics = true
+  // The generated client carries this manifest once in --plugins-json.
+  // Keep it visible to every hook, including those run after loading.
+  opts.residentTransform = true
+  defer setLinkedPluginManifest(opts.pluginsJSON)()
   opts.lendFrom = s.committed[project]
   if project != "" {
     if s.parsedFiles == nil {

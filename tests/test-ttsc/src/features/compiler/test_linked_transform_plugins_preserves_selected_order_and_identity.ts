@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { NativePluginArguments } from "../../../../../packages/ttsc/src/compiler/internal/build/NativePluginArguments";
+import { linkedNativeCheck } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/linkedNativeCheck";
 import { linkedTransformPlugins } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/linkedTransformPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 
@@ -57,6 +58,26 @@ export function test_linked_transform_plugins_preserves_selected_order_and_ident
   const all = NativePluginArguments.transformManifest(selected, true, check);
   assert.equal(encodings, 1);
   assert.equal(all.linked, all.argv);
+  const flags = [
+    "--tsconfig=b.json",
+    "--cwd=workspace",
+    "--project-root=workspace",
+  ];
+  const prefiltered = linkedNativeCheck.environment(
+    undefined,
+    flags,
+    "transform",
+  );
+  assert.deepEqual(
+    prefiltered,
+    linkedNativeCheck.environment(
+      undefined,
+      [flags[0]!, "--plugins-json=" + all.argv, ...flags.slice(1)],
+      "transform",
+    ),
+  );
+  assert.deepEqual(JSON.parse(prefiltered.TTSC_LINKED_LINT_ARGS!), flags);
+  assert.equal(prefiltered.TTSC_LINKED_CHECK_DIAGNOSTICS, "transform");
   const names = (text: string) =>
     (JSON.parse(text) as { name: string }[]).map((entry) => entry.name);
   assert.deepEqual(names(all.argv), ["first", "second", "check"]);

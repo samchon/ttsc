@@ -61,6 +61,7 @@ type hostOptions struct {
   // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
   // IncrementalDiagnostics; resident check-serve sets it (#2011).
   incrementalDiagnostics bool
+  residentTransform      bool
   // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
   // dropped Program, whose unchanged files its reload takes.
   lendFrom *driver.Program
@@ -708,8 +709,9 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     fmt.Fprintln(opts.stderr, err)
     return nil, nil, nil, false
   }
-  restoreEnv := setLinkedPluginManifest(opts.pluginsJSON)
-  defer restoreEnv()
+  if !opts.residentTransform {
+    defer setLinkedPluginManifest(opts.pluginsJSON)()
+  }
 
   prog, diags, err := driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
     ForceEmit:              opts.emit,
@@ -722,6 +724,8 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     FS:                     opts.fs,
     OnFailureInputs:        opts.failureInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
+    LinkedPlugins:          &entries,
+    SourceOutput:           opts.residentTransform,
     LendFrom:               opts.lendFrom,
     CheckLinkedPluginsOnly: opts.checkLinkedPluginsOnly,
     ParsedFiles:            opts.parsedFiles,
@@ -740,11 +744,8 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
 // PluginEntry. An empty or whitespace-only string is treated as "no plugins"
 // (returns nil, nil) rather than a JSON error.
 func parsePluginEntries(input string) ([]driver.PluginEntry, error) {
-  if strings.TrimSpace(input) == "" {
-    return nil, nil
-  }
-  var entries []driver.PluginEntry
-  if err := json.Unmarshal([]byte(input), &entries); err != nil {
+  entries, err := driver.ParsePluginEntries(input)
+  if err != nil {
     return nil, fmt.Errorf("ttsc utility: invalid --plugins-json: %w", err)
   }
   return entries, nil
@@ -756,7 +757,11 @@ func parsePluginEntries(input string) ([]driver.PluginEntry, error) {
 // intended to be called via defer immediately after setLinkedPluginManifest.
 func setLinkedPluginManifest(input string) func() {
   previous, existed := os.LookupEnv(driver.LinkedPluginsEnv)
-  if strings.TrimSpace(input) == "" {
+  empty := strings.TrimSpace(input) == ""
+  if empty && !existed || !empty && previous == input {
+    return func() {}
+  }
+  if empty {
     _ = os.Unsetenv(driver.LinkedPluginsEnv)
   } else {
     _ = os.Setenv(driver.LinkedPluginsEnv, input)
