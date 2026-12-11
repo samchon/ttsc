@@ -28,9 +28,9 @@ import { publishLinkedTransformPlugins } from "../../../../../packages/ttsc/src/
  *    invocation's linked list survive. Completion tokens are always cleared,
  *    including an explicit caller value in the descriptor environment.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls composeNativePluginEnv, inheritedSidecarEnv and publishLinkedTransformPlugins with an outer compiler, stale record root and invalid manifest, asserting exact selected compiler, removed inherited payload and snapshot, explicitly retained caller snapshot and caller/own store and linked-plugin contents.
+ * @evidence contracts/testing.md#behavioral-verification Calls composeNativePluginEnv, inheritedSidecarEnv and publishLinkedTransformPlugins with an outer compiler, stale record root and invalid manifest. Requires the selected compiler, correct snapshot and store, selected linked-plugin contents and current caller's analysis options.
  * @evidence contracts/testing.md#independent-expectations Literal outer, selected, caller and descriptor compiler identities establish invocation precedence independently of composition. The explicit authored plugin DTO establishes the linked list without reading it back as an expected result.
- * @evidence contracts/testing.md#distinguishing-cases Check and transform stages both reject stale inherited state; absent versus opened record store clears or replaces the inherited root. Caller compiler loses to selected compiler, explicit descriptor wins while absent descriptor selection preserves its inherited override, and caller-empty versus invocation-owned linked payloads remain distinct. A selected Node binary also overrides the outer binary without discovery.
+ * @evidence contracts/testing.md#distinguishing-cases Check and transform stages reject stale inherited state. The test distinguishes absent and opened record stores, explicit and inherited compiler selection, caller versus generated manifests, and explicit analysis options versus stale inherited ones.
  * @evidence contracts/testing.md#execution-ownership This named source unit invokes the real pure composer with already-layered environment and selected Node identity in its Node process. Production nativePluginEnv still owns executable runtime discovery; this case starts no subprocess, installs no consumer and restores each inherited environment mutation in finally.
  */
 export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest =
@@ -178,15 +178,29 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
         "with no explicit compiler the inherited override still applies",
       );
 
-      const named: NodeJS.ProcessEnv = { TTSC_LINKED_PLUGINS_JSON: "[]" };
+      const named: NodeJS.ProcessEnv = {
+        TTSC_LINKED_PLUGINS_JSON: "[]",
+        TTSC_LINKED_TRANSFORM_PROJECTS: "outer.json",
+        TTSC_LINKED_CHECK_DIAGNOSTICS: "outer",
+      };
       publishLinkedTransformPlugins(
         named,
-        { TTSC_LINKED_PLUGINS_JSON: "[]" },
+        {
+          TTSC_LINKED_PLUGINS_JSON: "[]",
+          TTSC_LINKED_TRANSFORM_PROJECTS: "current.json",
+          TTSC_LINKED_CHECK_DIAGNOSTICS: "1",
+        },
         [],
       );
       assert.equal(named.TTSC_LINKED_PLUGINS_JSON, "[]");
+      assert.equal(named.TTSC_LINKED_TRANSFORM_PROJECTS, "current.json");
+      assert.equal(named.TTSC_LINKED_CHECK_DIAGNOSTICS, "1");
 
-      const own: NodeJS.ProcessEnv = { TTSC_LINKED_PLUGINS_JSON: "{not json" };
+      const own: NodeJS.ProcessEnv = {
+        TTSC_LINKED_PLUGINS_JSON: "{not json",
+        TTSC_LINKED_TRANSFORM_PROJECTS: "outer.json",
+        TTSC_LINKED_CHECK_DIAGNOSTICS: "1",
+      };
       publishLinkedTransformPlugins(own, undefined, [
         {
           binary: "/selected/linked-host",
@@ -200,6 +214,8 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
       assert.deepEqual(JSON.parse(own.TTSC_LINKED_PLUGINS_JSON!), [
         { config: { transform: "x" }, name: "linked", stage: "transform" },
       ]);
+      assert.equal(own.TTSC_LINKED_TRANSFORM_PROJECTS, undefined);
+      assert.equal(own.TTSC_LINKED_CHECK_DIAGNOSTICS, undefined);
     } finally {
       restore("TTSC_COMPILATION_SNAPSHOT", saved.snapshot);
       restore("TTSC_TSGO_BINARY", saved.binary);
