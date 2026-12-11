@@ -602,22 +602,12 @@ export namespace BuildExecution {
         compilers,
         timing,
       );
-      const result = appendBuildOutput(
+      return completeNativeTransform(
         checked,
         compiled,
-        execution.projectRoot,
+        buildOptions,
+        execution,
       );
-      if (
-        compiled.status !== 0 &&
-        compiled.typeScriptDiagnosticsReported !== true
-      ) {
-        return appendTypeScriptDiagnosticsAfterPluginFailure(
-          result,
-          buildOptions,
-          execution,
-        );
-      }
-      return result;
     }
     if (
       buildOptions.forceEmitProvenance === true &&
@@ -712,6 +702,28 @@ export namespace BuildExecution {
       compilers,
       timing,
     );
+    return completeNativeTransform(checked, compiled, buildOptions, execution);
+  }
+
+  /**
+   * Merge a transform host's result with earlier checks. A failing host that
+   * did not report its complete compiler diagnostics needs a recovery check.
+   *
+   * @evidence contracts/common.md#principled-implementation The actual transform status and diagnostic acknowledgement decide whether to collect additional TypeScript diagnostics. Both phases report relative to the selected project root.
+   * @evidence contracts/common.md#clear-and-simple-design A shared completion step serves analysis, emit and resident transform results. The process caller retains transport and timing ownership.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A transform failure keeps its status. Only a complete report from that host can avoid recovery after a failure.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the merge and recovery boundary.
+   * @evidence contracts/portability.md#os-neutral-implementation The selected native project root anchors diagnostic paths. The delegated recovery check owns executable and argument resolution.
+   * @evidence contracts/performance.md#efficient-algorithms One result merge compares eligible reports from the two phases. Additional compiler work runs only for a failed response without a complete diagnostic acknowledgement.
+   * @evidence contracts/performance.md#reuse-equivalent-work A completed compiler report from the transform stands for the recovery diagnostic pass.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The merged result transfers to the caller and this step retains no process or historical reports.
+   */
+  export function completeNativeTransform(
+    checked: TtscBuildResult,
+    compiled: TtscBuildResult,
+    buildOptions: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+  ): TtscBuildResult {
     const result = appendBuildOutput(checked, compiled, execution.projectRoot);
     return compiled.status === 0 ||
       compiled.typeScriptDiagnosticsReported === true

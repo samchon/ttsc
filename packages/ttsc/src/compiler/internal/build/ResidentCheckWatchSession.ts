@@ -889,15 +889,12 @@ export class ResidentCheckWatchSession {
         )!),
     });
     if (fallen !== undefined) return fallen;
-    const result = appendBuildOutput(checked, compiled, execution.projectRoot);
-    return compiled.status === 0 ||
-      compiled.typeScriptDiagnosticsReported === true
-      ? result
-      : BuildExecution.appendTypeScriptDiagnosticsAfterPluginFailure(
-          result,
-          options,
-          execution,
-        );
+    return BuildExecution.completeNativeTransform(
+      checked,
+      compiled,
+      options,
+      execution,
+    );
   }
 
   /**
