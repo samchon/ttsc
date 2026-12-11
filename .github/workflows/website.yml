@@ -55,8 +55,11 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
+      # The chart compiler uses the runner's ttsc host. The playground
+      # needs the browser packages. Release builds cover all platforms.
+      - name: Build website dependencies
         id: build
+        run: pnpm --filter ttsc --filter @ttsc/linux-x64 --filter @ttsc/wasm --filter @ttsc/playground -r build
       - name: Compile benchmark chart renderer
         working-directory: benchmarks/evidence
         run: node ../../packages/ttsc/lib/launcher/ttsc.js --project tsconfig.json --noEmit false --outDir lib
