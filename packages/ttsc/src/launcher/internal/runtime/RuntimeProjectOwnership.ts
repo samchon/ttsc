@@ -27,8 +27,14 @@ export namespace RuntimeProjectOwnership {
 
   /** The local package namespace inside one pnpm workspace. */
   interface WorkspaceScope {
-    workspace: string;
+    workspace: Workspace;
     packageRoot: string | null;
+  }
+
+  interface Workspace {
+    root: string;
+    included: readonly string[];
+    excluded: readonly string[];
   }
 
   const workspaceScopes = new Map<string, WorkspaceScope | null>();
@@ -39,14 +45,14 @@ export namespace RuntimeProjectOwnership {
    * with its own compiler config. `real` is the physical source path. Package
    * and workspace boundaries are stable for the runtime process.
    *
-   * @evidence contracts/common.md#principled-implementation Both sides must share the same pnpm root, the source must cross a package boundary, and its nearest compiler config must be within that package.
+   * @evidence contracts/common.md#principled-implementation Both sides share a pnpm workspace. The source crosses a package boundary selected by its manifest and the nearest compiler config is within that package.
    * @evidence contracts/common.md#clear-and-simple-design This predicate owns the exception to checked build selection. The ordinary dependency lane still resolves project references and builds its own output.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical installed boundaries, package manifests and actual nearest configs drive selection without predicting plugin output.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and path traversal preserve case and alias behavior. Relative containment uses the shared native path predicate.
-   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares each visited suffix. Only a cross-package candidate consults the nearest config lookup.
+   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares visited suffixes and reads each workspace manifest once. Only observed package directories are matched against the pattern lists. Only a cross-package candidate consults the nearest config lookup.
    * @evidence contracts/performance.md#reuse-equivalent-work Cached directories and prepared config scopes share stable runtime package observations. Nearest config selection retains its own validation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config with no additional handles.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config, plus the patterns from each reached workspace. Reads leave no open handle.
    */
   export function hasWorkspaceDependencyConfig(
     real: string,
@@ -84,8 +90,10 @@ export namespace RuntimeProjectOwnership {
       }
       visited.push(current);
       if (isInstalledDirectory(current)) break;
-      if (RuntimeFilesystem.isFile(path.join(current, "pnpm-workspace.yaml"))) {
-        scope = { workspace: current, packageRoot: null };
+      const manifest = path.join(current, "pnpm-workspace.yaml");
+      if (RuntimeFilesystem.isFile(manifest)) {
+        const workspace = readWorkspace(current, manifest);
+        if (workspace !== null) scope = { workspace, packageRoot: null };
         break;
       }
       if (path.dirname(current) === current) break;
@@ -96,11 +104,54 @@ export namespace RuntimeProjectOwnership {
         scope !== null &&
         RuntimeFilesystem.isFile(path.join(current, "package.json"))
       ) {
-        scope = { workspace: scope.workspace, packageRoot: current };
+        scope = {
+          workspace: scope.workspace,
+          packageRoot: workspaceIncludes(scope.workspace, current)
+            ? current
+            : null,
+        };
       }
       workspaceScopes.set(current, scope);
     }
     return scope;
+  }
+
+  function readWorkspace(root: string, manifest: string): Workspace | null {
+    try {
+      const { parse } = require("yaml") as typeof import("yaml");
+      const packages: unknown = parse(
+        fs.readFileSync(manifest, "utf8"),
+      )?.packages;
+      if (
+        packages !== undefined &&
+        (!Array.isArray(packages) ||
+          packages.some((pattern) => typeof pattern !== "string"))
+      )
+        return null;
+      const included: string[] = [];
+      const excluded: string[] = [];
+      for (const pattern of (packages ?? []) as string[]) {
+        if (pattern.startsWith("!"))
+          excluded.push(path.posix.normalize(pattern.slice(1)));
+        else included.push(path.posix.normalize(pattern));
+      }
+      return { root, included, excluded };
+    } catch {
+      return null;
+    }
+  }
+
+  function workspaceIncludes(workspace: Workspace, directory: string): boolean {
+    if (directory === workspace.root) return true;
+    const relative = path
+      .relative(workspace.root, directory)
+      .split(path.sep)
+      .join("/");
+    const matches = (pattern: string) =>
+      path.posix.matchesGlob(relative, pattern);
+    return (
+      workspace.included.some(matches) && !workspace.excluded.some(matches)
+    );
   }
 
   /**

@@ -485,6 +485,9 @@ importers:
       cjs-module-lexer:
         specifier: 2.2.1
         version: 2.2.1
+      yaml:
+        specifier: catalog:utils
+        version: 2.9.0
     devDependencies:
       '@types/node':
         specifier: catalog:utils

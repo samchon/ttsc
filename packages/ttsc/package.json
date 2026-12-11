@@ -114,7 +114,8 @@
   "homepage": "https://ttsc.dev",
   "dependencies": {
     "acorn": "8.16.0",
-    "cjs-module-lexer": "2.2.1"
+    "cjs-module-lexer": "2.2.1",
+    "yaml": "catalog:utils"
   },
   "peerDependencies": {
     "typescript": ">=6.0.0 || >=7.1.0-0"

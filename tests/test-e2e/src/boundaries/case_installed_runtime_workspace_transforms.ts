@@ -11,17 +11,17 @@ import { isOrdinarilyClosedReadonlyLauncher } from "../../../utils/src/isOrdinar
  * source.
  *
  * 1. Link a package with a strip transform into an untransformed consumer.
- * 2. Import one source by its package name and another by its relative path.
+ * 2. Import members by name and relative path, and import an excluded package.
  * 3. Check cold and warm output, disabled plugins and explicit entry selection.
  *
  * @evidence contracts/testing.md#behavioral-verification An installed ttsx launcher and Node execute both dependency modules. The source's observable debug statements distinguish the owning transform from the consumer's plain output.
  * @evidence contracts/testing.md#independent-expectations Authored markers and result values give separate expectations for transformed dependency code, ordinary entry code and disabled plugins.
- * @evidence contracts/testing.md#distinguishing-cases CommonJS and ESM use linked and relative imports, cold and warm cache runs, and disabled transforms. An explicit project also opens the linked source as the entry without adopting the dependency's config.
+ * @evidence contracts/testing.md#distinguishing-cases CommonJS and ESM use linked and relative imports, cold and warm cache runs, and disabled transforms. An excluded package keeps the entry emit. An explicit project also opens the linked source as the entry with the selected config.
  * @evidence contracts/testing.md#execution-ownership The installed runtime project-ownership boundary supplies the candidate launcher. Each configuration uses its own fixture and cache.
  * @evidence contracts/e2e.md#necessary-boundary Real compiler emission, plugin execution, module resolution and warm reuse span independent processes.
  * @evidence contracts/e2e.md#shared-execution Both module formats share the candidate installation and private cache. Project identity keeps their output separate while native host builds can reuse their Go inputs.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The case owns a fresh directory, native junctions and private cache. Cleanup unlinks the junctions before removing the directory. An unresolved launcher retains its fixture.
- * @evidence contracts/e2e.md#preserved-coverage Both resolved dependency coordinates run their owning transform, while entry execution and explicit plugin disablement keep their declared policy.
+ * @evidence contracts/e2e.md#preserved-coverage Both member imports run their owning transform. The excluded package and entry use the entry emit. Explicit plugin disablement retains the source statements.
  */
 export function case_installed_runtime_workspace_transforms(input: {
   project: string;
@@ -37,7 +37,7 @@ export function case_installed_runtime_workspace_transforms(input: {
       const workspace = path.join(root, type);
       const options = { target: "ES2022", module: "NodeNext", types: [] };
       TestProject.writeFiles(workspace, {
-        "pnpm-workspace.yaml": "packages:\n  - app\n  - engine\n",
+        "pnpm-workspace.yaml": "packages: ['*', '!tooling']\n",
         "app/package.json": JSON.stringify({ name: "app", type }),
         "app/tsconfig.json": JSON.stringify({
           compilerOptions: options,
@@ -46,6 +46,7 @@ export function case_installed_runtime_workspace_transforms(input: {
         "app/main.ts": [
           'import { linked } from "workspace-engine";',
           'import { relative } from "../engine/relative.js";',
+          'import "../tooling/config.js";',
           'console.debug("entry");',
           "console.log(linked + relative);",
         ].join("\n"),
@@ -67,6 +68,16 @@ export function case_installed_runtime_workspace_transforms(input: {
         "engine/relative.ts":
           'console.debug("relative"); export const relative = 22;',
         "engine/relative.js": 'throw Error("stale JavaScript");',
+        "tooling/package.json": JSON.stringify({ name: "tooling", type }),
+        "tooling/tsconfig.json": JSON.stringify({
+          compilerOptions: {
+            ...options,
+            plugins: [{ transform: "@ttsc/strip" }],
+          },
+          files: ["config.ts"],
+        }),
+        "tooling/strip.config.json": '{"calls":["console.debug"]}',
+        "tooling/config.ts": 'console.debug("tooling"); export {};',
       });
       const link = (target: string, name: string): void => {
         const destination = path.join(workspace, "node_modules", name);
@@ -119,8 +130,8 @@ export function case_installed_runtime_workspace_transforms(input: {
             run === "explicit"
               ? ["linked"]
               : run === "disabled"
-                ? ["linked", "relative", "entry", "42"]
-                : ["entry", "42"],
+                ? ["linked", "relative", "tooling", "entry", "42"]
+                : ["tooling", "entry", "42"],
           );
         } catch (error) {
           failures.push(new Error(`${type} ${run}`, { cause: error }));
