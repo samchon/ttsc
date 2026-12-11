@@ -17,10 +17,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Plan the emitted files of an entry with and without its own registration.
  * 2. Change an owner's config, add a nearer one and change workspace membership.
  * 3. Check exact registration order, host counts, skipped work and watch inputs.
- * 4. Remove other packages and the workspace and check discovery stops.
+ * 4. Remove and restore the workspace. Reject a second owner and retry.
  *
  * @evidence contracts/testing.md#behavioral-verification The planner reads real workspace manifests and configs. Injected load and build callbacks inspect the actual serialized native plan without launching a compiler.
- * @evidence contracts/testing.md#independent-expectations Package layout and authored plugin labels determine the expected chain and registration positions. All calls are counted outside the planner.
+ * @evidence contracts/testing.md#independent-expectations Package layout and authored plugin labels determine the expected chain and registration positions. A failed registration must preserve both config hashes for watch recovery.
  * @evidence contracts/testing.md#distinguishing-cases Empty and linked entries, repeated options, unchanged and moved owners, a removed source and disabled plugins exercise distinct dispatch decisions. Forwarding a flag with no other package must skip listing. Removing the workspace must drop package observations.
  * @evidence contracts/testing.md#execution-ownership The unit runner owns temporary project files and awaits the planner and watch handoffs. No Go build or CLI child is started.
  */
@@ -71,14 +71,15 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
       }
     | undefined;
   let labels: unknown[] = [];
+  let publications: (readonly string[])[] = [];
   const run = (
     plugins: ITtscLoadedNativePlugin[],
     files?: string[],
-    mode?: "disabled" | "reject" | "forward",
+    mode?: "disabled" | "reject" | "forward" | "rejectSecond",
   ) => {
     plan = undefined;
     labels = [];
-    let published: readonly string[] = [];
+    publications = [];
     return WatchInputPublication.runAsync(
       WorkspaceTransformPlan.emit(
         {
@@ -89,9 +90,12 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
           },
           onWorkspaceSources: async (directories) => {
             await Promise.resolve();
-            if (mode === "reject")
+            if (
+              mode === "reject" ||
+              (mode === "rejectSecond" && publications.length)
+            )
               throw new Error("source registration rejected");
-            published = directories;
+            publications.push(directories);
           },
         },
         execution,
@@ -104,7 +108,7 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
           },
           *load(tsconfig, publish) {
             yield publish?.([source]);
-            assert.deepEqual(published, [source]);
+            assert.ok(publications.at(-1)?.includes(source));
             ++calls.loads;
             const project = readProjectConfig({ tsconfig });
             return {
@@ -196,5 +200,25 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
       package: observed[path.join(root, "package.json")],
     },
     { emptyListings: 1, manifest: "missing", package: undefined },
+  );
+
+  fs.writeFileSync(manifest, "packages:\n  - packages/*\n");
+  const sibling = path.join(path.dirname(tsconfig), "sibling.ts");
+  fs.writeFileSync(sibling, "export {};");
+  const files = [entry, sibling, engine];
+  await assert.rejects(run([], files, "rejectSecond"), /registration rejected/);
+  const afterFailure = [observed[tsconfig], observed[nested]];
+  fs.writeFileSync(tsconfig, config("repaired"));
+  await run([], files);
+  assert.deepEqual(labels, ["repaired", "nested"]);
+  assert.deepEqual(
+    { afterFailure, publications },
+    {
+      publications: [[source], [source]],
+      afterFailure: ["updated", "nested"].map(
+        (label) =>
+          "sha256:" + createHash("sha256").update(config(label)).digest("hex"),
+      ),
+    },
   );
 }

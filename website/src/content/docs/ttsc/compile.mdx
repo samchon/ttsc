@@ -25,6 +25,8 @@ When project or plugin phases report the same TypeScript source diagnostic with 
 
 ## Watch
 
+If a workspace transform fails to load, watch keeps tracking the configs read for earlier projects and the failing project's config. Fix the config and save it to retry.
+
 ```bash
 npx ttsc --watch
 ```

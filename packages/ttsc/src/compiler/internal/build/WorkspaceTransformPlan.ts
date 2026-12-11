@@ -293,7 +293,12 @@ export namespace WorkspaceTransformPlan {
                 if (workspace !== undefined)
                   Object.assign(environment, workspace);
                 return publish(
-                  [...watched, ...directories],
+                  watched.size === 0
+                    ? directories
+                    : [
+                        ...watched,
+                        ...directories.filter((dir) => !watched.has(dir)),
+                      ],
                   identities,
                   workspace === undefined ? undefined : { ...environment },
                   repaired,
@@ -306,7 +311,9 @@ export namespace WorkspaceTransformPlan {
         throw error;
       }
       if (inputs) {
-        reusable = recordInputs(observed, owner) && reusable;
+        // A later owner can fail before the plan is complete. Keep the
+        // watch current without caching a partially loaded chain.
+        reusable = recordInputs(observed, owner, inputs) && reusable;
         for (const [file, physical] of Object.entries(
           owner.hostInputRealpaths,
         )) {
@@ -352,7 +359,6 @@ export namespace WorkspaceTransformPlan {
         dependencies.push(plugin);
       }
     }
-    if (inputs) Object.assign(inputs, observed);
     const directories = [...watched];
     let binary = compilers[0]?.binary;
     if (linker) {
@@ -394,6 +400,7 @@ export namespace WorkspaceTransformPlan {
   function recordInputs(
     inputs: Record<string, string>,
     result: Pick<TtscBuildResult, "hostInputs" | "hostInputHashes">,
+    watch?: Record<string, string>,
   ): boolean {
     let complete = true;
     for (const file of result.hostInputs ?? []) {
@@ -412,6 +419,7 @@ export namespace WorkspaceTransformPlan {
       )
         complete = false;
       inputs[file] = observed;
+      if (watch) watch[file] = observed;
     }
     return complete;
   }
