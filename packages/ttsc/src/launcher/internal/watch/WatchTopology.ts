@@ -781,7 +781,7 @@ export class WatchTopology {
       matches,
       this.readDirectory,
     );
-    const changedInputs = projectInputChangedPaths({
+    const { changedInputs } = projectInputDelta({
       next: matches,
       nextFingerprints: fingerprints,
       previous: this.projectInputMatches,
@@ -2568,32 +2568,30 @@ export class WatchTopology {
     try {
       const previous = this.projectInputMatches;
       const identities = this.projectInputIdentities();
-      // One population for the whole decision. Every question below is asked of
-      // the same declarations, and rebuilding it per question would both cost
-      // more and let two answers disagree about what was declared.
+      if (
+        changed !== undefined &&
+        this.isProjectInputCompilerOutput(changed, identities)
+      )
+        return false;
+      // Admission and reload classification must use the same declarations.
       const population = this.projectInputPopulation();
       const directlyMatched =
         changed !== undefined &&
         (previous.has(identities.resolve(changed).key) ||
-          // Removing an entry of an exact directory changes its fingerprint
-          // even though the removed path can no longer be statted.
+          // A removed child can no longer be statted, but changes its parent.
           previous.has(identities.resolve(path.dirname(changed)).key) ||
           createProjectInputMatcher(population, identities)(changed));
       const topologyMatched =
         changed !== undefined &&
+        (!directlyMatched || !!process.env.TTSC_WATCH_DEBUG_INPUTS) &&
         projectInputTopologyMayAffect(
           population,
           changed,
           previous,
           identities,
         );
-      if (
-        changed !== undefined &&
-        (this.isProjectInputCompilerOutput(changed, identities) ||
-          (directlyMatched === false && topologyMatched === false))
-      ) {
+      if (changed !== undefined && !directlyMatched && !topologyMatched)
         return false;
-      }
       // Rearm before snapshotting. A watcher that has to be replaced stops
       // delivering the moment it is closed, so a scan taken first would become
       // the baseline for a window in which nothing was watched, and anything
@@ -2607,42 +2605,26 @@ export class WatchTopology {
         this.syncProjectInputWatchers();
       }
       const next = this.collectProjectInputMatches();
-      const membershipChanged = WatchPaths.mapsEqual(previous, next) === false;
-      // A named notification reads the named path's bytes and any file whose
-      // metadata or owner moved; one that names nothing reads every file
-      // (samchon/ttsc#1748).
-      const scanned =
-        changed === undefined ||
-        membershipChanged ||
-        directlyMatched ||
-        topologyMatched
-          ? fingerprintProjectInputMatches(
-              next,
-              this.readDirectory,
-              changed === undefined
-                ? undefined
-                : {
-                    fingerprints: this.projectInputFingerprints,
-                    named: identities.resolve(changed).key,
-                    snapshots: this.projectInputFileSnapshots,
-                  },
-            )
+      // Every admitted event needs a scan. Only an unnamed event needs all bytes.
+      const scanned = fingerprintProjectInputMatches(
+        next,
+        this.readDirectory,
+        changed === undefined
+          ? undefined
           : {
               fingerprints: this.projectInputFingerprints,
+              named: identities.resolve(changed).key,
               snapshots: this.projectInputFileSnapshots,
-            };
+            },
+      );
       const nextFingerprints = scanned.fingerprints;
-      const contentChanged =
-        WatchPaths.mapsEqual(
-          this.projectInputFingerprints,
-          nextFingerprints,
-        ) === false;
-      const changedInputs = projectInputChangedPaths({
+      const { changedInputs, membershipChanged } = projectInputDelta({
         next,
         nextFingerprints,
         previous,
         previousFingerprints: this.projectInputFingerprints,
       });
+      const contentChanged = changedInputs.length !== 0;
       const reconciledChange = reconcileProjectInputChange({
         changed,
         changedInputs,
@@ -4099,30 +4081,35 @@ function reconcileProjectInputChange(input: {
   return observed.length === 1 ? observed[0] : undefined;
 }
 
-function projectInputChangedPaths(input: {
+/**
+ * Each snapshot has one fingerprint per match. A new spelling of the same
+ * identity changes membership alone. Keep removals and edits in previous order,
+ * followed by additions in current order.
+ */
+function projectInputDelta(input: {
   next: ReadonlyMap<string, string>;
   nextFingerprints: ReadonlyMap<string, string>;
   previous: ReadonlyMap<string, string>;
   previousFingerprints: ReadonlyMap<string, string>;
-}): string[] {
-  const changed = new Map<string, string>();
-  const keys = new Set([
-    ...input.previous.keys(),
-    ...input.next.keys(),
-    ...input.previousFingerprints.keys(),
-    ...input.nextFingerprints.keys(),
-  ]);
-  for (const key of keys) {
-    if (
-      input.previous.has(key) === input.next.has(key) &&
-      input.previousFingerprints.get(key) === input.nextFingerprints.get(key)
-    ) {
-      continue;
+}): { changedInputs: string[]; membershipChanged: boolean } {
+  const { next, nextFingerprints, previous, previousFingerprints } = input;
+  const changedInputs: string[] = [];
+  let retained = 0;
+  let membershipChanged = previous.size !== next.size;
+  for (const [key, before] of previous) {
+    const after = next.get(key);
+    if (before !== after) membershipChanged = true;
+    if (after === undefined) changedInputs.push(before);
+    else {
+      retained++;
+      if (previousFingerprints.get(key) !== nextFingerprints.get(key))
+        changedInputs.push(after);
     }
-    const location = input.next.get(key) ?? input.previous.get(key);
-    if (location !== undefined) changed.set(key, location);
   }
-  return [...changed.values()];
+  if (retained < next.size)
+    for (const [key, location] of next)
+      if (!previous.has(key)) changedInputs.push(location);
+  return { changedInputs, membershipChanged };
 }
 
 function compilerMembershipChange(
