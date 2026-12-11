@@ -59,10 +59,13 @@ type program struct {
   parsed          *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
   // processes those hosts share on the TypeScript 7.1 target; close releases it.
-  hosts        *shimcompiler.ProjectHosts
-  checker      *shimchecker.Checker
-  identity     publicrule.ProjectIdentity
-  projectCycle *projectCycle
+  hosts   *shimcompiler.ProjectHosts
+  checker *shimchecker.Checker
+  // A borrowed checker already belongs to the transform host's Program.
+  // File rules use it serially instead of borrowing a second lease.
+  borrowedChecker bool
+  identity        publicrule.ProjectIdentity
+  projectCycle    *projectCycle
   // Resident reuse also requires the exact compiler argument observation.
   argumentIdentity  string
   argumentsReusable bool
@@ -566,7 +569,7 @@ func (p *program) runCycleOver(engine *Engine, files []*shimast.SourceFile) []*F
 // shared standalone checker, including access to project-rule results.
 func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*Finding {
   var borrow borrowFileChecker
-  if p.tsProgram != nil && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
+  if p.tsProgram != nil && !p.borrowedChecker && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
     ctx := context.Background()
     borrow = func(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
       return p.tsProgram.GetTypeCheckerForFileExclusive(ctx, file)

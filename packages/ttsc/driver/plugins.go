@@ -17,6 +17,8 @@ import (
 // linked plugins are active.
 const LinkedPluginsEnv = "TTSC_LINKED_PLUGINS_JSON"
 
+const linkedCheckDiagnosticsEnv = "TTSC_LINKED_CHECK_DIAGNOSTICS"
+
 // PluginConfigDirEnv is the environment variable through which the ttsc
 // launcher passes the project root that plugin config-file discovery and
 // relative "configFile" resolution anchor at. The launcher sets it on every
@@ -541,6 +543,13 @@ type CheckingProgramPlugin interface {
   CheckProgram(*Program, PluginContext) error
 }
 
+// linkedDiagnosticPlugin reads the same Program as the compiler's full check.
+// The launcher can link a check implementation into an executable transform
+// host without changing the host's command or invoking a mutation hook.
+type linkedDiagnosticPlugin interface {
+  CheckDiagnostics(*Program, PluginContext) []Diagnostic
+}
+
 // EmitTransformPlugin contributes an emit-phase AST transformer. The returned
 // PluginTransform runs first in tsgo's per-file emit chain, sharing the emit
 // EmitContext with the builtin transformers, so a plugin returns AST instead of
@@ -576,11 +585,12 @@ type EmitTransformPlugin interface {
 }
 
 type linkedPluginState struct {
-  cwd          string
-  declarations *pluginFileDeclarations
-  entries      []PluginEntry
-  inputs       *pluginHostInputScopes
-  tsconfig     string
+  cwd              string
+  declarations     *pluginFileDeclarations
+  entries          []PluginEntry
+  inputs           *pluginHostInputScopes
+  tsconfig         string
+  checkDiagnostics bool
 }
 
 // pluginHostInputScopes keeps one observation set per plugin hook. A hash from
@@ -934,11 +944,12 @@ func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) 
     return linkedPluginState{}, fmt.Errorf("ttsc driver: invalid %s: %w", LinkedPluginsEnv, err)
   }
   return linkedPluginState{
-    cwd:          cwd,
-    declarations: newPluginFileDeclarations(),
-    entries:      entries,
-    inputs:       newPluginHostInputScopes(),
-    tsconfig:     tsconfigPath,
+    cwd:              cwd,
+    declarations:     newPluginFileDeclarations(),
+    entries:          entries,
+    inputs:           newPluginHostInputScopes(),
+    tsconfig:         tsconfigPath,
+    checkDiagnostics: os.Getenv(linkedCheckDiagnosticsEnv) == "1",
   }, nil
 }
 
@@ -1008,6 +1019,30 @@ func (state linkedPluginState) check(prog *Program) error {
     }
   }
   return nil
+}
+
+// diagnostics runs registered check contributors on the resident generation.
+// Other linked entries belong to their existing transform hooks.
+func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
+  if !state.checkDiagnostics || !prog.TSProgram.Options().NoEmit.IsTrue() {
+    return nil
+  }
+  var diagnostics []Diagnostic
+  for index, entry := range state.entries {
+    if entry.Stage != "check" {
+      continue
+    }
+    plugin, ok := registeredPlugin(index)
+    if checker, compatible := plugin.(linkedDiagnosticPlugin); ok && compatible {
+      diagnostics = append(diagnostics, checker.CheckDiagnostics(prog, state.contextAt(index, entry))...)
+      continue
+    }
+    diagnostics = append(diagnostics, Diagnostic{
+      Severity: SeverityError,
+      Message:  fmt.Sprintf("driver: linked check %q at position %d has no diagnostic implementation", entry.Name, index),
+    })
+  }
+  return diagnostics
 }
 
 // hasMutatingCheckPlugins reports a ProgramPlugin without CheckProgram, whose

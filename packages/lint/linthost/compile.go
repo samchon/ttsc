@@ -911,15 +911,18 @@ func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspac
   timing := lintDiagnosticsTiming{}
   astDiags := prog.programDiagnostics()
   lintStarted := time.Now()
-  var findings []*Finding
-  if workspace == nil {
-    findings = prog.runLintCycle(engine)
-  } else {
-    findings = prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
-    prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
-  }
+  findings := collectScopedLint(prog, engine, workspace)
   timing.lint = time.Since(lintStarted)
   return astDiags, findingsToLintDiagnostics(findings), timing, nil
+}
+
+func collectScopedLint(prog *program, engine *Engine, workspace *workspaceProjects) []*Finding {
+  if workspace == nil {
+    return prog.runLintCycle(engine)
+  }
+  findings := prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
+  prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+  return findings
 }
 
 func findingsToLintDiagnostics(findings []*Finding) []*shimdw.LintDiagnostic {

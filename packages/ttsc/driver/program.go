@@ -363,6 +363,8 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
+  // Linked check results refer to the same AST generation as wholeDiagnostics.
+  linkedDiagnostics []Diagnostic
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -540,6 +542,7 @@ func (p *Program) ReleaseContentMappers() error {
 func (p *Program) Close() error {
   p.incremental = nil
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
+  p.linkedDiagnostics = nil
   if p.checkerRelease != nil {
     p.checkerRelease()
     p.checkerRelease = nil
@@ -1422,15 +1425,17 @@ func (p *Program) PluginObservationsIncomplete() bool {
 // generation keep that generation's semantic diagnostics (#2011). A generation
 // asked again repeats its first answer: upstream skips the semantic stage when
 // asked again after its checking found a global diagnostic.
+// A linked analysis-only check can contribute diagnostics from that same
+// generation without becoming a Program mutation hook.
 //
-// @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures without moving mutation hooks into the diagnostic query.
+// @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures and explicitly linked read-only checks. Program mutation hooks stay outside the diagnostic query.
 // @evidence contracts/common.md#clear-and-simple-design Nil file selection delegates to the shared aggregation owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
 // @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
-// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream incremental wrapper reuses per-file semantic diagnostics across Session generations under its version, reference and signature proof, as tsc --watch does; otherwise compiler checker state owns reuse within one generation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program. The generation's whole-Program answer is kept with the Program it names until a new generation replaces it, Session.Apply drops it, or Close. Under IncrementalDiagnostics one wrapper holds per-file versions, references and diagnostics, and keeps the Program it last answered for reachable until the next answer or Close; a Program that leaves that path drops it. Converted diagnostics and their raw source references transfer to the caller without a result-byte cap here.
+// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics are reused within the current generation only.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers are kept until a new generation or Close. The upstream incremental wrapper also keeps its per-file state for the previous answer until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
 func (p *Program) Diagnostics() []Diagnostic {
   return p.diagnostics(nil)
 }
@@ -1543,6 +1548,7 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
     p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
+    p.linkedDiagnostics = p.plugins.diagnostics(p)
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
       p.incremental = nil
@@ -1553,7 +1559,11 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   // tsgo recorded, which only makes sense against the tree tsgo parsed. The
   // preamble correction happens inside convertProgramDiagnostics, once the
   // positions are no longer used to look anything up.
-  return append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
+  out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
+  if files == nil {
+    out = append(out, p.linkedDiagnostics...)
+  }
+  return out
 }
 
 // filterDiagnostics removes diagnostics that are false positives in ttsc's
