@@ -37,7 +37,7 @@ export function case_installed_runtime_workspace_transforms(input: {
       const workspace = path.join(root, type);
       const options = { target: "ES2022", module: "NodeNext", types: [] };
       TestProject.writeFiles(workspace, {
-        "pnpm-workspace.yaml": "packages: ['*', '!tooling']\n",
+        "pnpm-workspace.yaml": "packages: ['*/', '!tooling/']\n",
         "app/package.json": JSON.stringify({ name: "app", type }),
         "app/tsconfig.json": JSON.stringify({
           compilerOptions: options,

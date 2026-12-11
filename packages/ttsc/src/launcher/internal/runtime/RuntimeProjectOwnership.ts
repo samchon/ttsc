@@ -131,9 +131,12 @@ export namespace RuntimeProjectOwnership {
       const included: string[] = [];
       const excluded: string[] = [];
       for (const pattern of (packages ?? []) as string[]) {
-        if (pattern.startsWith("!"))
-          excluded.push(path.posix.normalize(pattern.slice(1)));
-        else included.push(path.posix.normalize(pattern));
+        const negated = pattern.startsWith("!");
+        const normalized = path.posix.normalize(
+          negated ? pattern.slice(1) : pattern,
+        );
+        // pnpm accepts directory patterns with a trailing slash.
+        (negated ? excluded : included).push(normalized.replace(/\/$/, ""));
       }
       return { root, included, excluded };
     } catch {
@@ -143,10 +146,9 @@ export namespace RuntimeProjectOwnership {
 
   function workspaceIncludes(workspace: Workspace, directory: string): boolean {
     if (directory === workspace.root) return true;
-    const relative = path
-      .relative(workspace.root, directory)
-      .split(path.sep)
-      .join("/");
+    const segments = path.relative(workspace.root, directory).split(path.sep);
+    if (segments.includes("bower_components")) return false;
+    const relative = segments.join("/");
     const matches = (pattern: string) =>
       path.posix.matchesGlob(relative, pattern);
     return (
