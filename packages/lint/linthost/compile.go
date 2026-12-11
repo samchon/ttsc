@@ -521,15 +521,7 @@ func runProject(opts *subcommandOpts) (code int) {
     }
   }
 
-  var workspace *workspaceProjects
-  var consulted *consultedWorkspaceInputs
-  if opts.workspaceProjects {
-    consulted = newConsultedWorkspaceInputs(prog.inputReader)
-    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
-  }
-  astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, workspace)
-  // Ownership consults files lazily while the cycle selects sources.
-  prog.workspaceInputs = consulted.snapshot()
+  astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, opts.workspaceProjects, prog.inputReader)
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2
@@ -902,26 +894,34 @@ type lintDiagnosticsTiming struct {
 }
 
 func collectDiagnosticsTimed(prog *program, engine *Engine) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
-  return collectScopedDiagnostics(prog, engine, nil)
+  return collectScopedDiagnostics(prog, engine, false, nil)
 }
 
 // collectScopedDiagnostics runs the consumer compiler unchanged and gives the
 // lint engine only the source files retained by the selected lint scope.
-func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspaceProjects) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
+func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
   timing := lintDiagnosticsTiming{}
   astDiags := prog.programDiagnostics()
   lintStarted := time.Now()
-  findings := collectScopedLint(prog, engine, workspace)
+  findings := collectScopedLint(prog, engine, delegateWorkspace, reader)
   timing.lint = time.Since(lintStarted)
   return astDiags, findingsToLintDiagnostics(findings), timing, nil
 }
 
-func collectScopedLint(prog *program, engine *Engine, workspace *workspaceProjects) []*Finding {
+func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) []*Finding {
+  if !delegateWorkspace {
+    return prog.runLintCycle(engine)
+  }
+  // Capture after selecting sources, which consults ownership lazily.
+  consulted := newConsultedWorkspaceInputs(reader)
+  workspace := discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
   if workspace == nil {
+    prog.workspaceInputs = consulted.snapshot()
     return prog.runLintCycle(engine)
   }
   findings := prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+  prog.workspaceInputs = consulted.snapshot()
   return findings
 }
 

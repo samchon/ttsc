@@ -536,22 +536,16 @@ func (s *residentCheckState) run(
     s.program.projectCycle = nil
   }
 
-  var workspace *workspaceProjects
-  var consulted *consultedWorkspaceInputs
-  if opts.workspaceProjects {
-    consulted = newConsultedWorkspaceInputs(nil)
-    workspace = discoverWorkspaceProjects(s.program.identity.LogicalConfigPath, consulted)
-  }
   s.fileCache.prepare(engine, opts.cwd)
   s.program.fileCache = &s.fileCache
   astDiags, lintDiags, timing, err := collectScopedDiagnostics(
     s.program,
     engine,
-    workspace,
+    opts.workspaceProjects,
+    nil,
   )
   s.program.fileCache = nil
   s.fileCache.prune(s.program.tsProgram.SourceFiles())
-  s.program.workspaceInputs = consulted.snapshot()
   if err != nil {
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, reused)

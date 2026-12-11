@@ -243,13 +243,13 @@ func (p *workspaceProjects) owner(dir string) string {
   }
   config := ""
   if dir == p.root || !p.fileExists(filepath.Join(dir, "pnpm-workspace.yaml")) {
-    if p.fileExists(filepath.Join(dir, "package.json")) {
+    if p.hasPackageManifest(dir) {
       candidate := filepath.Join(dir, "tsconfig.json")
-      if p.includes(filepath.ToSlash(relative)) {
-        if p.fileExists(candidate) {
-          config = candidate
-        }
-      } else if dir != p.root && !p.fileExists(candidate) {
+      included := p.includes(filepath.ToSlash(relative))
+      exists := p.fileExists(candidate)
+      if included && exists {
+        config = candidate
+      } else if !included && !exists && dir != p.root {
         config = p.owner(filepath.Dir(dir))
       }
     } else if dir != p.root {
@@ -258,6 +258,17 @@ func (p *workspaceProjects) owner(dir string) string {
   }
   p.byDirectory[dir] = config
   return config
+}
+
+// hasPackageManifest uses pnpm's supported manifest names. The input reader
+// observes absent candidates too, so a new manifest can change watch ownership.
+func (p *workspaceProjects) hasPackageManifest(dir string) bool {
+  for _, name := range [...]string{"package.json", "package.json5", "package.yaml"} {
+    if p.fileExists(filepath.Join(dir, name)) {
+      return true
+    }
+  }
+  return false
 }
 
 // includes matches an already reached directory without enumerating the
