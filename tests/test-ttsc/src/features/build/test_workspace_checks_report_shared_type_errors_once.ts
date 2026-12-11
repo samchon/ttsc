@@ -13,13 +13,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Each result uses the originating project's relative filenames.
  *
  * 1. Report the same source error from the consumer and two delegated checks.
- * 2. Report a second shared error from only the delegated checks, plus a lint
- *    finding and a project-specific error.
+ * 2. Add another shared error, errors with different details, a global error and a
+ *    lint finding to the delegated reports.
  * 3. Verify diagnostics, rendered output and status in both check lanes.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs synchronous and asynchronous workspace completion through their production hooks with supplied check results and verifies the resulting reports, output and status.
  * @evidence contracts/testing.md#independent-expectations Authored compiler output identifies the same file from three project directories. The expected codes and report counts follow the intended one-per-error rule.
- * @evidence contracts/testing.md#distinguishing-cases A consumer duplicate, a duplicate shared only by delegated projects, and an independent lint finding and type error distinguish cross-project suppression from filtering whole checks or files.
+ * @evidence contracts/testing.md#distinguishing-cases Consumer and delegated duplicates, divergent related message chains, ambiguous compact output, repeated global errors, a lint finding and a unique type error distinguish suppression from filtering whole checks or files. A multi-file summary is replaced after suppression.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner executes the named export. It uses real directory paths with prepared compiler output and starts no compiler or watch process.
  */
 export async function test_workspace_checks_report_shared_type_errors_once(): Promise<void> {
@@ -41,8 +41,14 @@ export async function test_workspace_checks_report_shared_type_errors_once(): Pr
     `${filename}:1:7 - error TS2322: Type 'string' is not assignable to type 'number'.\n\n1 const wrong: number = '';\n        ~~~~~\n\n`;
   const imported = "../shared/index.ts";
   const delegated = `${imported}:2:12 - error TS2304: Cannot find name 'absent'.\n`;
-  const lint = `${imported}:2:12 - warning TS12200: [no-var] Use 'let' or 'const'.\n`;
+  const lint = `${imported}:2:12 - warning TS11966: [no-var] Use 'let' or 'const'.\n`;
   const unique = `${imported}:3:12 - error TS7006: Parameter 'value' implicitly has an 'any' type.\n`;
+  const contextual = (type: string) =>
+    `${imported}:4:12 - error TS2345: Argument is not assignable.\n\n4 action(value);\n    ~~~~~~~\n\n  ${imported}:5:12 - The parameter is declared here.\n  Expected ${type}.\n    5 function action(value: T) {}\n                      ~~~~~\n\n`;
+  const compact = `${imported}(6,12): error TS2307: Cannot find module 'absent'.\n  independent tool output\n`;
+  const global = "error TS5052: Option 'strictNullChecks' is required.\n";
+  const summary = (errors: number) =>
+    `\nFound ${errors} errors in 2 files.\n\nErrors  Files\n     1  index.ts:1\n     1  other.ts:1\n\n`;
   const rootResult = {
     ...normalizeBuildOutput(
       { status: 1, stderr: shared("packages/shared/index.ts"), stdout: "" },
@@ -55,8 +61,12 @@ export async function test_workspace_checks_report_shared_type_errors_once(): Pr
       {
         status: 1,
         stderr:
-          shared(imported) + delegated + (config === first ? lint : unique),
-        stdout: "",
+          shared(imported) +
+          delegated +
+          (config === first
+            ? lint + contextual("string") + compact + global + summary(5)
+            : unique + contextual("number") + compact + global + summary(6)),
+        stdout: config === second ? "ttsc: independent output\r\n" : "",
       },
       path.dirname(config),
     );
@@ -83,12 +93,21 @@ export async function test_workspace_checks_report_shared_type_errors_once(): Pr
     assert.equal(result.status, 1);
     assert.deepEqual(
       result.diagnostics.map((diagnostic) => diagnostic.code),
-      [2322, 2304, 12200, 7006],
+      [2322, 2304, 11966, 2345, 2307, 5052, 7006, 2345, 2307, 5052],
     );
     assert.equal(result.stderr.match(/TS2322/g)?.length, 1);
     assert.equal(result.stderr.match(/TS2304/g)?.length, 1);
     assert.equal(result.stderr.match(/const wrong/g)?.length, 1);
     assert.ok(result.stderr.includes(`ttsc: ${first}\n${delegated}${lint}`));
     assert.ok(result.stderr.includes(`ttsc: ${second}\n${unique}`));
+    assert.equal(result.stderr.match(/Found 4 errors\./g)?.length, 2);
+    assert.doesNotMatch(result.stderr, /Errors  Files/);
+    assert.equal(result.stderr.match(/independent tool output/g)?.length, 2);
+    assert.match(result.stderr, /Expected string\./);
+    assert.match(result.stderr, /Expected number\./);
+    assert.equal(
+      result.stdout,
+      `ttsc: ${second}\nttsc: independent output\r\n`,
+    );
   }
 }

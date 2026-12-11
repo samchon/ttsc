@@ -247,6 +247,7 @@ export class ResidentCheckWatchSession {
         root.checked,
         buildOptions,
         execution.tsconfig,
+        execution.projectRoot,
       );
       this.assertOpen(generation);
       return BuildTiming.appendTimingOutput(withWorkspace, timing);
@@ -323,6 +324,7 @@ export class ResidentCheckWatchSession {
           checked,
           buildOptions,
           execution.tsconfig,
+          execution.projectRoot,
         );
         this.assertOpen(generation);
         return BuildTiming.appendTimingOutput(withWorkspace, timing);
@@ -334,6 +336,7 @@ export class ResidentCheckWatchSession {
         checked,
         buildOptions,
         execution.tsconfig,
+        execution.projectRoot,
       );
       this.assertOpen(generation);
       if (withWorkspace.status !== 0)
@@ -455,6 +458,7 @@ export class ResidentCheckWatchSession {
       checked,
       buildOptions,
       execution.tsconfig,
+      execution.projectRoot,
     );
     this.assertOpen(generation);
     return BuildTiming.appendTimingOutput(result, timing);

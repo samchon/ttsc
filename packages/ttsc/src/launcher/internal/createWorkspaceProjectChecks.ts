@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { RunBuildOptions } from "../../compiler/internal/build/RunBuildOptions";
+import { WorkspaceDiagnosticReports } from "../../compiler/internal/build/WorkspaceDiagnosticReports";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 
@@ -9,7 +10,9 @@ import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult"
  * Create the delegated project check operation for one CLI build cycle. Each
  * reached physical config is checked once using the project's ordinary plugin
  * discovery and compiler options. Newly reached projects join the same queue.
- * Claiming each config before checking it terminates cycles.
+ * Claiming each config before checking it terminates cycles. A diagnostic
+ * collector keeps the consumer's reports and suppresses equivalent TypeScript
+ * reports from later projects before appending their output.
  *
  * `check` runs one delegated config and forwards the configs it reaches to the
  * given hook. The default is an ordinary one-shot check; a watch supplies one
@@ -20,7 +23,7 @@ import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Independent plugin discovery selects each project's contributor build. No consumer plugin binary is assumed to implement another project's rules.
  * @evidence contracts/common.md#meaningful-documentation The comment identifies selection, lifetime and cycle handling, including which compiler options apply.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpaths and path.dirname anchor each check, while runBuild owns argv and native process spawning.
- * @evidence contracts/performance.md#efficient-algorithms The reached configs are visited once and indexed by physical path. The implementation neither lists unrelated workspace packages nor starts an independent compiler-discovery call. Checks build each reached project with its own options and may share the source-plugin cache.
+ * @evidence contracts/performance.md#efficient-algorithms The reached configs are visited once and indexed by physical path. One diagnostic collector per check batch indexes reports before appending output. The implementation lists no unrelated workspace packages and starts no independent compiler-discovery call.
  * @evidence contracts/performance.md#reuse-equivalent-work Repeated delegated paths share one check inside this invocation. The default check reuses nothing across invocations; reuse across watch cycles belongs to the check a watch supplies, which proves it from its own project watch.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The cycle owns its visited set and output records. Compilers and source-plugin caches retain their established lifetimes; the closure acquires no background task.
  */
@@ -46,10 +49,13 @@ export function createWorkspaceProjectChecks(
     }),
 ): NonNullable<RunBuildOptions["checkWorkspaceProjects"]> {
   const visited = new Set<string>();
-  return (consumer, configs, owner) => {
+  return (consumer, configs, owner, consumerReport) => {
     const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
     const enqueue = createWorkspaceEnqueuer(visited, queue);
     const result = emptyWorkspaceResult();
+    const reports = new WorkspaceDiagnosticReports();
+    if (consumerReport !== undefined && queue.length !== 0)
+      reports.keepNew(consumerReport.result, consumerReport.cwd);
     for (const config of queue) {
       let checked: TtscBuildResult;
       try {
@@ -58,7 +64,11 @@ export function createWorkspaceProjectChecks(
         appendWorkspaceError(result, config, error);
         continue;
       }
-      appendWorkspaceChecked(result, config, checked);
+      appendWorkspaceChecked(
+        result,
+        config,
+        reports.keepNew(checked, path.dirname(config)),
+      );
     }
     return result;
   };
@@ -97,11 +107,14 @@ export namespace createWorkspaceProjectChecks {
     shouldStop?: () => boolean,
   ): NonNullable<RunBuildOptions["checkWorkspaceProjectsAsync"]> {
     const visited = new Set<string>();
-    return async (consumer, configs, owner) => {
+    return async (consumer, configs, owner, consumerReport) => {
       if (shouldStop?.()) return emptyWorkspaceResult();
       const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
       const enqueue = createWorkspaceEnqueuer(visited, queue);
       const result = emptyWorkspaceResult();
+      const reports = new WorkspaceDiagnosticReports();
+      if (consumerReport !== undefined && queue.length !== 0)
+        reports.keepNew(consumerReport.result, consumerReport.cwd);
       for (const config of queue) {
         if (shouldStop?.()) break;
         let checked: TtscBuildResult;
@@ -113,7 +126,11 @@ export namespace createWorkspaceProjectChecks {
           continue;
         }
         if (shouldStop?.()) break;
-        appendWorkspaceChecked(result, config, checked);
+        appendWorkspaceChecked(
+          result,
+          config,
+          reports.keepNew(checked, path.dirname(config)),
+        );
       }
       return result;
     };
