@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real check reports the expected package configs and filters their sources, or retains a no-var diagnostic under the consumer config. Its observations also hash the workspace manifest it consulted.
 // @evidence contracts/testing.md#independent-expectations Each case authors its workspace manifest, import, config and expectation independently of the check's resolution output.
-// @evidence contracts/testing.md#distinguishing-cases Manifest variants, extglobs, explicit hidden names, escaped names, and injected packages delegate. A transitive import reaches a listed directory link whose target is outside the workspace. Declaration-only imports and excluded packages stay on the existing paths. A cycle to the caller's alternate-config package does not delegate back to its default config.
+// @evidence contracts/testing.md#distinguishing-cases Manifest variants, extglobs, explicit hidden names, escaped names, and injected packages delegate. A linked external package keeps its logical workspace for its own check. A declaration-only import does not start discovery or consult membership. A cycle to the caller's alternate-config package does not delegate back to its default config.
 // @evidence contracts/testing.md#execution-ownership Each subtest invokes RunCheckWithIO directly and reads its own observation file. The launcher and child checks are covered at the E2E boundary.
 func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -158,7 +158,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
 
     expected := []string{
       filepath.Join(realProjectPath(api), "tsconfig.json"),
-      filepath.Join(realProjectPath(dep), "tsconfig.json"),
+      filepath.Join(realProjectPath(filepath.Dir(depAlias)), filepath.Base(depAlias), "tsconfig.json"),
     }
     slices.Sort(expected)
     if status != 0 || stderr.Len() != 0 || !slices.Equal(result.WorkspaceConfigs, expected) {
@@ -172,8 +172,56 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     }
   })
 
+  t.Run("child-linked-from-workspace", func(t *testing.T) {
+    root := t.TempDir()
+    dep := filepath.Join(t.TempDir(), "dep")
+    depAlias := filepath.Join(root, "packages", "dep")
+    sibling := filepath.Join(root, "packages", "sibling")
+    config := filepath.Join(depAlias, "tsconfig.json")
+    report := filepath.Join(root, "check.json")
+    manifest := "packages: [packages/*]\n"
+
+    writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
+    writeFile(t, filepath.Join(filepath.Dir(dep), "pnpm-workspace.yaml"), "packages: [dep]\n")
+    writeFile(t, filepath.Join(dep, "package.json"), `{"name":"dep"}`)
+    writeFile(t, filepath.Join(dep, "tsconfig.json"), `{"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(sibling, "package.json"), `{"name":"sibling"}`)
+    writeFile(t, filepath.Join(sibling, "tsconfig.json"), `{"files":["src/value.ts"]}`)
+    writeFile(t, filepath.Join(sibling, "src", "value.ts"), "export var value = 1;\n")
+    imported, err := filepath.Rel(filepath.Join(dep, "src"), filepath.Join(sibling, "src", "value"))
+    if err != nil {
+      t.Fatal(err)
+    }
+    writeFile(t, filepath.Join(dep, "src", "main.ts"), "export { value } from \""+filepath.ToSlash(imported)+"\";\n")
+    seedLintRules(t, dep, map[string]string{"no-var": "error"})
+    linkWorkspaceDirectory(t, depAlias, dep)
+    t.Cleanup(func() {
+      if err := os.Remove(depAlias); err != nil {
+        t.Error(err)
+      }
+    })
+
+    identity, err := json.Marshal(map[string]string{"logicalConfigPath": config})
+    if err != nil {
+      t.Fatal(err)
+    }
+    var stdout, stderr bytes.Buffer
+    status := RunCheckWithIO([]string{
+      "--cwd", dep, "--tsconfig", filepath.Join(dep, "tsconfig.json"), "--plugins-json", lintManifest(t),
+      "--project-context-json", string(identity),
+      "--workspace-projects", "--check-observations-json", report,
+    }, &stdout, &stderr)
+    result := readWorkspaceDelegationReport(t, status, report, stderr.String())
+    expected := []string{filepath.Join(realProjectPath(sibling), "tsconfig.json")}
+    if status != 0 || stderr.Len() != 0 || !slices.Equal(result.WorkspaceConfigs, expected) {
+      t.Fatalf("check status %d, workspace configs %v, want %v\n%s", status, result.WorkspaceConfigs, expected, stderr.String())
+    }
+    assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
+  })
+
   t.Run("declaration-only", func(t *testing.T) {
     root := t.TempDir()
+    t.Setenv("TTSC_PNPM_WORKSPACE_HELPER", filepath.Join(root, "unused-helper.cjs"))
     manifest := "packages: [app, packages/*]\n"
     app := filepath.Join(root, "app")
     typesPkg := filepath.Join(root, "packages", "fixture-types")
@@ -200,9 +248,8 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       "--workspace-projects", "--check-observations-json", report,
     }, &stdout, &stderr)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
-    assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
 
-    if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" {
+    if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" || len(result.WorkspaceInputs) != 0 {
       t.Fatalf("declaration-only package must not delegate: status=%d configs=%v owner=%q\n%s",
         status, result.WorkspaceConfigs, result.WorkspaceOwner, stderr.String())
     }

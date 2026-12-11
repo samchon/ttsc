@@ -32,45 +32,81 @@ type workspaceProjects struct {
   modules        map[string]*workspaceModules
 }
 
-// discoverWorkspaceProjects reads the nearest workspace manifest starting at
-// the selected config directory. An unreadable or malformed manifest leaves
-// the ordinary lint scope in effect. The selected config belongs to its own
-// package even when the invocation uses an alternate config file.
+// discoverWorkspaceProjects looks for ownership beside the physical config.
+// A config reached through a workspace alias retains that workspace when its
+// patterns list the external target. An unlisted alias has no such authority.
 func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs) (*workspaceProjects, error) {
-  configDir := realProjectPath(filepath.Dir(config))
-  for dir := configDir; ; dir = filepath.Dir(dir) {
-    file := filepath.Join(dir, "pnpm-workspace.yaml")
-    data, err := inputs.ReadFile(file)
-    if err == nil {
-      discovery, err := discoverPnpmPackages(config, dir, data)
-      if err != nil || discovery == nil {
+  logicalDir := filepath.Dir(config)
+  configDir := realProjectPath(logicalDir)
+  if logicalDir != configDir {
+    root, manifest := findWorkspaceManifest(logicalDir, inputs)
+    if manifest != nil && !workspaceContainsFile(root, configDir) {
+      projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs)
+      if err != nil {
         return nil, err
       }
-      projects := &workspaceProjects{
-        root:          dir,
-        configDir:     configDir,
-        inputs:        inputs,
-        manifestNames: discovery.ManifestNames,
-        members:       make(map[string][]string),
-        byDirectory:   make(map[string]string),
-        reached:       make(map[string]struct{}),
-        modules:       make(map[string]*workspaceModules),
+      if projects != nil && len(projects.members[configDir]) != 0 {
+        projects.consumerConfig = projects.owner(configDir)
+        if projects.consumerConfig != "" {
+          projects.configDir = filepath.Dir(projects.consumerConfig)
+        }
+        return projects, nil
       }
-      for _, member := range discovery.Packages {
-        directory, physical := filepath.Clean(member.Directory), filepath.Clean(member.Physical)
-        projects.members[physical] = append(projects.members[physical], directory)
-        projects.outsideMembers = projects.outsideMembers || !workspaceContainsFile(dir, physical)
-      }
-      projects.consumerConfig = projects.owner(configDir)
-      return projects, nil
-    }
-    if !os.IsNotExist(err) {
-      return nil, nil
-    }
-    if dir == filepath.Dir(dir) {
-      return &workspaceProjects{}, nil
     }
   }
+  root, manifest := findWorkspaceManifest(configDir, inputs)
+  if root == "" {
+    return &workspaceProjects{}, nil
+  }
+  if manifest == nil {
+    return nil, nil
+  }
+  projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs)
+  if projects != nil {
+    projects.consumerConfig = projects.owner(configDir)
+  }
+  return projects, err
+}
+
+// findWorkspaceManifest keeps an unreadable nearest manifest distinct from an
+// absent workspace. Only absence permits installed-source filtering without
+// workspace metadata.
+func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string, []byte) {
+  for ; ; dir = filepath.Dir(dir) {
+    manifest, err := inputs.ReadFile(filepath.Join(dir, "pnpm-workspace.yaml"))
+    if err == nil {
+      return realProjectPath(dir), manifest
+    }
+    if !os.IsNotExist(err) {
+      return dir, nil
+    }
+    if dir == filepath.Dir(dir) {
+      return "", nil
+    }
+  }
+}
+
+func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inputs *consultedWorkspaceInputs) (*workspaceProjects, error) {
+  discovery, err := discoverPnpmPackages(config, root, manifest)
+  if err != nil || discovery == nil {
+    return nil, err
+  }
+  projects := &workspaceProjects{
+    root:          root,
+    configDir:     configDir,
+    inputs:        inputs,
+    manifestNames: discovery.ManifestNames,
+    members:       make(map[string][]string),
+    byDirectory:   make(map[string]string),
+    reached:       make(map[string]struct{}),
+    modules:       make(map[string]*workspaceModules),
+  }
+  for _, member := range discovery.Packages {
+    directory, physical := filepath.Clean(member.Directory), filepath.Clean(member.Physical)
+    projects.members[physical] = append(projects.members[physical], directory)
+    projects.outsideMembers = projects.outsideMembers || !workspaceContainsFile(root, physical)
+  }
+  return projects, nil
 }
 
 type pnpmPackageDiscovery struct {
@@ -292,10 +328,20 @@ func (p *workspaceProjects) owner(dir string) string {
       exists := p.fileExists(candidate)
       if included && exists {
         config = candidate
+        var alias string
+        external := !workspaceContainsFile(p.root, dir)
         for _, spelling := range p.members[dir] {
           if spelling != dir {
             p.inputs.recordAlias(spelling, dir)
           }
+          if external && workspaceContainsFile(p.root, spelling) && (alias == "" || spelling < alias) {
+            alias = spelling
+          }
+        }
+        // The logical project context carries the selecting workspace into a
+        // delegated check. Physical paths remain the compiler's source roots.
+        if alias != "" {
+          config = filepath.Join(alias, "tsconfig.json")
         }
       } else if !included && !exists && dir != p.root {
         config = p.owner(filepath.Dir(dir))

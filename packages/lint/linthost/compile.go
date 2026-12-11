@@ -912,21 +912,27 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   if !delegateWorkspace {
     return prog.runLintCycle(engine), nil
   }
-  // Capture after selecting sources, which consults ownership lazily.
-  consulted := newConsultedWorkspaceInputs(reader)
-  workspace, err := discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
+  // Only an implicit implementation import can move lint to another project.
+  // An explicit-root or declaration-only Program has no use for discovery.
+  var consulted *consultedWorkspaceInputs
+  var workspace *workspaceProjects
+  var err error
+  sources := prog.workspaceLintSourceFiles(func(physical string, caseSensitive bool) bool {
+    if consulted == nil {
+      consulted = newConsultedWorkspaceInputs(reader)
+      workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
+    }
+    return workspace.skipConsumerLint(physical, caseSensitive)
+  })
+  prog.workspaceInputs = consulted.snapshot()
   if err != nil {
-    prog.workspaceInputs = consulted.snapshot()
     return nil, err
   }
-  if workspace == nil {
-    prog.workspaceInputs = consulted.snapshot()
+  if consulted != nil && workspace == nil {
     return prog.runLintCycle(engine), nil
   }
-  findings := prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
-  prog.workspaceInputs = consulted.snapshot()
-  return findings, nil
+  return prog.runCycleOver(engine, sources), nil
 }
 
 func findingsToLintDiagnostics(findings []*Finding) []*shimdw.LintDiagnostic {

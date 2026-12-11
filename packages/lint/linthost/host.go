@@ -799,7 +799,7 @@ func (p *program) userSourceFiles() []*shimast.SourceFile {
 // workspaceLintSourceFiles delegates only implicit workspace implementation files.
 // The consumer's explicit roots, including declarations and JavaScript,
 // still use its own config even when their directory belongs to a sibling.
-func (p *program) workspaceLintSourceFiles(workspace *workspaceProjects) []*shimast.SourceFile {
+func (p *program) workspaceLintSourceFiles(skipImplicit func(string, bool) bool) []*shimast.SourceFile {
   roots := p.projectSourceFileNames()
   out := make([]*shimast.SourceFile, 0)
   caseSensitive := p.tsProgram.UseCaseSensitiveFileNames()
@@ -824,7 +824,7 @@ func (p *program) workspaceLintSourceFiles(workspace *workspaceProjects) []*shim
     }
     physical := p.resolvePhysicalPath(absolute)
     if _, ok := roots[filepath.ToSlash(physical)]; ok ||
-      (isImportedLintSourceFile(f) && !workspace.skipConsumerLint(physical, caseSensitive)) {
+      (isImportedLintSourceFile(f) && !skipImplicit(physical, caseSensitive)) {
       out = append(out, f)
     }
   }
