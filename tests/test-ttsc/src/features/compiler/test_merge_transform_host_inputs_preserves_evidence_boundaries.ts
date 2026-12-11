@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { mergeTransformHostInputs } from "../../../../../packages/ttsc/src/compiler/internal/mergeTransformHostInputs";
+import { mergeHostInputs } from "../../../../../packages/ttsc/src/compiler/internal/mergeHostInputs";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -39,39 +39,39 @@ export function test_merge_transform_host_inputs_preserves_evidence_boundaries()
     hostInputHashes: hashes,
     hostInputRealpaths: targets,
   };
-  const joined = mergeTransformHostInputs(stage, stage, "both");
+  const joined = mergeHostInputs(stage, stage, "both");
   assert.deepEqual(joined.hostInputs, [...files, missing]);
   assert.deepEqual(joined.hostInputHashes, hashes);
   assert.deepEqual(joined.hostInputRealpaths, targets);
   const gap = { hostInputs: [file] };
   assert.ok(
     !Object.hasOwn(
-      mergeTransformHostInputs(gap, stage, "neither").hostInputHashes,
+      mergeHostInputs(gap, stage, "neither").hostInputHashes,
       file,
     ),
   );
   assert.equal(
-    mergeTransformHostInputs(gap, stage, "both", [file]).hostInputHashes[file],
+    mergeHostInputs(gap, stage, "both", [file]).hostInputHashes[file],
     digest,
   );
   const conflict = { ...gap, hostInputHashes: { [file]: "different" } };
   assert.ok(
     !Object.hasOwn(
-      mergeTransformHostInputs(conflict, stage, "both", [file]).hostInputHashes,
+      mergeHostInputs(conflict, stage, "both", [file]).hostInputHashes,
       file,
     ),
   );
   fs.writeFileSync(file, "changed");
-  const stale = mergeTransformHostInputs(stage, {}, "first");
+  const stale = mergeHostInputs(stage, {}, "first");
   assert.ok(!Object.hasOwn(stale.hostInputHashes, file));
   assert.equal(stale.hostInputRealpaths[file], targets[file]);
   assert.equal(
-    mergeTransformHostInputs(undefined, stage, "first").hostInputHashes[file],
+    mergeHostInputs(undefined, stage, "first").hostInputHashes[file],
     digest,
   );
   assert.ok(
     !Object.hasOwn(
-      mergeTransformHostInputs(stage, gap, "neither").hostInputRealpaths,
+      mergeHostInputs(stage, gap, "neither").hostInputRealpaths,
       file,
     ),
   );

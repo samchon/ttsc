@@ -440,25 +440,22 @@ export namespace WorkspaceTransformPlan {
             )
           : scope.directory;
     // A wider root can admit any member, but it cannot create a member.
-    if (
+    const unrestricted =
       root === undefined ||
-      isOutsideRelativePath(path.relative(scope.root, root))
-    ) {
-      if (scope.root !== scope.workspaceRoot) return true;
-      return (
-        scope.candidates()?.some((member) => member !== scope.root) ?? true
-      );
-    }
+      isOutsideRelativePath(path.relative(scope.root, root));
+    if (unrestricted && scope.root !== scope.workspaceRoot) return true;
     const candidates = scope.candidates();
-    return (
-      candidates === null ||
-      candidates.some(
-        (member) =>
-          member !== scope.root &&
-          !isOutsideRelativePath(path.relative(scope.root, member)) &&
-          (!isOutsideRelativePath(path.relative(root, member)) ||
-            !isOutsideRelativePath(path.relative(member, root))),
+    if (candidates === null) return true;
+    for (const member of candidates) {
+      if (member === scope.root) continue;
+      if (unrestricted) return true;
+      if (isOutsideRelativePath(path.relative(scope.root, member))) continue;
+      if (
+        !isOutsideRelativePath(path.relative(root, member)) ||
+        !isOutsideRelativePath(path.relative(member, root))
       )
-    );
+        return true;
+    }
+    return false;
   }
 }

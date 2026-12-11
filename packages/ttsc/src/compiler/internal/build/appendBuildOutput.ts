@@ -1,4 +1,5 @@
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { mergeHostInputs } from "../mergeHostInputs";
 import { CompilerDiagnosticReports } from "./CompilerDiagnosticReports";
 import { mergeEnvironmentInputs } from "./mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
@@ -28,10 +29,10 @@ import { normalizeBuildOutput } from "./normalizeBuildOutput";
  * failed and stderr is blank, preserving visibility for stderr-only consumers.
  *
  * @evidence contracts/common.md#principled-implementation Ordered concatenation preserves independent reports and failures. A common diagnostic directory enables comparison of complete TypeScript reports. Only the right phase's emitted-source proof and completion fact survive. Check declarations and explicit incompleteness accumulate, while each content/physical witness must agree across every declaring phase and a lost witness cannot be restored later.
- * @evidence contracts/common.md#clear-and-simple-design Field selection is explicit in one result literal. A shared collector compares duplicate reports, a private witness merger applies the same rule to content and physical identity, and the shared normalizer owns output visibility.
+ * @evidence contracts/common.md#clear-and-simple-design Field selection is explicit in one result literal. A shared collector compares duplicate reports, the shared host input merger applies the same rule to content and physical identity, and the shared normalizer owns output visibility.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Status and emitted-file selection follow phase-result semantics without special cases for particular plugins or errors.
  * @evidence contracts/common.md#meaningful-documentation The native list describes each field's precedence, including why provenance differs from emitted-file listing; prose and tags are separated.
- * @evidence contracts/performance.md#efficient-algorithms Without diagnostic candidates in both phases the arrays and text are concatenated directly. Otherwise one temporary collector indexes the reports and resolves file identities before concatenation. Input witnesses use indexed membership in O(total report bytes and input count); supplied diagnostics prevent the normalizer from reparsing them.
+ * @evidence contracts/performance.md#efficient-algorithms Without diagnostic candidates in both phases the arrays and text are concatenated directly. Otherwise one temporary collector indexes the reports and resolves file identities before concatenation. Each declared input list is indexed once for both witness kinds in linear time; supplied diagnostics prevent the normalizer from reparsing them.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Combining two supplied results does not coordinate shared production or cross-request work.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned result transfers combined data to the caller and no history or handle is retained.
@@ -51,9 +52,10 @@ export function appendBuildOutput(
     reports.keepNew(left, diagnosticCwd);
     right = reports.keepNew(right, diagnosticCwd);
   }
-  const hostInputs = [
-    ...new Set([...(left.hostInputs ?? []), ...(right.hostInputs ?? [])]),
-  ];
+  const inputs =
+    left.hostInputs === undefined && right.hostInputs === undefined
+      ? undefined
+      : mergeHostInputs(left, right, "build");
   return normalizeBuildOutput({
     graph: mergeCheckGraphs(left.graph, right.graph),
     diagnostics: [...left.diagnostics, ...right.diagnostics],
@@ -73,23 +75,11 @@ export function appendBuildOutput(
     ...((right.programFiles ?? left.programFiles) === undefined
       ? {}
       : { programFiles: right.programFiles ?? left.programFiles }),
-    ...(left.hostInputs === undefined && right.hostInputs === undefined
-      ? {}
-      : {
-          hostInputs,
-          hostInputHashes: mergeInputWitnesses(
-            left,
-            right,
-            "hostInputHashes",
-            hostInputs,
-          ),
-          hostInputRealpaths: mergeInputWitnesses(
-            left,
-            right,
-            "hostInputRealpaths",
-            hostInputs,
-          ),
-        }),
+    ...(inputs && {
+      hostInputs: inputs.hostInputs,
+      hostInputHashes: inputs.hostInputHashes,
+      hostInputRealpaths: inputs.hostInputRealpaths,
+    }),
     ...mergeEnvironmentInputs(left.environmentInputs, right.environmentInputs),
     ...(left.observationsComplete === false ||
     right.observationsComplete === false
@@ -256,36 +246,4 @@ export function mergeCheckGraphs(
       ? { useCaseSensitiveFileNames: left.useCaseSensitiveFileNames }
       : {}),
   };
-}
-
-/**
- * A phase declaring an input must agree with every other declaring phase.
- * Retaining declarations after proof loss makes that loss sticky across later
- * merges; phases with no declaration do not invalidate an earlier witness.
- */
-function mergeInputWitnesses(
-  left: TtscBuildResult,
-  right: TtscBuildResult,
-  field: "hostInputHashes" | "hostInputRealpaths",
-  inputs: readonly string[],
-): Record<string, string | null> {
-  const leftInputs = new Set(left.hostInputs);
-  const rightInputs = new Set(right.hostInputs);
-  const output: Record<string, string | null> = Object.create(null);
-  for (const input of inputs) {
-    const inLeft = leftInputs.has(input);
-    const inRight = rightInputs.has(input);
-    const leftKnown = Object.hasOwn(left[field] ?? {}, input);
-    const rightKnown = Object.hasOwn(right[field] ?? {}, input);
-    if (inLeft && inRight) {
-      if (
-        leftKnown &&
-        rightKnown &&
-        left[field]![input] === right[field]![input]
-      )
-        output[input] = left[field]![input]!;
-    } else if (inLeft && leftKnown) output[input] = left[field]![input]!;
-    else if (inRight && rightKnown) output[input] = right[field]![input]!;
-  }
-  return output;
 }

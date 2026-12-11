@@ -75,8 +75,16 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   const run = (
     plugins: ITtscLoadedNativePlugin[],
     files?: string[],
-    mode?: "disabled" | "reject" | "forward" | "rejectSecond",
+    mode?:
+      | "disabled"
+      | "reject"
+      | "rejectSecond"
+      | {
+          passthrough?: readonly string[];
+          compilerOptions?: { rootDir?: string; preserveSymlinks?: boolean };
+        },
   ) => {
+    const selection = typeof mode === "object" ? mode : undefined;
     plan = undefined;
     labels = [];
     publications = [];
@@ -84,7 +92,7 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
       WorkspaceTransformPlan.emit(
         {
           ...(mode === "disabled" ? { plugins: false as const } : {}),
-          ...(mode === "forward" ? { passthrough: ["--strict"] } : {}),
+          passthrough: selection?.passthrough,
           onWorkspaceInputs: (inputs) => {
             observed = inputs;
           },
@@ -98,7 +106,18 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
             publications.push(directories);
           },
         },
-        execution,
+        selection?.compilerOptions
+          ? {
+              ...execution,
+              project: {
+                ...execution.project,
+                compilerOptions: {
+                  ...execution.project.compilerOptions,
+                  ...selection.compilerOptions,
+                },
+              },
+            }
+          : execution,
         plugins,
         {
           files,
@@ -185,13 +204,24 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   assert.equal(plan, undefined);
   fs.writeFileSync(manifest, "packages: []\n");
   assert.equal(await run([], [entry, engine]), undefined);
+  const selections = [
+    {},
+    { passthrough: ["--strict"] },
+    { passthrough: ["--target", "es2022"] },
+    { passthrough: ["--rootDir", "..", "--strict", "false"] },
+    { compilerOptions: { preserveSymlinks: true } },
+    { compilerOptions: { rootDir: ".." } },
+  ];
+  const checkEmpty = async () => {
+    for (const selection of selections)
+      assert.equal(await run([], undefined, selection), undefined);
+  };
   fs.writeFileSync(manifest, "packages:\n  - unrelated/*\n");
-  assert.equal(await run([]), undefined);
-  await run([], undefined, "forward");
+  await checkEmpty();
   const wildcard = path.join(root, "unrelated");
   const missing = observed[wildcard];
   fs.mkdirSync(wildcard);
-  await run([], undefined, "forward");
+  await checkEmpty();
   const empty = observed[wildcard];
   assert.deepEqual(
     {
@@ -203,7 +233,7 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   );
   assert.deepEqual(calls, { loads: 4, links: 1, emits: 6, listings: 1 });
   fs.writeFileSync(manifest, "packages: []\n");
-  await run([], undefined, "forward");
+  await checkEmpty();
   const emptyListings = calls.listings;
   fs.unlinkSync(manifest);
   await run([], [entry]);
@@ -217,9 +247,11 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   );
 
   fs.writeFileSync(manifest, "packages:\n  - packages/*\n");
-  await run([], undefined, "forward");
-  assert.equal(calls.listings, 2);
-  assert.deepEqual(labels, ["nested"]);
+  for (const selection of selections) {
+    await run([], undefined, selection);
+    assert.deepEqual(labels, ["nested"]);
+  }
+  assert.equal(calls.listings, 1 + selections.length);
   const sibling = path.join(path.dirname(tsconfig), "sibling.ts");
   fs.writeFileSync(sibling, "export {};");
   const files = [entry, sibling, engine];

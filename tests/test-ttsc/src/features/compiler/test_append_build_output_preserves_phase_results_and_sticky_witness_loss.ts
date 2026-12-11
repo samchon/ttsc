@@ -15,7 +15,7 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  *
  * 1. Merge successful and failing phases and inspect ordered reports and streams.
  * 2. Contrast absent and explicitly empty later emission metadata.
- * 3. Compare equal, absent, null and conflicting input witnesses independently.
+ * 3. Check one traversal per input list and independent content and path proofs.
  * 4. Preserve sticky witness loss and the plugin-failure recovery gate, seed
  *    diagnostic, original status and filtered-batch identity.
  *
@@ -177,6 +177,23 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
       "right-only": "/right",
     },
     observationsComplete: false,
+  });
+  check("each phase supplies its inputs once", () => {
+    class Inputs extends Array<string> {
+      visits = 0;
+      override [Symbol.iterator]() {
+        ++this.visits;
+        return super[Symbol.iterator]();
+      }
+    }
+    const first = new Inputs("a", "b", "a");
+    const second = new Inputs("b", "c");
+    const result = appendBuildOutput(
+      phase({ hostInputs: first }),
+      phase({ hostInputs: second }),
+    );
+    assert.deepEqual(result.hostInputs, ["a", "b", "c"]);
+    assert.deepEqual([first.visits, second.visits], [1, 1]);
   });
   check("union and independent witnesses", () => {
     const merged = appendBuildOutput(left, right);

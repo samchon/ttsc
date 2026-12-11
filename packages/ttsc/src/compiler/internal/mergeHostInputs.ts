@@ -9,7 +9,9 @@ interface Observations {
 }
 
 /**
- * Join two transform stages' content and path witnesses by declared input.
+ * Join two phases' content and path witnesses by declared input. Build reports
+ * keep literal keys in encounter order. Transform reports use sorted absolute
+ * paths and return the second phase's declarations for reuse.
  *
  * Recheck stages that crossed a native invocation. A fresh stage already
  * carries current observations. A declaration without proof blocks reuse unless
@@ -19,31 +21,38 @@ interface Observations {
  * @evidence contracts/common.md#clear-and-simple-design Hashes and targets use one declaration set per stage and the same agreement rule.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Undeclared values never repair missing evidence. Only an explicitly deferred first declaration may rely on a later result.
  * @evidence contracts/common.md#meaningful-documentation The comment identifies the stage boundary and the exception for deferred plugin inputs.
- * @evidence contracts/portability.md#os-neutral-implementation Native path resolution keys declarations. The observation phase owns filesystem and realpath semantics.
- * @evidence contracts/performance.md#efficient-algorithms One sorted union of N paths costs O(N log N) comparisons. Rechecking adds filesystem lookups and the bytes of the files hashed.
+ * @evidence contracts/portability.md#os-neutral-implementation Build keys are opaque. Native resolution keys transform declarations. The observation phase owns filesystem and realpath semantics.
+ * @evidence contracts/performance.md#efficient-algorithms Index each input list once and visit the union once for both witnesses. Only transforms sort the union. Rechecking adds filesystem lookups and the bytes of the files hashed.
  * @evidence contracts/performance.md#reuse-equivalent-work One invocation-local phase serves both stages and both witness kinds. Each path enters the join once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Sets and evidence maps scale with declared inputs. The phase and its filesystem observations expire on return.
  */
-export function mergeTransformHostInputs(
+export function mergeHostInputs(
   first: Observations | undefined,
   second: Observations,
-  recheck: "neither" | "first" | "both",
-  deferred: readonly string[] = [],
+  mode: "build" | "neither" | "first" | "both",
+  deferred?: readonly string[],
 ) {
   const paths = (inputs?: readonly string[]) =>
-    new Set(inputs?.map((input) => path.resolve(input)));
+    new Set(
+      mode === "build" ? inputs : inputs?.map((input) => path.resolve(input)),
+    );
   const left = paths(first?.hostInputs);
   const right = paths(second.hostInputs);
-  const pending = paths(deferred);
-  const hostInputs = [...new Set([...left, ...right])].sort();
-  const hostInputHashes: Record<string, string | null> = {};
-  const hostInputRealpaths: Record<string, string | null> = {};
+  const pending = deferred?.length ? paths(deferred) : undefined;
+  const hostInputs = [...left];
+  for (const file of right) if (!left.has(file)) hostInputs.push(file);
+  if (mode !== "build") hostInputs.sort();
+  // Literal build keys can include inherited property names.
+  const witnesses = (): Record<string, string | null> =>
+    mode === "build" ? Object.create(null) : {};
+  const hostInputHashes = witnesses();
+  const hostInputRealpaths = witnesses();
   const hashes: string[] = [];
   const targets: string[] = [];
   for (const file of hostInputs) {
     const inFirst = left.has(file);
     const inSecond = right.has(file);
-    const required = inFirst && !pending.has(file);
+    const required = inFirst && !pending?.has(file);
     for (const key of ["hostInputHashes", "hostInputRealpaths"] as const) {
       const before = inFirst ? first?.[key] : undefined;
       const after = inSecond ? second[key] : undefined;
@@ -62,7 +71,7 @@ export function mergeTransformHostInputs(
       if (value === undefined) continue;
       const hash = key === "hostInputHashes";
       (hash ? hostInputHashes : hostInputRealpaths)[file] = value;
-      if (recheck === "both" || (recheck === "first" && a !== undefined))
+      if (mode === "both" || (mode === "first" && a !== undefined))
         (hash ? hashes : targets).push(file);
     }
   }

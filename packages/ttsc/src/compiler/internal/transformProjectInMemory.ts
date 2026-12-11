@@ -24,7 +24,7 @@ import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./build/normalizeBuildOutput";
 import { buildNativeCompiler } from "./buildNativeCompiler";
 import { graphManifestProjections } from "./input/graphManifestProjections";
-import { mergeTransformHostInputs } from "./mergeTransformHostInputs";
+import { mergeHostInputs } from "./mergeHostInputs";
 import { outputText } from "./outputText";
 import { packageRootDir } from "./packageRootDir";
 import { parseNativeTransformOutput } from "./parseNativeTransformOutput";
@@ -300,7 +300,7 @@ function transformProjectWithNativeHost(
     projectHostInputs,
     projectInputPhase,
   );
-  const observed = mergeTransformHostInputs(
+  const observed = mergeHostInputs(
     baseline,
     {
       hostInputs: projectHostInputs,
@@ -342,8 +342,11 @@ function transformProjectWithNativeHost(
     outputText(res.stdout),
     outputText(res.stderr),
   );
-  const { hostInputs, hostInputHashes, hostInputRealpaths } =
-    mergeTransformHostInputs(observed, output, "both");
+  const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
+    observed,
+    output,
+    "both",
+  );
   return {
     ...envelopeSideChannels(output),
     ...mergeEnvironmentInputs(output.environmentInputs),
@@ -439,12 +442,7 @@ function transformProjectWithPlugins(
   // A linked check runs inside the transform. With no intervening invocation
   // the discovery witnesses can go straight to that single boundary.
   const checkedInputs = standaloneChecks.length
-    ? mergeTransformHostInputs(
-        loaded,
-        checked,
-        "both",
-        loaded.deferredHostInputs,
-      )
+    ? mergeHostInputs(loaded, checked, "both", loaded.deferredHostInputs)
     : undefined;
   const checkProof = checkedInputs ?? loaded;
   const {
@@ -483,8 +481,11 @@ function transformProjectWithPlugins(
   }
   if (transformers.length === 0) {
     const transformed = transformProjectWithNativeHost(options, project);
-    const { hostInputs, hostInputHashes, hostInputRealpaths } =
-      mergeTransformHostInputs(checkProof, transformed, "first");
+    const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
+      checkProof,
+      transformed,
+      "first",
+    );
     return {
       ...envelopeSideChannels(transformed),
       ...mergeEnvironmentInputs(
@@ -567,17 +568,16 @@ function transformProjectWithPlugins(
     stdout: "",
     stderr: outputText(res.stderr),
   };
-  const { hostInputs, hostInputHashes, hostInputRealpaths } =
-    mergeTransformHostInputs(
-      checkProof,
-      output,
-      "both",
-      checkedInputs === undefined
-        ? loaded.deferredHostInputs
-        : loaded.deferredHostInputs.filter(
-            (input) => !checkedInputs.secondDeclared.has(path.resolve(input)),
-          ),
-    );
+  const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
+    checkProof,
+    output,
+    "both",
+    checkedInputs === undefined
+      ? loaded.deferredHostInputs
+      : loaded.deferredHostInputs.filter(
+          (input) => !checkedInputs.secondDeclared.has(path.resolve(input)),
+        ),
+  );
   return {
     ...envelopeSideChannels(output),
     ...mergeEnvironmentInputs(
