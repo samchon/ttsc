@@ -115,7 +115,7 @@
   "dependencies": {
     "acorn": "8.16.0",
     "cjs-module-lexer": "2.2.1",
-    "picomatch": "4.0.7",
+    "tinyglobby": "0.2.12",
     "yaml": "catalog:utils"
   },
   "peerDependencies": {

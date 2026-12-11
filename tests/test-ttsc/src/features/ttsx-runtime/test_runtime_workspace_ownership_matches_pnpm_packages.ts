@@ -14,7 +14,7 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the runtime ownership predicate over real temporary paths, workspace manifests and compiler configs.
  * @evidence contracts/testing.md#independent-expectations pnpm 10.6.4 lists the authored alternative manifest and glob cases. A package needs its own config to change the runtime selection.
- * @evidence contracts/testing.md#distinguishing-cases Covers absent patterns, dot entries, an extglob, single and repeated exclusions, an unproven absolute exclusion, ignored directories, alternate manifests, an absent own config and a source in the entry package.
+ * @evidence contracts/testing.md#distinguishing-cases Covers absent patterns, direct and recursive hidden directories, escaped and unescaped parentheses, native case aliases, negations, an unproven absolute exclusion, ignored directories, alternate manifests and an absent own config.
  * @evidence contracts/testing.md#execution-ownership The ttsc unit runner owns a fresh directory and removes its ordinary files after collecting all case results. No consumer or compiler subprocess runs in this test.
  */
 export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
@@ -30,21 +30,46 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
       {
         name: "wildcard",
         workspace: 'packages: ["packages/*/", "!packages/excluded/"]\n',
-        members: ["ordinary", "json5", "yaml"],
+        members: ["ordinary", "json5", "yaml", "dir(alt)"],
       },
       {
         name: "extglob",
         workspace: 'packages: ["packages/!(excluded)"]\n',
-        members: [".hidden", "ordinary", "json5", "yaml"],
+        members: [".hidden", "ordinary", "json5", "yaml", "dir(alt)"],
       },
       {
         name: "double-negation",
         workspace: 'packages: ["packages/*", "!!packages/excluded"]\n',
-        members: ["ordinary", "json5", "yaml", "excluded"],
+        members: ["ordinary", "json5", "yaml", "excluded", "dir(alt)"],
       },
       {
         name: "absolute-exclusion",
         workspace: 'packages: ["packages/*", "!/packages/excluded"]\n',
+        members: [],
+      },
+      {
+        name: "hidden-from-static-prefix",
+        workspace: 'packages: ["packages/.hidden/**"]\n',
+        members: [".hidden", ".hidden/child"],
+      },
+      {
+        name: "hidden-after-globstar",
+        workspace: 'packages: ["packages/**/.hidden/**"]\n',
+        members: [],
+      },
+      {
+        name: "unescaped-parentheses",
+        workspace: 'packages: ["packages/dir(alt)"]\n',
+        members: [],
+      },
+      {
+        name: "escaped-parentheses",
+        workspace: "packages: ['packages/dir\\(alt\\)']\n",
+        members: ["dir(alt)"],
+      },
+      {
+        name: "native-prefix",
+        workspace: 'packages: ["PACKAGES/ordinary"]\n',
         members: [],
       },
     ]) {
@@ -62,8 +87,9 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
         RuntimeProjectOwnership.hasWorkspaceDependencyConfig(source, selected),
         false,
       );
-      for (const name of [
+      const sources = [
         ".hidden",
+        ".hidden/child",
         "ordinary",
         "json5",
         "yaml",
@@ -71,7 +97,8 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
         "bower_components",
         "no-config",
         "no-manifest",
-      ]) {
+        "dir(alt)",
+      ].map((name) => {
         const directory = `packages/${name}`;
         const manifest =
           name === "json5"
@@ -82,8 +109,19 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
         if (name !== "no-manifest")
           write(`${directory}/${manifest[0]}`, manifest[1]!);
         if (name !== "no-config") write(`${directory}/tsconfig.json`, "{}");
-        const dependency = write(`${directory}/src/index.ts`, "export {};");
-        const expected = scenario.members.includes(name);
+        return [
+          name,
+          write(`${directory}/src/index.ts`, "export {};"),
+        ] as const;
+      });
+      for (const [packageName, dependency] of sources) {
+        const expected =
+          scenario.members.includes(packageName) ||
+          (scenario.name === "native-prefix" &&
+            packageName === "ordinary" &&
+            fs.existsSync(
+              path.join(root, scenario.name, "PACKAGES", "ordinary"),
+            ));
         const actual = RuntimeProjectOwnership.hasWorkspaceDependencyConfig(
           dependency,
           selected,
@@ -91,7 +129,7 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
         if (actual !== expected)
           failures.push(
             new Error(
-              `${scenario.name}/${name}: expected ${expected}, got ${actual}`,
+              `${scenario.name}/${packageName}: expected ${expected}, got ${actual}`,
             ),
           );
       }
