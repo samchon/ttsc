@@ -32,7 +32,7 @@ Re-compiles on save. Add `--preserveWatchOutput` to keep your scrollback.
 
 The watcher follows the compiler's resolved program inputs. New included folders and referenced config or declaration inputs join the session as the project changes, while compiler output and cache products do not trigger another build. Check-stage plugins can additionally publish exact local files and glob populations; those declared inputs stay live through missing files and empty populations without making unrelated documents rebuild the project.
 
-`ttsc check --watch` keeps capable check-stage sidecars and their no-emit Programs resident across normal source saves and declared external-data updates, including beside a transform plugin. Adding or removing a file in the compiler's Program keeps the selected plugins and loads a fresh Program in each resident sidecar when the change affects only compiler membership. Config, plugin, Go contributor and declared reload input changes can restart those sidecars. A plugin-free watch keeps the installed `tsc`'s incremental state for the session. Unsupported plugins use the one-shot path.
+`ttsc check --watch` keeps capable native check hosts and their Programs across source saves and declared external-data updates. A host that links the check and transform plugins can use one Program for both when their compiler arguments agree. A compiler membership change loads a fresh Program in each resident host. Changes to configs, plugins, Go contributors or declared reload inputs can also restart hosts. A plugin-free watch keeps the installed `tsc`'s incremental state for the session. Plugins without resident support run a one-shot check each cycle.
 
 ## CI
 

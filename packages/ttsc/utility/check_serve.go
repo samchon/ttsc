@@ -50,6 +50,12 @@ type checkServeResponse struct {
   // TypeScriptDiagnosticsReported acknowledges that Stderr holds the loaded
   // Program's complete diagnostic batch (#1869). Absent when loading failed.
   TypeScriptDiagnosticsReported bool `json:"typeScriptDiagnosticsReported,omitempty"`
+
+  // Linked check adapters report the same workspace observations as a
+  // standalone check. The launcher uses them for delegation and watching.
+  WorkspaceOwner   string            `json:"workspaceOwner,omitempty"`
+  WorkspaceConfigs []string          `json:"workspaceConfigs,omitempty"`
+  WorkspaceInputs  map[string]string `json:"workspaceInputs,omitempty"`
 }
 
 // checkServeState owns at most one resident Program. A Program is never kept
@@ -74,13 +80,14 @@ type checkServeState struct {
 //
 // Each request answers what `check` answers: the Program's diagnostics, then
 // the linked plugins' program-hook outcome, through CheckProgram where a plugin
-// implements it. When no linked ProgramPlugin lacks CheckProgram the Program
+// implements it. Linked checks also report the workspace inputs that informed
+// delegation. When no linked ProgramPlugin lacks CheckProgram the Program
 // stays resident and a known changed source is applied incrementally through
 // driver.Session; an unknown path, an unreadable change or an invalidation
 // loads it again. Exit status 2 reports a startup, read or response-write
 // failure; check failures travel in each response.
 //
-// @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
+// @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics, linked check workspace inputs and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
 // @evidence contracts/common.md#clear-and-simple-design The loop owns the stream protocol while checkServeState owns the one resident Program and its reload policy.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Incremental updates use the upstream UpdateProgram through driver.Session; hooks that mutate ASTs never see a reused Program.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the request semantics, the residency limit and the exit statuses.
@@ -270,6 +277,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   }
   response.Telemetry.Reused = reused
   response.Status = reportAnalysisCheck(opts, prog, diags)
+  response.WorkspaceOwner, response.WorkspaceConfigs, response.WorkspaceInputs = prog.LinkedWorkspaceChecks()
   // Read after the plugins ran: a hook that applies linked plugins withdraws
   // the Program from the incremental path for every later generation.
   response.Telemetry.IncrementalDiagnostics = s.session != nil && prog.IncrementalDiagnostics()

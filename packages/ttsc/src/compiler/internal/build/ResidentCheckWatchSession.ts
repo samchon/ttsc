@@ -43,10 +43,10 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * declared reload-input changes reset the session. Pure Program-source edits
  * reuse the already published project-input topology without re-spawning native
  * `project-inputs` discovery. In an analysis cycle, resident-capable transform
- * hosts also retain their Programs, and other transform hosts run their `check`
- * verb once per cycle. Emitting cycles run resident checks first, then emit
- * through transform hosts or upstream incremental `tsgo` state
- * (`emit.tsbuildinfo`).
+ * hosts also retain their Programs. An eligible linked check and transform use
+ * the same resident Program. Other transform hosts run their `check` verb once
+ * per cycle. Emitting cycles run resident checks first, then emit through
+ * transform hosts or upstream incremental `tsgo` state (`emit.tsbuildinfo`).
  *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
@@ -56,12 +56,12 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * names each resident reply's telemetry, each recovery check and the private
  * incremental-state directory.
  *
- * @evidence contracts/common.md#principled-implementation Stable invocation and serialized cycles let resident checks and transforms retain their Programs across compatible edits. Program invalidation keeps the selected execution and sidecars. Explicit reload and changed physical project-input topology reset selection. Initial capture and warm refresh await publication before retaining topology, and warm refresh publishes declared aliases even when physical dependencies match.
+ * @evidence contracts/common.md#principled-implementation Stable invocation and serialized cycles let resident checks and transforms retain their Programs across compatible edits. The shared no-emit plan selects one resident host for both stages when the same Program qualifies. Program invalidation keeps the selected execution and sidecars. Explicit reload and changed physical project-input topology reset selection. Initial capture and warm refresh await publication before retaining topology, and warm refresh publishes declared aliases even when physical dependencies match.
  * @evidence contracts/common.md#clear-and-simple-design The session owns selected execution, dependency snapshot, process identities and per-entry delivery buffers while shared BuildExecution owns one-shot phase and failure policy. Initial capture wraps the existing discovery callback, and warm refresh joins discovery, comparison and watch registration without another topology owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Capability-aware residency retains the actual transport-failure one-shot path and distinct configured check positions. Pending or rejected registration cannot restamp topology, and unchanged physical dependencies cannot bypass declared-alias publication.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state supported lanes, reset causes and the caller's serialization/stable-invocation premise; private capture and refresh prose distinguish committed topology, physical comparison and declared-alias publication, while run and dispose document lifecycle effects.
  * @evidence contracts/portability.md#os-neutral-implementation Native filesystem checks, cache touch helpers and child creation retain selected binary paths and delegated executable/argv/environment handling. BuildExecution owns native discovery and path normalization; initial capture forwards its snapshot without native operations and warm comparison preserves physical and declared representations.
- * @evidence contracts/performance.md#efficient-algorithms Per-cycle command planning, key serialization and buffer unions process configured checks and pending path text; sorting/comparison bytes, native cache observations, subscribed input discovery and delegated checks add work. Initial capture adds one shallow options copy and one awaited callback; warm source-only edits skip native project-input discovery and worker publication, while external/invalidating/unclassified changes refresh topology once. Accumulated output can repeatedly copy earlier phase text.
+ * @evidence contracts/performance.md#efficient-algorithms Per-cycle planning and key serialization process configured entries. Standalone entries accumulate buffered edits, while the shared host consumes one normalized request directly. Startup environment construction runs when a process is acquired. Sorting/comparison bytes, native cache observations, subscribed input discovery and delegated checks add work. Warm source-only edits skip native project-input discovery and publication. Accumulated output can repeatedly copy earlier phase text.
  * @evidence contracts/performance.md#reuse-equivalent-work Process keys include binary/name/argv/compiler payload, while stable invocation context and reload guard the remaining startup inputs. Resident check hosts serve both analysis and emitting watch cycles, and upstream incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`) carries direct TypeScript-Go checks and emits across cycles. Accepted snapshots serve warm topology comparison only after watch registration completes and are reused without rediscovery across pure source edits. Emitting transform hosts reuse descriptor and plugin selection, then load a fresh native Program.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Upstream incremental build info (`check.tsbuildinfo` / `emit.tsbuildinfo`) lives in one session-allocated directory under the OS temporary root, removed by reset, dispose and close only while its captured identity still holds; a killed process leaves it to the OS temporary root. Initial capture closes over the session and caller for its build; warm handoff retains the previous and next snapshots until successful registration replaces the accepted population, while rejection preserves it. Reset clears active maps, execution, snapshots and private build info while retiring children and join promises remain separately retained. Unknown joins retain rejection and prevent replacement; delegated termination is not descendant settlement. Stable options bound active process keys by configured checks, but pending unique paths and repeated disposal chains have no independent historical ceiling.
  */
@@ -136,8 +136,9 @@ export class ResidentCheckWatchSession {
    *
    * The first cycle, and any cycle after `change.reload`, resolves the project
    * and plugins. Compatible check entries then stay resident across both
-   * analysis and emitting cycles; analysis-cycle transform hosts run their
-   * resident or one-shot `check` after them, direct `tsgo` emits run
+   * analysis and emitting cycles. A combined analysis cycle routes both stages
+   * through the planned resident host. Otherwise, transform hosts run their
+   * resident or one-shot `check` after the check stage. Direct `tsgo` emits run
    * incrementally through private `emit.tsbuildinfo`, and emitting transform
    * hosts reuse selection while loading a fresh native Program each cycle. A
    * resident process that fails is retired and its entry falls back to the
@@ -154,7 +155,7 @@ export class ResidentCheckWatchSession {
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs document serialization, stable startup inputs, reload and failed-sidecar behavior instead of claiming arbitrary option changes are handled automatically.
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
    * @evidence contracts/performance.md#efficient-algorithms Warm cycles avoid project/plugin re-resolution until a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capability-supported check sidecars survive stable analysis and emitting cycles; change requests update resident check Programs, direct `tsgo` checks and emits carry private incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`), and only emitting transform hosts reuse selection while loading a fresh native Program. Reload/topology transitions reset selection, and effectful configured entries remain separately scheduled. A delegated-only change reuses the root's own result and current outputs within the same generation.
+   * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capable check hosts survive stable cycles. Shared analysis runs both stages on one Program; a change request updates it or a standalone resident according to the actual watch delta. Direct `tsgo` checks and emits carry private incremental state. An emitting transform host loads a fresh Program. Reload and topology transitions reset selection. A delegated-only change reuses the root's own result and current outputs within the same generation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The session retains active sidecars and per-entry pending changes; transport failure retires its process and awaits actual close before fallback. Reset clears active state but not unknown retiring ownership or its rejection. Unconsumed path sets have no finite bound while an earlier entry repeatedly fails; child close does not certify descendants.
    */
   public async run(
@@ -389,19 +390,35 @@ export class ResidentCheckWatchSession {
       return BuildTiming.appendTimingOutput(emitted, timing);
     }
 
-    const transformHost = planTransformHost(buildOptions, execution);
-    const checked = await this.runCheckPlugins(
+    const sharedCheck = BuildExecution.planSharedNativeCheck(
       buildOptions,
       execution,
-      timing,
-      change,
-      generation,
-      transformHost,
     );
+    const transformHost =
+      sharedCheck === undefined
+        ? planTransformHost(buildOptions, execution)
+        : undefined;
+    const checked =
+      sharedCheck === undefined
+        ? await this.runCheckPlugins(
+            buildOptions,
+            execution,
+            timing,
+            change,
+            generation,
+            transformHost,
+          )
+        : await this.runSharedCheck(
+            sharedCheck,
+            execution,
+            timing,
+            change,
+            generation,
+          );
     this.assertOpen(generation);
     let result: TtscBuildResult;
     const transformed =
-      checked.status === 0
+      checked.status === 0 && transformHost !== undefined
         ? await this.runTransformHosts(
             buildOptions,
             execution,
@@ -432,6 +449,7 @@ export class ResidentCheckWatchSession {
       // build; only a resident-capable host keeps its Program.
       result = transformed;
     } else if (
+      sharedCheck !== undefined ||
       BuildExecution.checkPluginsReportTypeScriptDiagnostics(
         execution.nativePlugins,
       )
@@ -813,17 +831,20 @@ export class ResidentCheckWatchSession {
         result = await this.requestResident({
           args,
           entryIndex,
-          env: BuildExecution.nativePluginEnv(
-            options.env,
-            execution,
-            plugin,
-            tsgoArgs,
-            false,
-          ),
+          env: () =>
+            BuildExecution.nativePluginEnv(
+              options.env,
+              execution,
+              plugin,
+              tsgoArgs,
+              false,
+            ),
           execution,
           generation,
           key,
           plugin,
+          request: () =>
+            takeResidentCheckEntryRequest(this.pendingChanges, entryIndex),
           timing,
           timingLabel: `ttsc check plugin ${plugin.name} time`,
           // A failed transport is not a request to drop the forwarded
@@ -838,6 +859,51 @@ export class ResidentCheckWatchSession {
     return workspace.finish(out, options);
   }
 
+  /** Run both analysis stages and publish the owning Program's workspace inputs. */
+  private async runSharedCheck(
+    plan: NonNullable<ReturnType<typeof BuildExecution.planSharedNativeCheck>>,
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+    timing: BuildTiming.BuildTiming,
+    change: ResidentCheckWatchChange,
+    generation: number,
+  ): Promise<TtscBuildResult> {
+    if (plan.host.capabilities?.residentCheck !== true)
+      return BuildExecution.runSharedNativeCheck(plan, execution, timing);
+
+    const key = `shared-check\0${plan.host.binary}\0${JSON.stringify(plan.args)}\0${plan.tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`;
+    const checked = await this.requestResident({
+      args: plan.args,
+      entryIndex: TRANSFORM_HOST_ENTRY,
+      env: () =>
+        BuildExecution.nativePluginEnv(
+          plan.options.env,
+          execution,
+          plan.host,
+          plan.tsgoArgs,
+          false,
+        ),
+      execution,
+      fallback: () =>
+        BuildExecution.runSharedNativeCheck(
+          {
+            ...plan,
+            options: { ...plan.options, onWorkspaceInputs: undefined },
+          },
+          execution,
+          { ...timing, enabled: false },
+        ),
+      generation,
+      key,
+      plugin: plan.host,
+      request: () => residentCheckRequest(change, execution.projectRoot),
+      timing,
+      timingLabel: plan.timingLabel,
+    });
+    if (checked.workspaceInputs !== undefined)
+      plan.options.onWorkspaceInputs?.(checked.workspaceInputs);
+    return checked;
+  }
+
   /**
    * Run the analysis cycle's transform hosts after successful check hosts, as
    * BuildExecution.runAnalysisTransformHosts does for a one-shot build. A
@@ -850,10 +916,9 @@ export class ResidentCheckWatchSession {
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
     checked: TtscBuildResult,
     timing: BuildTiming.BuildTiming,
-    plan: TransformHostPlan | undefined,
+    plan: TransformHostPlan,
     generation: number,
   ): Promise<TtscBuildResult | undefined> {
-    if (plan === undefined) return undefined;
     if (plan.key === undefined)
       return BuildExecution.runAnalysisTransformHosts(
         options,
@@ -867,17 +932,23 @@ export class ResidentCheckWatchSession {
     const compiled = await this.requestResident({
       args: plan.args,
       entryIndex: TRANSFORM_HOST_ENTRY,
-      env: BuildExecution.nativePluginEnv(
-        options.env,
-        execution,
-        plan.host,
-        plan.tsgoArgs,
-        false,
-      ),
+      env: () =>
+        BuildExecution.nativePluginEnv(
+          options.env,
+          execution,
+          plan.host,
+          plan.tsgoArgs,
+          false,
+        ),
       execution,
       generation,
       key: plan.key,
       plugin: plan.host,
+      request: () =>
+        takeResidentCheckEntryRequest(
+          this.pendingChanges,
+          TRANSFORM_HOST_ENTRY,
+        ),
       timing,
       timingLabel: plan.timingLabel,
       fallback: () =>
@@ -898,20 +969,21 @@ export class ResidentCheckWatchSession {
   }
 
   /**
-   * Deliver one entry's buffered changes to its resident host, starting the
-   * host on first use. A failed transport retires the host, waits for its
-   * actual close and runs the entry's one-shot fallback for this cycle; the
-   * next cycle gets one clean respawn attempt.
+   * Deliver one entry's request to its resident host, starting the host on
+   * first use. A failed transport retires the host, waits for its actual close
+   * and runs the entry's one-shot fallback for this cycle; the next cycle gets
+   * one clean respawn attempt.
    */
   private async requestResident(props: {
     args: readonly string[];
     entryIndex: number;
-    env: NodeJS.ProcessEnv;
+    env: () => NodeJS.ProcessEnv;
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>;
     fallback: () => TtscBuildResult;
     generation: number;
     key: string;
     plugin: ITtscLoadedNativePlugin;
+    request: () => ResidentCheckRequest;
     timing: BuildTiming.BuildTiming;
     timingLabel: string;
   }): Promise<TtscBuildResult> {
@@ -919,11 +991,12 @@ export class ResidentCheckWatchSession {
     const startedAt = process.hrtime.bigint();
     let resident = this.processes.get(key);
     if (resident === undefined) {
+      const env = props.env();
       const options = {
         args: ["check-serve", ...props.args.slice(1)],
         binary: plugin.binary,
         cwd: execution.projectRoot,
-        env: props.env,
+        env,
       };
       resident =
         (plugin.capabilities?.residentCheckProjects === true
@@ -931,7 +1004,7 @@ export class ResidentCheckWatchSession {
               ResidentCheckProcessPool.key(
                 plugin.binary,
                 plugin.name,
-                props.env,
+                env,
                 execution.identities,
               ),
               options,
@@ -942,9 +1015,7 @@ export class ResidentCheckWatchSession {
     }
     let result: TtscBuildResult;
     try {
-      const reply = await resident.request(
-        takeResidentCheckEntryRequest(this.pendingChanges, props.entryIndex),
-      );
+      const reply = await resident.request(props.request());
       if (process.env.TTSC_WATCH_DEBUG_INPUTS) {
         process.stdout.write(
           `[ttsc:debug] resident reply ${JSON.stringify({
