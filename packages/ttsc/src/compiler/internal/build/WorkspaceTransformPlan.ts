@@ -32,7 +32,7 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler membership and registered hook kinds govern eligibility independently of plugin names.
  * @evidence contracts/common.md#meaningful-documentation The prose identifies discovery, admission and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Absolute native paths preserve the compiler spelling alongside physical package identity.
- * @evidence contracts/performance.md#efficient-algorithms One directory cache, owner map and registration map serve each invocation.
+ * @evidence contracts/performance.md#efficient-algorithms One directory cache, owner map and registration map serve each invocation. An unrestricted root can reach the workspace root from a child package without listing candidates. At the workspace root, bounded discovery can rule out a compiler listing even with forwarded options.
  * @evidence contracts/performance.md#reuse-equivalent-work The check supplies membership when available and one registration can serve multiple owners with distinct entry options.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Classifications expire with the build. Persistent descriptor and binary reuse belongs to the source loader.
  */
@@ -431,15 +431,24 @@ export namespace WorkspaceTransformPlan {
     scope: Workspace,
   ): boolean {
     const compiler = execution.project.compilerOptions;
-    if (options.passthrough?.length || compiler.preserveSymlinks === true)
-      return true;
     const root =
-      typeof compiler.rootDir === "string"
-        ? realPath(
-            path.resolve(path.dirname(execution.tsconfig), compiler.rootDir),
-          )
-        : scope.directory;
-    if (isOutsideRelativePath(path.relative(scope.root, root))) return true;
+      options.passthrough?.length || compiler.preserveSymlinks === true
+        ? undefined
+        : typeof compiler.rootDir === "string"
+          ? realPath(
+              path.resolve(path.dirname(execution.tsconfig), compiler.rootDir),
+            )
+          : scope.directory;
+    // A wider root can admit any member, but it cannot create a member.
+    if (
+      root === undefined ||
+      isOutsideRelativePath(path.relative(scope.root, root))
+    ) {
+      if (scope.root !== scope.workspaceRoot) return true;
+      return (
+        scope.candidates()?.some((member) => member !== scope.root) ?? true
+      );
+    }
     const candidates = scope.candidates();
     return (
       candidates === null ||

@@ -21,7 +21,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The planner reads real workspace manifests and configs. Injected load and build callbacks inspect the actual serialized native plan without launching a compiler.
  * @evidence contracts/testing.md#independent-expectations Package layout and authored plugin labels determine the expected chain and registration positions. A failed registration must preserve both config hashes for watch recovery.
- * @evidence contracts/testing.md#distinguishing-cases Empty and linked entries, repeated options, unchanged and moved owners, a removed source and disabled plugins exercise distinct dispatch decisions. Forwarding a flag with no other package must skip listing. Removing the workspace must drop package observations.
+ * @evidence contracts/testing.md#distinguishing-cases Empty and linked entries, repeated options, unchanged and moved owners, a removed source and disabled plugins exercise distinct dispatch decisions. Forwarding a flag must skip listing for empty patterns and missing or empty wildcard directories, then discover a restored member. Removing the workspace must drop package observations.
  * @evidence contracts/testing.md#execution-ownership The unit runner owns temporary project files and awaits the planner and watch handoffs. No Go build or CLI child is started.
  */
 export async function test_cli_emits_workspace_sources_with_their_project_chain(): Promise<void> {
@@ -187,6 +187,20 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   assert.equal(await run([], [entry, engine]), undefined);
   fs.writeFileSync(manifest, "packages:\n  - unrelated/*\n");
   assert.equal(await run([]), undefined);
+  await run([], undefined, "forward");
+  const wildcard = path.join(root, "unrelated");
+  const missing = observed[wildcard];
+  fs.mkdirSync(wildcard);
+  await run([], undefined, "forward");
+  const empty = observed[wildcard];
+  assert.deepEqual(
+    {
+      listings: calls.listings,
+      missing,
+      entries: empty?.startsWith("entries:"),
+    },
+    { listings: 1, missing: "missing", entries: true },
+  );
   assert.deepEqual(calls, { loads: 4, links: 1, emits: 6, listings: 1 });
   fs.writeFileSync(manifest, "packages: []\n");
   await run([], undefined, "forward");
@@ -203,6 +217,9 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   );
 
   fs.writeFileSync(manifest, "packages:\n  - packages/*\n");
+  await run([], undefined, "forward");
+  assert.equal(calls.listings, 2);
+  assert.deepEqual(labels, ["nested"]);
   const sibling = path.join(path.dirname(tsconfig), "sibling.ts");
   fs.writeFileSync(sibling, "export {};");
   const files = [entry, sibling, engine];

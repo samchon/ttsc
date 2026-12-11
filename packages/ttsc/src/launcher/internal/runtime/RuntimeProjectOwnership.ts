@@ -37,7 +37,8 @@ export namespace RuntimeProjectOwnership {
   type Observe = (paths: readonly string[], observed?: string) => void;
 
   interface Workspace {
-    onlyRoot: string | undefined;
+    root: string;
+    onlyRoot: boolean;
     candidates(): readonly string[] | null;
     members(): ReadonlySet<string>;
   }
@@ -105,7 +106,7 @@ export namespace RuntimeProjectOwnership {
    * physical source paths. The observer receives the kinds used for selection.
    *
    * @evidence contracts/common.md#principled-implementation Each source uses the nearest config within its own listed package. The scope walk already excluded installed directories. Crossing the package root could select a different package's config.
-   * @evidence contracts/common.md#clear-and-simple-design Both runtime and emit use the same dependency root. The emit owns one directory map for its fixed selection pass. Runtime descriptor lookups retain independent validation.
+   * @evidence contracts/common.md#clear-and-simple-design Both runtime and emit use the same dependency root. The emitter can compare the entry package with the workspace root before enumerating other candidates.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Workspace presence comes from the actual pnpm manifest; no package-name or layout convention is assumed.
    * @evidence contracts/common.md#meaningful-documentation The comment states the source spelling, observer and cache lifetime.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and dirname traversal preserve platform spelling.
@@ -122,6 +123,7 @@ export namespace RuntimeProjectOwnership {
     const owners = new Map<string, string | null>();
     return {
       root: prepared.packageRoot ?? directory,
+      workspaceRoot: workspace.root,
       directory,
       candidates: workspace.candidates,
       owner(real: string): string | null {
@@ -200,7 +202,12 @@ export namespace RuntimeProjectOwnership {
         scope = { workspace: scope.workspace, packageRoot: current };
       directories.set(current, scope);
     }
-    if (entry && scope?.workspace?.onlyRoot === scope?.packageRoot) return null;
+    if (
+      entry &&
+      scope?.workspace?.onlyRoot &&
+      scope.workspace.root === scope.packageRoot
+    )
+      return null;
     return scope;
   }
 
@@ -263,7 +270,8 @@ export namespace RuntimeProjectOwnership {
         return proof;
       };
       return {
-        onlyRoot: patterns.length === 0 ? root : undefined,
+        root,
+        onlyRoot: patterns.length === 0,
         candidates() {
           const paths = [root];
           return patterns.length === 0 || prepareCandidates(paths) !== null
