@@ -589,6 +589,7 @@ type linkedPluginState struct {
   declarations     *pluginFileDeclarations
   entries          []PluginEntry
   inputs           *pluginHostInputScopes
+  transformScopes  *linkedTransformProjects
   tsconfig         string
   checkDiagnostics bool
 }
@@ -943,11 +944,16 @@ func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) 
   if err := json.Unmarshal([]byte(input), &entries); err != nil {
     return linkedPluginState{}, fmt.Errorf("ttsc driver: invalid %s: %w", LinkedPluginsEnv, err)
   }
+  scopes, err := loadLinkedTransformProjects(entries)
+  if err != nil {
+    return linkedPluginState{}, err
+  }
   return linkedPluginState{
     cwd:              cwd,
     declarations:     newPluginFileDeclarations(),
     entries:          entries,
     inputs:           newPluginHostInputScopes(),
+    transformScopes:  scopes,
     tsconfig:         tsconfigPath,
     checkDiagnostics: os.Getenv(linkedCheckDiagnosticsEnv) == "1",
   }, nil
@@ -1086,7 +1092,18 @@ func (state linkedPluginState) hasProgramPlugins() bool {
 // emitTransforms collects an emit-phase PluginTransform from every registered
 // EmitTransformPlugin, in registration order. Entries that do not implement
 // EmitTransformPlugin, or whose transform is nil, are skipped.
-func (state linkedPluginState) emitTransforms() ([]PluginTransform, error) {
+func (state linkedPluginState) emitTransforms(program *Program) ([]PluginTransform, error) {
+  var scopedNames []map[string]struct{}
+  if state.transformScopes != nil {
+    scopedNames = make([]map[string]struct{}, len(state.transformScopes.Projects))
+    for index, project := range state.transformScopes.Projects {
+      names, err := project.sourceNames(program)
+      if err != nil {
+        return nil, err
+      }
+      scopedNames[index] = names
+    }
+  }
   var out []PluginTransform
   for index, entry := range state.entries {
     plugin, ok := registeredPlugin(index)
@@ -1097,11 +1114,23 @@ func (state linkedPluginState) emitTransforms() ([]PluginTransform, error) {
     if !ok {
       continue
     }
-    transform, err := emitter.EmitTransform(state.contextAt(index, entry))
+    context := state.contextAt(index, entry)
+    project := -1
+    if state.transformScopes != nil {
+      project = state.transformScopes.Entries[index]
+    }
+    if project >= 0 {
+      scope := state.transformScopes.Projects[project]
+      context.Cwd, context.Tsconfig = scope.Cwd, scope.Tsconfig
+    }
+    transform, err := emitter.EmitTransform(context)
     if err != nil {
       return nil, err
     }
     if transform != nil {
+      if project >= 0 {
+        transform = scopeLinkedTransform(scopedNames[project], transform)
+      }
       out = append(out, transform)
     }
   }

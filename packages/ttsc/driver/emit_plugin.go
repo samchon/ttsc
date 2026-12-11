@@ -232,7 +232,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, err
   }
-  linked, err := p.plugins.emitTransforms()
+  linked, err := p.plugins.emitTransforms(p)
   if err != nil {
     return nil, err
   }

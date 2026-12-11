@@ -1,0 +1,117 @@
+package driver_test
+
+import (
+  "encoding/json"
+  "fmt"
+  "path/filepath"
+  "strings"
+  "testing"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
+)
+
+const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
+
+// TestWorkspaceFileTransformChains verifies project-specific transform chains
+// over the entry and two dependencies in one Program.
+//
+//  1. Load one CommonJS graph with source maps and declarations enabled.
+//  2. Assign the dependencies different options and ordered rewrites.
+//  3. Check JavaScript, maps and declarations for each file.
+//  4. Reject project-wide mutation from the file-scoped selection.
+//
+// @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
+// @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Declaration inference still uses the original zero.
+// @evidence contracts/testing.md#distinguishing-cases The entry has an empty chain. The dependencies use the same implementation with different options and ordering. A Program mutation registration is refused before load.
+// @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
+func TestWorkspaceFileTransformChains(t *testing.T) {
+  resetLinkedPluginRegistry()
+  defer resetLinkedPluginRegistry()
+  root := t.TempDir()
+  writeProjectFile(t, root, "tsconfig.json", `{
+    "compilerOptions":{"module":"commonjs","target":"es2022","outDir":"dist","sourceMap":true,"declaration":true,"types":[]},
+    "files":["app/index.ts"]
+  }`)
+  writeProjectFile(t, root, "app/index.ts", `export { value as alpha } from "../alpha/index";
+export { value as beta } from "../beta/index";
+export const value = 0;`)
+  var entries []driver.PluginEntry
+  var scopes []map[string]any
+  var selection []int
+  for index, project := range []struct{ name, intermediate, result string }{
+    {"alpha", "1", "8"},
+    {"beta", "2", "9"},
+  } {
+    directory := filepath.Join(root, project.name)
+    config := filepath.Join(directory, "tsconfig.json")
+    writeProjectFile(t, root, project.name+"/index.ts", "export const value = 0;\n")
+    writeProjectFile(t, root, project.name+"/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts"]}`)
+    scopes = append(scopes, map[string]any{"cwd": directory, "tsconfig": config, "sources": []string{filepath.Join(directory, "index.ts")}})
+    for _, rewrite := range [][2]string{{"0", project.intermediate}, {project.intermediate, project.result}} {
+      driver.RegisterPlugin(workspaceNumberTransform{directory, config})
+      entries = append(entries, driver.PluginEntry{
+        Name: "numeric-rewrite", Stage: "transform",
+        Config: map[string]any{"from": rewrite[0], "to": rewrite[1]},
+      })
+      selection = append(selection, index)
+    }
+  }
+  manifest, err := json.Marshal(entries)
+  if err != nil {
+    t.Fatal(err)
+  }
+  projects, err := json.Marshal(map[string]any{"projects": scopes, "entries": selection})
+  if err != nil {
+    t.Fatal(err)
+  }
+  t.Setenv(driver.LinkedPluginsEnv, string(manifest))
+  writeProjectFile(t, root, "transform-projects.json", string(projects))
+  t.Setenv(workspaceTransformProjectsEnv, filepath.Join(root, "transform-projects.json"))
+  program, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  if err != nil || len(diagnostics) != 0 || program == nil {
+    t.Fatalf("load: diagnostics=%v err=%v", diagnostics, err)
+  }
+  defer program.Close()
+  outputs := map[string]string{}
+  diagnostics, err = program.EmitLinkedTransforms(func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+    relative, err := filepath.Rel(filepath.Join(root, "dist"), string(file))
+    if err != nil {
+      return err
+    }
+    outputs[filepath.ToSlash(relative)] = text
+    return nil
+  })
+  if err != nil || len(diagnostics) != 0 {
+    t.Fatalf("emit: diagnostics=%v err=%v", diagnostics, err)
+  }
+  for _, expect := range []struct{ name, value string }{{"app", "0"}, {"alpha", "8"}, {"beta", "9"}} {
+    key := expect.name + "/index"
+    if !strings.Contains(outputs[key+".js"], "exports.value = "+expect.value+";") ||
+      !strings.Contains(outputs[key+".js.map"], `"sources"`) ||
+      !strings.Contains(outputs[key+".d.ts"], "export declare const value = 0;") {
+      t.Fatalf("%s: js=%q map=%q declarations=%q", key, outputs[key+".js"], outputs[key+".js.map"], outputs[key+".d.ts"])
+    }
+  }
+
+  resetLinkedPluginRegistry()
+  driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "before", to: "after"})
+  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"program-rewrite","stage":"transform"}]`)
+  writeProjectFile(t, root, "transform-projects.json", `{"entries":[-1]}`)
+  if _, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true}); err == nil || !strings.Contains(err.Error(), "requires project-scoped execution") {
+    t.Fatalf("a Program hook entered file-scoped execution: %v", err)
+  }
+}
+
+type workspaceNumberTransform struct {
+  cwd, tsconfig string
+}
+
+func (p workspaceNumberTransform) EmitTransform(context driver.PluginContext) (driver.PluginTransform, error) {
+  if context.Cwd != p.cwd || context.Tsconfig != p.tsconfig {
+    return nil, fmt.Errorf("unexpected plugin project %s %s", context.Cwd, context.Tsconfig)
+  }
+  return (&numericRewritePlugin{from: context.Entry.Config["from"].(string), to: context.Entry.Config["to"].(string)}).EmitTransform(context)
+}
