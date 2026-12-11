@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
+import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies that only generated utility hosts share a process across manifests.
@@ -16,9 +17,13 @@ import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/co
  * @evidence contracts/testing.md#behavioral-verification Preparation exposes the exact process key and environments consumed by dispatch. Both caller manifests remain intact in argv.
  * @evidence contracts/testing.md#independent-expectations Authored policy names and config paths identify each request. The ordinary host needs its original environment.
  * @evidence contracts/testing.md#distinguishing-cases Generated and ordinary hosts differ in manifest handling. Working directory and a non-request variable remain process inputs.
- * @evidence contracts/testing.md#execution-ownership The compiler unit runner calls preparation on data with the current Node executable as a stat target. It launches no host and builds no native artifact.
+ * @evidence contracts/testing.md#execution-ownership The compiler unit runner owns a small file for executable identity. Preparation launches no host and builds no native artifact.
  */
 export function test_resident_transform_identity_separates_process_and_project_inputs(): void {
+  const binary = path.join(
+    TestProject.createProject({ "host.cjs": "export {};" }),
+    "host.cjs",
+  );
   const prepare = (
     owner: string,
     linkedProjects = true,
@@ -27,7 +32,7 @@ export function test_resident_transform_identity_separates_process_and_project_i
   ) => {
     const manifest = JSON.stringify([{ name: owner }]);
     const call = {
-      binary: process.execPath,
+      binary,
       cwd,
       linkedProjects,
       args: ["--plugins-json=" + manifest],

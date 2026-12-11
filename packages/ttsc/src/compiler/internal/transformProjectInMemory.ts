@@ -552,6 +552,7 @@ function transformProjectWithPlugins(
       loaded.identities,
     ),
     resident,
+    loaded.identities,
   );
   if (res.error) {
     throw new Error(
@@ -619,6 +620,7 @@ function runNativeTransform(
   project: ITtscParsedProjectConfig,
   env: NodeJS.ProcessEnv,
   resident: ResidentTransformChannel.IEnd | undefined,
+  identities: PluginContentIdentities.Store | undefined,
 ): {
   error?: Error;
   status: number | null;
@@ -629,15 +631,19 @@ function runNativeTransform(
     resident !== undefined &&
     plugin.capabilities?.residentTransform === true
   ) {
-    const answer = ResidentTransformChannel.call(resident, {
-      binary: plugin.binary,
-      args: args.slice(1),
-      cwd: project.root,
-      env,
-      linkedProjects:
-        plugin.kind === "linked" &&
-        plugin.capabilities.residentTransformProjects === true,
-    });
+    const answer = ResidentTransformChannel.call(
+      resident,
+      {
+        binary: plugin.binary,
+        args: args.slice(1),
+        cwd: project.root,
+        env,
+        linkedProjects:
+          plugin.kind === "linked" &&
+          plugin.capabilities.residentTransformProjects === true,
+      },
+      identities,
+    );
     if (answer !== undefined) return answer;
   }
   return spawnNative(plugin.binary, args, {

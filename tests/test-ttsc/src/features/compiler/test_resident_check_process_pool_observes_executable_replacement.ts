@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
+import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
 
 /**
  * Verifies that a host replacement separates leases while preserving current
@@ -12,9 +13,10 @@ import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compi
  * 1. Acquire two projects around a change to the first script's access time.
  * 2. Rewrite the script at the same size and mtime, then replace it with a
  *    different file holding the same bytes. Acquire a project after each edit.
- * 3. Release each identity and verify the leases remain independent.
+ * 3. Compare transform process keys for the same sequence of file changes.
+ * 4. Release each identity and verify the leases remain independent.
  *
- * @evidence contracts/testing.md#behavioral-verification The pool observes an actual file while an injected spawner records allocations and retirement.
+ * @evidence contracts/testing.md#behavioral-verification The check pool and transform dispatcher observe the same actual file. An injected check spawner records allocations and retirement.
  * @evidence contracts/testing.md#independent-expectations Authored bytes, explicit mtimes and a same-volume rename establish which executable each project selects. The injected spawner records each launch independently of the pool's key.
  * @evidence contracts/testing.md#distinguishing-cases An access-time change allows sharing, while a same-size rewrite with restored mtime and a same-content replacement each start separately. Previous leases stay usable.
  * @evidence contracts/testing.md#execution-ownership The unit owns a temporary file and a pool with no native child.
@@ -49,8 +51,17 @@ export async function test_resident_check_process_pool_observes_executable_repla
     };
   });
   const env = {};
-  const lease = (project: string) =>
-    pool.acquire(
+  const keys: string[] = [];
+  const lease = (project: string) => {
+    const prepared = ResidentTransformServeHosts.prepare({
+      binary,
+      cwd,
+      env,
+      args: [project],
+    });
+    assert.ok(prepared);
+    keys.push(prepared.key);
+    return pool.acquire(
       ResidentCheckProcessPool.key(binary, "probe", env),
       {
         args: ["check-serve", project],
@@ -60,6 +71,7 @@ export async function test_resident_check_process_pool_observes_executable_repla
       },
       [project],
     )!;
+  };
   try {
     fs.writeFileSync(binary, "old");
     fs.utimesSync(binary, stamp, stamp);
@@ -78,6 +90,9 @@ export async function test_resident_check_process_pool_observes_executable_repla
     fs.renameSync(replacement, binary);
     const delta = lease("delta");
     assert.deepEqual(started, ["old", "new", "new"]);
+    assert.ok(keys[0] === keys[1], "access time must not split a host");
+    assert.ok(keys[1] !== keys[2], "rewritten bytes need a new host");
+    assert.ok(keys[2] !== keys[3], "a replacement file needs a new host");
     assert.equal((await alpha.request({})).stdout, "old");
     assert.equal((await gamma.request({})).stdout, "new");
     await alpha.close();

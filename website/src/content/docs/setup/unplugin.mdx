@@ -337,6 +337,8 @@ One project compilation supplies every module's transformed output. The adapters
 
 Two configs in the same directory can share a checked Program in one resident compiler process. Their ordered root files, compiler options and resolved inputs must agree. Each plugin must preserve the compiler's original trees, as `@ttsc/strip` does for source transforms. Each project still applies its own plugin settings and records its own output, source maps and cache inputs. Project references, active content mappers and plugins that rewrite compiler trees require separate Programs.
 
+Before reusing a resident process, ttsc checks the host executable's identity and content. Replacing the binary or changing its bytes requires a new process, even if the size and modification time stay the same.
+
 `precompile` changes when known projects start, while keeping their input proofs and normal module delivery. Restarting a dev server after an edit does not prove that inputs stayed unchanged during compilation, and a source watcher cannot observe an external Go toolchain or a plugin's dependencies. Preparation therefore keeps the same post-compile proofs as demand-driven compilation and publishes host watch records only when a module is actually delivered.
 
 Watching Vite servers track compiler inputs separately from Vite's runtime import graph. Type-only dependencies can trigger HMR without becoming runtime imports. Vite decides whether to preserve component state or reload the page; with `hmr: false`, the adapter requests a full reload.
