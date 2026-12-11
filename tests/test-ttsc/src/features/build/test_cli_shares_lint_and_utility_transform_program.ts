@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import { COMPILER_OPTIONS } from "../../../../../packages/ttsc/src/flags/COMPILER_OPTIONS";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -12,7 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Give the planner an admitted check and its linked transform host.
  * 2. Verify command order, lint arguments and one output projection.
- * 3. Vary the command, compiler options and incremental state.
+ * 3. Exercise every pinned compiler spelling and alias at the forwarding boundary.
+ * 4. Vary the command, compiler options and incremental state.
  *
  * @evidence contracts/testing.md#behavioral-verification The CLI planner chooses the host and builds the command, linked registrations and compiler arguments. The output getter counts destination projections.
  * @evidence contracts/testing.md#independent-expectations The native protocol puts transforms before the check. Authored argv and file paths specify forwarding order and the separate lint options.
@@ -38,7 +40,7 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     binary: process.execPath,
     source: path.join(root, "lint"),
     config: { transform: "@ttsc/lint" },
-    capabilities: { threadingArgs: true },
+    capabilities: { threadingArgs: true, diagnosticsTiming: true },
     linkedCheck: true,
   };
   const transform: ITtscLoadedNativePlugin = {
@@ -107,6 +109,34 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     state,
   ]);
   assert.equal(projections, 1);
+  // The planner receives tokens after launcher selection. Resetting an
+  // option with null exercises every kind without inventing enum values.
+  for (const [spelling, option] of COMPILER_OPTIONS) {
+    const flag = (spelling.length === 1 ? "-" : "--") + spelling;
+    const timing =
+      option.name === "diagnostics" || option.name === "extendedDiagnostics";
+    const values =
+      option.kind === "boolean" && !option.configOnly
+        ? [[], ["false"], ["true"], ["null"]]
+        : [["null"]];
+    for (const value of values) {
+      const passthrough = [flag, ...value];
+      const shared = BuildExecution.planSharedNativeCheck(
+        { emit: false, passthrough },
+        execution,
+      );
+      const enabled = value.length === 0 || value[0] === "true";
+      if (timing && enabled) assert.equal(shared, undefined, flag);
+      else {
+        assert.ok(shared, flag);
+        assert.equal(
+          shared.tsgoArgs,
+          timing ? undefined : JSON.stringify(passthrough),
+          flag,
+        );
+      }
+    }
+  }
   const terminal = BuildExecution.planSharedNativeCheck(
     { emit: false, programChecked: true, passthrough: ["--showConfig"] },
     execution,

@@ -6,6 +6,9 @@ import { runBuild } from "../../compiler/internal/build/runBuild";
 import { resolvePhysicalProjectPath } from "../../compiler/internal/project/resolvePhysicalProjectPath";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 
+type WorkspaceHook = NonNullable<RunBuildOptions["checkWorkspaceProjects"]>;
+type Check<T> = (config: string, enqueue: WorkspaceHook) => T;
+
 /**
  * Create the delegated project check operation for one CLI build cycle. Each
  * reached physical config is checked once using the project's ordinary plugin
@@ -36,10 +39,7 @@ export function createWorkspaceProjectChecks(
     checkers,
     singleThreaded,
   }: Pick<RunBuildOptions, "cacheDir" | "checkers" | "singleThreaded">,
-  check: (
-    config: string,
-    enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
-  ) => TtscBuildResult = (config, enqueue) =>
+  check: Check<TtscBuildResult> = (config, enqueue) =>
     runBuild({
       cacheDir,
       checkers,
@@ -50,35 +50,13 @@ export function createWorkspaceProjectChecks(
       singleThreaded,
       tsconfig: config,
     }),
-): NonNullable<RunBuildOptions["checkWorkspaceProjects"]> {
+): WorkspaceHook {
   const visited = new Set<string>();
-  return (consumer, configs, owner, consumerReport) => {
-    const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
-    const enqueue = createWorkspaceEnqueuer(visited, queue);
-    const result = emptyWorkspaceResult();
-    const reports = new CompilerDiagnosticReports();
-    if (consumerReport !== undefined && queue.length !== 0)
-      reports.keepNew(consumerReport.result, consumerReport.cwd);
-    for (const item of queue) {
-      const { config } = item;
-      if ("error" in item) {
-        appendWorkspaceError(result, config, item.error);
-        continue;
-      }
-      let checked: TtscBuildResult;
-      try {
-        checked = check(config, enqueue);
-      } catch (error) {
-        appendWorkspaceError(result, config, error);
-        continue;
-      }
-      appendWorkspaceChecked(
-        result,
-        config,
-        reports.keepNew(checked, item.diagnosticRoot),
-      );
-    }
-    return result;
+  return (...args) => {
+    const checks = visitWorkspace(visited, args, check);
+    let step = checks.next();
+    while (!step.done) step = checks.next(step.value);
+    return step.value;
   };
 }
 
@@ -108,46 +86,66 @@ export namespace createWorkspaceProjectChecks {
    * @returns An asynchronous delegated check hook for one watch cycle.
    */
   export function async(
-    check: (
-      config: string,
-      enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
-    ) => Promise<TtscBuildResult>,
+    check: Check<Promise<TtscBuildResult>>,
     shouldStop?: () => boolean,
   ): NonNullable<RunBuildOptions["checkWorkspaceProjectsAsync"]> {
     const visited = new Set<string>();
-    return async (consumer, configs, owner, consumerReport) => {
-      if (shouldStop?.()) return emptyWorkspaceResult();
-      const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
-      const enqueue = createWorkspaceEnqueuer(visited, queue);
-      const result = emptyWorkspaceResult();
-      const reports = new CompilerDiagnosticReports();
-      if (consumerReport !== undefined && queue.length !== 0)
-        reports.keepNew(consumerReport.result, consumerReport.cwd);
-      for (const item of queue) {
-        if (shouldStop?.()) break;
-        const { config } = item;
-        if ("error" in item) {
-          appendWorkspaceError(result, config, item.error);
-          continue;
-        }
+    return async (...args) => {
+      const checks = visitWorkspace(visited, args, check, shouldStop);
+      let step = checks.next();
+      while (!step.done) {
         let checked: TtscBuildResult;
         try {
-          checked = await check(config, enqueue);
+          checked = await step.value;
         } catch (error) {
-          if (shouldStop?.()) break;
-          appendWorkspaceError(result, config, error);
+          step = checks.throw(error);
           continue;
         }
-        if (shouldStop?.()) break;
-        appendWorkspaceChecked(
-          result,
-          config,
-          reports.keepNew(checked, item.diagnosticRoot),
-        );
+        step = checks.next(checked);
       }
-      return result;
+      return step.value;
     };
   }
+}
+
+/** Both callers resume the same queue with each check's result or error. */
+function* visitWorkspace<T>(
+  visited: Set<string>,
+  [consumer, configs, owner, consumerReport]: Parameters<WorkspaceHook>,
+  check: Check<T>,
+  shouldStop?: () => boolean,
+): Generator<T, TtscBuildResult, TtscBuildResult> {
+  const result = emptyWorkspaceResult();
+  if (shouldStop?.()) return result;
+  const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
+  if (queue.length === 0) return result;
+  const enqueue = createWorkspaceEnqueuer(visited, queue);
+  const reports = new CompilerDiagnosticReports();
+  if (consumerReport)
+    reports.keepNew(consumerReport.result, consumerReport.cwd);
+  for (const item of queue) {
+    if (shouldStop?.()) break;
+    const { config } = item;
+    if ("error" in item) {
+      appendWorkspaceError(result, config, item.error);
+      continue;
+    }
+    let checked: TtscBuildResult;
+    try {
+      checked = yield check(config, enqueue);
+    } catch (error) {
+      if (shouldStop?.()) break;
+      appendWorkspaceError(result, config, error);
+      continue;
+    }
+    if (shouldStop?.()) break;
+    appendWorkspaceChecked(
+      result,
+      config,
+      reports.keepNew(checked, item.diagnosticRoot),
+    );
+  }
+  return result;
 }
 
 function emptyWorkspaceResult(): TtscBuildResult {
@@ -188,7 +186,7 @@ function beginWorkspaceQueue(
 function createWorkspaceEnqueuer(
   visited: Set<string>,
   queue: WorkspaceCheck[],
-): NonNullable<RunBuildOptions["checkWorkspaceProjects"]> {
+): WorkspaceHook {
   return (_, discovered) => {
     enqueueWorkspaceConfigs(visited, queue, discovered);
     return emptyWorkspaceResult();

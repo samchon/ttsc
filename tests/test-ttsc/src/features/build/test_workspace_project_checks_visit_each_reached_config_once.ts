@@ -14,16 +14,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * failure reporting and status gating must hold for any supplied check, not
  * only the default one-shot build (samchon/ttsc#1994).
  *
- * 1. Delegate A from the consumer; A reaches B and the consumer, B reaches A.
+ * 1. Delegate A from the consumer. A reaches B and the consumer, B reaches A.
  * 2. Make B fail with output, and C throw, then require the assembled result.
  * 3. Call the hook again in the same cycle and require no further check.
+ * 4. Close a watch during a check and discard both late output and rejection.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production hook factory with a recording check and compares the configs it was asked to check and the returned result.
  * @evidence contracts/testing.md#independent-expectations Literal per-config outputs, statuses and diagnostics authored by the recording check fix the expected assembly and order.
  * @evidence contracts/testing.md#distinguishing-cases A transitive delegation, a cycle back to the consumer's physical config, the owner config, a repeated delegation, a failing status, a thrown check and a later nonzero status each take a different branch.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export. The consumer config exists in a TestProject allocation because the hook resolves its directory natively; no compiler starts.
  */
-export function test_workspace_project_checks_visit_each_reached_config_once(): void {
+export async function test_workspace_project_checks_visit_each_reached_config_once(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-workspace-checks-"),
   );
@@ -71,12 +72,13 @@ export function test_workspace_project_checks_visit_each_reached_config_once(): 
     `ttsc: ${b}\nb failed\n` + `ttsc: ${c}: c exploded\n`,
   );
 
-  assert.deepEqual(hook(consumer, [a, b, c], owner), {
+  const empty = {
     diagnostics: [],
     status: 0,
     stderr: "",
     stdout: "",
-  });
+  };
+  assert.deepEqual(hook(consumer, [a, b, c], owner), empty);
   assert.deepEqual(
     checked,
     [a, b, c],
@@ -92,4 +94,21 @@ export function test_workspace_project_checks_visit_each_reached_config_once(): 
     "a thrown check without a status fails with 2",
   );
   assert.equal(thrown.stderr, `ttsc: ${c}: plain\n`);
+
+  for (const reject of [false, true]) {
+    let closing = false;
+    const started: string[] = [];
+    const watch = createWorkspaceProjectChecks.async(
+      async (target) => {
+        started.push(target);
+        if (reject) throw new Error("watch closed");
+        return outputs[target]!;
+      },
+      () => closing,
+    );
+    const pending = watch(consumer, [b, a]);
+    closing = true;
+    assert.deepEqual(await pending, empty);
+    assert.deepEqual(started, [b]);
+  }
 }
