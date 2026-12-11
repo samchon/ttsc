@@ -1089,19 +1089,22 @@ func (state linkedPluginState) hasProgramPlugins() bool {
   return false
 }
 
-// emitTransforms collects an emit-phase PluginTransform from every registered
-// EmitTransformPlugin, in registration order. Entries that do not implement
-// EmitTransformPlugin, or whose transform is nil, are skipped.
-func (state linkedPluginState) emitTransforms(program *Program) ([]PluginTransform, error) {
+// emitTransforms prepares the emit hooks in registration order. A hook with
+// no project restriction participates in every chain at its registered position.
+func (state linkedPluginState) emitTransforms(program *Program) (linkedEmitTransforms, error) {
   owners, err := state.transformScopes.sourceProjects(program)
   if err != nil {
-    return nil, err
+    return linkedEmitTransforms{}, err
   }
-  var out []PluginTransform
+  chainCount := 1
+  if state.transformScopes != nil {
+    chainCount += len(state.transformScopes.Projects)
+  }
+  out := linkedEmitTransforms{sources: owners, chains: make([][]PluginTransform, chainCount)}
   for index, entry := range state.entries {
     plugin, ok := registeredPlugin(index)
     if !ok {
-      return nil, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
+      return linkedEmitTransforms{}, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
     emitter, ok := plugin.(EmitTransformPlugin)
     if !ok {
@@ -1118,13 +1121,19 @@ func (state linkedPluginState) emitTransforms(program *Program) ([]PluginTransfo
     }
     transform, err := emitter.EmitTransform(context)
     if err != nil {
-      return nil, err
+      return linkedEmitTransforms{}, err
     }
-    if transform != nil {
-      if project >= 0 {
-        transform = scopeLinkedTransform(owners, project, transform)
+    if transform == nil {
+      continue
+    }
+    out.active = true
+    if project >= 0 {
+      chain := project + 1
+      out.chains[chain] = append(out.chains[chain], transform)
+    } else {
+      for chain := range out.chains {
+        out.chains[chain] = append(out.chains[chain], transform)
       }
-      out = append(out, transform)
     }
   }
   return out, nil

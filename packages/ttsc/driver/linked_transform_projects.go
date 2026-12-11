@@ -7,7 +7,6 @@ import (
   "path/filepath"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
@@ -72,12 +71,13 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
 }
 
 // sourceProjects resolves the plan against the current Program and assigns
-// each source a single owning project before any transform factory runs.
-func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[string]int, error) {
+// each source a single owning chain before any transform factory runs.
+// Chain zero serves unassigned sources. Project i uses chain i+1.
+func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[*shimast.SourceFile]int, error) {
   if plan == nil {
     return nil, nil
   }
-  owners := make(map[string]int)
+  owners := make(map[*shimast.SourceFile]int)
   cwd := program.TSProgram.GetCurrentDirectory()
   for index, project := range plan.Projects {
     for _, source := range project.Sources {
@@ -88,22 +88,20 @@ func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[strin
       if file == nil {
         return nil, fmt.Errorf("ttsc driver: file transform source is absent from the Program: %s", source)
       }
-      name := string(file.FileName())
-      if owner, exists := owners[name]; exists && owner != index {
-        return nil, fmt.Errorf("ttsc driver: source %q belongs to multiple file transform projects: %q and %q", name, plan.Projects[owner].Tsconfig, project.Tsconfig)
+      chain := index + 1
+      if previous := owners[file]; previous != 0 && previous != chain {
+        return nil, fmt.Errorf("ttsc driver: source %q belongs to multiple file transform projects: %q and %q", file.FileName(), plan.Projects[previous-1].Tsconfig, project.Tsconfig)
       }
-      owners[name] = index
+      owners[file] = chain
     }
   }
   return owners, nil
 }
 
-// scopeLinkedTransform gates one transform in the existing ordered chain.
-func scopeLinkedTransform(owners map[string]int, project int, next PluginTransform) PluginTransform {
-  return func(ec *shimprinter.EmitContext, file *shimast.SourceFile) *shimast.SourceFile {
-    if owner, selected := owners[string(file.FileName())]; selected && owner == project {
-      return next(ec, file)
-    }
-    return file
-  }
+// linkedEmitTransforms keeps one ordered chain per project, selected by the
+// original Program source even when an earlier transform replaces its tree.
+type linkedEmitTransforms struct {
+  sources map[*shimast.SourceFile]int
+  chains  [][]PluginTransform
+  active  bool
 }

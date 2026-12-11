@@ -7,7 +7,10 @@ import (
   "strings"
   "testing"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimparser "github.com/microsoft/typescript-go/shim/parser"
+  shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -19,13 +22,13 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 // over the entry and two dependencies in one Program.
 //
 //  1. Load one CommonJS graph with source maps and declarations enabled.
-//  2. Assign the dependencies different options and ordered rewrites.
+//  2. Assign different rewrites, then replace a dependency's source tree.
 //  3. Check JavaScript, maps and declarations for each file.
 //  4. Reject overlapping project ownership and project-wide mutation.
 //
 // @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
-// @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Declaration inference still uses the original zero.
-// @evidence contracts/testing.md#distinguishing-cases The entry has an empty chain. The dependencies use the same implementation with different options and ordering. Repeating a source in its own scope preserves one chain. Overlapping scopes fail before emit, and a Program mutation registration is refused before load.
+// @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Alpha must see an unrestricted rewrite between its two project hooks. Declaration inference still uses the original zero.
+// @evidence contracts/testing.md#distinguishing-cases The entry has an empty linked chain. The dependencies use the same implementation with different options and ordering. Replacing the tree with one named for another project preserves the original source's chain. Repeating a source in its scope preserves one chain. Overlapping scopes fail before emit, and a Program mutation registration is refused before load.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -41,9 +44,9 @@ export const value = 0;`)
   var entries []driver.PluginEntry
   var scopes []map[string]any
   var selection []int
-  for index, project := range []struct{ name, intermediate, result string }{
-    {"alpha", "1", "8"},
-    {"beta", "2", "9"},
+  for index, project := range []struct{ name, intermediate, finalInput, result string }{
+    {"alpha", "1", "3", "8"},
+    {"beta", "2", "2", "9"},
   } {
     directory := filepath.Join(root, project.name)
     config := filepath.Join(directory, "tsconfig.json")
@@ -51,7 +54,12 @@ export const value = 0;`)
     writeProjectFile(t, root, project.name+"/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts"]}`)
     source := filepath.Join(directory, "index.ts")
     scopes = append(scopes, map[string]any{"cwd": directory, "tsconfig": config, "sources": []string{source, source}})
-    for _, rewrite := range [][2]string{{"0", project.intermediate}, {project.intermediate, project.result}} {
+    for pass, rewrite := range [][2]string{{"0", project.intermediate}, {project.finalInput, project.result}} {
+      if index == 0 && pass == 1 {
+        driver.RegisterPlugin(&numericRewritePlugin{from: "1", to: "3"})
+        entries = append(entries, driver.PluginEntry{Name: "unrestricted-rewrite", Stage: "transform"})
+        selection = append(selection, -1)
+      }
       driver.RegisterPlugin(workspaceNumberTransform{directory, config})
       entries = append(entries, driver.PluginEntry{
         Name: "numeric-rewrite", Stage: "transform",
@@ -77,7 +85,15 @@ export const value = 0;`)
   }
   defer program.Close()
   outputs := map[string]string{}
-  diagnostics, err = program.EmitLinkedTransforms(func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+  replaceTree := func(_ *shimprinter.EmitContext, file *shimast.SourceFile) *shimast.SourceFile {
+    if filepath.Base(filepath.Dir(string(file.FileName()))) != "alpha" {
+      return file
+    }
+    options := file.ParseOptions()
+    options.FileName = shimtspath.ToRootedFilePath(filepath.Join(root, "beta", "index.ts"), program.TSProgram.GetCurrentDirectory())
+    return shimparser.ParseSourceFile(options, file.Text(), file.ScriptKind)
+  }
+  diagnostics, err = program.EmitWithPluginTransformer(replaceTree, func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
     relative, err := filepath.Rel(filepath.Join(root, "dist"), string(file))
     if err != nil {
       return err

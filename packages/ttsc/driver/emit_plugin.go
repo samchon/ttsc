@@ -215,7 +215,7 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, node *shimas
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported factories, original-node ownership, and compiler transformers replace hardcoded import aliases or patched checker functions; noEmitOnError withholds writes until both phases succeed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain ordering, context integration, maps/BOM, and declaration delegation following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler output paths and native containment checks govern writes; no shell or OS-specific output directory is assumed.
-// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native whole-program emission and authored source-map correction own output work. Otherwise one original-tree member index precedes the eligible-file loop; each file runs the ordered callback chain and builtin transforms, followed by printing/maps and any native declaration pass. AST size, callback count/work, output bytes, native path checks and declaration work govern cost; callbacks may perform additional traversals.
+// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native whole-program emission and authored source-map correction own output work. Otherwise one original-tree member index and the prepared linked chains precede the eligible-file loop; each original source selects its chain once. Preparing the chains indexes the assigned sources and adds each unrestricted hook to each project chain. AST size, callback count/work, output bytes, native path checks and declaration work govern cost.
 // @evidence contracts/performance.md#reuse-equivalent-work Linked program hooks are latched per generation, and the existing checker/resolver serves all per-file transforms instead of constructing independent compiler programs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation retains original-member references and, under noEmitOnError, all pending output text without a byte cap. Success flushes once; return ends this local ownership, not caller-held output or Program/checker lifetimes. Write failure can leave an already-written prefix; no rollback is promised.
 func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, writeFile shimcompiler.WriteFile) ([]Diagnostic, error) {
@@ -236,9 +236,6 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if err != nil {
     return nil, err
   }
-  if len(linked) != 0 {
-    transforms = append(append([]PluginTransform{}, transforms...), linked...)
-  }
   options := p.TSProgram.Options()
   if options.NoEmit.IsTrue() {
     // Analysis-only incremental projects may still write build information.
@@ -254,7 +251,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if result := handleNoEmit(context.Background(), p.TSProgram); result != nil {
     return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
   }
-  hasTransform := false
+  hasTransform := linked.active
   for _, transform := range transforms {
     if transform != nil {
       hasTransform = true
@@ -303,10 +300,16 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
     if paths.JsFilePath() != "" && !p.outputEscapesOutDir(paths.JsFilePath()) {
       ec := shimprinter.NewEmitContext()
       out := sf
+      chain := linked.chains[linked.sources[sf]]
       for _, transform := range transforms {
         if transform == nil {
           continue
         }
+        if next := transform(ec, out); next != nil {
+          out = next
+        }
+      }
+      for _, transform := range chain {
         if next := transform(ec, out); next != nil {
           out = next
         }
