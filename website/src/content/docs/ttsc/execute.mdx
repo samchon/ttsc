@@ -41,6 +41,8 @@ The preload installs the same runtime hooks as `ttsx`. When a TypeScript main mo
 
 Several roots and tsconfigs can enter one runner process. Their temporary emits coexist for that process and are removed on exit. Register-owned output uses the same workspace-local ttsx cache as an ordinary run and stays temporary.
 
+CommonJS re-export scans keep the discovered names and specifiers during the run. When a scanned module loads, the runner can read its already emitted JavaScript from the run directory.
+
 Registration is a one-shot load contract, not watch mode. Editing a source after the host has loaded it does not invalidate Node's module cache or re-run the compiler. Restart the runner for a fresh check. To propagate the preload to Node child processes, put `--require ttsc/register` in `NODE_OPTIONS`.
 
 A run keeps the source text its compiler loaded. Saving a source while that generation is being checked or emitted does not invalidate a coherent result; later runs read the new source. Native check and transform stages share that invocation's captured reads. Cache admission separately checks whether the disk still matches, so an edit can prevent cache publication without failing execution. Compiler diagnostics, changed project selection and unavailable source ownership retain their ordinary errors.

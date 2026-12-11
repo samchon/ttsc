@@ -1,6 +1,7 @@
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import { searchedReferencedProjects } from "../../tsconfig/searchedReferencedProjects";
+import { TransformOutputSpill } from "../cache/TransformOutputSpill";
 import { formatDiagnostics } from "../diagnostics/formatDiagnostics";
 import { formatUnknownError } from "../diagnostics/formatUnknownError";
 import { TtscCompileFailureError } from "../errors/TtscCompileFailureError";
@@ -69,7 +70,10 @@ export function selectTransformedSource(props: {
     state.identityContext,
   );
   const { sourceMaps, typescript } = props.result;
+  const result = props.result;
   const output = (found: string): TtscTransformedOutput => {
+    const spilled = TransformOutputSpill.read(result, found);
+    if (spilled !== undefined) return spilled;
     const map =
       sourceMaps !== undefined &&
       Object.prototype.hasOwnProperty.call(sourceMaps, found)

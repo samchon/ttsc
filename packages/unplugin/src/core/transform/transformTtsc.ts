@@ -9,6 +9,7 @@ import { TRANSFORM_CACHE_CASE_POLICIES } from "./cache/TRANSFORM_CACHE_CASE_POLI
 import { TRANSFORM_CACHE_DEPENDENCY_WITNESSES } from "./cache/TRANSFORM_CACHE_DEPENDENCY_WITNESSES";
 import { TRANSFORM_CACHE_MEMBERSHIP_POLICIES } from "./cache/TRANSFORM_CACHE_MEMBERSHIP_POLICIES";
 import { TRANSFORM_RESULT_FILESYSTEM } from "./cache/TRANSFORM_RESULT_FILESYSTEM";
+import { TransformOutputSpill } from "./cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "./cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "./cache/TtscTransformCache";
 import { awaitOrEvict } from "./cache/awaitOrEvict";
@@ -82,7 +83,7 @@ const PENDING_CAPTURES = new WeakSet<Promise<TtscCachedProjectTransform>>();
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs and argument tags explain project scope, no-transform outcomes, cache epochs and per-build notifications; coordinator prose identifies delivery-only effects and postpreparation admission, with maintained invalidation reference context.
  * @evidence contracts/performance.md#efficient-algorithms Selection and keys pay ancestor/config/alias/option/path-text work. Each iteration may prepare toolchains, settle notifications and replay source/project/external/universal proofs; reuse avoids compilation rather than those checks or output/map/notification/record work. Misses pay native compilation and input populations. Proven first deliveries skip redundant environment preparation and share synchronous proof queries; repeated delivery establishes fresh authority. Startup schedules explicit entries concurrently and skips delivery output/map/registration work. Supersession can repeat the outer loop without a retry or time bound.
  * @evidence contracts/performance.md#reuse-equivalent-work Config/options/plugins/aliases key the ordinary project Promise shared by preparation, simultaneous loads and sibling entries; completed generations, pass-qualified terminal verdicts and in-flight work remain reusable only under current source and dependency proof. A compiler-failure verdict from an earlier pass returns its generation to that admission proof instead of forcing a recompile.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Optional cache state retains generation Promises/results and per-key dependency/case facts without a byte/key cap. Native tasks belong to compiler/capture owners; uncached captures retain no notification or persistent clock probe. Fresh-only delivery releases capture resources while retaining an admitted local pass result; failed or rejected incomplete handoff detaches its generation. Superseded preparation preserves the new owner, and withdrawal schedules disposal of its pending fulfilled result. Eviction/disposal attempt independent release; native failure need not close every handle or remove every probe.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Optional cache state retains generation promises and per-key dependency/case facts without a key cap. Large complete output is spilled when private storage is available. Native tasks belong to compiler/capture owners. Fresh-only delivery releases capture resources while retaining an admitted local pass result. Superseded preparation preserves the new owner. Eviction attempts independent disposal of tracked resources, including any spilled output.
  * @evidence contracts/portability.md#os-neutral-implementation Preparation and delivery use the same native project selection, path identity and cache-owned filesystem boundaries, with exact startup entry paths. Generation proof supplies case and watcher policy rather than OS-name assumptions.
  */
 export function transformTtsc(
@@ -369,7 +370,16 @@ async function runTransformTtsc(
               recordedDependencyWitnesses(hooks?.project, tsconfig)),
       });
       if (cache !== undefined) {
-        const pending = transformed;
+        const pending: Promise<TtscCachedProjectTransform> = transformed.then(
+          async (cached) => {
+            await TransformOutputSpill.retain(
+              cached,
+              () => cache.get(key) === pending,
+            );
+            return cached;
+          },
+        );
+        transformed = pending;
         PENDING_CAPTURES.add(pending);
         const settled = (): void => {
           PENDING_CAPTURES.delete(pending);
