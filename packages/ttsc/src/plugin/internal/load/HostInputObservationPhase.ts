@@ -50,7 +50,7 @@ export namespace HostInputObservationPhase {
   const CAN_OPEN_WITHOUT_FOLLOWING =
     process.platform !== "win32" && typeof fs.constants.O_NOFOLLOW === "number";
 
-  const DIRECTORY_HASH = crypto
+  export const DIRECTORY_HASH = crypto
     .createHash("sha256")
     .update("ttsc:host-input:directory\0")
     .digest("hex");

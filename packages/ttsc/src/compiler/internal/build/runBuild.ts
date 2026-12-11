@@ -66,8 +66,10 @@ export namespace runBuild {
     if (projectFree !== null)
       return BuildTiming.appendTimingOutput(projectFree, timing);
     const setupStartedAt = process.hrtime.bigint();
-    const execution =
-      yield* BuildExecution.resolveExecutionContextSteps(options);
+    const execution = yield* BuildExecution.resolveExecutionContextSteps(
+      options,
+      "one-shot",
+    );
     const prepared = yield* BuildExecution.prepareBuildExecutionSteps(
       options,
       timing,

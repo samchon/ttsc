@@ -12,7 +12,6 @@ import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
 import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
-import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
 import { CompilerProgramFiles } from "./CompilerProgramFiles";
@@ -21,6 +20,7 @@ import { PassthroughFlags } from "./PassthroughFlags";
 import type { ResidentCheckWatchChange } from "./ResidentCheckWatchChange";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import { TsgoArguments } from "./TsgoArguments";
+import { WatchInputPublication } from "./WatchInputPublication";
 import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
@@ -78,6 +78,11 @@ export class ResidentCheckWatchSession {
 
   /** Sorted paths workspace ownership consulted, watched beside the rules'. */
   private workspaceInputFiles: readonly string[] = [];
+  private entrySources: readonly string[] = [];
+  private workspaceSources: readonly string[] = [];
+  private entryWorkspace: Parameters<
+    NonNullable<RunBuildOptions["onWatchInputs"]>
+  >[2];
 
   /**
    * Sidecars acquired for the stable invocation, dedicated or leased from the
@@ -162,21 +167,66 @@ export class ResidentCheckWatchSession {
     options: RunBuildOptions,
     change: ResidentCheckWatchChange = {},
   ): Promise<TtscBuildResult> {
+    // The checks and the emit's transform plan each publish what they
+    // consulted; the cycle watches all of it.
     let consulted: Readonly<Record<string, string>> | undefined;
     const reported = options.onWorkspaceInputs;
+    const publish = options.onWatchInputs;
     options = {
       ...options,
+      ...(publish === undefined
+        ? {}
+        : {
+            onWatchInputs: (
+              ...args: Parameters<NonNullable<RunBuildOptions["onWatchInputs"]>>
+            ) => {
+              this.entrySources = args[0];
+              this.workspaceSources = [];
+              this.entryWorkspace = args[2];
+              return publish(args[0], args[1], args[2], args[3]);
+            },
+            onWorkspaceSources: (
+              ...args: Parameters<NonNullable<RunBuildOptions["onWatchInputs"]>>
+            ) => {
+              const [directories, identities, workspace, repaired] = args;
+              if (
+                workspace === undefined &&
+                directories.length === this.workspaceSources.length &&
+                directories.every(
+                  (source, index) => source === this.workspaceSources[index],
+                )
+              )
+                return;
+              const generation = this.generation;
+              return Promise.resolve(
+                publish(
+                  [...new Set([...this.entrySources, ...directories])],
+                  identities ?? this.execution?.identities,
+                  workspace === undefined && directories.length !== 0
+                    ? undefined
+                    : { ...this.entryWorkspace, ...workspace },
+                  repaired,
+                ),
+              ).then(() => {
+                this.assertOpen(generation);
+                this.workspaceSources = directories;
+              });
+            },
+          }),
       onWorkspaceInputs: (inputs) => {
-        consulted = inputs;
+        consulted =
+          consulted === undefined ? inputs : { ...consulted, ...inputs };
         reported?.(inputs);
       },
     };
     this.replayed = false;
-    const result = await this.runCycle(options, change);
-    // A reused root result consulted nothing this cycle; what the root
-    // consulted before stays watched.
-    if (!this.replayed) await this.publishWorkspaceInputs(options, consulted);
-    return result;
+    try {
+      return await this.runCycle(options, change);
+    } finally {
+      // Failed plugin selection still publishes the inputs needed for repair.
+      if (!this.replayed && !this.closed)
+        await this.publishWorkspaceInputs(options, consulted);
+    }
   }
 
   private async runCycle(
@@ -370,18 +420,22 @@ export class ResidentCheckWatchSession {
               "check.tsbuildinfo",
             )
           : undefined;
-      const emitted = BuildExecution.runPreparedEmitPhase(
-        {
-          ...buildOptions,
-          watchWriteIfChanged: true,
-          watchBuildInfoFile: emitBuildInfo,
-          watchCheckBuildInfoFile: checkBuildInfo,
-        },
-        execution,
-        withWorkspace,
-        compilers,
-        timing,
+      const emitted = await WatchInputPublication.runAsync(
+        BuildExecution.runPreparedEmitSteps(
+          {
+            ...buildOptions,
+            watchWriteIfChanged: true,
+            watchBuildInfoFile: emitBuildInfo,
+            onWorkspaceEmit: () => this.discardBuildInfo("emit.tsbuildinfo"),
+            watchCheckBuildInfoFile: checkBuildInfo,
+          },
+          execution,
+          withWorkspace,
+          compilers,
+          timing,
+        ),
       );
+      this.assertOpen(generation);
       own.emitted = emitted.status === 0;
       // The emit, not the check before it, reported the root's Program; a
       // replay answers the watch with it instead of a listing.
@@ -881,6 +935,7 @@ export class ResidentCheckWatchSession {
           plan.host,
           plan.tsgoArgs,
           false,
+          plan.manifest,
         ),
       execution,
       fallback: () =>
@@ -939,6 +994,7 @@ export class ResidentCheckWatchSession {
           plan.host,
           plan.tsgoArgs,
           false,
+          plan.linked,
         ),
       execution,
       generation,
@@ -1089,6 +1145,7 @@ const TRANSFORM_HOST_ENTRY = -1;
 type TransformHostPlan = {
   args: string[];
   host: ITtscLoadedNativePlugin;
+  linked: ReturnType<typeof NativePluginArguments.transformManifest>["linked"];
   /** Resident identity, or undefined when the host is not resident-capable. */
   key: string | undefined;
   timingLabel: string;
@@ -1110,16 +1167,24 @@ function planTransformHost(
   );
   if (compilers.length === 0) return undefined;
   assertSharedHostCompatibility(compilers, "emit");
-  const host = selectSharedHostPlugin(compilers);
+  const { host, manifest } = NativePluginArguments.transformHost(
+    compilers,
+    execution.nativePlugins,
+    options.env,
+  );
   const args = NativePluginArguments.createNativeBuildArgs(
     execution,
     options,
     compilers,
+    undefined,
+    manifest.argv,
+    host,
   );
   const tsgoArgs = TsgoArguments.createNativeBuildTsgoArgs(execution, options);
   return {
     args,
     host,
+    linked: manifest.linked,
     key:
       host.capabilities?.residentCheck === true
         ? `transform\0${host.binary}\0${JSON.stringify(args)}\0${tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`

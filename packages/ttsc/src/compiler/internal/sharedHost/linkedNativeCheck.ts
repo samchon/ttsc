@@ -59,6 +59,28 @@ export namespace linkedNativeCheck {
     callerEnv: NodeJS.ProcessEnv | undefined,
   ): ITtscLoadedNativePlugin[] {
     const linked = linkedTransformPlugins(nativePlugins);
+    const check = selected(nativePlugins, callerEnv);
+    if (check) linked.push(check);
+    return linked;
+  }
+
+  /**
+   * Select the linked check requested explicitly through the caller's
+   * environment.
+   *
+   * @evidence contracts/common.md#principled-implementation Both a recognized diagnostics mode and a lint argument payload are required.
+   * @evidence contracts/common.md#clear-and-simple-design All dispatchers use one protocol predicate.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a loader-verified check registration can run.
+   * @evidence contracts/common.md#meaningful-documentation The prose identifies caller-controlled selection.
+   * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment handles native environment name identity.
+   * @evidence contracts/performance.md#efficient-algorithms Only enabled requests scan the registrations.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The current environment is supplied by the caller.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned registration is borrowed from the caller.
+   */
+  export function selected(
+    nativePlugins: readonly ITtscLoadedNativePlugin[],
+    callerEnv: NodeJS.ProcessEnv | undefined,
+  ): ITtscLoadedNativePlugin | undefined {
     const mode = SidecarEnvironment.read(
       callerEnv,
       "TTSC_LINKED_CHECK_DIAGNOSTICS",
@@ -67,9 +89,8 @@ export namespace linkedNativeCheck {
       (mode === "1" || mode === "transform") &&
       SidecarEnvironment.read(callerEnv, "TTSC_LINKED_LINT_ARGS") !== undefined
     ) {
-      const check = nativePlugins.find((entry) => entry.linkedCheck);
-      if (check !== undefined) linked.push(check);
+      return nativePlugins.find((entry) => entry.linkedCheck);
     }
-    return linked;
+    return undefined;
   }
 }

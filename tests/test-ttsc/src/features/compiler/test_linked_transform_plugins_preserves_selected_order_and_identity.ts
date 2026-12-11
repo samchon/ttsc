@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { NativePluginArguments } from "../../../../../packages/ttsc/src/compiler/internal/build/NativePluginArguments";
 import { linkedTransformPlugins } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/linkedTransformPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 
@@ -12,6 +13,7 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  * 1. Interleave two linked transforms with both neighboring ownership kinds.
  * 2. Require the authored transform order and each original object identity.
  * 3. Require an empty result for no descriptors or only excluded descriptors.
+ * 4. Count serialization and compare argument and registration membership.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual linkedTransformPlugins collector and its ownership predicate, asserting selected descriptors, reference identity and unchanged input order rather than predicting the manifest through another filter.
  * @evidence contracts/testing.md#independent-expectations Two authored transform/linked descriptors are the literal accepted population. A check/linked descriptor lacks transform stage, and transform/executable lacks linked ownership; expected arrays list these contract distinctions independently of the implementation.
@@ -44,4 +46,31 @@ export function test_linked_transform_plugins_preserves_selected_order_and_ident
   assert.deepEqual(linkedTransformPlugins([check]), []);
   assert.deepEqual(linkedTransformPlugins([executable]), []);
   assert.deepEqual(linkedTransformPlugins([]), []);
+
+  let encodings = 0;
+  first.config = {
+    toJSON() {
+      ++encodings;
+      return { name: "first" };
+    },
+  };
+  const all = NativePluginArguments.transformManifest(selected, true, check);
+  assert.equal(encodings, 1);
+  assert.equal(all.linked, all.argv);
+  const names = (text: string) =>
+    (JSON.parse(text) as { name: string }[]).map((entry) => entry.name);
+  assert.deepEqual(names(all.argv), ["first", "second", "check"]);
+  const mixed = NativePluginArguments.transformManifest(
+    [first, executable, second],
+    false,
+  );
+  assert.deepEqual(names(mixed.argv), ["first", "executable", "second"]);
+  assert.deepEqual(mixed.linked, [first, second]);
+  check.linkedCheck = true;
+  const { manifest } = NativePluginArguments.transformHost(selected, input, {
+    TTSC_LINKED_CHECK_DIAGNOSTICS: "1",
+    TTSC_LINKED_LINT_ARGS: "[]",
+  });
+  assert.deepEqual(names(manifest.argv), ["first", "second"]);
+  assert.deepEqual(manifest.linked, [first, second, check]);
 }

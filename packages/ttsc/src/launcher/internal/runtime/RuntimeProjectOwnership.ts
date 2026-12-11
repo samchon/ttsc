@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,11 +33,15 @@ export namespace RuntimeProjectOwnership {
     packageRoot: string | null;
   }
 
+  type Observe = (paths: readonly string[], observed?: string) => void;
+
   interface Workspace {
-    hasPackage: (directory: string) => boolean;
+    candidates(): readonly string[] | null;
+    members(): ReadonlySet<string>;
   }
 
-  const workspaceScopes = new Map<string, WorkspaceScope | null>();
+  type Scopes = Map<string, WorkspaceScope | null>;
+  const runtimeScopes: Scopes = new Map();
   const preparedScopes = new Map<string, WorkspaceScope | null>();
 
   /**
@@ -60,26 +65,77 @@ export namespace RuntimeProjectOwnership {
   ): boolean {
     let prepared = preparedScopes.get(tsconfig);
     if (prepared === undefined) {
-      prepared = workspaceScope(realPath(path.dirname(tsconfig)));
+      prepared = workspaceScope(
+        realPath(path.dirname(tsconfig)),
+        runtimeScopes,
+      );
       preparedScopes.set(tsconfig, prepared);
     }
     if (prepared?.workspace == null) return false;
-    const source = workspaceScope(path.dirname(real));
+    return dependencyConfig(real, prepared, runtimeScopes) !== null;
+  }
+
+  function dependencyConfig(
+    real: string,
+    prepared: WorkspaceScope,
+    scopes: Scopes,
+    observe?: Observe,
+  ): string | null {
+    const source = workspaceScope(path.dirname(real), scopes, observe);
     if (
       source === null ||
       source.packageRoot === null ||
       source.packageRoot === prepared.packageRoot
     )
-      return false;
-    const ownConfig = nearestTsconfig(real);
-    return (
-      ownConfig !== null &&
+      return null;
+    const ownConfig = nearestTsconfig(real, observe);
+    return ownConfig !== null &&
       !isOutsideRelativePath(path.relative(source.packageRoot, ownConfig)) &&
-      prepared.workspace.hasPackage(source.packageRoot)
-    );
+      prepared.workspace!.members().has(source.packageRoot)
+      ? ownConfig
+      : null;
   }
 
-  function workspaceScope(directory: string): WorkspaceScope | null {
+  /**
+   * Resolve package ownership for one emit. Watch cycles may discover new
+   * manifests, links, nested packages or nearer configs. Only sources in this
+   * invocation share the selected workspace and directory walks.
+   *
+   * @evidence contracts/common.md#principled-implementation The answer is the same prepared scope the dependency predicate compares source packages against.
+   * @evidence contracts/common.md#clear-and-simple-design One prepared-scope helper serves both questions about the selected config.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Workspace presence comes from the actual pnpm manifest; no package-name or layout convention is assumed.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the outside-workspace and manifest-less answers.
+   * @evidence contracts/portability.md#os-neutral-implementation Native realpath and dirname traversal preserve platform spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One cached ancestor walk per selected config.
+   * @evidence contracts/performance.md#reuse-equivalent-work One membership set and one answer per physical source directory serve this emit.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller releases the selected scopes and source directories after the build.
+   */
+  export function workspaceBuild(tsconfig: string, observe?: Observe) {
+    const scopes: Scopes = new Map();
+    const directory = realPath(path.dirname(tsconfig));
+    const prepared = workspaceScope(directory, scopes, observe);
+    if (prepared?.workspace == null) return undefined;
+    const owners = new Map<string, string | null>();
+    return {
+      root: prepared.packageRoot ?? directory,
+      candidates: prepared.workspace.candidates,
+      owner(real: string): string | null {
+        const directory = path.dirname(real);
+        let owner = owners.get(directory);
+        if (owner === undefined) {
+          owner = dependencyConfig(real, prepared, scopes, observe);
+          owners.set(directory, owner);
+        }
+        return owner;
+      },
+    };
+  }
+
+  function workspaceScope(
+    directory: string,
+    workspaceScopes: Scopes,
+    observe?: Observe,
+  ): WorkspaceScope | null {
     const visited: string[] = [];
     let scope: WorkspaceScope | null = { workspace: null, packageRoot: null };
     for (let current = directory; ; current = path.dirname(current)) {
@@ -88,15 +144,15 @@ export namespace RuntimeProjectOwnership {
         scope = cached;
         break;
       }
-      if (PnpmWorkspace.isInstalledDirectory(current)) {
+      if (PnpmWorkspace.isInstalledDirectory(current, observe)) {
         scope = null;
         break;
       }
       visited.push(current);
       const manifest = path.join(current, "pnpm-workspace.yaml");
-      if (RuntimeFilesystem.isFile(manifest)) {
+      if (isManifest(manifest, observe)) {
         scope = {
-          workspace: readWorkspace(current, manifest),
+          workspace: readWorkspace(current, manifest, observe),
           packageRoot: null,
         };
         break;
@@ -107,9 +163,10 @@ export namespace RuntimeProjectOwnership {
       const current = visited[index]!;
       if (
         scope !== null &&
-        PnpmWorkspace.manifestNames.some((file) =>
-          RuntimeFilesystem.isFile(path.join(current, file)),
-        )
+        PnpmWorkspace.manifestNames.some((file) => {
+          const candidate = path.join(current, file);
+          return isManifest(candidate, observe);
+        })
       )
         scope = { workspace: scope.workspace, packageRoot: current };
       workspaceScopes.set(current, scope);
@@ -117,22 +174,90 @@ export namespace RuntimeProjectOwnership {
     return scope;
   }
 
-  function readWorkspace(root: string, manifest: string): Workspace | null {
+  function isManifest(file: string, observe?: Observe): boolean {
+    const present = RuntimeFilesystem.isFile(file);
+    observe?.([file], present ? "file" : "missing");
+    return present;
+  }
+
+  function readWorkspace(
+    root: string,
+    manifest: string,
+    observe?: Observe,
+  ): Workspace | null {
     try {
-      const patterns = PnpmWorkspace.parsePatterns(
-        fs.readFileSync(manifest, "utf8"),
-      );
+      const contents = fs.readFileSync(manifest, "utf8");
+      if (observe !== undefined)
+        observe(
+          [manifest],
+          "sha256:" + createHash("sha256").update(contents).digest("hex"),
+        );
+      const patterns = PnpmWorkspace.parsePatterns(contents);
       if (patterns === null) return null;
       let members: Set<string> | undefined;
+      let proof: ReturnType<typeof PnpmWorkspace.discoveryInputs> | undefined;
+      const prepareCandidates = () => {
+        if (proof === undefined) {
+          proof = PnpmWorkspace.discoveryInputs(root, patterns);
+          if (proof !== null && observe !== undefined) {
+            for (const [parent, observation] of Object.entries(proof.entries))
+              observe([parent], observation);
+            for (const [directory, candidate] of Object.entries(
+              proof.candidates,
+            )) {
+              if (candidate.manifest)
+                observe(
+                  [
+                    path.join(
+                      candidate.physical ?? directory,
+                      candidate.manifest,
+                    ),
+                  ],
+                  "file",
+                );
+              else
+                for (const name of PnpmWorkspace.manifestNames)
+                  observe([path.join(directory, name)], "missing");
+              if (candidate.physical !== undefined)
+                observe([directory], "realpath:" + candidate.physical);
+            }
+          }
+        }
+        return proof;
+      };
       return {
-        hasPackage(directory) {
-          members ??= new Set([
-            root,
-            ...PnpmWorkspace.discoverPackages(root, patterns).map(
-              (member) => member.physical,
-            ),
-          ]);
-          return members.has(directory);
+        candidates() {
+          if (patterns.length === 0) return [root];
+          const bounded = prepareCandidates();
+          if (bounded === null) return null;
+          const paths = [root];
+          // A linked package can be under rootDir only by its lexical path.
+          for (const [directory, { physical }] of Object.entries(
+            bounded.candidates,
+          )) {
+            if (physical === undefined) continue;
+            paths.push(physical);
+            if (directory !== physical) paths.push(directory);
+          }
+          return paths;
+        },
+        members() {
+          if (members === undefined) {
+            members = new Set([root]);
+            if (patterns.length === 0) return members;
+            if (observe !== undefined && proof === undefined)
+              prepareCandidates();
+            for (const member of PnpmWorkspace.discoverPackages(
+              root,
+              patterns,
+              proof?.candidates,
+            )) {
+              if (proof == null)
+                observe?.([member.directory], "realpath:" + member.physical);
+              members.add(member.physical);
+            }
+          }
+          return members;
         },
       };
     } catch {
@@ -156,14 +281,7 @@ export namespace RuntimeProjectOwnership {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous walk retains no handles or historical identities.
    */
   export function isInstalledPackageSource(real: string): boolean {
-    return hasInstalledAncestor(path.dirname(real));
-  }
-
-  function hasInstalledAncestor(directory: string): boolean {
-    for (let current = directory; ; current = path.dirname(current)) {
-      if (PnpmWorkspace.isInstalledDirectory(current)) return true;
-      if (path.dirname(current) === current) return false;
-    }
+    return PnpmWorkspace.hasInstalledAncestor(path.dirname(real));
   }
 
   /**

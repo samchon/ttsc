@@ -157,6 +157,17 @@ export function loadProjectPlugins(options: {
   /** Caller-selected anchor for plugin-owned configuration discovery. */
   pluginConfigDir?: string;
 
+  /** Resolve an owner's source registrations for one shared emit host. */
+  workspaceOwner?: boolean;
+
+  /**
+   * Only a caller dispatching the linked adapter may omit its standalone
+   * binary.
+   */
+  skipStandaloneCheck?:
+    | true
+    | ((plugins: ITtscLoadedNativePlugin[]) => boolean);
+
   /** Project root override for generated config wrappers. */
   projectRoot?: string;
 
@@ -223,6 +234,18 @@ export function loadProjectPlugins(options: {
 
   /** Check-stage entries followed by transform-stage entries in stable order. */
   nativePlugins: ITtscLoadedNativePlugin[];
+
+  /** Ready-to-link transform entries owned by a workspace dependency. */
+  workspace?: {
+    plugins: Omit<ITtscLoadedNativePlugin, "binary">[];
+    link(sources: readonly string[]): string;
+    environment():
+      | ReturnType<typeof PluginBuildEnvironmentWitness.watchInputs>
+      | undefined;
+  };
+
+  /** Selected native compiler target for compatibility checks. */
+  compilerTarget?: CompilerTarget.Line;
 
   /** Plugin-provided Go directory states that the actual builds were keyed on. */
   pluginSources: Record<string, string>;
@@ -769,6 +792,8 @@ export namespace loadProjectPlugins {
       readings,
       project.root,
     );
+    const linkedName = (index: number) =>
+      `linked_${String(index).padStart(6, "0")}`;
     const records = candidates.map(
       ({ plugin, index, stage, contributors, source, packageDir }) => {
         const { kind, moduleRoot } = resolveNativeSource(
@@ -787,9 +812,7 @@ export namespace loadProjectPlugins {
           );
         }
         const linkedContributorName =
-          kind === "linked"
-            ? `linked_${String(index).padStart(6, "0")}`
-            : undefined;
+          kind === "linked" ? linkedName(index) : undefined;
         const hostInputs = validatePluginHostInputs(plugin, index);
         const pluginHostInputHashes = validatePluginHostInputHashes(
           plugin,
@@ -838,23 +861,6 @@ export namespace loadProjectPlugins {
         records[candidate.index]!.kind === "executable" &&
         !proposals[candidate.index]!.ownModule,
     );
-    const buildDirectories = pluginBuildDirectories(
-      records,
-      effectiveEnv,
-      project.root,
-      watchReplacements,
-      packageReaders,
-      sourceIdentities,
-    );
-    // Admission can now narrow the provisional interests without restamping the
-    // retained package/module baselines. Final host errors still keep these roots.
-    const selectedWatchInputs =
-      options.onWatchInputs === undefined
-        ? undefined
-        : sourceWatchInputs(buildDirectories);
-    if (selectedWatchInputs !== undefined)
-      yield options.onWatchInputs?.(selectedWatchInputs, sourceIdentities);
-    const keyedDirectories = new Set(buildDirectories);
     const linkedContributors = records
       .filter((record) => record.stage === "transform")
       .flatMap((record) =>
@@ -867,6 +873,7 @@ export namespace loadProjectPlugins {
     );
     const checks = records.filter((record) => record.stage === "check");
     const sharedCheck =
+      !options.workspaceOwner &&
       transformHosts.length === 0 &&
       linkedContributors.length !== 0 &&
       checks.length === 1 &&
@@ -889,29 +896,48 @@ export namespace loadProjectPlugins {
       adapter === undefined
         ? linkedContributors
         : [...linkedContributors, { name: "zz_linked_check", source: adapter }];
-    const fallbackOverlays =
+    const adapterModule =
       adapter === undefined
+        ? undefined
+        : resolvePluginGoModule(adapter, sharedCheck!.label);
+    const fallbackOverlays =
+      adapterModule === undefined
         ? overlayDirs
-        : [
-            ...overlayDirs,
-            resolvePluginGoModule(adapter, sharedCheck!.label).moduleRoot,
-          ];
+        : [...overlayDirs, adapterModule.moduleRoot];
+    const buildDirectories = pluginBuildDirectories(
+      adapterModule === undefined
+        ? records
+        : [...records, { ...adapterModule, kind: "executable" as const }],
+      effectiveEnv,
+      project.root,
+      watchReplacements,
+      packageReaders,
+      sourceIdentities,
+    );
+    // Admission can now narrow the provisional interests without restamping the
+    // retained package/module baselines. Final host errors still keep these roots.
+    const selectedWatchInputs =
+      options.onWatchInputs === undefined
+        ? undefined
+        : sourceWatchInputs(buildDirectories);
+    if (selectedWatchInputs !== undefined)
+      yield options.onWatchInputs?.(selectedWatchInputs, sourceIdentities);
+    const keyedDirectories = new Set(buildDirectories);
     const hostContributors =
       linkedContributors.length === 0 ? undefined : linkedContributors;
     // Every host compiles the linked sources under its own module/tool context.
     // Equivalent entries in one module share this metadata command and reader;
     // a second executable host can select a genuinely different Go context.
     const admittedExecutables = new Set<string>();
-    if (linkedContributors.length !== 0) {
-      const hosts =
-        transformHosts.length === 0
-          ? [
-              {
-                source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
-                label: "linked-plugin-host",
-              },
-            ]
-          : transformHosts;
+    const utility =
+      transformHosts.length === 0 && linkedContributors.length !== 0
+        ? {
+            source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
+            label: "linked-plugin-host",
+          }
+        : undefined;
+    if (!options.workspaceOwner && linkedContributors.length !== 0) {
+      const hosts = utility ? [utility] : transformHosts;
       const contexts = new Map<
         string,
         { source: string; label: string; records: typeof transformHosts }
@@ -982,9 +1008,11 @@ export namespace loadProjectPlugins {
     // A nested main proposal still needs its actual owning manifests. Hosts
     // with linked contributors were admitted together above; other equivalent
     // entries share one standalone observation, with no repeated host copy.
-    const standaloneCandidates = executableCandidates.filter(
-      (candidate) => !admittedExecutables.has(candidate.source),
-    );
+    const standaloneCandidates = options.workspaceOwner
+      ? []
+      : executableCandidates.filter(
+          (candidate) => !admittedExecutables.has(candidate.source),
+        );
     const executablePackages = NativeSourcePackages.ownPackages(
       standaloneCandidates,
       effectiveEnv,
@@ -1014,7 +1042,68 @@ export namespace loadProjectPlugins {
         kind: "linked" as const,
       })),
     ];
+    const link = (contributors: readonly ITtscPluginContributor[]) =>
+      buildSourcePlugin({
+        baseDir: context.projectRoot,
+        cacheDir: options.cacheDir,
+        contributors,
+        env: effectiveEnv,
+        goModReaders: packageReaders,
+        identities: sourceIdentities,
+        label: "linked plugin host",
+        pluginName: utility!.label,
+        source: utility!.source,
+        packageOwnership: packageOwnership(
+          utility!.source,
+          utility!.label,
+          contributors,
+        ),
+        environmentDigests,
+        environmentWitnesses,
+        onWorkspaceEnvironment,
+        onWorkspaceFailure,
+        overlayDirs: fallbackOverlays,
+        sourceDigests,
+        ttscVersion,
+        tsgoVersion,
+      });
+    const describe = (
+      record: (typeof records)[number],
+      utility: boolean,
+    ): Omit<ITtscLoadedNativePlugin, "binary"> => ({
+      // This fallback is compiled from our utility-host, whose actual writer
+      // publishes provenance and supports a separate compiler argument cwd,
+      // and which serves the resident analysis check (`check-serve`, #1864)
+      // and resident transform generations (`transform-serve`, #2057).
+      // Direct protocol clients can address several projects serially.
+      // A separately selected executable host must opt in itself; a linked
+      // library cannot certify that foreign host. An undeclared capability
+      // only withholds the optional protocol: build execution still runs such
+      // a host and observes it from outside, never rejecting it.
+      capabilities: utility
+        ? {
+            ...record.capabilities,
+            compilerArgsCwd: true,
+            emitProvenance: true,
+            emitObservations: true,
+            checkObservations: true,
+            workspaceProjectChecks: adapter === undefined ? undefined : true,
+            residentCheck: true,
+            residentTransform: true,
+            residentTransformProjects: true,
+            fileTransformProjects: true,
+          }
+        : record.capabilities,
+      config: record.config,
+      contributors: record.contributors,
+      kind: record.kind,
+      name: record.name,
+      reportsTypeScriptDiagnostics: record.reportsTypeScriptDiagnostics,
+      source: record.source,
+      stage: record.stage,
+    });
     const nativePlugins: ITtscLoadedNativePlugin[] = (() => {
+      if (options.workspaceOwner) return [];
       const builtTransformHosts = new Map<object, string>();
       for (const record of transformHosts) {
         builtTransformHosts.set(
@@ -1049,116 +1138,88 @@ export namespace loadProjectPlugins {
       }
       const fallbackDriverHost =
         transformHosts.length === 0 && linkedContributors.length !== 0
-          ? buildSourcePlugin({
-              baseDir: context.projectRoot,
-              cacheDir: options.cacheDir,
-              contributors: fallbackContributors,
-              env: effectiveEnv,
-              goModReaders: packageReaders,
-              identities: sourceIdentities,
-              label: "linked plugin host",
-              pluginName: "linked-plugin-host",
-              source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
-              packageOwnership: packageOwnership(
-                path.join(ttscPackageRoot(), "cmd", "utility-host"),
-                "linked-plugin-host",
-                fallbackContributors,
-              ),
-              environmentDigests,
-              environmentWitnesses,
-              onWorkspaceEnvironment,
-              onWorkspaceFailure,
-              overlayDirs: fallbackOverlays,
-              sourceDigests,
-              ttscVersion,
-              tsgoVersion,
-            })
+          ? link(fallbackContributors)
           : undefined;
       const selectedTransformHost =
         transformHosts.length === 0
           ? fallbackDriverHost
           : builtTransformHosts.get(transformHosts[0]!);
-      return records.map((record) => {
-        const binary =
-          record.stage === "transform" && record.kind === "linked"
-            ? selectedTransformHost
-            : record.stage === "transform"
-              ? builtTransformHosts.get(record)
-              : buildSourcePlugin({
-                  baseDir: context.projectRoot,
-                  cacheDir: options.cacheDir,
-                  contributors: record.contributors,
-                  env: effectiveEnv,
-                  goModReaders: packageReaders,
-                  identities: sourceIdentities,
-                  pluginName: record.label,
-                  packageOwnership: packageOwnership(
-                    record.source,
-                    record.label,
-                  ),
-                  source: record.source,
-                  environmentDigests,
-                  environmentWitnesses,
-                  onWorkspaceEnvironment,
-                  onWorkspaceFailure,
-                  overlayDirs,
-                  sourceDigests,
-                  ttscVersion,
-                  tsgoVersion,
-                });
-        if (binary === undefined) {
-          throw new Error(
-            `ttsc: plugin "${record.label}" is a linked Go package, but no compiler host is available`,
-          );
+      let standalone: (() => string) | undefined;
+      const selected = records.map((record) => {
+        const describeRecord = describe(
+          record,
+          record.kind === "linked" && fallbackDriverHost !== undefined,
+        );
+        const executable = () => {
+          const binary =
+            record.stage === "transform" && record.kind === "linked"
+              ? selectedTransformHost
+              : record.stage === "transform"
+                ? builtTransformHosts.get(record)
+                : buildSourcePlugin({
+                    baseDir: context.projectRoot,
+                    cacheDir: options.cacheDir,
+                    contributors: record.contributors,
+                    env: effectiveEnv,
+                    goModReaders: packageReaders,
+                    identities: sourceIdentities,
+                    pluginName: record.label,
+                    packageOwnership: packageOwnership(
+                      record.source,
+                      record.label,
+                    ),
+                    source: record.source,
+                    environmentDigests,
+                    environmentWitnesses,
+                    onWorkspaceEnvironment,
+                    onWorkspaceFailure,
+                    overlayDirs,
+                    sourceDigests,
+                    ttscVersion,
+                    tsgoVersion,
+                  });
+          if (binary === undefined) {
+            throw new Error(
+              `ttsc: plugin "${record.label}" is a linked Go package, but no compiler host is available`,
+            );
+          }
+
+          return binary;
+        };
+        if (
+          record === sharedCheck &&
+          adapter !== undefined &&
+          fallbackDriverHost !== undefined
+        ) {
+          standalone = executable;
+          return {
+            ...describeRecord,
+            linkedCheck: true as const,
+            binary: fallbackDriverHost,
+          };
         }
         return {
-          binary,
-          // This fallback is compiled from our utility-host, whose actual writer
-          // publishes provenance and supports a separate compiler argument cwd,
-          // and which serves the resident analysis check (`check-serve`, #1864)
-          // and resident transform generations (`transform-serve`, #2057).
-          // Direct protocol clients can address several projects serially.
-          // A separately selected executable host must opt in itself; a linked
-          // library cannot certify that foreign host. An undeclared capability
-          // only withholds the optional protocol: build execution still runs such
-          // a host and observes it from outside, never rejecting it.
-          capabilities:
-            record.stage === "transform" &&
-            record.kind === "linked" &&
-            fallbackDriverHost !== undefined
-              ? {
-                  ...record.capabilities,
-                  compilerArgsCwd: true,
-                  emitProvenance: true,
-                  emitObservations: true,
-                  checkObservations: true,
-                  workspaceProjectChecks:
-                    adapter === undefined ? undefined : true,
-                  residentCheck: true,
-                  residentTransform: true,
-                  residentTransformProjects: true,
-                }
-              : record.capabilities,
-          config: record.config,
-          contributors: record.contributors,
-          kind: record.kind,
-          ...(record === sharedCheck && adapter !== undefined
-            ? { linkedCheck: true as const }
-            : {}),
-          name: record.name,
-          reportsTypeScriptDiagnostics: record.reportsTypeScriptDiagnostics,
-          source: record.source,
-          stage: record.stage,
+          ...describeRecord,
+          binary: executable(),
         };
       });
+      const ordered = orderNativePlugins(selected);
+      if (
+        standalone !== undefined &&
+        options.skipStandaloneCheck !== true &&
+        !options.skipStandaloneCheck?.(ordered)
+      )
+        ordered.find((plugin) => plugin.linkedCheck)!.binary = standalone();
+      return ordered;
     })();
-    const workspaceInputs =
+    const environment = () =>
       workspaceWitnesses.length === 0
         ? undefined
         : PluginBuildEnvironmentWitness.watchInputs(
             workspaceWitnesses,
             project.root,
           );
+    const workspaceInputs = environment();
     if (selectedWatchInputs !== undefined)
       yield options.onWatchInputs?.(
         selectedWatchInputs,
@@ -1201,7 +1262,25 @@ export namespace loadProjectPlugins {
       descriptorReadsDeclared,
       discoveryInputsComplete: project.configInputsComplete === true,
       ...(identities === undefined ? {} : { identities }),
-      nativePlugins: orderNativePlugins(nativePlugins),
+      nativePlugins,
+      compilerTarget: CompilerTarget.ofEnv(effectiveEnv),
+      ...(options.workspaceOwner && transformHosts.length === 0
+        ? {
+            workspace: {
+              environment,
+              plugins: records
+                .filter((record) => record.stage === "transform")
+                .map((record) => describe(record, true)),
+              link: (sources: readonly string[]) =>
+                link(
+                  sources.map((source, index) => ({
+                    name: linkedName(index),
+                    source,
+                  })),
+                ),
+            },
+          }
+        : {}),
       ...(!workspacesQualified ||
       loadedEntries.some((entry) => !entry.observationsComplete)
         ? { observationsComplete: false as const }

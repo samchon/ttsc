@@ -51,6 +51,7 @@ import { TsgoArguments } from "./TsgoArguments";
 import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
 import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
+import { WorkspaceTransformPlan } from "./WorkspaceTransformPlan";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
@@ -80,6 +81,15 @@ import { runExternalEmitProvenance } from "./runExternalEmitProvenance";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No persistent resource is acquired by this namespace; synchronous commands and resident sessions have separate owners.
  */
 export namespace BuildExecution {
+  interface SharedCheck {
+    manifest: string;
+    host: ITtscLoadedNativePlugin;
+    args: string[];
+    tsgoArgs: string | undefined;
+    options: RunBuildOptions;
+    workspaceProjects: boolean;
+    timingLabel: string;
+  }
   /**
    * Merge extra environment variables over `process.env`, always injecting
    * `TTSC_NODE_BINARY` selected by the runtime capability owner. Explicit
@@ -151,6 +161,7 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
   ): NodeJS.ProcessEnv {
     const env = mergeEnv(
       {
@@ -178,6 +189,7 @@ export namespace BuildExecution {
       plugin,
       tsgoArgs,
       batch,
+      linkedManifest,
     );
   }
 
@@ -211,6 +223,7 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
   ): NodeJS.ProcessEnv {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     SidecarEnvironment.write(
@@ -276,7 +289,8 @@ export namespace BuildExecution {
     );
     const linked =
       plugin?.stage === "transform"
-        ? linkedNativeCheck.plugins(execution.nativePlugins, extra)
+        ? (linkedManifest ??
+          linkedNativeCheck.plugins(execution.nativePlugins, extra))
         : [];
     publishLinkedTransformPlugins(env, extra, linked);
     return env;
@@ -460,7 +474,10 @@ export namespace BuildExecution {
       };
     }
     if (execution.nativePlugins.length > 0) {
-      const shared = planSharedNativeCheck(buildOptions, execution);
+      const shared =
+        execution.sharedCheck === undefined
+          ? planSharedNativeCheck(buildOptions, execution)
+          : (execution.sharedCheck ?? undefined);
       const consumer =
         shared === undefined
           ? runNativeCheckPlugins(buildOptions, execution, timing)
@@ -555,6 +572,10 @@ export namespace BuildExecution {
       return runSnapshotCompilerBuild(execution, buildOptions);
     }
 
+    const scoped = WatchInputPublication.run(
+      workspaceEmit(buildOptions, execution, [], timing),
+    );
+    if (scoped !== undefined) return scoped;
     const args = TsgoArguments.createTsgoBuildArgs(execution, buildOptions, {
       // `--verbose` promises the emitted-file list on every lane, and the list
       // only exists if tsgo is asked for it. ttsc adds the flag for itself here
@@ -589,7 +610,7 @@ export namespace BuildExecution {
   export function planSharedNativeCheck(
     options: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
-  ) {
+  ): SharedCheck | undefined {
     if (
       options.emit !== false ||
       options.fix === true ||
@@ -623,16 +644,20 @@ export namespace BuildExecution {
     )
       return undefined;
     const env = linkedNativeCheck.environment(options.env, lintArgs.slice(1));
+    const manifest = NativePluginArguments.serializeNativePlugins([
+      ...transforms,
+      check,
+    ]);
     return {
       host,
+      manifest,
       args: NativePluginArguments.createNativeBuildArgs(
         execution,
         options,
         transforms,
         undefined,
-        NativePluginArguments.serializeNativePlugins(
-          linkedNativeCheck.plugins(execution.nativePlugins, env),
-        ),
+        manifest,
+        host,
       ),
       tsgoArgs,
       options: {
@@ -673,6 +698,7 @@ export namespace BuildExecution {
         timing,
         plan.timingLabel,
         plan.tsgoArgs,
+        plan.manifest,
       );
     if (!plan.workspaceProjects) return run([]);
     const result = runNativeCheckWithObservations(
@@ -686,6 +712,24 @@ export namespace BuildExecution {
     if (result.workspaceInputs !== undefined)
       plan.options.onWorkspaceInputs?.(result.workspaceInputs);
     return result;
+  }
+
+  /**
+   * Complete a synchronous emit and reject asynchronous source handoffs.
+   *
+   * @evidence contracts/common.md#principled-implementation The common emit sequence owns the actual admission, check and dispatch decisions.
+   * @evidence contracts/common.md#clear-and-simple-design The synchronous entry point supplies only the watch completion policy.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A pending asynchronous registration cannot be treated as complete.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the synchronous boundary.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Completion selects no paths or native arguments.
+   * @evidence contracts/performance.md#efficient-algorithms Iteration resumes once per source handoff.
+   * @evidence contracts/performance.md#reuse-equivalent-work The watch and synchronous caller run one emission algorithm.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The wrapper holds no session state.
+   */
+  export function runPreparedEmitPhase(
+    ...args: Parameters<typeof runPreparedEmitSteps>
+  ): TtscBuildResult {
+    return WatchInputPublication.run(runPreparedEmitSteps(...args));
   }
 
   /**
@@ -704,27 +748,27 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host or run as the independent no-emit pass, lets the emitting compiler skip its own semantic check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
-  export function runPreparedEmitPhase(
+  export function* runPreparedEmitSteps(
     buildOptions: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
     checked: TtscBuildResult,
     compilers: readonly ITtscLoadedNativePlugin[],
     timing: BuildTiming.BuildTiming,
-  ): TtscBuildResult {
+  ): WatchInputPublication.Sequence<TtscBuildResult> {
     // A check host's acknowledged complete report already checked this
     // Program, and it passed; the emit need not check every file again.
     const reported =
       checked.status === 0 &&
       checked.typeScriptDiagnosticsReported === true &&
       checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
-    if (compilers.length !== 0) {
-      assertSharedHostCompatibility(compilers, "emit");
-      const compiled = buildWithNativeCompilerPlugins(
-        reported ? { ...buildOptions, programChecked: true } : buildOptions,
-        execution,
-        compilers,
-        timing,
-      );
+    const compiled = yield* workspaceEmit(
+      reported ? { ...buildOptions, programChecked: true } : buildOptions,
+      execution,
+      compilers,
+      timing,
+      checked.programFiles,
+    );
+    if (compiled !== undefined) {
       return completeNativeTransform(
         checked,
         compiled,
@@ -1059,6 +1103,65 @@ export namespace BuildExecution {
     };
   }
 
+  function* workspaceEmit(
+    options: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+    compilers: readonly ITtscLoadedNativePlugin[],
+    timing: BuildTiming.BuildTiming,
+    files?: readonly string[],
+  ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
+    if (compilers.length !== 0)
+      assertSharedHostCompatibility(compilers, "emit");
+    const build = (
+      selectedOptions: RunBuildOptions,
+      selected: typeof execution,
+      plugins: readonly ITtscLoadedNativePlugin[],
+    ) =>
+      buildWithNativeCompilerPlugins(
+        selectedOptions,
+        selected,
+        plugins,
+        timing,
+      );
+    if (
+      options.fix ||
+      options.format ||
+      PassthroughFlags.forwardsTerminalTsgoFlag(options)
+    )
+      return compilers.length === 0
+        ? undefined
+        : build(options, execution, compilers);
+    let loader:
+      | { env: NodeJS.ProcessEnv; binary: string; cacheDir?: string }
+      | undefined;
+    return yield* WorkspaceTransformPlan.emit(options, execution, compilers, {
+      build,
+      files,
+      sources: () =>
+        runTsgo(execution, ["--listFilesOnly"], options, "hidden")
+          .programFiles ?? [],
+      load: (tsconfig, onWatchInputs) => {
+        if (!loader) {
+          const env = inheritedSidecarEnv(options.env, options.binary);
+          loader = {
+            env,
+            binary: resolveBinary({ env }) ?? "",
+            cacheDir:
+              options.cacheDir ??
+              SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
+          };
+        }
+        return loadProjectPlugins.steps({
+          ...loader,
+          onWatchInputs,
+          workspaceOwner: true,
+          cwd: path.dirname(tsconfig),
+          tsconfig,
+        });
+      },
+    });
+  }
+
   /**
    * Dispatch a build through the shared-host native plugin. The host plugin is
    * the one that owns the process (non-linked); all other transform plugins
@@ -1070,12 +1173,17 @@ export namespace BuildExecution {
     plugins: readonly ITtscLoadedNativePlugin[],
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
-    const host = selectSharedHostPlugin(plugins);
+    const { host, manifest } = NativePluginArguments.transformHost(
+      plugins,
+      execution.nativePlugins,
+      options.env,
+    );
     const run = (provenancePath?: string): TtscBuildResult =>
       runNativeCheckWithObservations(
         {
           capabilities:
-            options.runtimeCacheDir === undefined
+            options.runtimeCacheDir === undefined &&
+            options.onWorkspaceInputs === undefined
               ? undefined
               : host.capabilities,
         },
@@ -1088,6 +1196,8 @@ export namespace BuildExecution {
                 options,
                 plugins,
                 provenancePath,
+                manifest.argv,
+                host,
               ),
               ...observationArgs,
             ],
@@ -1097,6 +1207,7 @@ export namespace BuildExecution {
             timing,
             NativePluginArguments.transformHostTimingLabel(plugins),
             TsgoArguments.createNativeBuildTsgoArgs(execution, options),
+            manifest.linked,
           ),
         "build",
         execution.projectRoot,
@@ -1983,9 +2094,17 @@ export namespace BuildExecution {
     timing: BuildTiming.BuildTiming,
     timingLabel: string,
     tsgoArgs?: string,
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
   ): TtscBuildResult {
     const startedAt = process.hrtime.bigint();
-    const env = nativePluginEnv(options.env, execution, plugin, tsgoArgs, true);
+    const env = nativePluginEnv(
+      options.env,
+      execution,
+      plugin,
+      tsgoArgs,
+      true,
+      linkedManifest,
+    );
     const diagnosticsToken =
       label === "ttsc.build" || (label === "ttsc.check" && args[0] === "check")
         ? `ttsc:diagnostics-complete:${randomUUID()}`
@@ -2149,12 +2268,8 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Selection metadata is build-owned and loader caches keep their existing ownership; a suspended handoff retains only the current acquisition generation here.
    */
   export function* resolveExecutionContextSteps(
-    options: TtscCommonOptions & {
-      emit?: boolean;
-      onWatchInputs?: TtscPluginSourceInputsHandler;
-      resolvedProject?: ITtscParsedProjectConfig;
-      tsconfig?: string;
-    },
+    options: RunBuildOptions,
+    dispatch?: "one-shot",
   ) {
     const cwd = path.resolve(options.cwd ?? process.cwd());
     const compilerSelection = CompilerProjectSelection.read(options);
@@ -2175,6 +2290,29 @@ export namespace BuildExecution {
     // any never gains a cache directory; the load and every later native spawn
     // of this invocation prove their unchanged inputs through it (#1722, #1723).
     let identities: PluginContentIdentities.Store | undefined;
+    let sharedCheck: SharedCheck | null | undefined;
+    const pluginConfigDir = resolvePluginConfigDir({
+      cwd,
+      pluginConfigDir: options.pluginConfigDir,
+    });
+    const selection = (nativePlugins: ITtscLoadedNativePlugin[]) => ({
+      compilerSelection,
+      cwd,
+      ...(identities === undefined ? {} : { identities }),
+      nativePlugins,
+      ...(pluginLoad === undefined ? {} : { pluginLoad }),
+      pluginConfigDir,
+      sharedCheck,
+      pluginSetupFailure,
+      project,
+      projectNoEmit: project.compilerOptions.noEmit === true,
+      projectRoot,
+      rewriteRelativeImportExtensionsForEmit:
+        options.emit === true &&
+        project.compilerOptions.allowImportingTsExtensions === true,
+      tsgo,
+      tsconfig,
+    });
     try {
       if (
         compilerSelection.inspectionError === undefined &&
@@ -2194,6 +2332,21 @@ export namespace BuildExecution {
           env,
         });
         pluginLoad = yield* loadProjectPlugins.steps({
+          skipStandaloneCheck:
+            dispatch === "one-shot" &&
+            options.onProjectInputs === undefined &&
+            options.runtimeCacheDir === undefined &&
+            !options.forceEmitProvenance
+              ? (plugins): boolean => {
+                  const candidate = selection(plugins);
+                  sharedCheck =
+                    planSharedNativeCheck(
+                      applyProjectNoEmit(options, candidate),
+                      candidate,
+                    ) ?? null;
+                  return sharedCheck !== null;
+                }
+              : undefined,
           binary: resolveBinary({ env }) ?? "",
           cacheDir,
           cwd,
@@ -2217,26 +2370,7 @@ export namespace BuildExecution {
         stderr: `${error instanceof Error ? error.message : String(error)}\n`,
       };
     }
-    return {
-      compilerSelection,
-      cwd,
-      ...(identities === undefined ? {} : { identities }),
-      nativePlugins,
-      ...(pluginLoad === undefined ? {} : { pluginLoad }),
-      pluginConfigDir: resolvePluginConfigDir({
-        cwd,
-        pluginConfigDir: options.pluginConfigDir,
-      }),
-      pluginSetupFailure,
-      project,
-      projectNoEmit: project.compilerOptions.noEmit === true,
-      projectRoot,
-      rewriteRelativeImportExtensionsForEmit:
-        options.emit === true &&
-        project.compilerOptions.allowImportingTsExtensions === true,
-      tsgo,
-      tsconfig,
-    };
+    return selection(nativePlugins);
   }
 
   /**

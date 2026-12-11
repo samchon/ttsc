@@ -164,6 +164,14 @@ Every CI job and every container build starts from a clean filesystem, so a sour
 
 An experimental publisher package cache can provide exact Go package actions during a cold source-plugin build. It is opt-in and requires a trusted artifact manifest; [Build cache → Publisher package artifacts](/docs/ttsc/cache#publisher-package-artifacts) lists the controls, supported tuple, fallback and cleanup behavior.
 
+## Workspace sources in your output
+
+A relative import, a `paths` mapping or an `include` pattern can bring a second package's TypeScript source into your output. For example, your app can emit files from an engine that uses a transform even when the app has no transforms of its own. In a pnpm workspace, ttsc uses the nearest `tsconfig.json` inside the engine package to select those files' transforms and options.
+
+The projects can share an emitter when their linked Go transforms run per file and their effective compiler options agree apart from `rootDir`, `outDir`, `declarationDir` and `tsBuildInfoFile`. The engine's config must select the emitted files and its other root files must be present in your Program. Project references, a different compiler target, a whole-Program transform or a source preamble keep the original project-wide behavior. The entry project still controls output paths, declarations and source maps.
+
+When a check already identified the source files, ttsc uses its list. Otherwise a build that can reach another package may ask the compiler for the list before emitting. Watch mode rechecks package membership and config selection and reuses a prepared chain while its inputs remain valid. Use `--no-plugins` to disable transforms throughout the build.
+
 ## Kept compiler configs
 
 A `ttsx` entry outside your `include` compiles through a config that ttsc writes for your `tsconfig.json` and keeps between runs, so its stored build can be proven against the same file. The config, `.ttsx-entry.<hash>.tsconfig.json`, extends yours and lists only that entry. See [Scripts your tsconfig does not include](/docs/ttsc/execute#scripts-your-tsconfig-does-not-include).

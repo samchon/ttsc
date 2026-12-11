@@ -225,6 +225,15 @@ export interface ITtscPluginCapabilities {
   workspaceProjectChecks?: true;
 
   /**
+   * Whether a build host reads a file transform plan and runs each emitted
+   * source's own project chain, reporting unclassified sources before any
+   * write. Only ttsc's shared driver host sets it.
+   *
+   * @default false
+   */
+  fileTransformProjects?: true;
+
+  /**
    * Whether the sidecar accepts `--singleThreaded` and `--checkers` on its
    * command line. The lint sidecar parses both flags in its shared subcommand
    * flag parser and threads them into program loading (parse phase) and
