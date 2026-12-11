@@ -86,7 +86,7 @@ export namespace BuildExecution {
     host: ITtscLoadedNativePlugin;
     args: string[];
     tsgoArgs: string | undefined;
-    options: RunBuildOptions;
+    options: RunBuildOptions & { env: NodeJS.ProcessEnv };
     workspaceProjects: boolean;
     timingLabel: string;
   }
@@ -603,8 +603,8 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The plan never guesses compatibility from a plugin name or alters the compiler options to make the hosts agree.
    * @evidence contracts/common.md#meaningful-documentation The comment states the native ownership, argument equivalence, and no-write conditions.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths remain separate arguments and SidecarEnvironment owns native environment-name equivalence.
-   * @evidence contracts/performance.md#efficient-algorithms The planner scans current descriptors, composes the two existing argument sets, and serializes the accepted check arguments once for the native process.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This operation returns the current launch plan. It owns no historical launches or diagnostics.
+   * @evidence contracts/performance.md#efficient-algorithms The planner scans the current descriptors and compares only command-specific options before composing the accepted arguments.
+   * @evidence contracts/performance.md#reuse-equivalent-work A shared check prepares one compiler argument payload. The command and linked registration environment use the same manifest.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller receives the arguments and owns any later child process.
    */
   export function planSharedNativeCheck(
@@ -618,20 +618,12 @@ export namespace BuildExecution {
     )
       return undefined;
     const check = execution.nativePlugins.find((entry) => entry.linkedCheck);
-    if (check === undefined) return undefined;
+    if (check === undefined || !TsgoArguments.canShareNativeCheck(options))
+      return undefined;
     const transforms = execution.nativePlugins.filter(
       (entry) => entry.stage === "transform",
     );
     if (transforms.length === 0) return undefined;
-    const host = selectSharedHostPlugin(transforms);
-    const tsgoArgs = TsgoArguments.createNativeCheckTsgoArgs(
-      execution,
-      options,
-    );
-    if (
-      tsgoArgs !== TsgoArguments.createNativeBuildTsgoArgs(execution, options)
-    )
-      return undefined;
     const lintArgs = NativePluginArguments.createNativeCheckArgs(
       execution,
       options,
@@ -643,6 +635,7 @@ export namespace BuildExecution {
       lintArgs.includes("--extendedDiagnostics")
     )
       return undefined;
+    const host = selectSharedHostPlugin(transforms);
     const env = linkedNativeCheck.environment(options.env, lintArgs.slice(1));
     const manifest = NativePluginArguments.serializeNativePlugins([
       ...transforms,
@@ -659,7 +652,7 @@ export namespace BuildExecution {
         manifest,
         host,
       ),
-      tsgoArgs,
+      tsgoArgs: TsgoArguments.createNativeCheckTsgoArgs(execution, options),
       options: {
         ...options,
         env,
@@ -2302,7 +2295,9 @@ export namespace BuildExecution {
       nativePlugins,
       ...(pluginLoad === undefined ? {} : { pluginLoad }),
       pluginConfigDir,
-      sharedCheck,
+      // Absent means the caller still needs to plan. Null records a decision
+      // to keep the standalone check after inspecting the loaded plugins.
+      ...(sharedCheck === undefined ? {} : { sharedCheck }),
       pluginSetupFailure,
       project,
       projectNoEmit: project.compilerOptions.noEmit === true,
