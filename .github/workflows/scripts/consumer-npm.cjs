@@ -3,33 +3,30 @@ const { createHash } = require("node:crypto");
 const { once } = require("node:events");
 const { readFileSync } = require("node:fs");
 const { createServer } = require("node:http");
-const path = require("node:path");
+const {
+  compilerPackages,
+  consumerTarball,
+} = require("./consumer-tarballs.cjs");
 
 // Generated SDKs run npm outside the pnpm workspace. Serve the same packed
 // compiler there, including its native binary, before the version reaches npm.
 async function main(command, args) {
-  const directory = path.resolve(__dirname, "../../../experimental/tarballs");
-  const packages = ["ttsc", `@ttsc/${process.platform}-${process.arch}`].map(
-    (name) => {
-      const file = path.join(
-        directory,
-        `${name.replace(/^@/, "").replace("/", "-")}.tgz`,
-      );
-      const manifest = JSON.parse(
-        execFileSync("tar", ["-xOf", file, "package/package.json"], {
-          encoding: "utf8",
-        }),
-      );
-      if (manifest.name !== name)
-        throw new Error(`Expected ${name} in ${file}, found ${manifest.name}.`);
-      const tarball = readFileSync(file);
-      return {
-        manifest,
-        tarball,
-        integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
-      };
-    },
-  );
+  const packages = compilerPackages.map((name) => {
+    const file = consumerTarball(name);
+    const manifest = JSON.parse(
+      execFileSync("tar", ["-xOf", file, "package/package.json"], {
+        encoding: "utf8",
+      }),
+    );
+    if (manifest.name !== name)
+      throw new Error(`Expected ${name} in ${file}, found ${manifest.name}.`);
+    const tarball = readFileSync(file);
+    return {
+      manifest,
+      tarball,
+      integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
+    };
+  });
   const served = new Set();
   let origin;
   const server = createServer((request, response) => {

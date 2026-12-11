@@ -10,11 +10,11 @@ import { RuntimeManifestRegistry } from "../../../../../packages/ttsc/src/launch
  *
  * 1. Register two builds that emitted a shared source and distinct roots.
  * 2. Select the second root and query both shared and first-build sources.
- * 3. Confirm the shared source still has its ordinary serving precedence.
+ * 3. Qualify a competing build and confirm prepared root precedence.
  *
  * @evidence contracts/testing.md#behavioral-verification The runtime manifest registry creates real ownership indexes from two recorded outputs. The selected result answers local source membership for relative import resolution.
  * @evidence contracts/testing.md#independent-expectations The authored observations assign the shared source to both builds and the first source only to the first build.
- * @evidence contracts/testing.md#distinguishing-cases A shared source belongs to the second build even though direct serving prefers the first. A source exclusive to another build is rejected.
+ * @evidence contracts/testing.md#distinguishing-cases A shared source belongs to both builds, uses registration order by default and can move to the second in a qualified query. Rejection of every dependency build yields no emit. A prepared root retains precedence over the filter.
  * @evidence contracts/testing.md#execution-ownership The ttsc unit runner owns both manifest snapshots and their private temporary files. No compiler or interactive runtime process participates.
  */
 export function test_runtime_entry_emit_keeps_its_own_source_ownership(): void {
@@ -57,6 +57,22 @@ export function test_runtime_entry_emit_keeps_its_own_source_ownership(): void {
     assert.equal(
       RuntimeManifestRegistry.findEntryEmit(shared)?.manifest.entrySource,
       first,
+    );
+    assert.equal(
+      RuntimeManifestRegistry.findEntryEmit(
+        shared,
+        (manifest) => manifest.entrySource === second,
+      )?.manifest.entrySource,
+      second,
+    );
+    assert.equal(
+      RuntimeManifestRegistry.findEntryEmit(shared, () => false),
+      null,
+    );
+    assert.equal(
+      RuntimeManifestRegistry.findEntryEmit(second, () => false)?.manifest
+        .entrySource,
+      second,
     );
   } finally {
     fs.rmSync(root, { recursive: true });

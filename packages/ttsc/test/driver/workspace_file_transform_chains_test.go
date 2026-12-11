@@ -28,7 +28,7 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 //
 // @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
 // @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Alpha must see an unrestricted rewrite between its two project hooks. Declaration inference still uses the original zero.
-// @evidence contracts/testing.md#distinguishing-cases The entry has an empty linked chain. The dependencies use the same implementation with different options and ordering. Replacing the tree with one named for another project preserves the original source's chain. Repeating a source in its scope preserves one chain. Overlapping scopes fail before emit, and a Program mutation registration is refused before load.
+// @evidence contracts/testing.md#distinguishing-cases The entry runs the host prefix alone while dependencies run different linked chains. Nil host hooks leave that prefix intact. Replacing the tree preserves its original source's chain. Repeated assignments in one scope are accepted. Overlapping scopes fail before emit and Program mutation is refused before load.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -93,7 +93,7 @@ export const value = 0;`)
     options.FileName = shimtspath.ToRootedFilePath(filepath.Join(root, "beta", "index.ts"), program.TSProgram.GetCurrentDirectory())
     return shimparser.ParseSourceFile(options, file.Text(), file.ScriptKind)
   }
-  diagnostics, err = program.EmitWithPluginTransformer(replaceTree, func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+  diagnostics, err = program.EmitWithPluginTransformers([]driver.PluginTransform{nil, replaceTree, nil}, func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
     relative, err := filepath.Rel(filepath.Join(root, "dist"), string(file))
     if err != nil {
       return err

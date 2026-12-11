@@ -2053,10 +2053,10 @@ function compiledSourceOf(
   try {
     const parentReal = modulePhysicalPath(parent);
     const built = servedBuilds.get(parentReal);
-    if (built !== undefined)
-      compiledBy = (source) =>
-        builtProjectIndex(built).findPhysical(source) !== null;
-    else compiledBy = findServedEntryEmit(parentReal)?.containsSource;
+    if (built !== undefined) {
+      const index = builtProjectIndex(built);
+      compiledBy = (source) => index.findPhysical(source) !== null;
+    } else compiledBy = findServedEntryEmit(parentReal)?.containsSource;
   } catch {
     return undefined;
   }

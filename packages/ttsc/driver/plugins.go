@@ -1089,9 +1089,9 @@ func (state linkedPluginState) hasProgramPlugins() bool {
   return false
 }
 
-// emitTransforms prepares the emit hooks in registration order. A hook with
-// no project restriction participates in every chain at its registered position.
-func (state linkedPluginState) emitTransforms(program *Program) (linkedEmitTransforms, error) {
+// emitTransforms prepares one chain per project. Host hooks form a common prefix.
+// Unrestricted linked hooks participate in every chain at their registered position.
+func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
   owners, err := state.transformScopes.sourceProjects(program)
   if err != nil {
     return linkedEmitTransforms{}, err
@@ -1100,7 +1100,17 @@ func (state linkedPluginState) emitTransforms(program *Program) (linkedEmitTrans
   if state.transformScopes != nil {
     chainCount += len(state.transformScopes.Projects)
   }
-  out := linkedEmitTransforms{sources: owners, chains: make([][]PluginTransform, chainCount)}
+  var prefix []PluginTransform
+  for _, transform := range host {
+    if transform != nil {
+      prefix = append(prefix, transform)
+    }
+  }
+  out := linkedEmitTransforms{sources: owners, chains: make([][]PluginTransform, chainCount), active: len(prefix) != 0}
+  for index := range out.chains {
+    // Appending linked hooks must allocate a chain independent of the shared prefix.
+    out.chains[index] = prefix[:len(prefix):len(prefix)]
+  }
   for index, entry := range state.entries {
     plugin, ok := registeredPlugin(index)
     if !ok {

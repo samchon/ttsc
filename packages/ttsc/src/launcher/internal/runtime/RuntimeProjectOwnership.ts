@@ -50,7 +50,7 @@ export namespace RuntimeProjectOwnership {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical installed boundaries, package manifests and actual nearest configs drive selection without predicting plugin output.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and path traversal preserve case and alias behavior. Relative containment uses the shared native path predicate.
-   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares visited suffixes. The first cross-package candidate with its own config scans the workspace's selected glob roots. Directory entries traversed and matching manifest paths govern that cost. Later candidates use the same membership set.
+   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares visited suffixes. The first cross-package candidate with its own config scans the selected glob roots. It resolves each matching directory spelling once, even when it contains multiple manifest files. Later candidates use the same membership set.
    * @evidence contracts/performance.md#reuse-equivalent-work Cached directories, prepared config scopes and discovered membership share stable runtime package observations. Nearest config selection retains its own validation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config, plus each reached workspace's glob patterns and observed package roots. Reads leave no open handle.
    */
@@ -161,11 +161,13 @@ export namespace RuntimeProjectOwnership {
       expandDirectories: false,
       ignore: ["**/node_modules/**", "**/bower_components/**"],
     });
+    const directories = new Set(
+      matches.map((file) => path.dirname(path.resolve(root, file))),
+    );
     const members = new Set([root]);
-    for (const file of matches) {
-      const directory = realPath(path.dirname(path.resolve(root, file)));
-      if (!isInstalledPackageSource(path.join(directory, path.basename(file))))
-        members.add(directory);
+    for (const directory of directories) {
+      const physical = realPath(directory);
+      if (!hasInstalledAncestor(physical)) members.add(physical);
     }
     return members;
   }
@@ -186,11 +188,13 @@ export namespace RuntimeProjectOwnership {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous walk retains no handles or historical identities.
    */
   export function isInstalledPackageSource(real: string): boolean {
-    for (let directory = path.dirname(real); ; ) {
-      if (isInstalledDirectory(directory)) return true;
-      const parent = path.dirname(directory);
-      if (parent === directory) return false;
-      directory = parent;
+    return hasInstalledAncestor(path.dirname(real));
+  }
+
+  function hasInstalledAncestor(directory: string): boolean {
+    for (let current = directory; ; current = path.dirname(current)) {
+      if (isInstalledDirectory(current)) return true;
+      if (path.dirname(current) === current) return false;
     }
   }
 
