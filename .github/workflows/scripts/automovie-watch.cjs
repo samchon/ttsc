@@ -25,6 +25,8 @@ const { createRequire } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 
+const { sampleTree, compareSamples, fmt, change, comparisonRows } = require("./workspace-metrics.cjs");
+
 const PROJECT = "packages/human";
 const CONFIG = "tsconfig.json";
 const EDIT_TARGET = "src/index.ts";
@@ -295,6 +297,9 @@ function describeComparison(runs) {
   const candidate = runs.filter(({ variant }) => variant === "candidate");
   const metrics = [
     { name: "First watch build", unit: "s", read: ({ measures }) => measures.firstBuildMs, scale: 1000 },
+    ...Object.keys(first.report.measures.startupStagesMs).map((name) => ({
+      name, unit: "s", scale: 1000, allowZero: true, read: ({ measures }) => measures.startupStagesMs[name],
+    })),
     { name: "Peak process-tree RSS", unit: "GiB", read: ({ peak }) => peak.totalKiB, scale: 1048576 },
     { name: "RSS after startup", unit: "GiB", read: ({ measures }) => measures.idleAfterStartupKiB, scale: 1048576 },
     { name: "RSS after edits", unit: "GiB", read: ({ measures }) => measures.idleAfterEditsKiB, scale: 1048576 },
@@ -303,19 +308,8 @@ function describeComparison(runs) {
       read: ({ measures }) => measures.edits.find((edit) => edit.name === name)?.latencyMs,
     })),
   ];
-  const values = metrics.map(({ name, unit, read, scale }) => {
-    const sample = (group) => group.map(({ report }) => read(report) / scale).sort((a, b) => a - b);
-    const before = sample(release);
-    const after = sample(candidate);
-    if (![...before, ...after].every((value) => Number.isFinite(value) && value > 0))
-      throw new Error(`missing measurement for ${name}`);
-    const median = ([low, high]) => (low + high) / 2;
-    return { name, unit, before, after, base: median(before), current: median(after) };
-  });
+  const values = compareSamples(metrics, release, candidate);
   const label = (group) => group[0].report.measures.identity.revision;
-  const fmt = (value) => value.toFixed(2);
-  const change = (before, after) => `${fmt(after - before)} (${fmt((after / before - 1) * 100)}%)`;
-  const spread = (median, [low, high]) => `${fmt(median)} [${fmt(low)}, ${fmt(high)}]`;
   const checks = ["Cold one-shot, including plugin builds", "Warm one-shot"].map((name, index) => ({
     name,
     before: release[index].report.measures.oneShot.durationMs / 1000,
@@ -339,8 +333,7 @@ function describeComparison(runs) {
     "",
     "| Watch metric | Release median [range] | Candidate median [range] | Change |",
     "| --- | --- | --- | --- |",
-    ...values.map(({ name, unit, before, after, base, current }) =>
-      `| ${name} (${unit}) | ${spread(base, before)} | ${spread(current, after)} | ${change(base, current)} |`),
+    ...comparisonRows(values),
     "",
   ].join("\n");
   const result = {
@@ -363,22 +356,24 @@ async function runOneShot(ttsc, config) {
   progress("one-shot check started");
   const at = clock();
   const output = fs.openSync(path.join(logs, "one-shot.log"), "w");
-  const child = cp.spawn(process.execPath, [ttsc, "--noEmit", "-p", config], {
-    cwd: project,
-    stdio: ["ignore", output, output],
-  });
-  const status = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error("one-shot check timed out"));
-    }, ONE_SHOT_TIMEOUT_MS);
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      clearTimeout(timer);
-      resolve(code ?? signal);
+  let status;
+  try {
+    const child = cp.spawn(process.execPath, [ttsc, "--noEmit", "-p", config], {
+      cwd: project,
+      stdio: ["ignore", output, output],
+      timeout: ONE_SHOT_TIMEOUT_MS,
+      killSignal: "SIGKILL",
     });
-  });
-  fs.closeSync(output);
+    status = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => {
+        if (signal) reject(new Error(`one-shot check terminated by ${signal}`));
+        else resolve(code);
+      });
+    });
+  } finally {
+    fs.closeSync(output);
+  }
   const text = fs.readFileSync(path.join(logs, "one-shot.log"), "utf8");
   const result = { durationMs: clock() - at, status, diagnostics: diagnosticHeaders(text.split("\n")) };
   progress(`one-shot check exited ${status} after ${seconds(result.durationMs)}`);
@@ -585,49 +580,6 @@ function classify(text) {
   return { kind: "debug" };
 }
 
-/** Every descendant of `root` with its resident set size, from /proc. */
-function sampleTree(root) {
-  const parents = new Map();
-  for (const name of fs.readdirSync("/proc")) {
-    if (!/^\d+$/.test(name)) continue;
-    let stat;
-    try {
-      stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
-    } catch {
-      continue;
-    }
-    const close = stat.lastIndexOf(")");
-    parents.set(Number(name), {
-      comm: stat.slice(stat.indexOf("(") + 1, close),
-      ppid: Number(stat.slice(close + 2).split(" ")[1]),
-    });
-  }
-  const children = new Map();
-  for (const [pid, { ppid }] of parents) {
-    if (!children.has(ppid)) children.set(ppid, []);
-    children.get(ppid).push(pid);
-  }
-  const processes = [];
-  let totalKiB = 0;
-  for (const queue = [root]; queue.length !== 0; ) {
-    const pid = queue.pop();
-    if (!parents.has(pid)) continue;
-    queue.push(...(children.get(pid) ?? []));
-    let rssKiB = 0;
-    let command = parents.get(pid).comm;
-    try {
-      rssKiB = Number(/^VmRSS:\s+(\d+) kB$/m.exec(fs.readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0);
-      const argv = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
-      command = [path.basename(argv[0]), ...argv.slice(1, 3)].join(" ").slice(0, 120);
-    } catch {
-      // The process exited between listing and reading.
-    }
-    totalKiB += rssKiB;
-    processes.push({ pid, command, rssKiB });
-  }
-  return { totalKiB, processes };
-}
-
 function killQuietly(pid) {
   try {
     process.kill(pid, "SIGKILL");
@@ -659,6 +611,7 @@ async function runScenario(watch, original, measures) {
   watch.phase = "settle";
   await watch.quiet("first build");
   measures.startupEnd = watch.events.length;
+  measures.idleAfterStartup = watch.idle;
   measures.idleAfterStartupKiB = watch.idle?.totalKiB;
   progress(`quiet after first build at ${seconds(clock())}`);
   if (profiling) measures.heapProfiles = { startup: await watch.captureHeap("startup") };
@@ -684,6 +637,7 @@ async function runScenario(watch, original, measures) {
     measures.edits.push({ ...edit, from, to: watch.events.length, latencyMs: marker.at - writtenAt });
     progress(`${edit.name}: ${marker.status} after ${seconds(marker.at - writtenAt)}`);
   }
+  measures.idleAfterEdits = watch.idle;
   measures.idleAfterEditsKiB = watch.idle?.totalKiB;
   if (process.env.TTSC_AUTOMOVIE_COMPARE_SAMPLE === "1")
     measures.residentToolchains = inspectResidentToolchains(watch, measures);
@@ -788,7 +742,10 @@ function analyze(watch, measures) {
   const lintProjects = new Set(lintReplies.map((e) => e.data.tsconfig));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
-  measures.startupPrograms = Object.fromEntries(countBy(startup.replies.map((event) => event.data.plugin)));
+  measures.startupPrograms = {};
+  for (const { data } of startup.replies)
+    measures.startupPrograms[data.plugin] = (measures.startupPrograms[data.plugin] ?? 0) + data.programLoads;
+  measures.startupChecks = startup.replies.length;
   assert("startup: each resident project checked once", [...byProject.values()].every((count) => count === 1),
     JSON.stringify(Object.fromEntries(byProject)));
   assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
@@ -808,6 +765,20 @@ function analyze(watch, measures) {
     JSON.stringify(firstDiagnostics) === JSON.stringify(baseline.diagnostics),
     `${firstDiagnostics.length} watch, ${baseline.diagnostics.length} one-shot`);
   measures.startupDurations = startup.durations;
+  // These boundaries are observations in the launcher transcript. A span
+  // includes all work between its two events, including transport and I/O.
+  const membership = startup.events.find((event) => event.kind === "membership");
+  const lastReply = startup.replies.at(-1);
+  measures.startupStagesMs = {
+    "Launch to watching": measures.watchingMs,
+    "Watching to root lint reply": startup.rootLint?.at - watch.spawnedAt - measures.watchingMs,
+    "Root lint to typia reply": startup.durations[TYPIA],
+    "Typia to final delegated reply": lastReply?.at - startup.typia?.at,
+    "Final reply to first membership": membership?.at - lastReply?.at,
+    "First membership to marker": startup.firstMarker?.at - membership?.at,
+  };
+  assert("startup: complete ordered transcript", Object.values(measures.startupStagesMs)
+    .every((value) => Number.isFinite(value) && value >= 0), JSON.stringify(measures.startupStagesMs));
 
   // Edits: one cycle each, carrying only the edited path to the consumer's own
   // warm hosts; delegated projects replay their stored results.
@@ -932,7 +903,7 @@ function report(watch, measures) {
     "| Cycle | lint | typia | Resident checks | Listings | Unnamed refreshes |",
     "| --- | --- | --- | --- | --- | --- |",
     `| startup | ${seconds(measures.startupDurations?.[LINT])} | ${seconds(measures.startupDurations?.[TYPIA])} | ${
-      measures.startupReplies ? measures.startupReplies[LINT] + measures.startupReplies[TYPIA] : "n/a"
+      measures.startupChecks ?? "n/a"
     } | ${Object.values(measures.listings ?? {}).reduce((sum, count) => sum + count, 0)} | |`,
   );
   for (const edit of measures.edits ?? [])

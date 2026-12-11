@@ -14,6 +14,10 @@ on:
         description: Replay the watch with Go CPU and live heap profiles from lint
         type: boolean
         default: true
+      isolate:
+        description: Measure compiler and rule costs, workspace emit, runtime and bundler reuse
+        type: boolean
+        default: false
 
 defaults:
   run:
@@ -26,7 +30,7 @@ concurrency:
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:
       AUTOMOVIE_FIXTURE: db8bca053c840840fd15e6354cd0fc0e4eec9593
       AUTOMOVIE_RELEASE: 0.39.8
@@ -107,6 +111,12 @@ jobs:
           } else {
             node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
           }
+      - name: Build the measurement fixtures
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.isolate }}
+        run: pnpm --filter @ttsc/strip --filter @ttsc/metro -r --workspace-concurrency=1 build
+      - name: Isolate rule costs and project reuse
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.isolate }}
+        run: node .github/workflows/scripts/workspace-cost.cjs experimental/automovie experimental/automovie-watch-logs
       - name: Profile the resident lint host
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.profile && (steps.measure-watch.outcome == 'success' || steps.measure-watch.outcome == 'failure') }}
         run: node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs/profile --profile
