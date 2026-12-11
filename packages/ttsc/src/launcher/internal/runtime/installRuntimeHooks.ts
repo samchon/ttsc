@@ -2051,19 +2051,12 @@ function compiledSourceOf(
   if (candidates.length === 0) return undefined;
   let compiledBy: ((source: string) => boolean) | undefined;
   try {
-    const { RuntimeManifestRegistry } = runtimeServePath();
     const parentReal = modulePhysicalPath(parent);
     const built = servedBuilds.get(parentReal);
     if (built !== undefined)
       compiledBy = (source) =>
         builtProjectIndex(built).findPhysical(source) !== null;
-    else {
-      const entry = RuntimeManifestRegistry.findEntryEmit(parentReal);
-      if (entry !== null)
-        compiledBy = (source) =>
-          RuntimeManifestRegistry.findEntryEmit(source)?.manifest ===
-          entry.manifest;
-    }
+    else compiledBy = findServedEntryEmit(parentReal)?.containsSource;
   } catch {
     return undefined;
   }
