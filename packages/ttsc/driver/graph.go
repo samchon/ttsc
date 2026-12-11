@@ -173,18 +173,9 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
     graph.ContentMapperInputs = append(graph.ContentMapperInputs, TransformOutputKey(cwd, input))
   }
   sort.Strings(graph.ContentMapperInputs)
-  argumentInputs := map[string]struct{}{}
-  for _, input := range graph.ResolutionInputs {
-    argumentInputs[input] = struct{}{}
-  }
   for _, input := range prog.compilerArgumentInputs {
-    key := TransformOutputKey(cwd, input)
-    if _, found := argumentInputs[key]; !found {
-      graph.ResolutionInputs = append(graph.ResolutionInputs, key)
-      argumentInputs[key] = struct{}{}
-    }
+    graph.ResolutionInputs = append(graph.ResolutionInputs, TransformOutputKey(cwd, input))
   }
-  sort.Strings(graph.ResolutionInputs)
   for _, file := range prog.TSProgram.SourceFiles() {
     fileName := file.FileName()
     if strings.HasPrefix(string(fileName), bundledScheme) {
@@ -209,6 +200,12 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
   }
   graph.attachInputProof(prog, cwd)
   graph.attachLinkedCheckProof(prog.linkedCheckInputProof, cwd)
+  // Universal is already unique and ordered. Compiler proof consumes a set
+  // before rule inputs join, so only the final publication needs ordering.
+  if len(graph.ResolutionInputs) != len(resolution.Universal) {
+    slices.Sort(graph.ResolutionInputs)
+    graph.ResolutionInputs = slices.Compact(graph.ResolutionInputs)
+  }
   if snapshot := prog.compilationSnapshot; snapshot != nil && snapshot.save() == nil {
     graph.CompilationSnapshot = snapshot.data.ID
   }
@@ -232,8 +229,6 @@ func (graph *TransformGraph) attachLinkedCheckProof(check LinkedCheckInputProof,
     graph.ResolutionInputs = append(graph.ResolutionInputs, key)
     proof.fail(key, failure)
   }
-  slices.Sort(graph.ResolutionInputs)
-  graph.ResolutionInputs = slices.Compact(graph.ResolutionInputs)
   graph.InputObservations = proof.Observations
   graph.InputProofFailures = proof.Failures
 }

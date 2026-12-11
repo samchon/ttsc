@@ -14,7 +14,8 @@ import (
 //
 //  1. Report a rule-only file witness and publish the current graph.
 //  2. Report a conflicting witness and require the graph to refuse proof.
-//  3. Invalidate the linked check, report the new witness and publish again.
+//  3. Invalidate the linked answers, retain each registration's preparation,
+//     report the new witness and publish again.
 //
 // @evidence contracts/testing.md#behavioral-verification The registered check reads a rule file through its scoped VFS. NewTransformGraph publishes the result, retains a conflicting input's failure, and publishes a fresh proof after check-only invalidation. The compiler observer stays unmodified.
 // @evidence contracts/testing.md#independent-expectations Two authored rule-file contents provide the expected SHA-256 values. Neither is a compiler source or config input.
@@ -28,8 +29,9 @@ func TestLinkedCheckProofDoesNotSurviveInvalidation(t *testing.T) {
   file := write("lint.config.json", `{"rules":{"no-var":"warn"}}`)
   registry := pluginRegistry
   t.Cleanup(func() { pluginRegistry = registry })
-  pluginRegistry = []any{linkedCheckProofProbe{t: t, file: file}}
-  t.Setenv(LinkedPluginsEnv, `[{"name":"proof","stage":"check"}]`)
+  probe := &linkedCheckProofProbe{t: t, file: file}
+  pluginRegistry = []any{probe, probe}
+  t.Setenv(LinkedPluginsEnv, `[{"name":"first","stage":"check"},{"name":"second","stage":"check"}]`)
   t.Setenv(linkedCheckDiagnosticsEnv, "1")
   program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{ForceNoEmit: true})
   if err != nil || program == nil || len(diagnostics) != 0 {
@@ -53,6 +55,7 @@ func TestLinkedCheckProofDoesNotSurviveInvalidation(t *testing.T) {
     t.Fatalf("linked conflict was lost: %v", graph.InputProofFailures)
   }
   program.InvalidateLinkedDiagnostics()
+  probe.repeated = true
   program.Diagnostics()
   expect(linkedCheckProofDigest(updated))
   if _, failure := program.inputObserver.predicateProof(file); failure != inputProofUnobserved {
@@ -61,11 +64,17 @@ func TestLinkedCheckProofDoesNotSurviveInvalidation(t *testing.T) {
 }
 
 type linkedCheckProofProbe struct {
-  t    *testing.T
-  file string
+  t        *testing.T
+  file     string
+  repeated bool
 }
 
 func (probe linkedCheckProofProbe) CheckDiagnostics(_ *Program, ctx PluginContext) []Diagnostic {
+  state := ctx.CheckState()
+  if state == nil || (!probe.repeated && *state != nil) || (probe.repeated && *state != ctx.Entry.Name) {
+    probe.t.Fatalf("unexpected preparation for %s: %v", ctx.Entry.Name, state)
+  }
+  *state = ctx.Entry.Name
   source, ok := ctx.LinkedCheckFileSystem().ReadFile(shimtspath.RootedFilePathFromAbsolute(probe.file))
   if !ok {
     probe.t.Fatalf("cannot read linked rule input %s", probe.file)

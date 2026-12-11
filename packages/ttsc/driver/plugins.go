@@ -10,6 +10,8 @@ import (
   "strings"
   "sync"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs"
 )
 
@@ -177,7 +179,25 @@ type PluginContext struct {
   readEnvironment                func(string) (string, bool)
   reportWorkspaceChecks          func(string, []string, map[string]string)
   reportLinkedCheckInputProof    func(LinkedCheckInputProof)
+  checkState                     *any
   linkedCheckFS                  vfs.FS
+}
+
+// CheckState returns storage for this linked diagnostic registration on the
+// current Program, or nil outside a linked diagnostic invocation. A check may
+// keep its latest prepared state here and must validate the observed inputs
+// before reuse. Only access the slot synchronously during CheckDiagnostics.
+//
+// @evidence contracts/common.md#principled-implementation A separate slot for each configured position keeps identical registrations independent.
+// @evidence contracts/common.md#clear-and-simple-design The driver owns the lifetime and the plugin owns the stored type and its validation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No process registry or plugin name determines ownership.
+// @evidence contracts/common.md#meaningful-documentation The comment states the allowed caller, lifetime and validation requirement.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The slot stores a Go value without filesystem or process operations.
+// @evidence contracts/performance.md#efficient-algorithms Each call returns the pointer selected for this invocation.
+// @evidence contracts/performance.md#reuse-equivalent-work Repeated diagnostics on this Program may reuse a validated result of the same registration.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each registration holds one replaceable value until the owning Program is released.
+func (ctx PluginContext) CheckState() *any {
+  return ctx.checkState
 }
 
 // LinkedCheckFileSystem returns the filesystem used to make rule input reads.
@@ -647,6 +667,7 @@ type linkedPluginState struct {
   transformScopes  *linkedTransformProjects
   tsconfig         string
   checkDiagnostics string
+  checkState       []any
 }
 
 // pluginHostInputScopes keeps one observation set per plugin hook. A hash from
@@ -660,6 +681,7 @@ type linkedPluginState struct {
 type pluginHostInputScopes struct {
   mu               sync.Mutex
   scopes           []*pluginHostInputs
+  checkScopes      []*pluginHostInputs
   diagnosticScopes []*pluginHostInputs
   environment      map[string]*string
 }
@@ -759,15 +781,26 @@ func newPluginHostInputs() *pluginHostInputs {
   }
 }
 
-func (inputs *pluginHostInputScopes) newScope(diagnostic bool) *pluginHostInputs {
+type hookLifetime uint8
+
+const (
+  programHook hookLifetime = iota
+  checkingHook
+  diagnosticHook
+)
+
+func (inputs *pluginHostInputScopes) newScope(lifetime hookLifetime) *pluginHostInputs {
   scope := newPluginHostInputs()
   if inputs == nil {
     return scope
   }
   inputs.mu.Lock()
-  if diagnostic {
+  switch lifetime {
+  case diagnosticHook:
     inputs.diagnosticScopes = append(inputs.diagnosticScopes, scope)
-  } else {
+  case checkingHook:
+    inputs.checkScopes = append(inputs.checkScopes, scope)
+  default:
     inputs.scopes = append(inputs.scopes, scope)
   }
   inputs.mu.Unlock()
@@ -789,8 +822,9 @@ func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  current := make([]*pluginHostInputs, 0, len(inputs.scopes)+len(inputs.diagnosticScopes))
+  current := make([]*pluginHostInputs, 0, len(inputs.scopes)+len(inputs.checkScopes)+len(inputs.diagnosticScopes))
   current = append(current, inputs.scopes...)
+  current = append(current, inputs.checkScopes...)
   return append(current, inputs.diagnosticScopes...)
 }
 
@@ -1036,6 +1070,9 @@ func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) 
 func (state linkedPluginState) sourcePreamble() (string, error) {
   var out strings.Builder
   for index, entry := range state.entries {
+    if !state.projectWide(index) {
+      continue
+    }
     plugin, ok := state.pluginAt(index)
     if !ok {
       return "", fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
@@ -1057,6 +1094,9 @@ func (state linkedPluginState) sourcePreamble() (string, error) {
 // An entry that does not implement ProgramPlugin is silently skipped.
 func (state linkedPluginState) apply(prog *Program) error {
   for index, entry := range state.entries {
+    if !state.projectWide(index) {
+      continue
+    }
     plugin, ok := state.pluginAt(index)
     if !ok {
       return fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
@@ -1076,13 +1116,23 @@ func (state linkedPluginState) apply(prog *Program) error {
 // CheckProgram where implemented, which leaves the Program untouched, and
 // ApplyProgram otherwise.
 func (state linkedPluginState) check(prog *Program) error {
+  // Each pass reruns all read-only hooks. Preamble and mutation observations
+  // describe the resident trees and survive until the Program changes.
+  if state.inputs != nil {
+    state.inputs.mu.Lock()
+    state.inputs.checkScopes = nil
+    state.inputs.mu.Unlock()
+  }
   for index, entry := range state.entries {
+    if !state.projectWide(index) {
+      continue
+    }
     plugin, ok := state.pluginAt(index)
     if !ok {
       return fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
     if checking, ok := plugin.(CheckingProgramPlugin); ok {
-      if err := checking.CheckProgram(prog, state.contextAt(index, entry)); err != nil {
+      if err := checking.CheckProgram(prog, state.contextWithInputs(index, entry, state.inputs.newScope(checkingHook))); err != nil {
         return err
       }
       continue
@@ -1104,7 +1154,7 @@ func (state linkedPluginState) checksDiagnostics(noEmit bool) bool {
   return state.checkDiagnostics == "transform" || state.checkDiagnostics == "1" && noEmit
 }
 
-func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
+func (state *linkedPluginState) diagnostics(prog *Program) []Diagnostic {
   if !state.checksDiagnostics(prog.TSProgram.Options().NoEmit.IsTrue()) {
     return nil
   }
@@ -1119,7 +1169,11 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
     }
     plugin, ok := state.pluginAt(index)
     if checker, compatible := plugin.(linkedDiagnosticPlugin); ok && compatible {
-      context := state.contextWithInputs(index, entry, state.inputs.newScope(true))
+      context := state.contextWithInputs(index, entry, state.inputs.newScope(diagnosticHook))
+      if state.checkState == nil {
+        state.checkState = make([]any, len(state.entries))
+      }
+      context.checkState = &state.checkState[index]
       context.reportWorkspaceChecks = prog.addLinkedWorkspaceChecks
       context.reportLinkedCheckInputProof = prog.addLinkedCheckInputProof
       context.linkedCheckFS = prog.FS
@@ -1141,6 +1195,9 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
 // analysis outcome can only be had by mutating the Program.
 func (state linkedPluginState) hasMutatingCheckPlugins() bool {
   for index := range state.entries {
+    if !state.projectWide(index) {
+      continue
+    }
     plugin, ok := state.pluginAt(index)
     if !ok {
       continue
@@ -1164,6 +1221,9 @@ func (state linkedPluginState) keepsASTs() bool {
 
 func (state linkedPluginState) hasProgramPlugins() bool {
   for index := range state.entries {
+    if !state.projectWide(index) {
+      continue
+    }
     plugin, ok := state.pluginAt(index)
     if !ok {
       continue
@@ -1175,12 +1235,28 @@ func (state linkedPluginState) hasProgramPlugins() bool {
   return false
 }
 
+// projectWide reports a hook that runs over the whole Program. A hook scoped
+// to a non-default file transform project joins only that project's emit
+// chain, and a project that cannot run per file keeps its hooks off.
+func (state linkedPluginState) projectWide(index int) bool {
+  runs, owned := state.transformScopes.hooks(index)
+  return runs && !owned
+}
+
 // emitTransforms prepares one chain per project. Host hooks form a common prefix.
 // Unrestricted linked hooks participate in every chain at their registered position.
 func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
-  owners, err := state.transformScopes.sourceProjects(program)
+  owners, fallback, err := state.transformScopes.sourceProjects(program)
   if err != nil {
     return linkedEmitTransforms{}, err
+  }
+  // An incomplete plan must not run a factory twice or publish its inputs.
+  var files []*shimast.SourceFile
+  if plan := state.transformScopes; plan != nil && plan.Default != nil && !plan.inactive && !program.TSProgram.Options().NoEmit.IsTrue() {
+    files = shimcompiler.SourceFilesToEmit(&pluginEmitHost{program: program.TSProgram, checker: program.Checker})
+    if err := plan.validateCoverage(program, owners, files); err != nil {
+      return linkedEmitTransforms{}, err
+    }
   }
   chainCount := 1
   if state.transformScopes != nil {
@@ -1192,12 +1268,15 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
       prefix = append(prefix, transform)
     }
   }
-  out := linkedEmitTransforms{sources: owners, chains: make([][]PluginTransform, chainCount), active: len(prefix) != 0}
+  out := linkedEmitTransforms{files: files, sources: owners, fallback: fallback, chains: make([][]PluginTransform, chainCount), active: len(prefix) != 0}
   for index := range out.chains {
     // Appending linked hooks must allocate a chain independent of the shared prefix.
     out.chains[index] = prefix[:len(prefix):len(prefix)]
   }
   for index, entry := range state.entries {
+    if runs, _ := state.transformScopes.hooks(index); !runs {
+      continue
+    }
     plugin, ok := state.pluginAt(index)
     if !ok {
       return linkedEmitTransforms{}, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
@@ -1211,7 +1290,7 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
     if state.transformScopes != nil {
       project = state.transformScopes.Entries[index]
     }
-    if project >= 0 {
+    if project >= 0 && !state.transformScopes.isDefault(project) {
       scope := state.transformScopes.Projects[project]
       context.Cwd, context.Tsconfig = scope.Cwd, scope.Tsconfig
     }
@@ -1255,7 +1334,7 @@ func registeredPlugin(index int) (any, bool) {
 // separately. Environment reads go to the generation ledger, which fixes one
 // value per name for every hook.
 func (state linkedPluginState) contextAt(index int, entry PluginEntry) PluginContext {
-  return state.contextWithInputs(index, entry, state.inputs.newScope(false))
+  return state.contextWithInputs(index, entry, state.inputs.newScope(programHook))
 }
 
 func (state linkedPluginState) contextWithInputs(index int, entry PluginEntry, inputs *pluginHostInputs) PluginContext {

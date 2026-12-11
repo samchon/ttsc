@@ -288,12 +288,15 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // that option keep upstream's emit-despite-errors behavior.
   output := newPluginEmitOutput(writeFile, options.NoEmitOnError.IsTrue())
   correctSourceMap := p.NewSourceMapCorrector()
-  for _, sf := range shimcompiler.SourceFilesToEmit(host) {
+  if selected.files == nil {
+    selected.files = shimcompiler.SourceFilesToEmit(host)
+  }
+  for _, sf := range selected.files {
     paths := shimcompiler.OutputPathsFor(sf, options, host)
     if paths.JsFilePath() != "" && !p.outputEscapesOutDir(paths.JsFilePath()) {
       ec := shimprinter.NewEmitContext()
       out := sf
-      for _, transform := range selected.chains[selected.sources[sf]] {
+      for _, transform := range selected.chainFor(sf) {
         if next := transform(ec, out); next != nil {
           out = next
         }

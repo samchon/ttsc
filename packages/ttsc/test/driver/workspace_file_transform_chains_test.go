@@ -2,8 +2,10 @@ package driver_test
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
   "path/filepath"
+  "slices"
   "strings"
   "testing"
 
@@ -24,11 +26,11 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 //  1. Load one CommonJS graph with source maps and declarations enabled.
 //  2. Assign different rewrites, then replace a dependency's source tree.
 //  3. Check JavaScript, maps and declarations for each file.
-//  4. Reject overlapping project ownership and project-wide mutation.
+//  4. Check owner changes, overlapping and unknown sources, and whole-Program hooks.
 //
 // @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
 // @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Alpha must see an unrestricted rewrite between its two project hooks. Declaration inference still uses the original zero.
-// @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration or Program mutation fails before load, and overlapping scopes fail before emit.
+// @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration fails before load. Overlapping scopes and unclassified dependencies fail before any write, then explicitly unowned sources take the default chain. A missing ambient root and divergent native target prevent sharing. A Program hook keeps the whole Program on the project path.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -147,19 +149,127 @@ export const value = 0;`)
     t.Fatalf("an unregistered position entered file-scoped execution: %v", err)
   }
 
+  registrations[0] = 0
+  app := filepath.Join(root, "app")
+  defaultPlan := map[string]any{
+    "projects": []map[string]any{{"cwd": root, "tsconfig": filepath.Join(root, "tsconfig.json"), "sources": []string{}}},
+    "entries":  []int{0},
+    "default":  0,
+    "unowned":  []string{filepath.Join(app, "index.ts")},
+  }
+  // The default project keeps the Program's own context.
+  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"numeric-rewrite","stage":"transform","config":{"from":"0","to":"5","cwd":`+quoteJSON(t, root)+`,"tsconfig":"tsconfig.json"}}]`)
+  emitDefault := func() (map[string]string, error) {
+    projects, err := json.Marshal(defaultPlan)
+    if err != nil {
+      t.Fatal(err)
+    }
+    writeProjectFile(t, root, "transform-projects.json", string(projects))
+    program, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+    if err != nil || len(diagnostics) != 0 || program == nil {
+      t.Fatalf("load default plan: diagnostics=%v err=%v", diagnostics, err)
+    }
+    defer program.Close()
+    written := map[string]string{}
+    _, err = program.EmitLinkedTransforms(func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+      written[filepath.ToSlash(string(file))] = text
+      return nil
+    })
+    return written, err
+  }
+  if written, err := emitDefault(); !errors.Is(err, driver.ErrLinkedTransformPlanIncomplete) || len(written) != 0 {
+    t.Fatalf("unclassified dependencies were emitted: written=%d err=%v", len(written), err)
+  }
+  defaultPlan["unowned"] = []string{filepath.Join(app, "index.ts"), filepath.Join(root, "alpha", "index.ts"), filepath.Join(root, "beta", "index.ts")}
+  written, err := emitDefault()
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, name := range []string{"app", "alpha", "beta"} {
+    if !strings.Contains(written[filepath.ToSlash(filepath.Join(root, "dist", name, "index.js"))], "exports.value = 5;") {
+      t.Fatalf("%s left the default chain: %v", name, written)
+    }
+  }
+
+  // Match the launcher's default + owner plan. An owner with no configured
+  // transforms must suppress the entry's transform on its own source.
+  defaultPlan["projects"] = append(defaultPlan["projects"].([]map[string]any), scopes[0])
+  defaultPlan["unowned"] = []string{filepath.Join(app, "index.ts"), filepath.Join(root, "beta", "index.ts")}
+  assertAlpha := func(expected string) {
+    t.Helper()
+    written, err := emitDefault()
+    output := written[filepath.ToSlash(filepath.Join(root, "dist", "alpha", "index.js"))]
+    if err != nil || !strings.Contains(output, "exports.value = "+expected+";") {
+      t.Fatalf("alpha expected %s: output=%q err=%v", expected, output, err)
+    }
+  }
+  assertAlpha("0")
+  writeProjectFile(t, root, "alpha/ambient.d.ts", "declare const ambient: string;")
+  writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts","ambient.d.ts"]}`)
+  assertAlpha("5")
+  writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","compilerOptions":{"target":"es2017"},"files":["index.ts"]}`)
+  assertAlpha("5")
+
   resetLinkedPluginRegistry()
-  driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "before", to: "after"})
+  probe := &workspaceCheckingTransform{stringRewriteProgramPlugin: stringRewriteProgramPlugin{from: "before", to: "after"}}
+  driver.RegisterPlugin(probe)
+  writeProjectFile(t, root, "app/index.ts", `export const value = "before";`)
   t.Setenv(driver.LinkedPluginsEnv, `[{"name":"program-rewrite","stage":"transform"}]`)
   writeProjectFile(t, root, "transform-projects.json", `{"entries":[-1]}`)
-  if _, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true}); err == nil || !strings.Contains(err.Error(), "requires project-scoped execution") {
-    t.Fatalf("a Program hook entered file-scoped execution: %v", err)
+  whole, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  if err != nil || len(diagnostics) != 0 || whole == nil {
+    t.Fatalf("a Program hook left the project path: diagnostics=%v err=%v", diagnostics, err)
   }
+  defer whole.Close()
+  for _, file := range []string{"first", "second"} {
+    probe.input = file
+    if err := whole.CheckLinkedPlugins(); err != nil {
+      t.Fatal(err)
+    }
+  }
+  observed := whole.PluginHostInputs()
+  if len(observed) != 2 || !slices.Contains(observed, filepath.Join(root, "preamble")) || !slices.Contains(observed, filepath.Join(root, "second")) {
+    t.Fatalf("resident host inputs retained a superseded check or lost the preamble: %v", observed)
+  }
+  var output string
+  if _, err := whole.EmitLinkedTransforms(func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+    if strings.HasSuffix(string(file), "app/index.js") {
+      output = text
+    }
+    return nil
+  }); err != nil || !strings.Contains(output, `"after"`) {
+    t.Fatalf("project-wide Program hook: output=%q err=%v", output, err)
+  }
+}
+
+type workspaceCheckingTransform struct {
+  stringRewriteProgramPlugin
+  input string
+}
+
+func (probe *workspaceCheckingTransform) SourcePreamble(ctx driver.PluginContext) (string, error) {
+  ctx.ReportHostInput("preamble")
+  return "", nil
+}
+
+func (probe *workspaceCheckingTransform) CheckProgram(_ *driver.Program, ctx driver.PluginContext) error {
+  ctx.ReportHostInput(probe.input)
+  return nil
+}
+
+func quoteJSON(t *testing.T, value string) string {
+  t.Helper()
+  data, err := json.Marshal(value)
+  if err != nil {
+    t.Fatal(err)
+  }
+  return string(data)
 }
 
 type workspaceNumberTransform struct{}
 
 func (workspaceNumberTransform) EmitTransform(context driver.PluginContext) (driver.PluginTransform, error) {
-  if context.Cwd != context.Entry.Config["cwd"] || context.Tsconfig != context.Entry.Config["tsconfig"] {
+  if filepath.Clean(context.Cwd) != filepath.Clean(context.Entry.Config["cwd"].(string)) || context.Tsconfig != context.Entry.Config["tsconfig"] {
     return nil, fmt.Errorf("unexpected plugin project %s %s", context.Cwd, context.Tsconfig)
   }
   return (&numericRewritePlugin{from: context.Entry.Config["from"].(string), to: context.Entry.Config["to"].(string)}).EmitTransform(context)
