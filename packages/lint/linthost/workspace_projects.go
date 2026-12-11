@@ -4,6 +4,8 @@ package linthost
 
 import (
   "bytes"
+  "crypto/sha256"
+  "encoding/hex"
   "encoding/json"
   "fmt"
   "os"
@@ -24,24 +26,22 @@ type workspaceProjects struct {
   configDir      string
   inputs         *consultedWorkspaceInputs
   consumerConfig string
-  manifestNames  []string
-  members        map[string][]string
-  outsideMembers bool
-  byDirectory    map[string]string
-  reached        map[string]struct{}
-  modules        map[string]*workspaceModules
+  *pnpmMembership
+  byDirectory map[string]string
+  reached     map[string]struct{}
+  modules     map[string]*workspaceModules
 }
 
 // discoverWorkspaceProjects looks for ownership beside the physical config.
 // A config reached through a workspace alias retains that workspace when its
 // patterns list the external target. An unlisted alias has no such authority.
-func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs) (*workspaceProjects, error) {
+func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, cache *pnpmDiscovery) (*workspaceProjects, error) {
   logicalDir := filepath.Dir(config)
   configDir := realProjectPath(logicalDir)
   if logicalDir != configDir {
     root, manifest := findWorkspaceManifest(logicalDir, inputs)
     if manifest != nil && !workspaceContainsFile(root, configDir) {
-      projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs)
+      projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs, cache)
       if err != nil {
         return nil, err
       }
@@ -61,7 +61,7 @@ func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs) 
   if manifest == nil {
     return nil, nil
   }
-  projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs)
+  projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs, cache)
   if projects != nil {
     projects.consumerConfig = projects.owner(configDir)
   }
@@ -86,57 +86,212 @@ func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string
   }
 }
 
-func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inputs *consultedWorkspaceInputs) (*workspaceProjects, error) {
-  discovery, err := discoverPnpmPackages(config, root, manifest)
-  if err != nil || discovery == nil {
+func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inputs *consultedWorkspaceInputs, cache *pnpmDiscovery) (*workspaceProjects, error) {
+  result, err := cache.acquire(config, root, manifest, inputs.next)
+  if err != nil || result == nil {
     return nil, err
   }
   projects := &workspaceProjects{
-    root:          root,
-    configDir:     configDir,
-    inputs:        inputs,
-    manifestNames: discovery.ManifestNames,
-    members:       make(map[string][]string),
-    byDirectory:   make(map[string]string),
-    reached:       make(map[string]struct{}),
-    modules:       make(map[string]*workspaceModules),
+    root:        root,
+    configDir:   configDir,
+    inputs:      inputs,
+    byDirectory: make(map[string]string),
+    reached:     make(map[string]struct{}),
+    modules:     make(map[string]*workspaceModules),
   }
-  for _, member := range discovery.Packages {
-    directory, physical := filepath.Clean(member.Directory), filepath.Clean(member.Physical)
-    projects.members[physical] = append(projects.members[physical], directory)
-    projects.outsideMembers = projects.outsideMembers || !workspaceContainsFile(root, physical)
-    // A matched alias can bring an imported source into the workspace on a
-    // later check, even when its current target contributes no Program files.
-    if directory != physical {
-      inputs.recordAlias(directory, physical)
-    }
+  projects.pnpmMembership = result
+  for path, observation := range result.observations {
+    inputs.record(path, observation, false)
+  }
+  for alias, physical := range result.aliases {
+    inputs.recordAlias(alias, physical)
   }
   return projects, nil
 }
 
+// pnpmMembership is immutable after indexing. Only ownership of reached
+// sources, project config decisions and the delegation queue are per check.
+type pnpmMembership struct {
+  manifestNames  []string
+  members        map[string][]string
+  outsideMembers bool
+  aliases        map[string]string
+  observations   map[string]string
+  targets        map[string]string
+}
+
+func (d *pnpmPackageDiscovery) index(root string) *pnpmMembership {
+  p := &pnpmMembership{}
+  p.manifestNames = d.ManifestNames
+  p.members = make(map[string][]string, len(d.Packages))
+  p.aliases = make(map[string]string)
+  p.outsideMembers = d.LeavesRoot
+  for _, member := range d.Packages {
+    directory, physical := filepath.Clean(member.Directory), filepath.Clean(member.Physical)
+    p.members[physical] = append(p.members[physical], directory)
+    p.outsideMembers = p.outsideMembers || !workspaceContainsFile(root, physical)
+    if directory != physical {
+      p.aliases[directory] = physical
+    }
+  }
+  if d.Inputs == nil {
+    return p
+  }
+  p.observations = make(map[string]string)
+  p.targets = make(map[string]string)
+  for parent, entries := range d.Inputs.Entries {
+    p.observations[parent] = entries
+  }
+  for dir, candidate := range d.Inputs.Candidates {
+    if candidate.Manifest != "" {
+      // Aliases share their physical manifest. The link target is a separate
+      // input, so a host need not resolve a child through a Windows junction.
+      p.observations[filepath.Join(candidate.Physical, candidate.Manifest)] = "file"
+      if dir != candidate.Physical {
+        p.aliases[dir] = candidate.Physical
+      }
+      if _, covered := d.Inputs.Entries[filepath.Dir(dir)]; !covered || dir != candidate.Physical {
+        p.targets[dir] = candidate.Physical
+      }
+    } else {
+      // An empty linked directory can acquire a manifest without changing
+      // either its link or the wildcard parent's immediate membership.
+      for _, name := range d.ManifestNames {
+        p.observations[filepath.Join(dir, name)] = "missing"
+      }
+    }
+  }
+  return p
+}
+
 type pnpmPackageDiscovery struct {
   ManifestNames []string
+  LeavesRoot    bool
+  Inputs        *pnpmDiscoveryInputs
   Packages      []struct {
     Directory string
     Physical  string
   }
 }
 
-// discoverPnpmPackages parses the already observed manifest through the same
-// installed Node entry ttsx uses. A missing helper is a failed check, since a
-// different matcher could apply one project's rules to another project's files.
-func discoverPnpmPackages(config, root string, manifest []byte) (*pnpmPackageDiscovery, error) {
-  helper := os.Getenv("TTSC_PNPM_WORKSPACE_HELPER")
-  if helper == "" {
-    if installed := nodePackageManifestFrom(config, "ttsc"); installed != "" {
-      helper = filepath.Join(filepath.Dir(installed), "internal", "pnpm-workspace.cjs")
-    } else if _, source, _, ok := runtime.Caller(0); ok && filepath.IsAbs(source) {
-      // Direct Go invocations from the source checkout have no launcher.
-      helper = filepath.Join(filepath.Dir(source), "..", "..", "ttsc", "internal", "pnpm-workspace.cjs")
-    } else {
-      return nil, fmt.Errorf("@ttsc/lint: cannot locate ttsc's pnpm workspace helper")
+// pnpmDiscovery holds just the latest membership in a serial check server.
+// One-shot checks have no cache. Each check still owns its delegation map.
+type pnpmDiscovery struct {
+  helper   string
+  root     string
+  manifest []byte
+  result   *pnpmMembership
+}
+
+// pnpmDiscoveryInputs describes the candidate set before the glob engine ran.
+// Entries includes wildcard parents even when no package matched. Candidates
+// maps every possible directory to its physical package root, or the empty
+// string when no supported manifest existed there.
+type pnpmDiscoveryInputs struct {
+  Entries    map[string]string
+  Candidates map[string]struct {
+    Manifest string
+    Physical string
+  }
+}
+
+func (d *pnpmDiscovery) acquire(config, root string, manifest []byte, reader *projectInputReader) (*pnpmMembership, error) {
+  helper, err := pnpmWorkspaceHelper(config)
+  if err != nil {
+    return nil, err
+  }
+  if d != nil && d.result != nil && d.root == root && d.helper == helper &&
+    bytes.Equal(d.manifest, manifest) && d.result.current(reader) {
+    return d.result, nil
+  }
+  if d != nil {
+    *d = pnpmDiscovery{}
+  }
+  result, err := runPnpmWorkspaceHelper(helper, root, manifest)
+  if err != nil || result == nil {
+    return nil, err
+  }
+  membership := result.index(root)
+  if reader != nil && (result.Inputs == nil || !membership.current(reader)) {
+    // A later read cannot certify an earlier, different helper result.
+    reader.Unavailable()
+  } else if d != nil && result.Inputs != nil {
+    *d = pnpmDiscovery{helper: helper, root: root, manifest: manifest, result: membership}
+  }
+  return membership, nil
+}
+
+// current rechecks package presence as well as physical targets. An ordinary
+// directory may have become a link, or a new link may include a package whose
+// own path the patterns exclude. An inaccessible path cannot justify reuse.
+func (p *pnpmMembership) current(reader *projectInputReader) bool {
+  stat, readDir := os.Stat, os.ReadDir
+  if reader != nil {
+    // Use the native proof reader for the validation itself. A linked check
+    // can then publish the same predicates without replaying the I/O.
+    stat, readDir = reader.Stat, reader.ReadDir
+  }
+  for path, expected := range p.observations {
+    if strings.HasPrefix(expected, "entries:") {
+      entries, err := readDir(path)
+      if err != nil || packageDirectoryObservation(path, entries) != expected {
+        return false
+      }
+      continue
+    }
+    info, err := stat(path)
+    if expected == "missing" {
+      if !os.IsNotExist(err) {
+        return false
+      }
+    } else if err != nil || !info.Mode().IsRegular() {
+      return false
     }
   }
+  for dir, expected := range p.targets {
+    if realProjectPath(dir) != expected {
+      return false
+    }
+  }
+  return true
+}
+
+// packageDirectoryObservation uses the helper's UTF-8 order and distinguishes
+// links (including Windows junctions) from directories of the same name.
+func packageDirectoryObservation(parent string, entries []os.DirEntry) string {
+  hash := sha256.New()
+  hash.Write([]byte(realProjectPath(parent) + "\x00"))
+  for _, entry := range entries {
+    switch {
+    case entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0:
+      hash.Write([]byte(entry.Name() + "\x00l"))
+    case entry.IsDir():
+      hash.Write([]byte(entry.Name() + "\x00d"))
+    }
+  }
+  return "entries:" + hex.EncodeToString(hash.Sum(nil))
+}
+
+// pnpmWorkspaceHelper locates the same installed Node entry ttsx uses. A
+// missing helper is a failed check, since a different matcher could apply one
+// project's rules to another project's files.
+func pnpmWorkspaceHelper(config string) (string, error) {
+  if helper := os.Getenv("TTSC_PNPM_WORKSPACE_HELPER"); helper != "" {
+    return helper, nil
+  }
+  if installed := nodePackageManifestFrom(config, "ttsc"); installed != "" {
+    return filepath.Join(filepath.Dir(installed), "internal", "pnpm-workspace.cjs"), nil
+  }
+  if _, source, _, ok := runtime.Caller(0); ok && filepath.IsAbs(source) {
+    // Direct Go invocations from the source checkout have no launcher.
+    return filepath.Join(filepath.Dir(source), "..", "..", "ttsc", "internal", "pnpm-workspace.cjs"), nil
+  }
+  return "", fmt.Errorf("@ttsc/lint: cannot locate ttsc's pnpm workspace helper")
+}
+
+// runPnpmWorkspaceHelper parses the already observed manifest bytes with the
+// helper, which matches the packages below root.
+func runPnpmWorkspaceHelper(helper, root string, manifest []byte) (*pnpmPackageDiscovery, error) {
   node := os.Getenv("TTSC_NODE_BINARY")
   if node == "" {
     node = "node"
@@ -384,6 +539,9 @@ func (p *workspaceProjects) configs() (string, []string) {
 // fileExists tests an authored file candidate without reading its
 // contents. Broken links and directories do not establish a project boundary.
 func (p *workspaceProjects) fileExists(location string) bool {
+  if observation, ok := p.observations[location]; ok {
+    return observation == "file"
+  }
   info, err := p.inputs.Stat(location)
   return err == nil && info.Mode().IsRegular()
 }

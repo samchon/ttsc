@@ -18,25 +18,40 @@ export namespace PnpmWorkspace {
     "../../internal/pnpm-workspace.cjs",
   );
   export const {
+    discoveryInputs,
     discoverPackages,
+    hasInstalledAncestor,
     isInstalledDirectory,
     manifestNames,
+    packageDirectoryObservation,
     parsePatterns,
   } = require(helperPath) as Exports;
 }
 
+interface DiscoveryInputs {
+  entries: Record<string, string>;
+  candidates: Record<string, { manifest?: string; physical?: string }>;
+}
+
 interface Exports {
+  discoveryInputs(
+    root: string,
+    patterns: readonly string[],
+  ): DiscoveryInputs | null;
   discoverPackages(
     root: string,
     patterns: readonly string[],
+    candidates?: DiscoveryInputs["candidates"],
   ): readonly {
     directory: string;
     physical: string;
   }[];
+  hasInstalledAncestor(directory: string): boolean;
   isInstalledDirectory(
     directory: string,
     observe?: (inputs: readonly string[]) => void,
   ): boolean;
   manifestNames: readonly string[];
+  packageDirectoryObservation(parent: string): string;
   parsePatterns(content: string): readonly string[] | null;
 }

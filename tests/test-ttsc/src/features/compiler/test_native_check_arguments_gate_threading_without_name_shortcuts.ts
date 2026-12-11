@@ -26,7 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Compose check/fix/format argv under true, false and absent capabilities.
  * 3. Check full core payload, optional knobs, command precedence and immutability.
  * 4. Compose transform-host build/check commands, including source-map defaults,
- *    output coordinates and provenance, and replay optional build metadata IO.
+ *    output coordinates, timing ownership and optional build metadata IO.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual createNativeCheckArgs and createNativeBuildArgs with the owned execution context. Exact argv assertions distinguish check-stage threading from transform-host command/modifier policies and selected-host context/provenance gates, while preserving full projected configs and input records. The actual shallow descriptor admission preserves a raw JavaScript false capability before the composer rejects provenance; no invalid typed DTO is constructed. Actual composed verbs also drive the observation adapter: fix/format and undeclared check transport preserve the original callback result without flags, while opted-in checks retain same-invocation metadata and reject absent or malformed successful publications.
  * @evidence contracts/testing.md#independent-expectations The native protocol gates check-stage threading, gives format precedence over fix, and omits transform check-lane emit/verbosity modifiers. Authored complete plugin JSON, output/context coordinates, build/check arrays and provenance error literals specify the contract independently of the composers. Literal original write-result identity, check streams/status and independently authored complete/incomplete/malformed metadata prescribe adapter negotiation and rejection without an actual native producer.
@@ -410,6 +410,27 @@ export function test_native_check_arguments_gate_threading_without_name_shortcut
     capabilities: { projectContextArgs: true, emitProvenance: true },
   };
   const plugins = [linked, transform];
+  const shareable = {
+    ...selected,
+    nativePlugins: [{ ...plugin, linkedCheck: true as const }, linked],
+  };
+  const shared = BuildExecution.planSharedNativeCheck(
+    { emit: false },
+    shareable,
+  );
+  assert.equal(shared?.host, linked);
+  assert.equal(shared?.args[0], "check");
+  assert.equal(shared?.options.env.TTSC_LINKED_CHECK_DIAGNOSTICS, "1");
+  for (const flag of ["--diagnostics", "--extendedDiagnostics"]) {
+    assert.equal(
+      BuildExecution.planSharedNativeCheck(
+        { emit: false, passthrough: [flag] },
+        shareable,
+      ),
+      undefined,
+      flag + " retains separate lint timing",
+    );
+  }
   const projected =
     '--plugins-json=[{"config":{"transform":"@unit/linked","enabled":true},"name":"linked-before","stage":"transform"},{"config":{"transform":"@unit/host","configFile":"native.config.json"},"name":"owner","stage":"transform"}]';
   const core = [

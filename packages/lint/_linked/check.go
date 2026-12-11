@@ -26,7 +26,18 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
   if err != nil {
     return failed(fmt.Errorf("invalid linked check entry: %w", err))
   }
-  result, err := linthost.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, context.LinkedCheckFileSystem(), append(args, "--plugins-json="+string(manifest)))
+  var state *linthost.LoadedProgramCheckState
+  slot := context.CheckState()
+  if slot != nil {
+    state, _ = (*slot).(*linthost.LoadedProgramCheckState)
+  }
+  if state == nil {
+    state = &linthost.LoadedProgramCheckState{}
+    if slot != nil {
+      *slot = state
+    }
+  }
+  result, err := state.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, context.LinkedCheckFileSystem(), append(args, "--plugins-json="+string(manifest)))
   context.ReportWorkspaceChecks(result.WorkspaceOwner, result.WorkspaceConfigs, result.WorkspaceInputs)
   reportCheckObservations(context, result.Observations)
   if err != nil {

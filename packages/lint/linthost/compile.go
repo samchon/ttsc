@@ -575,7 +575,19 @@ type residentRuleCache struct {
 // files that deliberately stay out of ConfigPaths and external watch lists.
 type residentRuleConfigState struct {
   dependencies []configDependencyFingerprint
-  files        []string
+  // Each file reports whether its raw-byte digest is already in dependencies.
+  files map[string]bool
+}
+
+// ruleConfigState borrows the immutable config proof prepared by the loader.
+// A resolver that does not publish dependencies cannot justify reuse.
+func ruleConfigState(resolver RuleResolver) residentRuleConfigState {
+  if source, ok := resolver.(interface {
+    residentRuleConfigState() residentRuleConfigState
+  }); ok {
+    return source.residentRuleConfigState()
+  }
+  return residentRuleConfigState{}
 }
 
 type residentRuleConfigSnapshot struct {
@@ -723,37 +735,35 @@ func ruleConfigDiscoveryUnchanged(configs *residentRuleConfigSnapshot, cwd, tsco
 // JavaScript runtime start, would have picked up regardless; the edit this
 // guard is for lands well inside the evaluation and is well past the tick.
 //
-// Read first and stated second, in that order. A write landing between the two
+// Read first and stat second, in that order. A write landing between the two
 // moves the modification time forward and is caught; stating it first would
 // leave the window the check exists to close.
 func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConfigSnapshot {
   if configCacheDisabled() {
     return nil
   }
-  source, ok := resolver.(interface {
-    residentRuleConfigState() residentRuleConfigState
-  })
-  if !ok {
-    return nil
-  }
-  state := source.residentRuleConfigState()
+  state := ruleConfigState(resolver)
   if len(state.files) == 0 && len(state.dependencies) == 0 {
     return nil
   }
   if !configDependencyDigestsAreCurrent(state.dependencies) {
     return nil
   }
-  configs := make(map[string][sha256.Size]byte, len(state.files))
-  for _, location := range state.files {
-    contents, err := os.ReadFile(location)
-    if err != nil {
-      return nil
+  // A tracked JSON file already has a validated raw-byte digest. It still
+  // needs the timestamp guard, but no second read here or on every reuse.
+  configs := make(map[string][sha256.Size]byte)
+  for location, tracked := range state.files {
+    if !tracked {
+      contents, err := os.ReadFile(location)
+      if err != nil {
+        return nil
+      }
+      configs[location] = sha256.Sum256(contents)
     }
     info, err := os.Stat(location)
     if err != nil || info.ModTime().After(started) {
       return nil
     }
-    configs[location] = sha256.Sum256(contents)
   }
   return &residentRuleConfigSnapshot{
     dependencies: state.dependencies,
@@ -899,16 +909,13 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   sources := prog.workspaceLintSourceFiles(func(physical string, caseSensitive bool) bool {
     if consulted == nil {
       consulted = newConsultedWorkspaceInputs(reader)
-      workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
+      workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted, prog.discovery)
     }
     return workspace.skipConsumerLint(physical, caseSensitive)
   })
   prog.workspaceInputs = consulted.snapshot()
   if err != nil {
     return nil, err
-  }
-  if consulted != nil && workspace == nil {
-    return prog.runLintCycle(engine), nil
   }
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
   return prog.runCycleOver(engine, sources), nil

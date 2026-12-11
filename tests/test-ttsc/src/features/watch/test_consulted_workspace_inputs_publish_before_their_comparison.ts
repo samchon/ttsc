@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { publishConsultedWorkspaceInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/publishConsultedWorkspaceInputs";
+import { PnpmWorkspace } from "../../../../../packages/ttsc/src/internal/PnpmWorkspace";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -16,12 +17,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Publish a first manifest digest and require no cycle request.
  * 2. Publish the same paths again and require no publication.
- * 3. Add a config edited during publication and require a request after it.
- * 4. Drop a path, change an already watched one, and fail a publication.
+ * 3. Change a config or add a package alias during publication and require a
+ *    request after it.
+ * 4. Check which pattern shapes supply a complete directory observation.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production step with a recording publication over real files and compares the published lists, the returned list and the order of publication and cycle request.
  * @evidence contracts/testing.md#independent-expectations Digests come from node:crypto over the authored bytes and kinds from what the test created, so each expected request follows from the authored edit.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged set publishes nothing; an added unchanged path publishes without a request; an added path edited during publication requests after it; a dropped path and an edited path watched before the check publish without a request; a failed publication requests nothing.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged set publishes nothing. Added paths edited during publication require a request, unlike previously watched paths. A terminal alternation has a bounded listing. Recursive patterns and leading negated extglobs must not supply a partial candidate set.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export over a TestProject allocation; no watcher or host starts.
  */
 export async function test_consulted_workspace_inputs_publish_before_their_comparison(): Promise<void> {
@@ -125,4 +127,39 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
     ["publish:"],
     "an empty report unwatches the paths",
   );
+  const packages = path.join(root, "packages");
+  fs.mkdirSync(packages);
+  const alias = path.join(packages, "new");
+  const empty = { [packages]: "entries:" + digest(packages + "\0").slice(7) };
+  const proof = PnpmWorkspace.discoveryInputs(root, ["packages/@(new|old)"]);
+  assert.equal(proof?.entries[packages], empty[packages]);
+  assert.equal(PnpmWorkspace.discoveryInputs(root, ["packages/**"]), null);
+  assert.equal(
+    PnpmWorkspace.discoveryInputs(root, ["packages", "!(legacy)"]),
+    null,
+  );
+  assert.deepEqual(
+    Object.keys(PnpmWorkspace.discoveryInputs(root, [])!.entries),
+    [],
+  );
+  await publishConsultedWorkspaceInputs([], empty, publish(), onStale);
+  assert.deepEqual(events.splice(0), ["publish:packages"]);
+  fs.mkdirSync(alias);
+  const ordinary = PnpmWorkspace.packageDirectoryObservation(packages);
+  fs.rmdirSync(alias);
+  try {
+    await publishConsultedWorkspaceInputs(
+      [],
+      empty,
+      publish(() => fs.symlinkSync(config, alias, "junction")),
+      onStale,
+    );
+    assert.deepEqual(events, ["publish:packages", "stale"]);
+    assert.notEqual(
+      PnpmWorkspace.packageDirectoryObservation(packages),
+      ordinary,
+    );
+  } finally {
+    if (fs.existsSync(alias)) fs.unlinkSync(alias);
+  }
 }

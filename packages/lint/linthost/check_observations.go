@@ -56,26 +56,12 @@ func (p *program) recordRuleConfigInputs(rules RuleResolver) {
   if p.inputReader == nil {
     return
   }
-  source, ok := rules.(interface {
-    residentRuleConfigState() residentRuleConfigState
-  })
-  if !ok {
-    return
-  }
-  state := source.residentRuleConfigState()
+  state := ruleConfigState(rules)
   p.configInputs = state.dependencies
-  if len(state.files) == 0 {
-    return
-  }
-  files := make(map[string]struct{}, len(state.dependencies))
-  for _, input := range state.dependencies {
-    if input.Kind == configDependencyFile {
-      files[filepath.Clean(input.Path)] = struct{}{}
-    }
-  }
-  for _, file := range state.files {
-    if _, observed := files[filepath.Clean(file)]; !observed {
+  for _, tracked := range state.files {
+    if !tracked {
       p.inputReader.Unavailable()
+      return
     }
   }
 }

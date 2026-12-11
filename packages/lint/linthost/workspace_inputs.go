@@ -3,7 +3,6 @@ package linthost
 import (
   "crypto/sha256"
   "encoding/hex"
-  "maps"
   "os"
   "path/filepath"
   "strings"
@@ -15,6 +14,7 @@ import (
 // Each absolute path maps to its observation when consulted: "sha256:<hex>" of
 // the bytes read, the "file", "directory" or "other" kind of a stat, "missing",
 // or "unavailable" for any other failure. An alias stores its resolved path.
+// A wildcard parent stores "entries:<hex>" over its target and direct children.
 // A read outranks a stat of the same path. Reads use the generation's project
 // input reader when one exists, so a one-shot check keeps its cache observations.
 type consultedWorkspaceInputs struct {
@@ -72,7 +72,7 @@ func (c *consultedWorkspaceInputs) record(name string, observation string, read 
     return
   }
   key := filepath.Clean(absolute)
-  if !read && strings.HasPrefix(c.observed[key], "sha256:") {
+  if !read && (strings.HasPrefix(c.observed[key], "sha256:") || strings.HasPrefix(c.observed[key], "entries:")) {
     return
   }
   c.observed[key] = observation
@@ -90,12 +90,12 @@ func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
   c.record(name, "realpath:"+physical, false)
 }
 
-// snapshot returns a copy of the observations, or nil when none were made.
+// snapshot transfers the completed check's observations to its response.
 func (c *consultedWorkspaceInputs) snapshot() map[string]string {
   if c == nil || len(c.observed) == 0 {
     return nil
   }
-  return maps.Clone(c.observed)
+  return c.observed
 }
 
 func workspaceInputFailure(err error) string {

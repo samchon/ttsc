@@ -53,6 +53,43 @@ type LoadedProgramCheckObservations struct {
   InputProofFailures map[string]string
 }
 
+// LoadedProgramCheckState belongs to one resident check registration. Its
+// zero value is ready for serial use. The owner discards it with its Program.
+//
+// @evidence contracts/common.md#principled-implementation Both the standalone host and the borrower validate the same config, file and package dependencies.
+// @evidence contracts/common.md#clear-and-simple-design Only reusable lint state lives here. The caller supplies each compiler generation and its checker.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Entries belong to a single registration and cannot leak through a process-global resolver.
+// @evidence contracts/common.md#meaningful-documentation The prose describes initialization, ownership, serialization and release.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
+// @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure file findings require the same source and engine.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only current files, one rule selection and one workspace discovery survive. No compiler or checker lease is owned here.
+type LoadedProgramCheckState struct {
+  discovery        *pnpmDiscovery
+  rules            residentRuleCache
+  engine           *Engine
+  engineGeneration uint64
+  engineSerial     bool
+  engineCwd        string
+  engineBuilds     int
+  fileCache        residentFileLintCache
+}
+
+func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine) {
+  if s.discovery == nil {
+    s.discovery = &pnpmDiscovery{}
+  }
+  prog.discovery = s.discovery
+  s.fileCache.prepare(engine, prog.cwd)
+  prog.fileCache = &s.fileCache
+}
+
+func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
+  prog.fileCache = nil
+  prog.discovery = nil
+  s.fileCache.prune(prog.tsProgram.SourceFiles())
+}
+
 // CheckLoadedProgram runs the lint part of check on an existing generation.
 // The supplied checker belongs to native and is exclusively available for
 // these synchronous rules. The caller has already checked compiler options
@@ -64,27 +101,21 @@ type LoadedProgramCheckObservations struct {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the required lease, compatible inputs and effect boundary.
 // @evidence contracts/portability.md#os-neutral-implementation The existing argument parser, project identity and runtime filesystem choose paths and workspace boundaries.
 // @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
-// @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The function does not retain an engine or extend the lease.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary rule and workspace state is call-local. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
-func CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string) (LoadedProgramCheck, error) {
+// @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated engine, pure file results and workspace membership without extending the lease.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fresh input reader records only the current call. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
+func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string) (LoadedProgramCheck, error) {
   opts, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
   if err != nil {
     return LoadedProgramCheck{}, err
   }
   registerContributorsOnce()
-  rules, err := loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  engine, err := s.acquireEngine(opts)
   if err != nil {
-    return LoadedProgramCheck{}, err
-  }
-  engine := NewEngineWithResolver(rules)
-  if err := engine.ConfigError(); err != nil {
     return LoadedProgramCheck{}, err
   }
   if engine.needsTypeChecker && checker == nil {
     return LoadedProgramCheck{}, errors.New("@ttsc/lint: the loaded Program has no checker")
   }
-  engine.SetSerial(opts.singleThreaded)
-  engine.SetCurrentDirectory(opts.cwd)
   prog := &program{
     cwd:             opts.cwd,
     tsProgram:       native,
@@ -94,7 +125,9 @@ func CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCo
     identity:        normalizeProjectIdentity(opts.projectIdentity, opts.cwd, opts.tsconfig),
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
   }
-  prog.recordRuleConfigInputs(rules)
+  prog.recordRuleConfigInputs(engine.config)
+  s.prepareLintCycle(prog, engine)
+  defer s.finishLintCycle(prog)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),

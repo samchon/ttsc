@@ -55,6 +55,7 @@ type program struct {
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.
   workspaceInputs map[string]string
+  discovery       *pnpmDiscovery
   tsProgram       *shimcompiler.Program
   parsed          *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper

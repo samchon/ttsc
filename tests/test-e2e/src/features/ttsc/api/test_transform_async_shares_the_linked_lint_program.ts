@@ -35,6 +35,8 @@ export async function test_transform_async_shares_the_linked_lint_program(): Pro
       "tsconfig.json": JSON.stringify({
         compilerOptions: {
           module: "esnext",
+          // @ttsc/paths maps an alias to the emitted file below outDir.
+          outDir: "dist",
           paths: { "@local/*": ["./*"] },
           types: [],
         },
@@ -61,7 +63,7 @@ export async function test_transform_async_shares_the_linked_lint_program(): Pro
     fs.writeFileSync(lintConfig, warningConfig);
     const warned = await compiler.transformAsync();
     assert.equal(warned.type, "success", JSON.stringify(warned));
-    assert.match(warned.typescript["index.ts"]!, /from ["']\.\/value["']/);
+    assert.match(warned.typescript["index.ts"]!, /from ["']\.\/value\.js["']/);
     assert.deepEqual(
       warned.diagnostics?.map(({ category, messageText }) => [
         category,

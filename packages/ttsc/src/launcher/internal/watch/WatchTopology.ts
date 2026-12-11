@@ -2580,6 +2580,9 @@ export class WatchTopology {
       const directlyMatched =
         changed !== undefined &&
         (previous.has(identities.resolve(changed).key) ||
+          // Removing an entry of an exact directory changes its fingerprint
+          // even though the removed path can no longer be statted.
+          previous.has(identities.resolve(path.dirname(changed)).key) ||
           createProjectInputMatcher(population, identities)(changed));
       const topologyMatched =
         changed !== undefined &&
@@ -4030,8 +4033,8 @@ function isSymbolicLink(location: string): boolean {
 /**
  * Match locations against one project-input snapshot within one identity
  * transaction. The exact-file keys are resolved once on the first query, so a
- * membership change of C compiler files against N declared files costs
- * O(C + N) identity lookups instead of O(C × N).
+ * membership change of C compiler files against N declared files costs O(C + N)
+ * identity lookups instead of O(C × N).
  */
 function createProjectInputMatcher(
   snapshot: ITtscProjectInputSnapshot,

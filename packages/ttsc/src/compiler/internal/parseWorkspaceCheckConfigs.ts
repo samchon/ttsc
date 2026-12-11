@@ -64,4 +64,4 @@ function parseWorkspaceInputs(value: unknown): {
 }
 
 const WORKSPACE_INPUT_OBSERVATION =
-  /^(?:sha256:[0-9a-f]{64}|file|directory|other|missing|unavailable)$/;
+  /^(?:(?:sha256|entries):[0-9a-f]{64}|file|directory|other|missing|unavailable)$/;
