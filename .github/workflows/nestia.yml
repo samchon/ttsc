@@ -125,6 +125,7 @@ jobs:
         run: node ../../.github/workflows/scripts/consumer-npm.cjs pnpm test:e2e
         working-directory: experimental/nestia
         env:
+          npm_config_cache: ${{ runner.temp }}/nestia-distribution-npm
           NODE_OPTIONS: --no-experimental-strip-types --no-experimental-detect-module
 
   # nestia's native code compiles against the TypeScript 7.0 target only, so

@@ -30,7 +30,7 @@ async function main(command, args) {
       };
     },
   );
-  const requested = new Set();
+  const served = new Set();
   let origin;
   const server = createServer((request, response) => {
     let url;
@@ -54,6 +54,8 @@ async function main(command, args) {
       const name = `/${manifest.name}`;
       const archive = `${name}/-/package.tgz`;
       if (pathname === archive) {
+        if (request.method === "GET")
+          response.once("finish", () => served.add(manifest.name));
         response.writeHead(200, {
           "content-type": "application/octet-stream",
           "content-length": tarball.length,
@@ -62,7 +64,6 @@ async function main(command, args) {
         return;
       }
       if (pathname === name || pathname === `${name}/${manifest.version}`) {
-        requested.add(manifest.name);
         const version = {
           ...manifest,
           dist: { tarball: origin + archive, integrity },
@@ -105,10 +106,8 @@ async function main(command, args) {
       return;
     }
     for (const { manifest } of packages)
-      if (!requested.has(manifest.name))
-        throw new Error(
-          `No npm metadata request for the packed ${manifest.name}.`,
-        );
+      if (!served.has(manifest.name))
+        throw new Error(`npm did not download the packed ${manifest.name}.`);
   } finally {
     server.close();
     server.closeAllConnections();
