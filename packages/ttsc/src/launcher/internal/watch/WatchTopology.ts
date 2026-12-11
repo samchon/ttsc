@@ -194,12 +194,6 @@ export class WatchTopology {
    */
   private outermost: { keys: Set<string>; population: string } | undefined;
   private outputFiles = new Map<string, string>();
-  /** The output keys of `outputFiles` under the latest identity transaction. */
-  private outputKeys?: {
-    identities: ProjectInputPathIdentityContext;
-    outputFiles: ReadonlyMap<string, string>;
-    keys: ReadonlySet<string>;
-  };
   private ownWrites:
     | { root: string; lexical: string[]; physical: Map<string, string> }
     | undefined;
@@ -240,10 +234,9 @@ export class WatchTopology {
   private projectInputLinkWatchers = new Map<string, DirectoryWatcher>();
   private projectInputEntryWatchers = new Map<string, DirectoryWatcher>();
   private projectInputEntryCoverage = new Map<string, string>();
-  private projectInputCompilerOutputOverlaps = new WeakMap<
-    ProjectInputPathIdentityContext,
-    Map<string, boolean>
-  >();
+  private readonly projectInputOutputs: Parameters<
+    typeof projectInputCompilerOutputContains
+  >[0]["cache"] = new WeakMap();
   private reloadFiles = new Map<string, string>();
 
   /**
@@ -2061,7 +2054,7 @@ export class WatchTopology {
     }
     for (const glob of this.projectInputDeclarations("glob")) {
       const root = literalGlobRoot(glob);
-      if (this.isProjectInputCompilerOutputDirectory(root, identities)) {
+      if (this.isProjectInputCompilerOutput(root, identities, "directory")) {
         continue;
       }
       const location = this.projectInputWatchRoot("glob", glob, root);
@@ -2092,7 +2085,9 @@ export class WatchTopology {
       );
     }
     for (const directory of this.projectInputDeclarations("reload-directory")) {
-      if (this.isProjectInputCompilerOutputDirectory(directory, identities)) {
+      if (
+        this.isProjectInputCompilerOutput(directory, identities, "directory")
+      ) {
         continue;
       }
       const location = this.projectInputWatchRoot(
@@ -2766,8 +2761,11 @@ export class WatchTopology {
     for (const directory of this.projectInputDeclarations("reload-directory")) {
       if (
         WatchPaths.isDirectory(directory) &&
-        this.isProjectInputCompilerOutputDirectory(directory, identities) ===
-          false
+        this.isProjectInputCompilerOutput(
+          directory,
+          identities,
+          "directory",
+        ) === false
       ) {
         const identity = identities.resolve(directory);
         matches.set(identity.key, identity.path);
@@ -2778,7 +2776,7 @@ export class WatchTopology {
       const root = literalGlobRoot(glob);
       if (
         WatchPaths.isDirectory(root) === false ||
-        this.isProjectInputCompilerOutputDirectory(root, identities)
+        this.isProjectInputCompilerOutput(root, identities, "directory")
       ) {
         continue;
       }
@@ -2850,12 +2848,13 @@ export class WatchTopology {
    * failed-refresh selector explicitly names or cannot find the reload input.
    */
   private refreshFromDirectories(refreshes: readonly DirectoryRefresh[]): void {
+    const identities = this.projectInputIdentities();
     for (const { changed } of refreshes) {
       if (
         changed !== undefined &&
         WatchPaths.isDirectory(changed) &&
         this.isCompilerOutputDirectory(changed) === false &&
-        this.isProjectInputDirectory(changed) === false
+        this.isProjectInputDirectory(changed, identities) === false
       ) {
         this.observedDirectories.set(this.pathKey(changed), changed);
       }
@@ -2949,46 +2948,20 @@ export class WatchTopology {
     );
   }
 
-  private isProjectInputCompilerOutputDirectory(
-    location: string,
-    identities: ProjectInputPathIdentityContext,
-  ): boolean {
-    return projectInputCompilerOutputContains({
-      compilerInputs: this.files,
-      directoryOverlaps: this.projectInputCompilerOutputOverlaps,
-      identities,
-      location,
-      outputs: this.outputs,
-      projectRoot: this.projectInputs.root,
-    });
-  }
-
   private isProjectInputCompilerOutput(
     location: string,
     identities: ProjectInputPathIdentityContext,
+    kind: "file" | "directory" = "file",
   ): boolean {
-    // One decision asks this per declaration and per directory entry. Resolve
-    // the current outputs once for that decision's identity transaction.
-    let outputs = this.outputKeys;
-    if (
-      outputs?.identities !== identities ||
-      outputs.outputFiles !== this.outputFiles
-    ) {
-      outputs = {
-        identities,
-        outputFiles: this.outputFiles,
-        keys: new Set(
-          [...this.outputFiles.values()].map(
-            (output) => identities.resolve(output).key,
-          ),
-        ),
-      };
-      this.outputKeys = outputs;
-    }
-    return (
-      outputs.keys.has(identities.resolve(location).key) ||
-      this.isProjectInputCompilerOutputDirectory(location, identities)
-    );
+    return projectInputCompilerOutputContains({
+      compilerInputs: this.files,
+      cache: this.projectInputOutputs,
+      identities,
+      location,
+      outputFiles: kind === "file" ? this.outputFiles : undefined,
+      outputs: this.outputs,
+      projectRoot: this.projectInputs.root,
+    });
   }
 
   /**
@@ -2997,7 +2970,7 @@ export class WatchTopology {
    */
   private isProjectInputDirectory(
     location: string,
-    identities = this.projectInputIdentities(),
+    identities: ProjectInputPathIdentityContext,
   ): boolean {
     const resolved = path.resolve(location);
     return (
