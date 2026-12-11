@@ -4233,10 +4233,32 @@ function configAnnouncementState(location: string): string | undefined {
 
 function fingerprintProjectInputFile(location: string): string {
   try {
-    return crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(location))
-      .digest("hex");
+    const descriptor = fs.openSync(location, "r");
+    try {
+      const stats = fs.fstatSync(descriptor);
+      if (!stats.isFile()) return "";
+      const hash = crypto.createHash("sha256");
+      const buffer = Buffer.allocUnsafe(
+        Math.min(stats.size || 8 * 1024, 64 * 1024),
+      );
+      // Match readFileSync's snapshot length when stat reported a size.
+      let remaining = stats.size || Infinity;
+      while (remaining > 0) {
+        const size = fs.readSync(
+          descriptor,
+          buffer,
+          0,
+          Math.min(remaining, buffer.length),
+          null,
+        );
+        if (size === 0) break;
+        hash.update(buffer.subarray(0, size));
+        remaining -= size;
+      }
+      return hash.digest("hex");
+    } finally {
+      fs.closeSync(descriptor);
+    }
   } catch {
     return "";
   }

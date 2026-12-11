@@ -66,7 +66,8 @@ async function verifyWorkspaceManifests(): Promise<void> {
   const inside = path.join(harness.project, "docs", "guide.md");
   fs.writeFileSync(manifest, "{}\n", "utf8");
   fs.mkdirSync(path.dirname(inside), { recursive: true });
-  fs.writeFileSync(inside, "# guide\n", "utf8");
+  const guide = "# guide\n" + "a".repeat(128 * 1024);
+  fs.writeFileSync(inside, guide + "old\n", "utf8");
   try {
     harness.topology.setProjectInputs({
       root: harness.project,
@@ -89,6 +90,9 @@ async function verifyWorkspaceManifests(): Promise<void> {
 
     fs.writeFileSync(manifest, '{ "name": "workspace" }\n', "utf8");
     await harness.expect(manifest, "change", "project");
+
+    fs.writeFileSync(inside, guide + "new\n", "utf8");
+    await harness.expect(inside, "change", "project");
 
     fs.writeFileSync(missing, "packages: []\n", "utf8");
     await harness.expect(missing, "rename", "project");

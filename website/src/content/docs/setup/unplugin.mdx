@@ -400,6 +400,8 @@ If a successful compile has no output for a requested module, the adapter passes
 
 Transform caches and source-plugin binary caches are independent. Persisting `.next/cache` does not preserve compiled Go plugins. See [Build cache](/docs/ttsc/cache), and run `ttsc prepare` from the same project directory the bundler builds.
 
+Large validated transform generations store emitted source and maps under `node_modules/.cache/ttsc/temp`. Each delivery reads only its module. Where the filesystem permits it, ttsc unlinks the file immediately and reads it through its open descriptor. Otherwise it removes the named file when the generation is retired or the worker exits normally. If there is no writable installation cache, ttsc tries project-safe system temporary storage.
+
 ## CLI or bundler?
 
 Whichever tool owns the build runs the pass. A plain Node library builds with `npx ttsc`. A frontend behind Vite or webpack builds through `@ttsc/unplugin`. A monorepo with both uses both, one per package. The plugin pass is identical everywhere, and diagnostics show up wherever the bundler surfaces them.
