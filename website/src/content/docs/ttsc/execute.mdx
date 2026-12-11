@@ -16,7 +16,7 @@ npx ttsx src/index.ts
 
 Type errors stop execution. So do `@ttsc/lint` errors (warnings don't).
 
-When an import reaches another member of the same pnpm workspace, `ttsx` uses that package's own `tsconfig.json` and transform plugins if it has a config. Membership follows the package patterns in `pnpm-workspace.yaml`. The entry uses the project selected for the run.
+For a pnpm workspace defined with relative package patterns, `ttsx` uses an imported member's own `tsconfig.json` and transform plugins if it has a config. The entry uses the project selected for the run.
 
 The entry can also be a JavaScript host that loads TypeScript, such as `npx ttsx tools/run.js`. A JavaScript entry has no project to check up front. It runs as it would under `node --require ttsc/register`, and each TypeScript file it reaches is checked and built through its own project before it runs. The options that only configure the up-front build (`-P`, `--cache-dir`, `--checkers`, `--singleThreaded`, `--no-plugins`, and forwarded compiler options) are refused before a JavaScript entry; set compiler options in the `tsconfig.json` that owns the TypeScript it loads.
 

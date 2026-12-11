@@ -8,13 +8,13 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
 /**
  * Verifies which pnpm workspace dependencies can select their own config.
  *
- * 1. Create workspaces using an omitted package list, a wildcard and an extglob.
+ * 1. Create workspaces using an omitted list, wildcards and negated patterns.
  * 2. Query physical sources with different manifests and config boundaries.
  * 3. Compare the selected packages with the corresponding pnpm list results.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the runtime ownership predicate over real temporary paths, workspace manifests and compiler configs.
  * @evidence contracts/testing.md#independent-expectations pnpm 10.6.4 lists the authored alternative manifest and glob cases. A package needs its own config to change the runtime selection.
- * @evidence contracts/testing.md#distinguishing-cases Covers absent package patterns, dot entries, a pnpm extglob, exclusions, ignored directories, alternate project manifests, an absent own config and a source in the entry package.
+ * @evidence contracts/testing.md#distinguishing-cases Covers absent patterns, dot entries, an extglob, single and repeated exclusions, an unproven absolute exclusion, ignored directories, alternate manifests, an absent own config and a source in the entry package.
  * @evidence contracts/testing.md#execution-ownership The ttsc unit runner owns a fresh directory and removes its ordinary files after collecting all case results. No consumer or compiler subprocess runs in this test.
  */
 export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
@@ -36,6 +36,16 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
         name: "extglob",
         workspace: 'packages: ["packages/!(excluded)"]\n',
         members: [".hidden", "ordinary", "json5", "yaml"],
+      },
+      {
+        name: "double-negation",
+        workspace: 'packages: ["packages/*", "!!packages/excluded"]\n',
+        members: ["ordinary", "json5", "yaml", "excluded"],
+      },
+      {
+        name: "absolute-exclusion",
+        workspace: 'packages: ["packages/*", "!/packages/excluded"]\n',
+        members: [],
       },
     ]) {
       const write = (file: string, contents: string) => {

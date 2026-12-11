@@ -43,9 +43,10 @@ export namespace RuntimeProjectOwnership {
   /**
    * Whether a checked build from `tsconfig` crosses into another local package
    * with its own compiler config. `real` is the physical source path. Package
-   * and workspace boundaries are stable for the runtime process.
+   * and workspace boundaries are stable for the runtime process. Package
+   * membership uses workspace-relative patterns.
    *
-   * @evidence contracts/common.md#principled-implementation Both sides share a pnpm workspace. The source crosses a package boundary selected by its manifest and the nearest compiler config is within that package.
+   * @evidence contracts/common.md#principled-implementation Both sides share a pnpm workspace. Relative patterns select the source's package manifest, and the nearest compiler config is within that package. A rooted pattern leaves the existing entry selection in place because its meaning varies with pnpm versions and hosts.
    * @evidence contracts/common.md#clear-and-simple-design This predicate owns the exception to checked build selection. The ordinary dependency lane still resolves project references and builds its own output.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical installed boundaries, package manifests and actual nearest configs drive selection without predicting plugin output.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
@@ -138,10 +139,13 @@ export namespace RuntimeProjectOwnership {
       const included: string[] = [];
       const excluded: string[] = [];
       for (const pattern of (packages ?? []) as string[]) {
+        // pnpm's glob discovery ignores repeated negation, while !(...) is
+        // a pattern and !!(...) excludes that pattern.
+        if (pattern.startsWith("!!") && pattern[2] !== "(") continue;
         const negated = pattern.startsWith("!") && pattern[1] !== "(";
-        const normalized = path.posix
-          .normalize(negated ? pattern.slice(1) : pattern)
-          .replace(/\/$/, "");
+        const location = negated ? pattern.slice(1) : pattern;
+        if (path.isAbsolute(location)) return null;
+        const normalized = path.posix.normalize(location).replace(/\/$/, "");
         // pnpm expands globs against each supported manifest name before
         // tinyglobby matches the paths. The same matcher can test just the
         // ancestors already visited by the runtime's ownership lookup.
