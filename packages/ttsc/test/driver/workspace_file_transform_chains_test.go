@@ -28,7 +28,7 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 //
 // @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
 // @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Alpha must see an unrestricted rewrite between its two project hooks. Declaration inference still uses the original zero.
-// @evidence contracts/testing.md#distinguishing-cases The entry runs the host prefix alone while dependencies run different linked chains. Nil host hooks leave that prefix intact. Replacing the tree preserves its original source's chain. Repeated assignments in one scope are accepted. Overlapping scopes fail before emit and Program mutation is refused before load.
+// @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration or Program mutation fails before load, and overlapping scopes fail before emit.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -44,6 +44,9 @@ export const value = 0;`)
   var entries []driver.PluginEntry
   var scopes []map[string]any
   var selection []int
+  var registrations []int
+  driver.RegisterPlugin(workspaceNumberTransform{})
+  driver.RegisterPlugin(&numericRewritePlugin{from: "1", to: "3"})
   for index, project := range []struct{ name, intermediate, finalInput, result string }{
     {"alpha", "1", "3", "8"},
     {"beta", "2", "2", "9"},
@@ -56,23 +59,24 @@ export const value = 0;`)
     scopes = append(scopes, map[string]any{"cwd": directory, "tsconfig": config, "sources": []string{source, source}})
     for pass, rewrite := range [][2]string{{"0", project.intermediate}, {project.finalInput, project.result}} {
       if index == 0 && pass == 1 {
-        driver.RegisterPlugin(&numericRewritePlugin{from: "1", to: "3"})
         entries = append(entries, driver.PluginEntry{Name: "unrestricted-rewrite", Stage: "transform"})
         selection = append(selection, -1)
+        registrations = append(registrations, 1)
       }
-      driver.RegisterPlugin(workspaceNumberTransform{directory, config})
       entries = append(entries, driver.PluginEntry{
         Name: "numeric-rewrite", Stage: "transform",
-        Config: map[string]any{"from": rewrite[0], "to": rewrite[1]},
+        Config: map[string]any{"from": rewrite[0], "to": rewrite[1], "cwd": directory, "tsconfig": config},
       })
       selection = append(selection, index)
+      registrations = append(registrations, 0)
     }
   }
   manifest, err := json.Marshal(entries)
   if err != nil {
     t.Fatal(err)
   }
-  projects, err := json.Marshal(map[string]any{"projects": scopes, "entries": selection})
+  transformPlan := map[string]any{"projects": scopes, "entries": selection, "registrations": registrations}
+  projects, err := json.Marshal(transformPlan)
   if err != nil {
     t.Fatal(err)
   }
@@ -114,7 +118,7 @@ export const value = 0;`)
   }
 
   scopes[1]["sources"] = []string{filepath.Join(root, "alpha", "index.ts")}
-  projects, err = json.Marshal(map[string]any{"projects": scopes, "entries": selection})
+  projects, err = json.Marshal(transformPlan)
   if err != nil {
     t.Fatal(err)
   }
@@ -133,6 +137,16 @@ export const value = 0;`)
     t.Fatalf("overlapping scopes: writes=%d err=%v", writes, err)
   }
 
+  registrations[0] = 2
+  projects, err = json.Marshal(transformPlan)
+  if err != nil {
+    t.Fatal(err)
+  }
+  writeProjectFile(t, root, "transform-projects.json", string(projects))
+  if _, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true}); err == nil || !strings.Contains(err.Error(), "entry 0") {
+    t.Fatalf("an unregistered position entered file-scoped execution: %v", err)
+  }
+
   resetLinkedPluginRegistry()
   driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "before", to: "after"})
   t.Setenv(driver.LinkedPluginsEnv, `[{"name":"program-rewrite","stage":"transform"}]`)
@@ -142,12 +156,10 @@ export const value = 0;`)
   }
 }
 
-type workspaceNumberTransform struct {
-  cwd, tsconfig string
-}
+type workspaceNumberTransform struct{}
 
-func (p workspaceNumberTransform) EmitTransform(context driver.PluginContext) (driver.PluginTransform, error) {
-  if context.Cwd != p.cwd || context.Tsconfig != p.tsconfig {
+func (workspaceNumberTransform) EmitTransform(context driver.PluginContext) (driver.PluginTransform, error) {
+  if context.Cwd != context.Entry.Config["cwd"] || context.Tsconfig != context.Entry.Config["tsconfig"] {
     return nil, fmt.Errorf("unexpected plugin project %s %s", context.Cwd, context.Tsconfig)
   }
   return (&numericRewritePlugin{from: context.Entry.Config["from"].(string), to: context.Entry.Config["to"].(string)}).EmitTransform(context)

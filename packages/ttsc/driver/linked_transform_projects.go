@@ -12,12 +12,14 @@ import (
 
 const linkedTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 
-// linkedTransformProjects selects an owning project per linked registration.
-// A negative entry keeps the registration applicable to every Program source.
-// The launcher establishes compatibility before publishing this private plan.
+// linkedTransformProjects selects an owning project per configured entry.
+// A negative entry applies to every Program source. Registrations optionally
+// maps entries to binary registration positions, so one library can serve
+// more than one project or position in a chain.
 type linkedTransformProjects struct {
-  Projects []linkedTransformProject `json:"projects"`
-  Entries  []int                    `json:"entries"`
+  Projects      []linkedTransformProject `json:"projects"`
+  Entries       []int                    `json:"entries"`
+  Registrations []int                    `json:"registrations,omitempty"`
 }
 
 // linkedTransformProject gives one project its own config, output sources and
@@ -50,13 +52,16 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
   if len(plan.Entries) != len(entries) {
     return nil, fmt.Errorf("ttsc driver: file transform projects must match linked entries")
   }
+  if plan.Registrations != nil && len(plan.Registrations) != len(entries) {
+    return nil, fmt.Errorf("ttsc driver: file transform registrations must match linked entries")
+  }
   for index, project := range plan.Projects {
     if !filepath.IsAbs(project.Cwd) || !filepath.IsAbs(project.Tsconfig) {
       return nil, fmt.Errorf("ttsc driver: file transform project %d needs absolute config and working directory paths", index)
     }
   }
   for index, project := range plan.Entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := plan.pluginAt(index)
     _, emit := plugin.(EmitTransformPlugin)
     _, preamble := plugin.(SourcePreamblePlugin)
     _, program := plugin.(ProgramPlugin)
@@ -68,6 +73,19 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
     }
   }
   return &plan, nil
+}
+
+// pluginAt resolves the registration for a configured entry. The entry index
+// still identifies its own options, project and input observations.
+func (plan *linkedTransformProjects) pluginAt(index int) (any, bool) {
+  if plan != nil && plan.Registrations != nil {
+    index = plan.Registrations[index]
+  }
+  return registeredPlugin(index)
+}
+
+func (state linkedPluginState) pluginAt(index int) (any, bool) {
+  return state.transformScopes.pluginAt(index)
 }
 
 // sourceProjects resolves the plan against the current Program and assigns

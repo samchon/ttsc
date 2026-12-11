@@ -965,7 +965,7 @@ func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) 
 func (state linkedPluginState) sourcePreamble() (string, error) {
   var out strings.Builder
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return "", fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -986,7 +986,7 @@ func (state linkedPluginState) sourcePreamble() (string, error) {
 // An entry that does not implement ProgramPlugin is silently skipped.
 func (state linkedPluginState) apply(prog *Program) error {
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -1006,7 +1006,7 @@ func (state linkedPluginState) apply(prog *Program) error {
 // ApplyProgram otherwise.
 func (state linkedPluginState) check(prog *Program) error {
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -1039,7 +1039,7 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
     if entry.Stage != "check" {
       continue
     }
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if checker, compatible := plugin.(linkedDiagnosticPlugin); ok && compatible {
       diagnostics = append(diagnostics, checker.CheckDiagnostics(prog, state.contextAt(index, entry))...)
       continue
@@ -1056,7 +1056,7 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
 // analysis outcome can only be had by mutating the Program.
 func (state linkedPluginState) hasMutatingCheckPlugins() bool {
   for index := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       continue
     }
@@ -1079,7 +1079,7 @@ func (state linkedPluginState) keepsASTs() bool {
 
 func (state linkedPluginState) hasProgramPlugins() bool {
   for index := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       continue
     }
@@ -1113,7 +1113,7 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
     out.chains[index] = prefix[:len(prefix):len(prefix)]
   }
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return linkedEmitTransforms{}, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }

@@ -212,7 +212,7 @@ Among the first-party utility plugins, `@ttsc/banner` and `@ttsc/strip` declare 
 
 The driver runs these hooks itself; the host binary needs no list of linked packages. `SourcePreamble` applies inside `LoadProgram`. `ApplyProgram` runs once per Program, triggered by the first call to `SourceFiles()` / `SourceFile()` or by any driver emit lane. This includes `EmitWithPluginTransformers`, so hosts using their own transforms still honor linked plugins.
 
-`EmitTransform` transforms join the per-file chain after the host's own transforms, in registration order. Calling `ApplyLinkedPlugins()` explicitly remains valid and idempotent.
+`EmitTransform` transforms join the per-file chain after the host's own transforms, in registration order by default. With a file-scoped plan, configured positions set the order. Several positions can use one registration with separate project options and input observations. Calling `ApplyLinkedPlugins()` explicitly remains valid and idempotent.
 
 A `ProgramPlugin` may also implement `CheckingProgramPlugin`. Its `CheckProgram(*Program, PluginContext) error` must return exactly the error `ApplyProgram` would return for the same Program and context, and must not mutate the Program. `Program.CheckLinkedPlugins()` answers an analysis-only check with it: it calls `CheckProgram` where implemented and `ApplyProgram` otherwise, in registration order, and latches nothing. `Program.HasMutatingLinkedCheckPlugins()` reports whether some linked `ProgramPlugin` lacks `CheckProgram`. When it returns false, a resident check host can keep the Program between watch cycles. `@ttsc/paths` and `@ttsc/strip` implement it.
 
