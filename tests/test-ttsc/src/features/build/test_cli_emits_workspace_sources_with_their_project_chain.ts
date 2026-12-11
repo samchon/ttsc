@@ -17,10 +17,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Plan the emitted files of an entry with and without its own registration.
  * 2. Change an owner's config, add a nearer one and change workspace membership.
  * 3. Check exact registration order, host counts, skipped work and watch inputs.
+ * 4. Remove other packages and the workspace and check discovery stops.
  *
  * @evidence contracts/testing.md#behavioral-verification The planner reads real workspace manifests and configs. Injected load and build callbacks inspect the actual serialized native plan without launching a compiler.
  * @evidence contracts/testing.md#independent-expectations Package layout and authored plugin labels determine the expected chain and registration positions. All calls are counted outside the planner.
- * @evidence contracts/testing.md#distinguishing-cases Empty and linked entries, repeated options, unchanged and moved owners, a removed source and disabled plugins exercise distinct dispatch decisions.
+ * @evidence contracts/testing.md#distinguishing-cases Empty and linked entries, repeated options, unchanged and moved owners, a removed source and disabled plugins exercise distinct dispatch decisions. Forwarding a flag with no other package must skip listing. Removing the workspace must drop package observations.
  * @evidence contracts/testing.md#execution-ownership The unit runner owns temporary project files and awaits the planner and watch handoffs. No Go build or CLI child is started.
  */
 export async function test_cli_emits_workspace_sources_with_their_project_chain(): Promise<void> {
@@ -73,7 +74,7 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   const run = (
     plugins: ITtscLoadedNativePlugin[],
     files?: string[],
-    mode?: "disabled" | "reject",
+    mode?: "disabled" | "reject" | "forward",
   ) => {
     plan = undefined;
     labels = [];
@@ -82,6 +83,7 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
       WorkspaceTransformPlan.emit(
         {
           ...(mode === "disabled" ? { plugins: false as const } : {}),
+          ...(mode === "forward" ? { passthrough: ["--strict"] } : {}),
           onWorkspaceInputs: (inputs) => {
             observed = inputs;
           },
@@ -182,4 +184,17 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   fs.writeFileSync(manifest, "packages:\n  - unrelated/*\n");
   assert.equal(await run([]), undefined);
   assert.deepEqual(calls, { loads: 4, links: 1, emits: 6, listings: 1 });
+  fs.writeFileSync(manifest, "packages: []\n");
+  await run([], undefined, "forward");
+  const emptyListings = calls.listings;
+  fs.unlinkSync(manifest);
+  await run([], [entry]);
+  assert.deepEqual(
+    {
+      emptyListings,
+      manifest: observed[manifest],
+      package: observed[path.join(root, "package.json")],
+    },
+    { emptyListings: 1, manifest: "missing", package: undefined },
+  );
 }

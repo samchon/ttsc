@@ -170,7 +170,9 @@ A relative import, a `paths` mapping or an `include` pattern can bring a second 
 
 The projects can share an emitter when their linked Go transforms run per file and their effective compiler options agree apart from `rootDir`, `outDir`, `declarationDir` and `tsBuildInfoFile`. The engine's config must select the emitted files and its other root files must be present in your Program. Project references, a different compiler target, a whole-Program transform or a source preamble keep the original project-wide behavior. The entry project still controls output paths, declarations and source maps.
 
-When a check already identified the source files, ttsc uses its list. Otherwise a build that can reach another package may ask the compiler for the list before emitting. Watch mode rechecks package membership and config selection and reuses a prepared chain while its inputs remain valid. Use `--no-plugins` to disable transforms throughout the build.
+When a check already identified the source files, ttsc uses its list. Otherwise a build that can reach another package may ask the compiler for the list before emitting. A standalone project or a workspace root with an empty package list skips that lookup. Use `--no-plugins` to disable transforms throughout the build.
+
+Watch mode rechecks package membership and config selection and reuses a prepared chain while its inputs remain valid. When several plugins share a binary, the watcher checks its presence and updates its cache record once per cycle. Reloading the project releases the previous selection and its diagnostics.
 
 ## Kept compiler configs
 

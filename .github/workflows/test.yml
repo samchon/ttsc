@@ -51,7 +51,7 @@ jobs:
             pnpm run build --host-graph
             exit $LASTEXITCODE
           }
-          pnpm --filter @ttsc/lint --filter @ttsc/strip run build
+          pnpm --filter @ttsc/lint run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter @ttsc/evidence run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

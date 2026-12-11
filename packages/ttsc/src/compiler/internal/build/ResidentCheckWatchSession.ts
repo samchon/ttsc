@@ -70,6 +70,9 @@ export class ResidentCheckWatchSession {
     | ReturnType<typeof BuildExecution.resolveExecutionContext>
     | undefined;
 
+  /** A linked host has one cache record regardless of its registration count. */
+  private readonly binaries = new Set<string>();
+
   /** Undelivered changes keyed by configured check position, not process key. */
   private readonly pendingChanges = new Map<number, ResidentCheckRequest>();
 
@@ -267,20 +270,20 @@ export class ResidentCheckWatchSession {
         return BuildTiming.appendTimingOutput(prepared.result, timing);
       }
       this.execution = execution;
+      for (const plugin of execution.nativePlugins)
+        this.binaries.add(plugin.binary);
     } else {
       // The session keeps running the plugin binaries it resolved without
       // resolving them again, so it records each cycle's use in their cache
       // entries, and a binary the cache removed anyway sends the session back
       // through resolution, which builds it again, rather than failing a
       // sidecar respawn.
-      if (
-        execution.nativePlugins.some((plugin) => !fs.existsSync(plugin.binary))
-      ) {
-        await this.resetForRun("missing-plugin-binary");
-        return this.runCycle(options, {});
-      }
-      for (const plugin of execution.nativePlugins)
-        touchPluginCacheEntryInUse(plugin.binary);
+      for (const binary of this.binaries)
+        if (!fs.existsSync(binary)) {
+          await this.resetForRun("missing-plugin-binary");
+          return this.runCycle(options, {});
+        }
+      for (const binary of this.binaries) touchPluginCacheEntryInUse(binary);
       buildOptions = BuildExecution.applyProjectNoEmit(options, execution);
     }
     // Nothing the root project reads changed, so its own result stands; an
@@ -698,6 +701,11 @@ export class ResidentCheckWatchSession {
     this.processes.clear();
     this.pendingChanges.clear();
     this.execution = undefined;
+    this.binaries.clear();
+    this.root = undefined;
+    this.entrySources = [];
+    this.workspaceSources = [];
+    this.entryWorkspace = undefined;
     this.projectInputs = undefined;
     this.workspaceInputFiles = [];
     return this.retirement;

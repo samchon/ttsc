@@ -37,6 +37,7 @@ export namespace RuntimeProjectOwnership {
   type Observe = (paths: readonly string[], observed?: string) => void;
 
   interface Workspace {
+    onlyRoot: string | undefined;
     candidates(): readonly string[] | null;
     members(): ReadonlySet<string>;
   }
@@ -73,6 +74,7 @@ export namespace RuntimeProjectOwnership {
       prepared = workspaceScope(
         realPath(path.dirname(tsconfig)),
         runtimeScopes,
+        true,
       );
       preparedScopes.set(tsconfig, prepared);
     }
@@ -114,7 +116,7 @@ export namespace RuntimeProjectOwnership {
   export function workspaceBuild(tsconfig: string, observe?: Observe) {
     const scopes: Scopes = { directories: new Map(), observe };
     const directory = realPath(path.dirname(tsconfig));
-    const prepared = workspaceScope(directory, scopes);
+    const prepared = workspaceScope(directory, scopes, true);
     if (prepared?.workspace == null) return undefined;
     const workspace = prepared.workspace;
     const owners = new Map<string, string | null>();
@@ -157,6 +159,7 @@ export namespace RuntimeProjectOwnership {
   function workspaceScope(
     directory: string,
     scopes: Scopes,
+    entry = false,
   ): WorkspaceScope | null {
     const { directories, observe } = scopes;
     const visited: string[] = [];
@@ -182,6 +185,9 @@ export namespace RuntimeProjectOwnership {
       }
       if (path.dirname(current) === current) break;
     }
+    // Only a dependency can belong through a link from a different tree.
+    // An entry without a workspace has no package boundaries to compare.
+    if (entry && scope?.workspace == null) return null;
     for (let index = visited.length - 1; index >= 0; --index) {
       const current = visited[index]!;
       if (
@@ -194,6 +200,7 @@ export namespace RuntimeProjectOwnership {
         scope = { workspace: scope.workspace, packageRoot: current };
       directories.set(current, scope);
     }
+    if (entry && scope?.workspace?.onlyRoot === scope?.packageRoot) return null;
     return scope;
   }
 
@@ -256,6 +263,7 @@ export namespace RuntimeProjectOwnership {
         return proof;
       };
       return {
+        onlyRoot: patterns.length === 0 ? root : undefined,
         candidates() {
           const paths = [root];
           return patterns.length === 0 || prepareCandidates(paths) !== null
