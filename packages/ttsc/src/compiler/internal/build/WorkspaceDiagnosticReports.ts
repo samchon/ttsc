@@ -141,21 +141,25 @@ function scanStream(
     const diagnostic = CompilerDiagnostics.parseDiagnosticLine(line, cwd);
     if (diagnostic === null) continue;
     const header = line.slice(0, -diagnostic.messageText.length);
-    if (!/\bTS\d+:\s*$/.test(header)) continue;
+    const format = /(\s+-\s+)?\w+\s+TS\d+:\s*$/.exec(header);
+    if (format === null) continue;
     const identity = key(diagnostic);
     if (identity === undefined) continue;
 
     const first = i;
     const details: string[] = [];
     const messageEnd = readMessageChain(plain, first, details);
-    i = readExcerpt(plain, messageEnd, details);
+    i =
+      format[1] === undefined
+        ? messageEnd
+        : readExcerpt(plain, messageEnd, details);
     const hasExcerpt = i !== messageEnd;
     // Compact output has no source gutter to bound an indented continuation.
     // It could be a message chain or adjacent output from a different writer.
     if (!hasExcerpt && messageEnd !== first) continue;
 
     let complete = true;
-    for (;;) {
+    while (hasExcerpt) {
       let related = i + 1;
       while (plain[related] === "") ++related;
       const match = RELATED_LOCATION.exec(plain[related] ?? "");
@@ -202,10 +206,13 @@ function readMessageChain(
   details: string[],
 ): number {
   for (let next = plain[last + 1]; next !== undefined; next = plain[last + 1]) {
+    // Related excerpts start directly after the message chain and their gutter
+    // is indented like a continuation. The underline identifies the excerpt.
     if (
       !/^(?: {2})+\S/.test(next) ||
       RELATED_LOCATION.test(next) ||
-      CompilerDiagnostics.parseDiagnosticLine(next, undefined) !== null
+      CompilerDiagnostics.parseDiagnosticLine(next, undefined) !== null ||
+      isExcerptPair(next, plain[last + 2])
     )
       break;
     details.push(next);
@@ -227,13 +234,21 @@ function readExcerpt(
     if (last >= i - 1 && /^ *\.\.\. $/.test(source)) {
       details.push(source);
       last = i++;
-    } else if (/^ *\d+ /.test(source) && /^ +~* *$/.test(underline)) {
+    } else if (isExcerptPair(source, underline)) {
       details.push(source, underline);
       last = i + 1;
       i += 2;
     } else break;
   }
   return last;
+}
+
+function isExcerptPair(source: string, underline: string | undefined): boolean {
+  return (
+    /^ *\d+ /.test(source) &&
+    underline !== undefined &&
+    /^ +~* *$/.test(underline)
+  );
 }
 
 function renderStream(text: string, stream: Stream): string {
