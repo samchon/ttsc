@@ -2,6 +2,7 @@ package driver
 
 import (
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
@@ -90,6 +91,56 @@ type TransformGraph struct {
   UseCaseSensitiveFileNames bool                                 `json:"useCaseSensitiveFileNames"`
 }
 
+// LinkedCheckInputProof carries extra filesystem observations made by linked
+// checks. Paths are native and absolute. The observations live only until the
+// linked check is invalidated, independently of the compiler's own reads.
+//
+// @evidence contracts/common.md#principled-implementation Rule predicates and sticky proof failures from the current linked check augment the owning Program's compiler graph.
+// @evidence contracts/common.md#clear-and-simple-design A check-owned layer keeps rule invalidation separate from compiler-generation observation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The graph joins actual observed facts and keeps contradictions; it does not reread to replace them.
+// @evidence contracts/common.md#meaningful-documentation Native prose names the paths and check lifetime.
+// @evidence contracts/portability.md#os-neutral-implementation The observations use native absolute input paths until graph publication projects them to the output root.
+// @evidenceExclude contracts/performance.md#efficient-algorithms This representation carries data; its producers and graph publication choose the work.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The current Program owns equivalence and invalidation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The record owns no filesystem or process handle.
+type LinkedCheckInputProof struct {
+  Observations map[string]TransformInputObservation
+  Failures     map[string]string
+}
+
+func (p *Program) addLinkedCheckInputProof(proof LinkedCheckInputProof) {
+  for name, observation := range proof.Observations {
+    p.linkedCheckInputProof.observe(name, observation)
+  }
+  for name, failure := range proof.Failures {
+    p.linkedCheckInputProof.fail(name, failure)
+  }
+}
+
+func (proof *LinkedCheckInputProof) observe(name string, next TransformInputObservation) {
+  if proof.Failures[name] != "" {
+    return
+  }
+  observation, failure := mergeInputObservation(proof.Observations[name], next)
+  if failure != "" {
+    proof.fail(name, string(failure))
+    return
+  }
+  if proof.Observations == nil {
+    proof.Observations = map[string]TransformInputObservation{}
+  }
+  proof.Observations[name] = observation
+}
+
+func (proof *LinkedCheckInputProof) fail(name, reason string) {
+  if proof.Failures == nil {
+    proof.Failures = map[string]string{}
+  }
+  if proof.Failures[name] == "" {
+    proof.Failures[name] = reason
+  }
+}
+
 // NewTransformGraph computes the reference graph of a loaded program, keyed
 // relative to cwd exactly like the transform envelope's `typescript` map.
 // Hosts stamp the result into their stdout envelope's `graph` field;
@@ -157,10 +208,34 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
     graph.InputProofFailures = resolution.Failures
   }
   graph.attachInputProof(prog, cwd)
+  graph.attachLinkedCheckProof(prog.linkedCheckInputProof, cwd)
   if snapshot := prog.compilationSnapshot; snapshot != nil && snapshot.save() == nil {
     graph.CompilationSnapshot = snapshot.data.ID
   }
   return graph
+}
+
+// attachLinkedCheckProof publishes check-owned paths alongside the compiler's
+// resolution inputs without modifying its remembered filesystem reads.
+func (graph *TransformGraph) attachLinkedCheckProof(check LinkedCheckInputProof, cwd string) {
+  if len(check.Observations) == 0 && len(check.Failures) == 0 {
+    return
+  }
+  proof := LinkedCheckInputProof{Observations: graph.InputObservations, Failures: graph.InputProofFailures}
+  for name, observation := range check.Observations {
+    key := TransformOutputKey(cwd, name)
+    graph.ResolutionInputs = append(graph.ResolutionInputs, key)
+    proof.observe(key, observation)
+  }
+  for name, failure := range check.Failures {
+    key := TransformOutputKey(cwd, name)
+    graph.ResolutionInputs = append(graph.ResolutionInputs, key)
+    proof.fail(key, failure)
+  }
+  slices.Sort(graph.ResolutionInputs)
+  graph.ResolutionInputs = slices.Compact(graph.ResolutionInputs)
+  graph.InputObservations = proof.Observations
+  graph.InputProofFailures = proof.Failures
 }
 
 // attachInputProof pairs every graph path with the state the compiler

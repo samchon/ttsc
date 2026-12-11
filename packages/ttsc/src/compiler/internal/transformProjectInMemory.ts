@@ -37,7 +37,7 @@ import { assertSharedHostCompatibility } from "./sharedHost/assertSharedHostComp
 import { clearInheritedSemanticConfigPath } from "./sharedHost/clearInheritedSemanticConfigPath";
 import { clearInheritedTsgoArgs } from "./sharedHost/clearInheritedTsgoArgs";
 import { inheritedSidecarEnv } from "./sharedHost/inheritedSidecarEnv";
-import { linkedTransformPlugins } from "./sharedHost/linkedTransformPlugins";
+import { linkedNativeCheck } from "./sharedHost/linkedNativeCheck";
 import { publishLinkedTransformPlugins } from "./sharedHost/publishLinkedTransformPlugins";
 import { resolvePluginConfigDir } from "./sharedHost/resolvePluginConfigDir";
 import { selectSharedHostPlugin } from "./sharedHost/selectSharedHostPlugin";
@@ -50,7 +50,9 @@ import { spawnNative } from "./spawnNative";
  * compiler host (`cmd/ttsc api-transform`) which returns a JSON map of
  * transformed TypeScript sources. When plugins are present:
  *
- * 1. Check-stage plugins run first and stop on a nonzero accumulated status.
+ * 1. Check-stage plugins run first and stop on a nonzero accumulated status. A
+ *    linked check instead runs on the transform host's Program before the
+ *    transform hooks execute.
  * 2. If there are no transform-stage plugins the host is used as the transformer.
  * 3. If transform plugins exist they are dispatched through the shared-host binary
  *    with linked plugins passed via `TTSC_LINKED_PLUGINS_JSON`.
@@ -76,7 +78,7 @@ import { spawnNative } from "./spawnNative";
  * @returns A `{ result, typescript }` pair where `typescript` maps output paths
  *   to their transformed TypeScript source text, and `pluginSources` the state
  *   of every Go source directory the plugins supplied to their binaries.
- * @evidence contracts/common.md#principled-implementation Discovery and check/transform stages use their owning native binaries; evaluation-time witnesses are revalidated, explicit observation limits survive every lane, and changed or conflicting proven inputs lose their unavailable exemption rather than gaining admission.
+ * @evidence contracts/common.md#principled-implementation An admitted linked check uses the utility host's transform Program. Other checks keep their own binaries. Witness revalidation preserves losses and conflicts across all producing stages.
  * @evidence contracts/common.md#clear-and-simple-design One router composes built-in and plugin-backed transforms; envelope parsers, environment construction, proof merging and negative-only observation limits have separate shared helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing input proof cannot be repaired by a postcompile baseline; conventional deferred config reads accept only the actual native consumer's proof, while malformed required TypeScript output is a protocol error.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe transform lanes and stage ordering; separated result members distinguish output, advisory graph/dependency data, evaluation witnesses and unstable source markers under documentation guidance.
@@ -435,6 +437,15 @@ function transformProjectWithPlugins(
   const transformers = loaded.nativePlugins.filter(
     (plugin) => plugin.stage === "transform",
   );
+  const linkedCheck =
+    transformers.length !== 0 &&
+    transformers.every((plugin) => plugin.kind === "linked")
+      ? checks.find((plugin) => plugin.linkedCheck)
+      : undefined;
+  const standaloneChecks =
+    linkedCheck === undefined
+      ? checks
+      : checks.filter((plugin) => plugin !== linkedCheck);
   const tsgoBinary =
     loaded.nativePlugins.length === 0
       ? ""
@@ -448,7 +459,7 @@ function transformProjectWithPlugins(
     project,
     tsgoBinary,
     loaded.nativePlugins,
-    checks,
+    standaloneChecks,
     loaded.identities,
   );
   const checkedHostInputs = mergeHostInputs(
@@ -562,20 +573,43 @@ function transformProjectWithPlugins(
   assertSharedHostCompatibility(transformers, "source-to-source");
 
   const plugin = selectSharedHostPlugin(transformers);
+  const configOrigin = resolvePluginConfigDir(options);
+  const transformOptions =
+    linkedCheck === undefined
+      ? options
+      : {
+          ...options,
+          env: linkedNativeCheck.environment(
+            options.env,
+            createNativeCheckArgs(
+              project,
+              NativePluginArguments.serializeNativePlugins(
+                loaded.nativePlugins,
+              ),
+              linkedCheck,
+              configOrigin,
+            ).slice(1),
+            "transform",
+          ),
+        };
+  const linked = linkedNativeCheck.plugins(
+    loaded.nativePlugins,
+    linkedCheck === undefined ? undefined : transformOptions.env,
+  );
   const res = runNativeTransform(
     plugin,
     createNativeTransformArgs(
       project,
-      transformers,
-      resolvePluginConfigDir(options),
+      plugin,
+      linkedCheck === undefined ? transformers : linked,
+      configOrigin,
     ),
     project,
     nativePluginEnv(
-      options,
+      transformOptions,
       project.root,
       tsgoBinary,
-      loaded.nativePlugins,
-      plugin,
+      linked,
       loaded.identities,
     ),
     resident,
@@ -636,7 +670,11 @@ function transformProjectWithPlugins(
       checked.environmentInputs,
       output.environmentInputs,
     ),
-    graph: mergeTransformGraphs(checked.graph, output.graph, checks.length),
+    graph: mergeTransformGraphs(
+      checked.graph,
+      output.graph,
+      standaloneChecks.length,
+    ),
     ...observationLimitations(
       [loaded, checked, output],
       hostInputHashes,
@@ -938,8 +976,7 @@ function runNativeChecks(
               options,
               project.root,
               tsgoBinary,
-              nativePlugins,
-              plugin,
+              [],
               identities,
             ),
           },
@@ -985,6 +1022,7 @@ function runNativeChecks(
 /** Build the CLI argument list for the `transform` subcommand. */
 function createNativeTransformArgs(
   project: ITtscParsedProjectConfig,
+  host: ITtscLoadedNativePlugin,
   plugins: readonly ITtscLoadedNativePlugin[],
   pluginConfigOrigin?: string,
 ): string[] {
@@ -994,9 +1032,7 @@ function createNativeTransformArgs(
     "--plugins-json=" + NativePluginArguments.serializeNativePlugins(plugins),
     "--cwd=" + project.root,
   ];
-  if (
-    selectSharedHostPlugin(plugins).capabilities?.projectContextArgs === true
-  ) {
+  if (host.capabilities?.projectContextArgs === true) {
     args.push(...createNativeProjectContextArgs(project, pluginConfigOrigin));
   }
   return args;
@@ -1039,8 +1075,7 @@ function nativePluginEnv(
   options: ITtscCompilerContext,
   projectRoot: string,
   tsgoBinary: string,
-  nativePlugins?: readonly ITtscLoadedNativePlugin[],
-  plugin?: ITtscLoadedNativePlugin,
+  linked: readonly ITtscLoadedNativePlugin[],
   identities?: PluginContentIdentities.Store,
 ): NodeJS.ProcessEnv {
   const pluginConfigDir = resolvePluginConfigDir(options);
@@ -1084,13 +1119,7 @@ function nativePluginEnv(
   // to an outer ttsc run and must not reach these sidecars.
   clearInheritedTsgoArgs(env, options.env);
   clearInheritedSemanticConfigPath(env, options.env);
-  publishLinkedTransformPlugins(
-    env,
-    options.env,
-    plugin?.stage === "transform"
-      ? linkedTransformPlugins(nativePlugins ?? [])
-      : [],
-  );
+  publishLinkedTransformPlugins(env, options.env, linked);
   return env;
 }
 

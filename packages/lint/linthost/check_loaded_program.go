@@ -3,6 +3,7 @@ package linthost
 import (
   "errors"
   "io"
+  "path/filepath"
 
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -29,6 +30,27 @@ type LoadedProgramCheck struct {
   WorkspaceOwner   string
   WorkspaceConfigs []string
   WorkspaceInputs  map[string]string
+  Observations     LoadedProgramCheckObservations
+}
+
+// LoadedProgramCheckObservations carries the rule reads that a borrowed
+// compiler Program did not itself observe. A consumer combines both proofs.
+//
+// @evidence contracts/common.md#principled-implementation Raw rule bytes, native rule and config predicates, physical paths and rule environment reads remain attached to the check that consumed them.
+// @evidence contracts/common.md#clear-and-simple-design The owner of the Program receives rule observations separately from its own compiler graph.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The complete flag cannot turn absent compiler observations into proof. Per-path contradictions retain failure reasons.
+// @evidence contracts/common.md#meaningful-documentation Native prose distinguishes observations made during lint from the borrowed compiler's own reads.
+// @evidence contracts/portability.md#os-neutral-implementation Input keys use the native absolute filesystem addresses observed by the rule and config readers.
+// @evidenceExclude contracts/performance.md#efficient-algorithms This schema carries data. Rule and graph operations own traversal and projection.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The fields record one check. Consumers decide when those facts still hold.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned record belongs to the Program owner and acquires no handle or task.
+type LoadedProgramCheckObservations struct {
+  Complete           bool
+  HostInputHashes    map[string]*string
+  HostInputRealpaths map[string]*string
+  EnvironmentInputs  map[string]*string
+  InputObservations  map[string]transformInputObservation
+  InputProofFailures map[string]string
 }
 
 // CheckLoadedProgram runs the lint part of check on an existing generation.
@@ -41,7 +63,7 @@ type LoadedProgramCheck struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The supplied compiler graph and checker are used directly. An absent required checker is rejected.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the required lease, compatible inputs and effect boundary.
 // @evidence contracts/portability.md#os-neutral-implementation The existing argument parser, project identity and runtime filesystem choose paths and workspace boundaries.
-// @evidence contracts/performance.md#efficient-algorithms One rule configuration and lint cycle runs over the selected sources. The compiler, syntax traversal and type queries retain their existing costs, without another Program load or checker allocation here.
+// @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
 // @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The function does not retain an engine or extend the lease.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary rule and workspace state is call-local. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
 func CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string) (LoadedProgramCheck, error) {
@@ -72,6 +94,7 @@ func CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCo
     identity:        normalizeProjectIdentity(opts.projectIdentity, opts.cwd, opts.tsconfig),
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
   }
+  prog.recordRuleConfigInputs(rules)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),
@@ -79,5 +102,32 @@ func CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCo
     WorkspaceOwner:   prog.workspaceOwner,
     WorkspaceConfigs: prog.workspaceConfigs,
     WorkspaceInputs:  prog.workspaceInputs,
+    Observations:     prog.loadedProgramCheckObservations(),
   }, err
+}
+
+// loadedProgramCheckObservations projects the rule reader's observations.
+// The reader's filesystem recorder wraps the borrowed compiler filesystem but
+// holds only new rule reads. It does not traverse the compiler Program.
+func (p *program) loadedProgramCheckObservations() LoadedProgramCheckObservations {
+  hashes, realpaths, complete := p.rawRuleInputs()
+  result := LoadedProgramCheckObservations{
+    Complete:           complete,
+    HostInputHashes:    hashes,
+    HostInputRealpaths: realpaths,
+    EnvironmentInputs:  lintEnvironmentInputs(),
+    InputObservations:  map[string]transformInputObservation{},
+    InputProofFailures: map[string]string{},
+  }
+  observer := p.inputReader.compiler
+  for _, name := range observer.observedPaths() {
+    observation, failure := observer.predicateProof(name)
+    if failure == "" {
+      result.InputObservations[filepath.Clean(name)] = observation
+    } else {
+      result.InputProofFailures[filepath.Clean(name)] = string(failure)
+    }
+  }
+  p.attachRulePredicates(result.InputObservations, result.InputProofFailures, filepath.Clean)
+  return result
 }

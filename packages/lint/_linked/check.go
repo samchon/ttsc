@@ -26,10 +26,9 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
   if err != nil {
     return failed(fmt.Errorf("invalid linked check entry: %w", err))
   }
-  // Lint's config and rule reads are distinct from compiler observations.
-  context.ReportObservationIncomplete()
-  result, err := linthost.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, program.FS, append(args, "--plugins-json="+string(manifest)))
+  result, err := linthost.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, context.LinkedCheckFileSystem(), append(args, "--plugins-json="+string(manifest)))
   context.ReportWorkspaceChecks(result.WorkspaceOwner, result.WorkspaceConfigs, result.WorkspaceInputs)
+  reportCheckObservations(context, result.Observations)
   if err != nil {
     return failed(err)
   }
@@ -46,6 +45,64 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
     diagnostics = append(diagnostics, driver.Diagnostic{Severity: driver.SeverityWarning, Message: fmt.Sprintf("@ttsc/lint: ignoring unknown rule %q", rule)})
   }
   return diagnostics
+}
+
+// Carry the lint reader's own observations into the compiler generation.
+// Matching wire fields preserve the distinction between raw rule reads and
+// decoded compiler predicates.
+func reportCheckObservations(context driver.PluginContext, observed linthost.LoadedProgramCheckObservations) {
+  complete := observed.Complete
+  for name, hash := range observed.HostInputHashes {
+    context.ReportHostInputHash(name, hash)
+    if physical, recorded := observed.HostInputRealpaths[name]; recorded {
+      context.ReportHostInputRealpath(name, physical)
+    } else {
+      complete = false
+    }
+  }
+  for name, recorded := range observed.EnvironmentInputs {
+    value, present := context.Env(name)
+    if present != (recorded != nil) || present && value != *recorded {
+      complete = false
+    }
+  }
+  if !complete {
+    context.ReportObservationIncomplete()
+  }
+  if len(observed.InputObservations) == 0 && len(observed.InputProofFailures) == 0 {
+    return
+  }
+  proof := driver.LinkedCheckInputProof{
+    Observations: make(map[string]driver.TransformInputObservation, len(observed.InputObservations)),
+    Failures:     observed.InputProofFailures,
+  }
+  for name, input := range observed.InputObservations {
+    next := driver.TransformInputObservation{
+      DirectoryExists: input.DirectoryExists,
+      FileExists:      input.FileExists,
+      Stat:            input.Stat,
+    }
+    if input.Realpath != nil {
+      realpath := driver.TransformInputRealpathObservation(*input.Realpath)
+      next.Realpath = &realpath
+    }
+    if input.ReadFile != nil {
+      read := driver.TransformInputReadObservation(*input.ReadFile)
+      next.ReadFile = &read
+    }
+    if input.AccessibleEntries != nil {
+      entries := driver.TransformInputEntriesObservation(*input.AccessibleEntries)
+      next.AccessibleEntries = &entries
+    }
+    if len(input.NativePredicates) != 0 {
+      next.NativePredicates = make([]driver.NativeInputPredicate, 0, len(input.NativePredicates))
+      for _, predicate := range input.NativePredicates {
+        next.NativePredicates = append(next.NativePredicates, driver.NativeInputPredicate(predicate))
+      }
+    }
+    proof.Observations[name] = next
+  }
+  context.ReportLinkedCheckInputProof(proof)
 }
 
 func failed(err error) []driver.Diagnostic {

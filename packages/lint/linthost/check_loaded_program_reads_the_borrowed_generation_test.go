@@ -16,7 +16,7 @@ import (
 //  3. Require both findings from the borrowed generation and check severity.
 //  4. Exercise typed and syntax checks without a checker lease.
 //
-// @evidence contracts/testing.md#behavioral-verification The lint engine runs its real typed and syntax rules on the borrowed compiler Program after the source on disk changed.
+// @evidence contracts/testing.md#behavioral-verification The lint engine runs its real typed and syntax rules on the borrowed compiler Program after the source on disk changed. The report contains actual rule config inputs without claiming to have read compiler source bytes.
 // @evidence contracts/testing.md#independent-expectations Awaiting a number triggers await-thenable, while a var declaration triggers no-var. Each expected severity is set in the authored lint config.
 // @evidence contracts/testing.md#distinguishing-cases The on-disk source passes both rules, so reloading produces a different answer. Without a checker lease the typed check returns an error, and a syntax-only check still reports its warning.
 // @evidence contracts/testing.md#execution-ownership The lint native runner owns the temporary project. The test closes its only Program after the borrowed check completes.
@@ -44,6 +44,15 @@ func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
   warningError, hasWarning := got[warning]
   if !got[typed] || !hasWarning || warningError {
     t.Fatalf("borrowed check did not preserve both severities: %v", got)
+  }
+  observed := result.Observations
+  config := filepath.Join(root, "lint.config.json")
+  if !observed.Complete || len(observed.InputObservations[config].NativePredicates) == 0 {
+    t.Fatalf("borrowed lint config proof: %+v", observed)
+  }
+  source := filepath.Join(root, "src", "main.ts")
+  if _, found := observed.InputObservations[source]; found {
+    t.Fatalf("borrowed lint unexpectedly observed compiler source %s", source)
   }
 
   unavailable, err := CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, fs, args)

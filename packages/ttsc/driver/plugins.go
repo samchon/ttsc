@@ -9,6 +9,8 @@ import (
   "sort"
   "strings"
   "sync"
+
+  "github.com/microsoft/typescript-go/shim/vfs"
 )
 
 // LinkedPluginsEnv is the environment variable ttsc sets to pass the JSON
@@ -174,6 +176,24 @@ type PluginContext struct {
   reportEveryFileComplete        func()
   readEnvironment                func(string) (string, bool)
   reportWorkspaceChecks          func(string, []string, map[string]string)
+  reportLinkedCheckInputProof    func(LinkedCheckInputProof)
+  linkedCheckFS                  vfs.FS
+}
+
+// LinkedCheckFileSystem returns the filesystem used to make rule input reads.
+// It retains the invocation's filesystem overlays while leaving the compiler's
+// observation ledger to the compiler. Other hooks receive nil.
+//
+// @evidence contracts/common.md#principled-implementation Linked check reads use the invocation's actual underlying filesystem without modifying the compiler's immutable input witnesses.
+// @evidence contracts/common.md#clear-and-simple-design The check receives the filesystem it should observe and publishes those observations through a separate callback.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The driver supplies the current Program's backing filesystem, never an unconditional disk substitute.
+// @evidence contracts/common.md#meaningful-documentation The prose states the scope and identifies which observers own the reads.
+// @evidence contracts/portability.md#os-neutral-implementation The supplied VFS retains its native path and case policy.
+// @evidence contracts/performance.md#efficient-algorithms The accessor returns the already-selected filesystem without performing reads or allocating another wrapper.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor provides a filesystem and retains no prior observations.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor borrows the current Program's filesystem and acquires no handles.
+func (ctx PluginContext) LinkedCheckFileSystem() vfs.FS {
+  return ctx.linkedCheckFS
 }
 
 // ReportWorkspaceChecks publishes delegation and the inputs used to choose it.
@@ -190,6 +210,23 @@ type PluginContext struct {
 func (ctx PluginContext) ReportWorkspaceChecks(owner string, configs []string, inputs map[string]string) {
   if ctx.reportWorkspaceChecks != nil {
     ctx.reportWorkspaceChecks(owner, configs, inputs)
+  }
+}
+
+// ReportLinkedCheckInputProof reports the inputs a linked check observed
+// outside the native compiler's own input reader.
+//
+// @evidence contracts/common.md#principled-implementation The check's native observations join the same generation that consumed them.
+// @evidence contracts/common.md#clear-and-simple-design The Program combines the check and compiler input evidence after the callback receives it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A foreign hook cannot attach this proof through an ordinary transform context, and missing inputs are not reconstructed.
+// @evidence contracts/common.md#meaningful-documentation The comment names the reporting phase and what its separate input set represents.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The callback transfers existing native witnesses without filesystem access.
+// @evidence contracts/performance.md#efficient-algorithms The callback invokes the current generation's collector once and makes no intermediate copy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The Program owns when the current generation's check evidence can be reused.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The context owns no separate native resource. The Program retains its report until invalidation.
+func (ctx PluginContext) ReportLinkedCheckInputProof(proof LinkedCheckInputProof) {
+  if ctx.reportLinkedCheckInputProof != nil {
+    ctx.reportLinkedCheckInputProof(proof)
   }
 }
 
@@ -1084,6 +1121,11 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
     if checker, compatible := plugin.(linkedDiagnosticPlugin); ok && compatible {
       context := state.contextWithInputs(index, entry, state.inputs.newScope(true))
       context.reportWorkspaceChecks = prog.addLinkedWorkspaceChecks
+      context.reportLinkedCheckInputProof = prog.addLinkedCheckInputProof
+      context.linkedCheckFS = prog.FS
+      if prog.inputObserver != nil {
+        context.linkedCheckFS = prog.inputObserver.FS
+      }
       diagnostics = append(diagnostics, checker.CheckDiagnostics(prog, context)...)
       continue
     }

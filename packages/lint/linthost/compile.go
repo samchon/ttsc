@@ -498,28 +498,7 @@ func runProject(opts *subcommandOpts) (code int) {
     return 2
   }
   observedProgram = prog
-  if prog.inputReader != nil {
-    if source, ok := rules.(interface {
-      residentRuleConfigState() residentRuleConfigState
-    }); ok {
-      state := source.residentRuleConfigState()
-      prog.configInputs = state.dependencies
-      // A JSON resident path guard is not itself consumed-byte authority.
-      // It is covered only by its separately retained actual file fingerprint.
-      for _, file := range state.files {
-        observed := false
-        for _, input := range state.dependencies {
-          if input.Kind == configDependencyFile && filepath.Clean(input.Path) == filepath.Clean(file) {
-            observed = true
-            break
-          }
-        }
-        if !observed {
-          prog.inputReader.Unavailable()
-        }
-      }
-    }
-  }
+  prog.recordRuleConfigInputs(rules)
 
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, opts.workspaceProjects, prog.inputReader)
   if err != nil {

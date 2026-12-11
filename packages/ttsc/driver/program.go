@@ -369,6 +369,7 @@ type Program struct {
   linkedDiagnostics        []Diagnostic
   linkedDiagnosticsCurrent bool
   linkedWorkspaceChecks    linkedWorkspaceChecks
+  linkedCheckInputProof    LinkedCheckInputProof
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -1473,6 +1474,7 @@ func (p *Program) Diagnostics() []Diagnostic {
 func (p *Program) InvalidateLinkedDiagnostics() {
   p.linkedDiagnostics = nil
   p.linkedWorkspaceChecks = linkedWorkspaceChecks{}
+  p.linkedCheckInputProof = LinkedCheckInputProof{}
   p.plugins.inputs.clearDiagnosticScopes()
   p.linkedDiagnosticsCurrent = false
 }
