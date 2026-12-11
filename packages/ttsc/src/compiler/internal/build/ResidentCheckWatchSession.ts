@@ -932,6 +932,7 @@ export class ResidentCheckWatchSession {
                 plugin.binary,
                 plugin.name,
                 props.env,
+                execution.identities,
               ),
               options,
               props.args.slice(1),

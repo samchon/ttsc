@@ -1,6 +1,7 @@
-import fs from "node:fs";
 import path from "node:path";
 
+import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
+import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import { ResidentCheckProcess } from "./ResidentCheckProcess";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";
@@ -132,36 +133,37 @@ export namespace ResidentCheckProcessPool {
 
   /**
    * Identify a shareable process from its executable, plugin name and
-   * environment. If stat cannot identify it, use the dedicated spawn path.
+   * environment. Windows can change an executable's ctime on launch. The shared
+   * executable identity uses ctime to validate bytes but leaves it out of the
+   * key, so a new project can join the process that just started. If the
+   * executable cannot be identified, use the dedicated spawn path.
    *
    * @param binary The host executable.
    * @param name The plugin name, when it has one.
    * @param env The complete environment the process starts with.
+   * @param identities The invocation's executable digest store, if available.
    * @evidence contracts/common.md#principled-implementation The key holds every input the host reads for the whole process, so projects share a process only when a process of their own would see the same values.
-   * @evidence contracts/common.md#clear-and-simple-design One JSON tuple of executable path and metadata, plugin name and sorted environment entries.
+   * @evidence contracts/common.md#clear-and-simple-design One JSON tuple of executable path and the shared executable fingerprint, plugin name and sorted environment entries.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No variable is dropped from the key by name.
    * @evidence contracts/common.md#meaningful-documentation The summary names each part of the identity.
-   * @evidence contracts/portability.md#os-neutral-implementation The executable identity comes from the native stat. Environment names retain their supplied spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One stat, one sort of the environment entries and one serialization.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The key is computed once per process start by its caller.
+   * @evidence contracts/portability.md#os-neutral-implementation The shared executable fingerprint preserves native file identity. Environment names retain their supplied spelling.
+   * @evidence contracts/performance.md#efficient-algorithms A proven fingerprint needs only executable and record metadata reads and a small record read. Otherwise the shared owner hashes one stream. The other work is one environment sort and one serialization.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller supplies its already open digest store. A current record supplies unchanged bytes and a changed timestamp requires new proof without itself splitting the pool.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
    */
   export function key(
     binary: string,
     name: string | undefined,
     env: NodeJS.ProcessEnv,
+    identities?: PluginContentIdentities.Store,
   ): string | undefined {
-    let identity: string;
-    try {
-      const stat = fs.statSync(binary, { bigint: true });
-      identity = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
-    } catch {
-      return undefined;
-    }
+    const executable = path.resolve(binary);
+    const identity = runtimeExecutableIdentity(executable, identities);
+    if (identity === undefined) return undefined;
     const entries = Object.entries(env)
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-    return JSON.stringify([path.resolve(binary), identity, name, entries]);
+    return JSON.stringify([executable, identity, name, entries]);
   }
 }
 
