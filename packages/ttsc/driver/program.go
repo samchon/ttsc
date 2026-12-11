@@ -363,8 +363,9 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
-  // Linked check results refer to the same AST generation as wholeDiagnostics.
-  linkedDiagnostics []Diagnostic
+  // Linked checks also read external inputs outside the AST generation.
+  linkedDiagnostics        []Diagnostic
+  linkedDiagnosticsCurrent bool
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -542,7 +543,7 @@ func (p *Program) ReleaseContentMappers() error {
 func (p *Program) Close() error {
   p.incremental = nil
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
-  p.linkedDiagnostics = nil
+  p.InvalidateLinkedDiagnostics()
   if p.checkerRelease != nil {
     p.checkerRelease()
     p.checkerRelease = nil
@@ -1434,10 +1435,27 @@ func (p *Program) PluginObservationsIncomplete() bool {
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
 // @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
-// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics are reused within the current generation only.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers are kept until a new generation or Close. The upstream incremental wrapper also keeps its per-file state for the previous answer until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
+// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
 func (p *Program) Diagnostics() []Diagnostic {
   return p.diagnostics(nil)
+}
+
+// InvalidateLinkedDiagnostics discards a linked check's answer after its
+// external inputs change. The caller must still update changed source files
+// through the Session. The next full diagnostic query rechecks the rules.
+//
+// @evidence contracts/common.md#principled-implementation External inputs can change a linked answer independently of the compiler's AST generation.
+// @evidence contracts/common.md#clear-and-simple-design This resets only the linked observation and leaves compiler invalidation with the Session.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A changed external input cannot inherit the previous rule result.
+// @evidence contracts/common.md#meaningful-documentation The caller observes input changes and the next diagnostic query consumes them.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The caller resolves paths and supplies the invalidation.
+// @evidence contracts/performance.md#efficient-algorithms The reset clears a slice and a flag without inspecting either result.
+// @evidence contracts/performance.md#reuse-equivalent-work Compiler diagnostics remain reusable for the same compiler generation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The Program releases its reference to the cached linked findings.
+func (p *Program) InvalidateLinkedDiagnostics() {
+  p.linkedDiagnostics = nil
+  p.linkedDiagnosticsCurrent = false
 }
 
 // IncrementalDiagnostics reports whether whole-Program Diagnostics carries
@@ -1548,7 +1566,6 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
     p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
-    p.linkedDiagnostics = p.plugins.diagnostics(p)
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
       p.incremental = nil
@@ -1561,6 +1578,10 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   // positions are no longer used to look anything up.
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
   if files == nil {
+    if !p.linkedDiagnosticsCurrent {
+      p.linkedDiagnosticsCurrent = true
+      p.linkedDiagnostics = p.plugins.diagnostics(p)
+    }
     out = append(out, p.linkedDiagnostics...)
   }
   return out

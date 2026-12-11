@@ -186,6 +186,9 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   if s.session == nil {
     return false
   }
+  if len(req.External) != 0 {
+    s.session.Program().InvalidateLinkedDiagnostics()
+  }
   external := map[string]struct{}{}
   for _, location := range req.External {
     if resolved, err := filepath.Abs(location); err == nil {

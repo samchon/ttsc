@@ -4,6 +4,7 @@ import (
   "bytes"
   "encoding/json"
   "io"
+  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -17,11 +18,12 @@ import (
 //
 //  1. Require successful check, no-emit build and transform with the warning.
 //  2. Check the same source in a resident host, then edit it to produce an error.
-//  3. Restore the source and require success again with one Program load.
+//  3. Restore the source, then edit and restore an external rule input.
+//  4. Require one Program load and no source update for the external edits.
 //
 // @evidence contracts/testing.md#behavioral-verification The utility check, no-emit build and resident check report diagnostics from actual Program generations. Both transform commands still return TypeScript with a warning-only check.
-// @evidence contracts/testing.md#independent-expectations The probe assigns warning severity to one source text and error severity to the edit. The expected statuses come from those severities.
-// @evidence contracts/testing.md#distinguishing-cases Warning-only cold and resident checks succeed. A failed edit and warning-only recovery both update the same resident host without loading a second Program.
+// @evidence contracts/testing.md#independent-expectations The probe assigns warning severity to the initial inputs and error severity to edits in either the source or the rule's input file.
+// @evidence contracts/testing.md#distinguishing-cases Warning-only cold and resident checks succeed. Source and external failures both recover without a second Program load. Only source edits update the Program.
 // @evidence contracts/testing.md#execution-ownership The Go utility test owns the real temporary project, fixed linked registration and in-process request and response pipes. Closing requests ends the host and releases its Program.
 func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -32,6 +34,7 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
   writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"noEmit":true,"types":[]},"files":["main.ts"]}`)
   warning := "export const value = 'notice';\n"
   writeProjectFile(t, root, "main.ts", warning)
+  writeProjectFile(t, root, "rule.txt", "notice")
   args := []string{"--cwd", root, "--plugins-json", `[{"name":"severity","stage":"check"}]`}
   for _, command := range []struct {
     name string
@@ -79,20 +82,27 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
     }
   })
   encode, decode := json.NewEncoder(send), json.NewDecoder(receive)
+  rule := filepath.Join(root, "rule.txt")
   for index, want := range []struct {
-    source, message string
-    status          int
+    source, external, message string
+    status, updates           int
   }{
-    {warning, "linked warning", 0},
-    {"export const value = 'fail';\n", "linked error", 2},
-    {warning, "linked warning", 0},
+    {message: "linked warning"},
+    {source: "export const value = 'fail';\n", message: "linked error", status: 2, updates: 1},
+    {source: warning, message: "linked warning", updates: 2},
+    {external: "fail", message: "linked error", status: 2, updates: 2},
+    {external: "notice", message: "linked warning", updates: 2},
   } {
-    var changed []string
-    if index != 0 {
+    request := map[string][]string{}
+    if want.source != "" {
       writeProjectFile(t, root, "main.ts", want.source)
-      changed = []string{source}
+      request["changed"] = []string{source}
     }
-    if err := encode.Encode(map[string][]string{"changed": changed}); err != nil {
+    if want.external != "" {
+      writeProjectFile(t, root, "rule.txt", want.external)
+      request["changed"], request["external"] = []string{rule}, []string{rule}
+    }
+    if err := encode.Encode(request); err != nil {
       t.Fatal(err)
     }
     var result struct {
@@ -107,7 +117,7 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
       t.Fatal(err)
     }
     if result.Status != want.status || !strings.Contains(result.Stderr, want.message) ||
-      result.Telemetry.ProgramLoads != 1 || result.Telemetry.ProgramUpdates != index ||
+      result.Telemetry.ProgramLoads != 1 || result.Telemetry.ProgramUpdates != want.updates ||
       result.Telemetry.Reused != (index != 0) {
       t.Errorf("resident cycle %d: %+v", index, result)
     }
@@ -116,10 +126,14 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
 
 type linkedCheckSeverityProbe struct{}
 
-func (linkedCheckSeverityProbe) CheckDiagnostics(program *driver.Program, _ driver.PluginContext) []driver.Diagnostic {
+func (linkedCheckSeverityProbe) CheckDiagnostics(program *driver.Program, context driver.PluginContext) []driver.Diagnostic {
+  external, err := os.ReadFile(filepath.Join(context.Cwd, "rule.txt"))
+  if err != nil {
+    return []driver.Diagnostic{{Severity: driver.SeverityError, Message: err.Error()}}
+  }
   for _, source := range program.TSProgram.SourceFiles() {
     if filepath.Base(string(source.FileName())) == "main.ts" {
-      if strings.Contains(source.Text(), "'fail'") {
+      if strings.Contains(source.Text(), "'fail'") || string(external) == "fail" {
         return []driver.Diagnostic{{Severity: driver.SeverityError, Message: "linked error"}}
       }
       return []driver.Diagnostic{{Severity: driver.SeverityWarning, Message: "linked warning"}}
