@@ -807,6 +807,7 @@ export namespace loadProjectPlugins {
           config: entries[index]!.config,
           kind,
           label: pluginLabel(plugin, entries[index]!.config, index),
+          linkedCheckSource: plugin.linkedCheckSource,
           linkedContributorName,
           name: plugin.name,
           reportsTypeScriptDiagnostics:
@@ -864,6 +865,37 @@ export namespace loadProjectPlugins {
     const transformHosts = records.filter(
       (record) => record.stage === "transform" && record.kind === "executable",
     );
+    const checks = records.filter((record) => record.stage === "check");
+    const sharedCheck =
+      transformHosts.length === 0 &&
+      linkedContributors.length !== 0 &&
+      checks.length === 1 &&
+      !checks[0]!.contributors?.length &&
+      records.every(
+        (record) =>
+          record.stage !== "transform" ||
+          record.capabilities?.preservesCheckSources === true,
+      )
+        ? checks[0]
+        : undefined;
+    const adapter =
+      sharedCheck?.linkedCheckSource === undefined
+        ? undefined
+        : resolvePluginSource(
+            sharedCheck.linkedCheckSource,
+            context.projectRoot,
+          );
+    const fallbackContributors =
+      adapter === undefined
+        ? linkedContributors
+        : [...linkedContributors, { name: "zz_linked_check", source: adapter }];
+    const fallbackOverlays =
+      adapter === undefined
+        ? overlayDirs
+        : [
+            ...overlayDirs,
+            resolvePluginGoModule(adapter, sharedCheck!.label).moduleRoot,
+          ];
     const hostContributors =
       linkedContributors.length === 0 ? undefined : linkedContributors;
     // Every host compiles the linked sources under its own module/tool context.
@@ -912,11 +944,16 @@ export namespace loadProjectPlugins {
           identities: sourceIdentities,
           readings: {
             ...readings,
+            overlays:
+              transformHosts.length === 0 ? fallbackOverlays : overlayDirs,
             currentWitnessReadings: hostWitnessReadings,
           },
           packages: [
             ...hostEntries,
-            ...linkedContributors.map((input) => ({
+            ...(transformHosts.length === 0
+              ? fallbackContributors
+              : linkedContributors
+            ).map((input) => ({
               ...input,
               entry: `./contrib/${input.name}`,
             })),
@@ -930,7 +967,10 @@ export namespace loadProjectPlugins {
           );
           admittedExecutables.add(record.source);
         });
-        linkedContributors.forEach((input, index) => {
+        (transformHosts.length === 0
+          ? fallbackContributors
+          : linkedContributors
+        ).forEach((input, index) => {
           NativeSourcePackages.kind(
             observations[hostEntries.length + index]!,
             `${input.name} inside host ${host.label}`,
@@ -963,18 +1003,16 @@ export namespace loadProjectPlugins {
     const packageOwnership = (
       source: string,
       label: string,
-      linked: boolean,
+      linked: readonly ITtscPluginContributor[] = [],
     ) => [
       {
         entry: resolvePluginGoModule(source, label).entry,
         kind: "executable" as const,
       },
-      ...(linked
-        ? linkedContributors.map((input) => ({
-            entry: `./contrib/${input.name}`,
-            kind: "linked" as const,
-          }))
-        : []),
+      ...linked.map((input) => ({
+        entry: `./contrib/${input.name}`,
+        kind: "linked" as const,
+      })),
     ];
     const nativePlugins: ITtscLoadedNativePlugin[] = (() => {
       const builtTransformHosts = new Map<object, string>();
@@ -995,7 +1033,7 @@ export namespace loadProjectPlugins {
             packageOwnership: packageOwnership(
               record.source,
               record.label,
-              true,
+              linkedContributors,
             ),
             source: record.source,
             environmentDigests,
@@ -1014,7 +1052,7 @@ export namespace loadProjectPlugins {
           ? buildSourcePlugin({
               baseDir: context.projectRoot,
               cacheDir: options.cacheDir,
-              contributors: linkedContributors,
+              contributors: fallbackContributors,
               env: effectiveEnv,
               goModReaders: packageReaders,
               identities: sourceIdentities,
@@ -1024,13 +1062,13 @@ export namespace loadProjectPlugins {
               packageOwnership: packageOwnership(
                 path.join(ttscPackageRoot(), "cmd", "utility-host"),
                 "linked-plugin-host",
-                true,
+                fallbackContributors,
               ),
               environmentDigests,
               environmentWitnesses,
               onWorkspaceEnvironment,
               onWorkspaceFailure,
-              overlayDirs,
+              overlayDirs: fallbackOverlays,
               sourceDigests,
               ttscVersion,
               tsgoVersion,
@@ -1057,7 +1095,6 @@ export namespace loadProjectPlugins {
                   packageOwnership: packageOwnership(
                     record.source,
                     record.label,
-                    false,
                   ),
                   source: record.source,
                   environmentDigests,
@@ -1094,6 +1131,9 @@ export namespace loadProjectPlugins {
                   compilerArgsCwd: true,
                   emitProvenance: true,
                   emitObservations: true,
+                  checkObservations: true,
+                  workspaceProjectChecks:
+                    adapter === undefined ? undefined : true,
                   residentCheck: true,
                   residentTransform: true,
                   residentTransformProjects: true,
@@ -1102,6 +1142,9 @@ export namespace loadProjectPlugins {
           config: record.config,
           contributors: record.contributors,
           kind: record.kind,
+          ...(record === sharedCheck && adapter !== undefined
+            ? { linkedCheck: true as const }
+            : {}),
           name: record.name,
           reportsTypeScriptDiagnostics: record.reportsTypeScriptDiagnostics,
           source: record.source,

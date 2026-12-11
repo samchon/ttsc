@@ -24,6 +24,12 @@
  */
 export interface ITtscPluginCapabilities {
   /**
+   * A linked transform uses the same authored source text as a standalone
+   * check. It adds no source preamble before the compiler loads its Program.
+   */
+  preservesCheckSources?: true;
+
+  /**
    * Whether a check-stage host accepts `--check-observations-json=<absolute
    * private path>` and writes the host input observations from that same check
    * Program to the private channel. This opt-in applies to the actual check

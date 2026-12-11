@@ -45,6 +45,7 @@ type TtscPluginDescriptor = {
   hostInputHashes?: Record<string, string | null>;
   hostInputRealpaths?: Record<string, string | null>;
   hostInputs?: string[];
+  linkedCheckSource?: string;
   name: string;
   reportsTypeScriptDiagnostics?: boolean;
   source: string;
@@ -170,6 +171,7 @@ export default function createTtscPlugin(
     hostInputRealpaths: resolvedConfig.hostInputRealpaths,
     hostInputs: resolvedConfig.hostInputs,
     name: "@ttsc/lint",
+    linkedCheckSource: path.resolve(context.dirname, "..", "_linked"),
     reportsTypeScriptDiagnostics: true,
     // `context.dirname` is this descriptor's own directory in every load mode —
     // the ESM-safe replacement for `__dirname`, which is undefined when ttsc

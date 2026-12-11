@@ -55,11 +55,12 @@ export namespace NativePluginArguments {
     options: RunBuildOptions,
     plugins: readonly ITtscLoadedNativePlugin[],
     provenancePath?: string,
+    pluginsJSON = serializeNativePlugins(plugins),
   ): string[] {
     const args = [
       options.emit === false ? "check" : "build",
       "--tsconfig=" + execution.tsconfig,
-      "--plugins-json=" + serializeNativePlugins(plugins),
+      "--plugins-json=" + pluginsJSON,
       "--cwd=" + execution.projectRoot,
     ];
     const capabilities = selectSharedHostPlugin(plugins).capabilities;

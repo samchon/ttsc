@@ -111,6 +111,12 @@ export interface ITtscPlugin {
   source: string;
 
   /**
+   * Optional Go library that implements a check against the host's Program. The
+   * executable source still serves standalone checks, fix, and format.
+   */
+  linkedCheckSource?: string;
+
+  /**
    * Other transform plugin names or transform specifiers that this native
    * source can execute in the same compiler pass.
    *

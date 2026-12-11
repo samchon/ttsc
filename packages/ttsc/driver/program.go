@@ -368,6 +368,7 @@ type Program struct {
   // Linked checks also read external inputs outside the AST generation.
   linkedDiagnostics        []Diagnostic
   linkedDiagnosticsCurrent bool
+  linkedWorkspaceChecks    linkedWorkspaceChecks
 }
 
 // LoadProgramOptions controls tsconfig overrides applied before tsgo creates
@@ -694,7 +695,8 @@ func parseTsgoArgs(args []string, host shimcompiler.CompilerHost, cwd tspath.Roo
 // The sole exception is a one-shot no-emit batch check loaded through
 // loadProgram under TTSC_BATCH=1 (when not single-threaded), which calls the
 // unexported helper without pinning so diagnostics can run across the compiler's
-// checker pool while prog.Checker stays on TSProgram.GetTypeChecker().
+// checker pool while prog.Checker stays on TSProgram.GetTypeChecker(). A linked
+// diagnostic adapter retains single-checker affinity for its cross-file queries.
 //
 // @evidence contracts/common.md#principled-implementation Native Program construction uses parsed config and source project references; exported CreateProgramFromConfig pins one checker so direct callers keep cross-file type queries in one checker affinity, while loadProgram uses the unexported helper to admit pooled diagnostics only for one-shot no-emit batch loads.
 // @evidence contracts/common.md#clear-and-simple-design The exported adapter always delegates with pooled=false while the unexported helper threads loadProgram's single pooling decision without recomputing it.
@@ -767,9 +769,9 @@ func (p *Program) requireSingleCheckerForEmit() error {
 // finishes before the callback and any check. The process exits after the
 // batch, so no end callback is needed. When effective noEmit is
 // also true (after ForceNoEmit and ForceEmit) and the load is not
-// single-threaded, LoadProgram leaves TypeScript-Go's checker pool unpinned so
-// diagnostics can run in parallel while prog.Checker stays on
-// TSProgram.GetTypeChecker(). Without the marker the pool stays pinned.
+// single-threaded or running linked diagnostic checks, LoadProgram leaves the
+// checker pool unpinned so diagnostics can run in parallel while prog.Checker
+// stays on TSProgram.GetTypeChecker(). Without the marker the pool stays pinned.
 // driver.NewSession uses neither batch binding nor the unpinned pool.
 //
 // An enabled private compilation-snapshot document shares first-read text and
@@ -922,6 +924,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   pooled := allowBatch &&
     os.Getenv(shimcompiler.BatchEnv) == "1" &&
     compilerOpts.NoEmit.IsTrue() &&
+    !pluginState.checksDiagnostics(true) &&
     compilerOpts.SingleThreaded != core.TSTrue
 
   // The parsed project decides whether its content mappers run, so the
@@ -1469,6 +1472,8 @@ func (p *Program) Diagnostics() []Diagnostic {
 // @evidence contracts/performance.md#bound-retention-and-release-resources The Program releases its reference to the cached linked findings.
 func (p *Program) InvalidateLinkedDiagnostics() {
   p.linkedDiagnostics = nil
+  p.linkedWorkspaceChecks = linkedWorkspaceChecks{}
+  p.plugins.inputs.clearDiagnosticScopes()
   p.linkedDiagnosticsCurrent = false
 }
 

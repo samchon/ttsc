@@ -32,6 +32,7 @@
     "go.mod",
     "internal",
     "lib",
+    "_linked",
     "linthost",
     "plugin",
     "rule",

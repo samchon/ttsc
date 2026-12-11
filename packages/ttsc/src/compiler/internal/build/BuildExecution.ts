@@ -34,7 +34,7 @@ import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCom
 import { clearInheritedSemanticConfigPath } from "../sharedHost/clearInheritedSemanticConfigPath";
 import { clearInheritedTsgoArgs } from "../sharedHost/clearInheritedTsgoArgs";
 import { inheritedSidecarEnv } from "../sharedHost/inheritedSidecarEnv";
-import { linkedTransformPlugins } from "../sharedHost/linkedTransformPlugins";
+import { linkedNativeCheck } from "../sharedHost/linkedNativeCheck";
 import { publishLinkedTransformPlugins } from "../sharedHost/publishLinkedTransformPlugins";
 import { resolvePluginConfigDir } from "../sharedHost/resolvePluginConfigDir";
 import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
@@ -274,13 +274,11 @@ export namespace BuildExecution {
       SidecarEnvironment.read(extra, "TTSC_PLUGIN_CONFIG_DIR") ??
         execution.pluginConfigDir,
     );
-    publishLinkedTransformPlugins(
-      env,
-      extra,
+    const linked =
       plugin?.stage === "transform"
-        ? linkedTransformPlugins(execution.nativePlugins)
-        : [],
-    );
+        ? linkedNativeCheck.plugins(execution.nativePlugins, extra)
+        : [];
+    publishLinkedTransformPlugins(env, extra, linked);
     return env;
   }
 
@@ -462,10 +460,11 @@ export namespace BuildExecution {
       };
     }
     if (execution.nativePlugins.length > 0) {
-      const compilers = execution.nativePlugins.filter(
-        (plugin) => plugin.stage === "transform",
-      );
-      const consumer = runNativeCheckPlugins(buildOptions, execution, timing);
+      const shared = planSharedNativeCheck(buildOptions, execution);
+      const consumer =
+        shared === undefined
+          ? runNativeCheckPlugins(buildOptions, execution, timing)
+          : runSharedNativeCheck(shared, execution, timing);
       if (consumer.status !== 0 || buildOptions.emit === false) {
         let analyzed = consumer;
         if (consumer.status !== 0) {
@@ -478,7 +477,7 @@ export namespace BuildExecution {
               buildOptions,
               execution,
             );
-        } else if (buildOptions.format !== true) {
+        } else if (shared === undefined && buildOptions.format !== true) {
           // Format is write-only. A check continues through the consumer's
           // normal analyzer before the delegated projects add diagnostics.
           const transformed = runAnalysisTransformHosts(
@@ -518,7 +517,9 @@ export namespace BuildExecution {
         buildOptions,
         execution,
         checked,
-        compilers,
+        execution.nativePlugins.filter(
+          (plugin) => plugin.stage === "transform",
+        ),
         timing,
       );
     }
@@ -569,6 +570,122 @@ export namespace BuildExecution {
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
     return runTsgoBuild(execution, buildOptions, args);
+  }
+
+  /**
+   * Plan a no-emit check whose compiler host already links the check adapter.
+   * Different compiler arguments, write commands and stand-alone hosts keep
+   * their ordinary dispatch.
+   *
+   * @evidence contracts/common.md#principled-implementation The native build records the actual linked adapter, and matching compiler arguments admit a common Program for ordinary analysis only.
+   * @evidence contracts/common.md#clear-and-simple-design Both one-shot and resident checks use the same plan and existing argument composers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The plan never guesses compatibility from a plugin name or alters the compiler options to make the hosts agree.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the native ownership, argument equivalence, and no-write conditions.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths remain separate arguments and SidecarEnvironment owns native environment-name equivalence.
+   * @evidence contracts/performance.md#efficient-algorithms The planner scans current descriptors, composes the two existing argument sets, and serializes the accepted check arguments once for the native process.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This operation returns the current launch plan. It owns no historical launches or diagnostics.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller receives the arguments and owns any later child process.
+   */
+  export function planSharedNativeCheck(
+    options: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+  ) {
+    if (
+      options.emit !== false ||
+      options.fix === true ||
+      options.format === true
+    )
+      return undefined;
+    const check = execution.nativePlugins.find((entry) => entry.linkedCheck);
+    if (check === undefined) return undefined;
+    const transforms = execution.nativePlugins.filter(
+      (entry) => entry.stage === "transform",
+    );
+    if (transforms.length === 0) return undefined;
+    const host = selectSharedHostPlugin(transforms);
+    const tsgoArgs = TsgoArguments.createNativeCheckTsgoArgs(
+      execution,
+      options,
+    );
+    if (
+      tsgoArgs !== TsgoArguments.createNativeBuildTsgoArgs(execution, options)
+    )
+      return undefined;
+    const lintArgs = NativePluginArguments.createNativeCheckArgs(
+      execution,
+      options,
+      check,
+      "",
+    );
+    if (
+      lintArgs.includes("--diagnostics") ||
+      lintArgs.includes("--extendedDiagnostics")
+    )
+      return undefined;
+    const env = linkedNativeCheck.environment(options.env, lintArgs.slice(1));
+    return {
+      host,
+      args: NativePluginArguments.createNativeBuildArgs(
+        execution,
+        options,
+        transforms,
+        undefined,
+        NativePluginArguments.serializeNativePlugins(
+          linkedNativeCheck.plugins(execution.nativePlugins, env),
+        ),
+      ),
+      tsgoArgs,
+      options: {
+        ...options,
+        env,
+      },
+      workspaceProjects: lintArgs.includes("--workspace-projects"),
+      timingLabel: NativePluginArguments.transformHostTimingLabel(transforms),
+    };
+  }
+
+  /**
+   * Run the shared check once and return that Program's diagnostics and
+   * workspace report. The caller applies its ordinary diagnostic recovery and
+   * delegated-project policy after the process finishes.
+   *
+   * @evidence contracts/common.md#principled-implementation A single native check supplies both consumer diagnostic stages and the delegated-project metadata.
+   * @evidence contracts/common.md#clear-and-simple-design The runner shares the native command and observation boundary used by one-shot checks while retaining caller-owned recovery.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No second native check is dispatched here and no missing workspace observation is inferred.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the source of the report and which policy belongs to the caller.
+   * @evidence contracts/portability.md#os-neutral-implementation Project roots and observation artifacts pass through the native spawn helpers.
+   * @evidence contracts/performance.md#efficient-algorithms One child receives the prepared arguments, plus an observation file when workspace delegation is enabled.
+   * @evidence contracts/performance.md#reuse-equivalent-work The native check reuses its owning Program for the two stages. This runner does not cache results across requests.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The native observation boundary owns the artifact cleanup; the returned report belongs to the caller.
+   */
+  export function runSharedNativeCheck(
+    plan: NonNullable<ReturnType<typeof planSharedNativeCheck>>,
+    execution: ReturnType<typeof resolveExecutionContext>,
+    timing: BuildTiming.BuildTiming,
+  ): TtscBuildResult {
+    const run = (extraArgs: readonly string[]) =>
+      runNativePluginCommand(
+        plan.host,
+        [...plan.args, ...extraArgs],
+        plan.options,
+        execution,
+        "ttsc.check",
+        timing,
+        plan.timingLabel,
+        plan.tsgoArgs,
+      );
+    if (!plan.workspaceProjects) return run([]);
+    const result = runNativeCheckWithObservations(
+      plan.host,
+      run,
+      "check",
+      execution.projectRoot,
+      [path.dirname(execution.tsconfig), plan.options.cwd ?? process.cwd()],
+      true,
+    );
+    if (result.workspaceInputs !== undefined)
+      plan.options.onWorkspaceInputs?.(result.workspaceInputs);
+    return result;
   }
 
   /**

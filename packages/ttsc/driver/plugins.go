@@ -173,6 +173,24 @@ type PluginContext struct {
   reportFileComplete             func(string)
   reportEveryFileComplete        func()
   readEnvironment                func(string) (string, bool)
+  reportWorkspaceChecks          func(string, []string, map[string]string)
+}
+
+// ReportWorkspaceChecks publishes delegation and the inputs used to choose it.
+// It is available during a linked diagnostic check on the owning Program.
+//
+// @evidence contracts/common.md#principled-implementation Delegation metadata belongs to the same generation and check that produced the findings.
+// @evidence contracts/common.md#clear-and-simple-design One report carries the owner, peer configs and consulted inputs together.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An ordinary transform context cannot claim to have checked workspace ownership.
+// @evidence contracts/common.md#meaningful-documentation The prose names the active phase and the destination of the report.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The callback transfers observed native paths without accessing the filesystem.
+// @evidence contracts/performance.md#efficient-algorithms This operation forwards the report once to the generation's collector.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The Program owns when its current check result may be reused.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The Program stores the report. The callback retains no independent state.
+func (ctx PluginContext) ReportWorkspaceChecks(owner string, configs []string, inputs map[string]string) {
+  if ctx.reportWorkspaceChecks != nil {
+    ctx.reportWorkspaceChecks(owner, configs, inputs)
+  }
 }
 
 // ReportObservationIncomplete declares that this hook's input population could
@@ -591,7 +609,7 @@ type linkedPluginState struct {
   inputs           *pluginHostInputScopes
   transformScopes  *linkedTransformProjects
   tsconfig         string
-  checkDiagnostics bool
+  checkDiagnostics string
 }
 
 // pluginHostInputScopes keeps one observation set per plugin hook. A hash from
@@ -603,9 +621,10 @@ type linkedPluginState struct {
 // complete observation by itself, and every hook must see the value the
 // generation records, so the first read of a name fixes it for all of them.
 type pluginHostInputScopes struct {
-  mu          sync.Mutex
-  scopes      []*pluginHostInputs
-  environment map[string]*string
+  mu               sync.Mutex
+  scopes           []*pluginHostInputs
+  diagnosticScopes []*pluginHostInputs
+  environment      map[string]*string
 }
 
 // readEnvironment returns the generation's recorded value of name, reading and
@@ -703,15 +722,28 @@ func newPluginHostInputs() *pluginHostInputs {
   }
 }
 
-func (inputs *pluginHostInputScopes) newScope() *pluginHostInputs {
+func (inputs *pluginHostInputScopes) newScope(diagnostic bool) *pluginHostInputs {
   scope := newPluginHostInputs()
   if inputs == nil {
     return scope
   }
   inputs.mu.Lock()
-  inputs.scopes = append(inputs.scopes, scope)
+  if diagnostic {
+    inputs.diagnosticScopes = append(inputs.diagnosticScopes, scope)
+  } else {
+    inputs.scopes = append(inputs.scopes, scope)
+  }
   inputs.mu.Unlock()
   return scope
+}
+
+func (inputs *pluginHostInputScopes) clearDiagnosticScopes() {
+  if inputs == nil {
+    return
+  }
+  inputs.mu.Lock()
+  inputs.diagnosticScopes = nil
+  inputs.mu.Unlock()
 }
 
 func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
@@ -720,7 +752,9 @@ func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  return append([]*pluginHostInputs(nil), inputs.scopes...)
+  current := make([]*pluginHostInputs, 0, len(inputs.scopes)+len(inputs.diagnosticScopes))
+  current = append(current, inputs.scopes...)
+  return append(current, inputs.diagnosticScopes...)
 }
 
 func (inputs *pluginHostInputs) addHash(file string, hash *string) {
@@ -955,7 +989,7 @@ func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) 
     inputs:           newPluginHostInputScopes(),
     transformScopes:  scopes,
     tsconfig:         tsconfigPath,
-    checkDiagnostics: os.Getenv(linkedCheckDiagnosticsEnv) == "1",
+    checkDiagnostics: os.Getenv(linkedCheckDiagnosticsEnv),
   }, nil
 }
 
@@ -1029,9 +1063,16 @@ func (state linkedPluginState) check(prog *Program) error {
 
 // diagnostics runs registered check contributors on the resident generation.
 // Other linked entries belong to their existing transform hooks.
+func (state linkedPluginState) checksDiagnostics(noEmit bool) bool {
+  return state.checkDiagnostics == "transform" || state.checkDiagnostics == "1" && noEmit
+}
+
 func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
-  if !state.checkDiagnostics || !prog.TSProgram.Options().NoEmit.IsTrue() {
+  if !state.checksDiagnostics(prog.TSProgram.Options().NoEmit.IsTrue()) {
     return nil
+  }
+  if prog.SourcePreamble != "" {
+    return []Diagnostic{{Severity: SeverityError, Message: "driver: a linked check requires unmodified compiler input text"}}
   }
   defer prog.beginLinkedAnalysis()()
   var diagnostics []Diagnostic
@@ -1041,7 +1082,9 @@ func (state linkedPluginState) diagnostics(prog *Program) []Diagnostic {
     }
     plugin, ok := state.pluginAt(index)
     if checker, compatible := plugin.(linkedDiagnosticPlugin); ok && compatible {
-      diagnostics = append(diagnostics, checker.CheckDiagnostics(prog, state.contextAt(index, entry))...)
+      context := state.contextWithInputs(index, entry, state.inputs.newScope(true))
+      context.reportWorkspaceChecks = prog.addLinkedWorkspaceChecks
+      diagnostics = append(diagnostics, checker.CheckDiagnostics(prog, context)...)
       continue
     }
     diagnostics = append(diagnostics, Diagnostic{
@@ -1170,7 +1213,10 @@ func registeredPlugin(index int) (any, bool) {
 // separately. Environment reads go to the generation ledger, which fixes one
 // value per name for every hook.
 func (state linkedPluginState) contextAt(index int, entry PluginEntry) PluginContext {
-  inputs := state.inputs.newScope()
+  return state.contextWithInputs(index, entry, state.inputs.newScope(false))
+}
+
+func (state linkedPluginState) contextWithInputs(index int, entry PluginEntry, inputs *pluginHostInputs) PluginContext {
   declaration := state.declarations.forPlugin(index)
   return PluginContext{
     Cwd:                            state.cwd,
