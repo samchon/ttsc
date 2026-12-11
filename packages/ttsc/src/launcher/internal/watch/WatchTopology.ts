@@ -194,6 +194,12 @@ export class WatchTopology {
    */
   private outermost: { keys: Set<string>; population: string } | undefined;
   private outputFiles = new Map<string, string>();
+  /** The output keys of `outputFiles` under the latest identity transaction. */
+  private outputKeys?: {
+    identities: ProjectInputPathIdentityContext;
+    outputFiles: ReadonlyMap<string, string>;
+    keys: ReadonlySet<string>;
+  };
   private ownWrites:
     | { root: string; lexical: string[]; physical: Map<string, string> }
     | undefined;
@@ -1142,11 +1148,12 @@ export class WatchTopology {
   private syncDirectoryWatchers(): boolean {
     const previous = new Map(this.directoryWatchers);
     const desired = new Map(this.directories);
+    const identities = this.projectInputIdentities();
     for (const [key, location] of this.observedDirectories) {
       if (
         WatchPaths.isDirectory(location) === false ||
         this.isCompilerOutputDirectory(location) ||
-        this.isProjectInputDirectory(location)
+        this.isProjectInputDirectory(location, identities)
       ) {
         this.observedDirectories.delete(key);
         continue;
@@ -1334,10 +1341,11 @@ export class WatchTopology {
    */
   private observeCreatedDirectories(created: readonly string[]): boolean {
     if (process.platform === "win32") return false;
+    const identities = this.projectInputIdentities();
     let observed = created.filter(
       (directory) =>
         !this.isCompilerOutputDirectory(directory) &&
-        !this.isProjectInputDirectory(directory),
+        !this.isProjectInputDirectory(directory, identities),
     );
     const extensions = new Set(
       [...this.files.values()].map((file) => path.extname(file).toLowerCase()),
@@ -2572,7 +2580,7 @@ export class WatchTopology {
       const directlyMatched =
         changed !== undefined &&
         (previous.has(identities.resolve(changed).key) ||
-          matchesProjectInput(population, changed, identities));
+          createProjectInputMatcher(population, identities)(changed));
       const topologyMatched =
         changed !== undefined &&
         projectInputTopologyMayAffect(
@@ -2956,17 +2964,39 @@ export class WatchTopology {
     location: string,
     identities: ProjectInputPathIdentityContext,
   ): boolean {
-    const key = identities.resolve(location).key;
+    // One decision asks this per declaration and per directory entry. Resolve
+    // the current outputs once for that decision's identity transaction.
+    let outputs = this.outputKeys;
+    if (
+      outputs?.identities !== identities ||
+      outputs.outputFiles !== this.outputFiles
+    ) {
+      outputs = {
+        identities,
+        outputFiles: this.outputFiles,
+        keys: new Set(
+          [...this.outputFiles.values()].map(
+            (output) => identities.resolve(output).key,
+          ),
+        ),
+      };
+      this.outputKeys = outputs;
+    }
     return (
-      [...this.outputFiles.values()].some(
-        (output) => identities.resolve(output).key === key,
-      ) || this.isProjectInputCompilerOutputDirectory(location, identities)
+      outputs.keys.has(identities.resolve(location).key) ||
+      this.isProjectInputCompilerOutputDirectory(location, identities)
     );
   }
 
-  private isProjectInputDirectory(location: string): boolean {
+  /**
+   * A caller asking about many directories passes one identity transaction, so
+   * each declared input is resolved once rather than once per directory.
+   */
+  private isProjectInputDirectory(
+    location: string,
+    identities = this.projectInputIdentities(),
+  ): boolean {
     const resolved = path.resolve(location);
-    const identities = this.projectInputIdentities();
     return (
       this.projectInputs.files.some(
         (file) =>
@@ -3997,24 +4027,33 @@ function isSymbolicLink(location: string): boolean {
   }
 }
 
-function matchesProjectInput(
+/**
+ * Match locations against one project-input snapshot within one identity
+ * transaction. The exact-file keys are resolved once on the first query, so a
+ * membership change of C compiler files against N declared files costs
+ * O(C + N) identity lookups instead of O(C × N).
+ */
+function createProjectInputMatcher(
   snapshot: ITtscProjectInputSnapshot,
-  location: string,
   identities: ProjectInputPathIdentityContext,
-): boolean {
-  const key = identities.resolve(location).key;
-  return (
-    snapshot.files.some((file) => identities.resolve(file).key === key) ||
-    (snapshot.reloadFiles ?? []).some(
-      (file) => identities.resolve(file).key === key,
-    ) ||
-    (snapshot.reloadDirectories ?? []).some((directory) =>
-      identities.isWithin(directory, location),
-    ) ||
-    snapshot.globs.some((glob) =>
-      matchesProjectInputGlob(glob, location, identities),
-    )
-  );
+): (location: string) => boolean {
+  let files: ReadonlySet<string> | undefined;
+  return (location) => {
+    files ??= new Set(
+      [...snapshot.files, ...(snapshot.reloadFiles ?? [])].map(
+        (file) => identities.resolve(file).key,
+      ),
+    );
+    return (
+      files.has(identities.resolve(location).key) ||
+      (snapshot.reloadDirectories ?? []).some((directory) =>
+        identities.isWithin(directory, location),
+      ) ||
+      snapshot.globs.some((glob) =>
+        matchesProjectInputGlob(glob, location, identities),
+      )
+    );
+  };
 }
 
 /**
@@ -4129,10 +4168,11 @@ function projectInputCompilerMembershipChange(
   changed: readonly string[],
   identities: ProjectInputPathIdentityContext,
 ): string[] {
+  const matches = createProjectInputMatcher(snapshot, identities);
   return changed.filter(
     (location) =>
-      matchesProjectInput(snapshot, location, identities) &&
-      ProjectInputWatchRules.projectInputPathMayAffectProgram(location),
+      ProjectInputWatchRules.projectInputPathMayAffectProgram(location) &&
+      matches(location),
   );
 }
 
