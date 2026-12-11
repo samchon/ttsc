@@ -268,7 +268,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   }
   response.Telemetry.Reused = reused
   driver.WritePrettyDiagnostics(&stderr, diags, opts.cwd)
-  if len(diags) != 0 {
+  if driver.CountErrors(diags) != 0 {
     response.Status = 2
   } else if err := prog.CheckLinkedPlugins(); err != nil {
     fmt.Fprintln(&stderr, err)

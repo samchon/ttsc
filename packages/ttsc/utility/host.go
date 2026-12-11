@@ -189,7 +189,7 @@ func RunCheckWithIO(args []string, stdout, stderr io.Writer) (status int) {
     return 2
   }
   writeProgramDiagnostics(opts, prog, diags)
-  if len(diags) != 0 {
+  if driver.CountErrors(diags) != 0 {
     return 2
   }
   if err := prog.ApplyLinkedPlugins(); err != nil {
@@ -272,7 +272,7 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
   }()
   writeProgramDiagnostics(opts, prog, diags)
   if opts.noEmit {
-    if len(diags) != 0 {
+    if driver.CountErrors(diags) != 0 {
       return 2
     }
     if opts.provenanceJSON != "" {
@@ -429,10 +429,13 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   }
   if len(diags) != 0 {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
-  } else if prog != nil {
+  }
+  hasErrors := driver.CountErrors(diags) != 0
+  if prog != nil && !hasErrors {
     if err := prog.ApplyLinkedPlugins(); err != nil {
       fmt.Fprintln(opts.stderr, err)
       diags = append(diags, driver.Diagnostic{Message: err.Error()})
+      hasErrors = true
     } else {
       out.SourceMaps = map[string]json.RawMessage{}
       for _, file := range prog.SourceFiles() {
@@ -493,7 +496,7 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
     fmt.Fprintf(opts.stderr, "ttsc utility: transform response write failed: %v\n", err)
     return 3, prog
   }
-  if len(diags) != 0 {
+  if hasErrors {
     return 2, prog
   }
   return 0, prog
@@ -677,6 +680,8 @@ func loadUtilityProgram(opts hostOptions) (*driver.Program, []driver.PluginEntry
   }
   if len(diags) != 0 {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
+  }
+  if driver.CountErrors(diags) != 0 {
     if prog != nil {
       _ = prog.Close()
     }
