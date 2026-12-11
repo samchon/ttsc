@@ -425,12 +425,12 @@ export namespace WorkspaceTransformPlan {
     const compiler = execution.project.compilerOptions;
     if (options.passthrough?.length || compiler.preserveSymlinks === true)
       return true;
-    const root = realPath(
-      path.resolve(
-        path.dirname(execution.tsconfig),
-        typeof compiler.rootDir === "string" ? compiler.rootDir : ".",
-      ),
-    );
+    const root =
+      typeof compiler.rootDir === "string"
+        ? realPath(
+            path.resolve(path.dirname(execution.tsconfig), compiler.rootDir),
+          )
+        : scope.directory;
     if (isOutsideRelativePath(path.relative(scope.root, root))) return true;
     const candidates = scope.candidates();
     return (

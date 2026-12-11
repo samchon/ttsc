@@ -10,11 +10,12 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  *
  * 1. Link an external package and an installed package under a workspace glob.
  * 2. Query their physical sources and one external source without a link.
- * 3. Verify the lexical candidate and physical owner, then retarget the link.
+ * 3. Check the manifest and config observations shared by two source directories.
+ * 4. Add a nearer config and retarget the link between builds.
  *
- * @evidence contracts/testing.md#behavioral-verification Native links and real file paths exercise cross-package selection through the actual workspace membership predicate.
+ * @evidence contracts/testing.md#behavioral-verification Native links and real files exercise runtime and emit ownership. The emit observer reports each consulted config and its file kind.
  * @evidence contracts/testing.md#independent-expectations pnpm 10.6.4 lists a package linked under the positive workspace glob. The runtime's installed-package boundary still governs a physical node_modules target.
- * @evidence contracts/testing.md#distinguishing-cases Only the linked external package qualifies. A linked installed target cannot replace entry output. A subsequent build drops the old physical owner after a link changes.
+ * @evidence contracts/testing.md#distinguishing-cases The linked package qualifies and its installed sibling does not. Two branches share one config observation. A directory cannot select a config. The next build sees a nearer file and a retargeted link drops the former owner.
  * @evidence contracts/testing.md#execution-ownership The ttsc unit runner owns the workspace, link targets and created links. The links are unlinked before removing the temporary tree.
  */
 export function test_runtime_workspace_ownership_follows_listed_package_links(): void {
@@ -70,6 +71,35 @@ export function test_runtime_workspace_ownership_follows_listed_package_links():
     const selected = (index: number) =>
       path.join(path.dirname(results[index]!.source), "tsconfig.json");
     assert.deepEqual(owners(), [selected(0), null, null]);
+    const left = write("external/listed/src/left/index.ts", "export {};");
+    const right = write("external/listed/src/right/index.ts", "export {};");
+    const nested = path.join(path.dirname(left), "tsconfig.json");
+    fs.mkdirSync(nested);
+    const manifest = path.join(path.dirname(selected(0)), "package.json");
+    const observed: [string, string | undefined][] = [];
+    const scope = RuntimeProjectOwnership.workspaceBuild(
+      tsconfig,
+      (paths, kind) => {
+        for (const file of paths)
+          if (file === manifest || path.basename(file) === "tsconfig.json")
+            observed.push([file, kind]);
+      },
+    )!;
+    scope.candidates();
+    assert.equal(scope.owner(left), selected(0));
+    assert.equal(scope.owner(right), selected(0));
+    assert.deepEqual(observed, [
+      [manifest, "file"],
+      [nested, "directory"],
+      [path.join(path.dirname(selected(0)), "src/tsconfig.json"), "missing"],
+      [selected(0), "file"],
+      [path.join(path.dirname(right), "tsconfig.json"), "missing"],
+    ]);
+    fs.rmdirSync(nested);
+    fs.writeFileSync(nested, "{}");
+    const next = RuntimeProjectOwnership.workspaceBuild(tsconfig)!;
+    assert.equal(next.owner(left), nested);
+    assert.equal(next.owner(right), selected(0));
     const listed = links.shift()!;
     fs.unlinkSync(listed);
     fs.symlinkSync(path.dirname(results[2]!.source), listed, "junction");

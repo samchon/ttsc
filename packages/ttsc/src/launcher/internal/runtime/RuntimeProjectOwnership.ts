@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { observeWorkspaceInput } from "../../../compiler/internal/build/observeWorkspaceInput";
 import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
@@ -40,8 +41,12 @@ export namespace RuntimeProjectOwnership {
     members(): ReadonlySet<string>;
   }
 
-  type Scopes = Map<string, WorkspaceScope | null>;
-  const runtimeScopes: Scopes = new Map();
+  interface Scopes {
+    directories: Map<string, WorkspaceScope | null>;
+    packages?: Map<string, boolean>;
+    observe?: Observe;
+  }
+  const runtimeScopes: Scopes = { directories: new Map() };
   const preparedScopes = new Map<string, WorkspaceScope | null>();
 
   /**
@@ -72,60 +77,78 @@ export namespace RuntimeProjectOwnership {
       preparedScopes.set(tsconfig, prepared);
     }
     if (prepared?.workspace == null) return false;
-    return dependencyConfig(real, prepared, runtimeScopes) !== null;
+    const root = dependencyRoot(path.dirname(real), prepared, runtimeScopes);
+    if (root === null) return false;
+    const config = nearestTsconfig(real);
+    return (
+      config !== null &&
+      !isOutsideRelativePath(path.relative(root, config)) &&
+      prepared.workspace.members().has(root)
+    );
   }
 
-  function dependencyConfig(
-    real: string,
+  function dependencyRoot(
+    directory: string,
     prepared: WorkspaceScope,
     scopes: Scopes,
-    observe?: Observe,
   ): string | null {
-    const source = workspaceScope(path.dirname(real), scopes, observe);
-    if (
-      source === null ||
-      source.packageRoot === null ||
-      source.packageRoot === prepared.packageRoot
-    )
-      return null;
-    const ownConfig = nearestTsconfig(real, observe);
-    return ownConfig !== null &&
-      !isOutsideRelativePath(path.relative(source.packageRoot, ownConfig)) &&
-      prepared.workspace!.members().has(source.packageRoot)
-      ? ownConfig
-      : null;
+    const root = workspaceScope(directory, scopes)?.packageRoot;
+    return root === prepared.packageRoot ? null : (root ?? null);
   }
 
   /**
    * Resolve package ownership for one emit. Watch cycles may discover new
    * manifests, links, nested packages or nearer configs. Only sources in this
-   * invocation share the selected workspace and directory walks.
+   * invocation share the selected workspace and directory walks. Supply
+   * physical source paths. The observer receives the kinds used for selection.
    *
-   * @evidence contracts/common.md#principled-implementation The answer is the same prepared scope the dependency predicate compares source packages against.
-   * @evidence contracts/common.md#clear-and-simple-design One prepared-scope helper serves both questions about the selected config.
+   * @evidence contracts/common.md#principled-implementation Each source uses the nearest config within its own listed package. The scope walk already excluded installed directories. Crossing the package root could select a different package's config.
+   * @evidence contracts/common.md#clear-and-simple-design Both runtime and emit use the same dependency root. The emit owns one directory map for its fixed selection pass. Runtime descriptor lookups retain independent validation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Workspace presence comes from the actual pnpm manifest; no package-name or layout convention is assumed.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the outside-workspace and manifest-less answers.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the source spelling, observer and cache lifetime.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and dirname traversal preserve platform spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One cached ancestor walk per selected config.
-   * @evidence contracts/performance.md#reuse-equivalent-work One membership set and one answer per physical source directory serve this emit.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller releases the selected scopes and source directories after the build.
+   * @evidence contracts/performance.md#efficient-algorithms Each reached directory contributes at most one config stat, including the observation. The first candidate with a config resolves workspace membership.
+   * @evidence contracts/performance.md#reuse-equivalent-work Package lookup uses manifest presence from bounded discovery. Siblings reuse the nearest config or absence from each visited ancestor in the same package. A new emit discards all answers.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The build retains visited directories and bounded package candidates until the caller releases its scope. Synchronous lookups retain no handles.
    */
   export function workspaceBuild(tsconfig: string, observe?: Observe) {
-    const scopes: Scopes = new Map();
+    const scopes: Scopes = { directories: new Map(), observe };
     const directory = realPath(path.dirname(tsconfig));
-    const prepared = workspaceScope(directory, scopes, observe);
+    const prepared = workspaceScope(directory, scopes);
     if (prepared?.workspace == null) return undefined;
+    const workspace = prepared.workspace;
     const owners = new Map<string, string | null>();
     return {
       root: prepared.packageRoot ?? directory,
-      candidates: prepared.workspace.candidates,
+      directory,
+      candidates: workspace.candidates,
       owner(real: string): string | null {
-        const directory = path.dirname(real);
-        let owner = owners.get(directory);
-        if (owner === undefined) {
-          owner = dependencyConfig(real, prepared, scopes, observe);
-          owners.set(directory, owner);
+        let current = path.dirname(real);
+        let owner = owners.get(current);
+        if (owner !== undefined) return owner;
+        const root = dependencyRoot(current, prepared, scopes);
+        if (root === null) {
+          owners.set(current, null);
+          return null;
         }
+        // The scope walk has already established this package boundary.
+        // Only directories below the first config can inherit its answer.
+        const visited: string[] = [];
+        while (owner === undefined) {
+          visited.push(current);
+          const candidate = path.join(current, "tsconfig.json");
+          if (isFile(candidate, observe)) {
+            owner = workspace.members().has(root) ? candidate : null;
+            break;
+          }
+          if (current === root) {
+            owner = null;
+            break;
+          }
+          current = path.dirname(current);
+          owner = owners.get(current);
+        }
+        for (const ancestor of visited) owners.set(ancestor, owner);
         return owner;
       },
     };
@@ -133,13 +156,13 @@ export namespace RuntimeProjectOwnership {
 
   function workspaceScope(
     directory: string,
-    workspaceScopes: Scopes,
-    observe?: Observe,
+    scopes: Scopes,
   ): WorkspaceScope | null {
+    const { directories, observe } = scopes;
     const visited: string[] = [];
     let scope: WorkspaceScope | null = { workspace: null, packageRoot: null };
     for (let current = directory; ; current = path.dirname(current)) {
-      const cached = workspaceScopes.get(current);
+      const cached = directories.get(current);
       if (cached !== undefined) {
         scope = cached;
         break;
@@ -150,9 +173,9 @@ export namespace RuntimeProjectOwnership {
       }
       visited.push(current);
       const manifest = path.join(current, "pnpm-workspace.yaml");
-      if (isManifest(manifest, observe)) {
+      if (isFile(manifest, observe)) {
         scope = {
-          workspace: readWorkspace(current, manifest, observe),
+          workspace: readWorkspace(current, manifest, scopes),
           packageRoot: null,
         };
         break;
@@ -163,28 +186,30 @@ export namespace RuntimeProjectOwnership {
       const current = visited[index]!;
       if (
         scope !== null &&
-        PnpmWorkspace.manifestNames.some((file) => {
-          const candidate = path.join(current, file);
-          return isManifest(candidate, observe);
-        })
+        (scopes.packages?.get(current) ??
+          PnpmWorkspace.manifestNames.some((file) =>
+            isFile(path.join(current, file), observe),
+          ))
       )
         scope = { workspace: scope.workspace, packageRoot: current };
-      workspaceScopes.set(current, scope);
+      directories.set(current, scope);
     }
     return scope;
   }
 
-  function isManifest(file: string, observe?: Observe): boolean {
-    const present = RuntimeFilesystem.isFile(file);
-    observe?.([file], present ? "file" : "missing");
-    return present;
+  function isFile(file: string, observe?: Observe): boolean {
+    if (observe === undefined) return RuntimeFilesystem.isFile(file);
+    const kind = observeWorkspaceInput(file, "");
+    observe([file], kind);
+    return kind === "file";
   }
 
   function readWorkspace(
     root: string,
     manifest: string,
-    observe?: Observe,
+    scopes: Scopes,
   ): Workspace | null {
+    const { observe } = scopes;
     try {
       const contents = fs.readFileSync(manifest, "utf8");
       if (observe !== undefined)
@@ -196,50 +221,46 @@ export namespace RuntimeProjectOwnership {
       if (patterns === null) return null;
       let members: Set<string> | undefined;
       let proof: ReturnType<typeof PnpmWorkspace.discoveryInputs> | undefined;
-      const prepareCandidates = () => {
-        if (proof === undefined) {
+      const prepareCandidates = (paths?: string[]) => {
+        const first = proof === undefined;
+        if (proof === undefined)
           proof = PnpmWorkspace.discoveryInputs(root, patterns);
-          if (proof !== null && observe !== undefined) {
-            for (const [parent, observation] of Object.entries(proof.entries))
-              observe([parent], observation);
-            for (const [directory, candidate] of Object.entries(
-              proof.candidates,
-            )) {
-              if (candidate.manifest)
-                observe(
-                  [
-                    path.join(
-                      candidate.physical ?? directory,
-                      candidate.manifest,
-                    ),
-                  ],
-                  "file",
-                );
-              else
-                for (const name of PnpmWorkspace.manifestNames)
-                  observe([path.join(directory, name)], "missing");
-              if (candidate.physical !== undefined)
-                observe([directory], "realpath:" + candidate.physical);
-            }
+        if (proof === null) return null;
+        if (first && observe)
+          for (const [parent, observation] of Object.entries(proof.entries))
+            observe([parent], observation);
+        const packages = (scopes.packages ??= new Map<string, boolean>());
+        for (const [directory, candidate] of Object.entries(proof.candidates)) {
+          const physical = candidate.physical ?? directory;
+          if (candidate.physical !== undefined) {
+            // A linked package can be under rootDir only by its lexical path.
+            paths?.push(physical);
+            if (directory !== physical) paths?.push(directory);
+            if (first) observe?.([directory], "realpath:" + physical);
           }
+          // Several links may select one physical package. Preserve each
+          // link witness and share the package boundary with source lookup.
+          if (
+            scopes.directories.get(physical) != null ||
+            packages.has(physical)
+          )
+            continue;
+          packages.set(physical, candidate.manifest !== undefined);
+          if (observe === undefined) continue;
+          if (candidate.manifest)
+            observe([path.join(physical, candidate.manifest)], "file");
+          else
+            for (const name of PnpmWorkspace.manifestNames)
+              observe([path.join(directory, name)], "missing");
         }
         return proof;
       };
       return {
         candidates() {
-          if (patterns.length === 0) return [root];
-          const bounded = prepareCandidates();
-          if (bounded === null) return null;
           const paths = [root];
-          // A linked package can be under rootDir only by its lexical path.
-          for (const [directory, { physical }] of Object.entries(
-            bounded.candidates,
-          )) {
-            if (physical === undefined) continue;
-            paths.push(physical);
-            if (directory !== physical) paths.push(directory);
-          }
-          return paths;
+          return patterns.length === 0 || prepareCandidates(paths) !== null
+            ? paths
+            : null;
         },
         members() {
           if (members === undefined) {
