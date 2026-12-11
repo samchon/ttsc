@@ -22,12 +22,13 @@ import (
 //
 //  1. Check a consumer that imports a sibling package source with its own
 //     tsconfig, with and without --workspace-projects.
-//  2. Delete the sibling's tsconfig and check again on the warm Program.
+//  2. Remove and restore the sibling's tsconfig and package manifest.
+//     Check each change on the warm Program.
 //  3. Break the consumer's lint config and check once more.
 //
 // @evidence contracts/testing.md#behavioral-verification Real residentCheckState cycles must report the sibling config and owner, keep the consumer's no-var rule off the delegated source, and report every consulted workspace input with its observation.
 // @evidence contracts/testing.md#independent-expectations The test writes the manifest bytes and hashes them itself; the expected config paths and kinds follow from the files it authored and deleted.
-// @evidence contracts/testing.md#distinguishing-cases A session without the flag lints the sibling with the consumer's rule; the same warm Program stops delegating once the sibling loses its config; a request failing before any report carries no earlier delegation.
+// @evidence contracts/testing.md#distinguishing-cases A session without the flag lints the sibling with the consumer's rule. The warm Program stops delegating when the sibling loses its config or package manifest, then picks up a newly created YAML manifest. A request failing before any report carries no earlier delegation.
 // @evidence contracts/testing.md#execution-ownership Drives residentCheckState in the Go test process against a temporary workspace; no daemon process or built binary is started.
 func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -40,7 +41,8 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "src", "main.ts"), `export { value } from "../../packages/api/src/index";`)
-  writeFile(t, filepath.Join(sibling, "package.json"), `{"name":"api"}`)
+  siblingManifest := filepath.Join(sibling, "package.json")
+  writeFile(t, siblingManifest, `{"name":"api"}`)
   siblingConfig := filepath.Join(sibling, "tsconfig.json")
   writeFile(t, siblingConfig, `{"files":["src/index.ts"]}`)
   writeFile(t, filepath.Join(sibling, "src", "index.ts"), `export var value = 1;`)
@@ -99,6 +101,23 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   writeFile(t, siblingConfig, `{"files":["src/index.ts"]}`)
   if again := state.run(base, state.apply(serveCheckRequest{})); len(again.WorkspaceConfigs) != 1 {
     t.Fatalf("restored sibling config must delegate again: %#v", again)
+  }
+  warmProgram := state.program
+  if err := os.Remove(siblingManifest); err != nil {
+    t.Fatal(err)
+  }
+  yamlManifest := filepath.Join(sibling, "package.yaml")
+  withoutManifest := state.run(base, state.apply(serveCheckRequest{}))
+  if withoutManifest.Status != 2 || !strings.Contains(withoutManifest.Stderr, "[no-var]") ||
+    len(withoutManifest.WorkspaceConfigs) != 0 ||
+    workspaceInputObservation(withoutManifest.WorkspaceInputs, yamlManifest) != "missing" {
+    t.Fatalf("a missing package manifest must return lint ownership to the consumer: %#v", withoutManifest)
+  }
+  writeFile(t, yamlManifest, "name: api\n")
+  withYAML := state.run(base, state.apply(serveCheckRequest{}))
+  if withYAML.Status != 0 || !slices.Equal(withYAML.WorkspaceConfigs, []string{expectedConfig}) ||
+    workspaceInputObservation(withYAML.WorkspaceInputs, yamlManifest) != "file" || state.program != warmProgram {
+    t.Fatalf("creating a YAML manifest must restore delegation on the warm Program: %#v", withYAML)
   }
   writeFile(t, filepath.Join(app, "lint.config.json"), "{ not json")
   broken := state.run(base, state.apply(serveCheckRequest{}))

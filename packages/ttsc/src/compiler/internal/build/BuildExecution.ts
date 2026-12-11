@@ -49,6 +49,7 @@ import type { RunBuildOptions } from "./RunBuildOptions";
 import { TsgoArguments } from "./TsgoArguments";
 import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
+import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
@@ -1602,9 +1603,7 @@ export namespace BuildExecution {
     execution: ReturnType<typeof resolveExecutionContext>,
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
-    let workspaceConfigs: Set<string> | undefined;
-    let workspaceOwner: string | undefined;
-    let workspaceInputs: Record<string, string> | undefined;
+    const workspace = new WorkspaceCheckReports();
     let out: TtscBuildResult = {
       diagnostics: [],
       status: 0,
@@ -1643,22 +1642,11 @@ export namespace BuildExecution {
         options.checkWorkspaceProjects !== undefined &&
           args.includes("--workspace-projects"),
       );
-      if (result.workspaceConfigs?.length) {
-        workspaceConfigs ??= new Set();
-        workspaceOwner ??= result.workspaceOwner;
-        for (const config of result.workspaceConfigs)
-          workspaceConfigs.add(config);
-      }
-      if (result.workspaceInputs !== undefined)
-        workspaceInputs = { ...workspaceInputs, ...result.workspaceInputs };
+      workspace.add(result);
       out = appendBuildOutput(out, result);
       if (out.status !== 0) break;
     }
-    if (workspaceInputs !== undefined)
-      options.onWorkspaceInputs?.(workspaceInputs);
-    return workspaceConfigs === undefined
-      ? out
-      : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
+    return workspace.finish(out, options);
   }
 
   /**

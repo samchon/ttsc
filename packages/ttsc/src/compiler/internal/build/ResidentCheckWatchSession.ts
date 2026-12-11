@@ -21,6 +21,7 @@ import { PassthroughFlags } from "./PassthroughFlags";
 import type { ResidentCheckWatchChange } from "./ResidentCheckWatchChange";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import { TsgoArguments } from "./TsgoArguments";
+import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
@@ -756,16 +757,7 @@ export class ResidentCheckWatchSession {
         request,
       );
 
-    let workspaceConfigs: Set<string> | undefined;
-    let workspaceOwner: string | undefined;
-    let workspaceInputs: Record<string, string> | undefined;
-    const finish = (): TtscBuildResult => {
-      if (workspaceInputs !== undefined)
-        options.onWorkspaceInputs?.(workspaceInputs);
-      return workspaceConfigs === undefined
-        ? out
-        : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
-    };
+    const workspace = new WorkspaceCheckReports();
     for (const { args, entryIndex, key, plugin } of checks) {
       this.assertOpen(generation);
       // A one-shot entry reports delegated workspace projects only through the
@@ -828,18 +820,11 @@ export class ResidentCheckWatchSession {
           fallback: () => oneShot({ ...timing, enabled: false }, ""),
         });
       }
-      if (result.workspaceConfigs?.length) {
-        workspaceConfigs ??= new Set();
-        workspaceOwner ??= result.workspaceOwner;
-        for (const config of result.workspaceConfigs)
-          workspaceConfigs.add(config);
-      }
-      if (result.workspaceInputs !== undefined)
-        workspaceInputs = { ...workspaceInputs, ...result.workspaceInputs };
+      workspace.add(result);
       out = appendBuildOutput(out, result);
-      if (result.status !== 0) return finish();
+      if (result.status !== 0) break;
     }
-    return finish();
+    return workspace.finish(out, options);
   }
 
   /**
