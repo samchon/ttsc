@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "@ttsc/test-banner",
-  "version": "0.39.8",
+  "version": "0.39.9",
   "description": "Unit tests for @ttsc/banner.",
   "type": "module",
   "scripts": {
