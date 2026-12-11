@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
-const { sampleTree, compareSamples, comparisonRows } = require("./workspace-metrics.cjs");
+const { measurementCache, sampleTree, compareSamples, comparisonRows } = require("./workspace-metrics.cjs");
 
 const repo = path.resolve(__dirname, "../../..");
 const launcher = (name) => path.join(repo, "packages/ttsc/lib/launcher", name + ".js");
@@ -188,7 +188,11 @@ async function runLane(root, lane, compatible, env, prime) {
 }
 
 async function run(fixture, logs, scratch) {
-  const summary = path.join(logs, fs.existsSync(path.join(logs, "sample-2-candidate")) ? "sample-2-candidate" : "", "summary.json");
+  const comparison = path.join(logs, "comparison.json");
+  const candidate = fs.existsSync(comparison)
+    ? JSON.parse(read(comparison)).runs.find((run) => run.variant === "candidate").output
+    : "";
+  const summary = path.join(logs, candidate, "summary.json");
   const { measures } = JSON.parse(read(summary));
   const configs = ["packages/human/tsconfig.json", ...measures.delegated].map((name) => path.resolve(fixture, name));
   assert.equal(configs.length, 5);
@@ -198,14 +202,8 @@ async function run(fixture, logs, scratch) {
   fs.mkdirSync(output, { recursive: true });
   const env = {
     ...process.env,
-    TTSC_NODE_BINARY: process.execPath,
-    TTSC_TTSX_BINARY: launcher("ttsx"),
-    TTSC_PNPM_WORKSPACE_HELPER: path.join(repo, "packages/ttsc/internal/pnpm-workspace.cjs"),
-    TTSC_CACHE_DIR: path.join(scratch, "cache"),
+    ...measurementCache(scratch),
   };
-  const command = path.join(scratch, "automovie-cost");
-  cp.execFileSync("go", ["build", "-o", command, path.join(__dirname, "automovie-cost.go")],
-    { cwd: repo, stdio: "inherit" });
   const reports = { identity: measures.identity, configs, runs: [], comparisons: [] };
   const lines = [
     "## Candidate workspace measurements",
@@ -229,42 +227,63 @@ async function run(fixture, logs, scratch) {
     reports.runs.push({ name, variant, report });
     console.log(name, variant, JSON.stringify(report));
   };
-  const modes = ["compiler", "disabled", "normal"];
-  let files;
-  const check = async (mode, profiles = "") => {
-    const { peak, idle, lines } = await measure(command, [mode, profiles, ...configs], fixture, env);
-    const result = JSON.parse(lines.at(-1));
-    assert.equal(result.programs, 5);
-    files ??= result.cold.Files;
-    assert.deepEqual(result.cold.Files, files);
-    assert.deepEqual(result.edit.Files, [files[0]]);
-    assert.deepEqual(result.revert.Files, [files[0]]);
-    assert.equal(result.cold.Errors, null);
-    assert.deepEqual(result.edit.Errors, [2322]);
-    assert.equal(result.revert.Errors, null);
-    return { ...result, peak, idle };
-  };
-  // Prime config executables and caches with the separate heap replays.
-  for (const mode of modes) {
-    const directory = path.join(output, mode);
-    fs.mkdirSync(directory, { recursive: true });
-    console.log("Profiling " + mode);
-    await check(mode, directory);
-    for (const phase of ["idle", "edit"]) {
-      const profile = path.join(directory, phase + ".heap.pb.gz");
-      const top = cp.execFileSync("go", ["tool", "pprof", "-top", "-sample_index=inuse_space", "-nodecount=20", profile]);
-      fs.writeFileSync(path.join(directory, phase + ".txt"), top);
+  // Keep independent measurements and their diagnostics when one cohort fails.
+  const failures = [];
+  const collect = async (name, measure) => {
+    try {
+      await measure();
+    } catch (cause) {
+      console.error(name, cause);
+      failures.push(new Error(name, { cause }));
     }
-  }
-  for (const mode of [...modes, ...modes.toReversed()]) record("AutoMovie", mode, await check(mode));
-  const costs = [
-    ...["cold", "edit", "revert"].map((phase) => milliseconds(phase, (r) => r[phase].CompilerMs + r[phase].LintMs)),
-    milliseconds("Cold compiler", (r) => r.cold.CompilerMs),
-    { ...milliseconds("Cold lint", (r) => r.cold.LintMs), allowZero: true },
-    peak, rss("Idle tree RSS", (r) => r.idle.totalKiB),
-  ];
-  compare("AutoMovie", "compiler", "disabled", costs);
-  compare("AutoMovie", "disabled", "normal", costs);
+  };
+  await collect("AutoMovie", async () => {
+    const command = path.join(scratch, "automovie-cost");
+    cp.execFileSync("go", ["build", "-o", command, path.join(__dirname, "automovie-cost.go")],
+      { cwd: repo, env, stdio: "inherit" });
+    const probeEnv = {
+      ...env,
+      TTSC_NODE_BINARY: process.execPath,
+      TTSC_TTSX_BINARY: launcher("ttsx"),
+      TTSC_PNPM_WORKSPACE_HELPER: path.join(repo, "packages/ttsc/internal/pnpm-workspace.cjs"),
+    };
+    const modes = ["compiler", "disabled", "normal"];
+    let files;
+    const check = async (mode, profiles = "") => {
+      const { peak, idle, lines } = await measure(command, [mode, profiles, ...configs], fixture, probeEnv);
+      const result = JSON.parse(lines.at(-1));
+      assert.equal(result.programs, 5);
+      files ??= result.cold.Files;
+      assert.deepEqual(result.cold.Files, files);
+      assert.deepEqual(result.edit.Files, [files[0]]);
+      assert.deepEqual(result.revert.Files, [files[0]]);
+      assert.equal(result.cold.Errors, null);
+      assert.deepEqual(result.edit.Errors, [2322]);
+      assert.equal(result.revert.Errors, null);
+      return { ...result, peak, idle };
+    };
+    // Prime config executables and caches with the separate heap replays.
+    for (const mode of modes) {
+      const directory = path.join(output, mode);
+      fs.mkdirSync(directory, { recursive: true });
+      console.log("Profiling " + mode);
+      await check(mode, directory);
+      for (const phase of ["idle", "edit"]) {
+        const profile = path.join(directory, phase + ".heap.pb.gz");
+        const top = cp.execFileSync("go", ["tool", "pprof", "-top", "-sample_index=inuse_space", "-nodecount=20", profile], { env });
+        fs.writeFileSync(path.join(directory, phase + ".txt"), top);
+      }
+    }
+    for (const mode of [...modes, ...modes.toReversed()]) record("AutoMovie", mode, await check(mode));
+    const costs = [
+      ...["cold", "edit", "revert"].map((phase) => milliseconds(phase, (r) => r[phase].CompilerMs + r[phase].LintMs)),
+      milliseconds("Cold compiler", (r) => r.cold.CompilerMs),
+      { ...milliseconds("Cold lint", (r) => r.cold.LintMs), allowZero: true },
+      peak, rss("Idle tree RSS", (r) => r.idle.totalKiB),
+    ];
+    compare("AutoMovie", "compiler", "disabled", costs);
+    compare("AutoMovie", "disabled", "normal", costs);
+  });
 
   lines.push(
     "The check fallback requests diagnostic timing. Its cost includes the extra reporting.",
@@ -273,36 +292,40 @@ async function run(fixture, logs, scratch) {
     "Edits change only the second transform config. Driver Program constructions and separate native check starts are recorded in samples.json.",
     "",
   );
-  emitPlugin(scratch);
   for (const lane of ["check", "emit", "ttsx", "unplugin", "metro"]) {
-    const measureLane = async (compatible, prime = false) => {
-      const root = fs.mkdtempSync(path.join(scratch, lane + "-"));
-      const trace = fs.mkdtempSync(path.join(scratch, "trace-"));
-      return runLane(root, lane, compatible, { ...env, TTSC_E2E_TRACE: trace }, prime);
-    };
-    const variants = lane === "check" ? ["diagnostics", "linked"] : ["mismatched", "matching"];
-    // Only check needs both binaries. The other lanes use the same host
-    // across both targets, and both adapters use the ttsx strip host.
-    if (lane === "check") await measureLane(false, true);
-    if (lane === "check" || lane === "emit" || lane === "ttsx") await measureLane(true, true);
-    for (const compatible of [false, true, true, false])
-      record(lane, variants[Number(compatible)], await measureLane(compatible));
-    const names = lane === "check" ? ["cold"] : phases;
-    const metrics = names.map((phase) => milliseconds(phase, (r) => r[phase]));
-    metrics.push(peak);
-    const counts = (name, read) => ({ name, read, unit: "count", allowZero: true });
-    if (lane === "check") {
-      metrics.push(counts("Driver constructions", (r) => r.programs), counts("Native check starts", (r) => r.checks));
-    } else {
-      for (const phase of names) metrics.push(counts(phase + " driver constructions", (r) => r.trace[phase].programs));
-    }
-    compare(lane, ...variants, metrics);
+    await collect(lane, async () => {
+      if (lane === "emit") emitPlugin(scratch);
+      const measureLane = async (compatible, prime = false) => {
+        const root = fs.mkdtempSync(path.join(scratch, lane + "-"));
+        const trace = fs.mkdtempSync(path.join(scratch, "trace-"));
+        return runLane(root, lane, compatible, { ...env, TTSC_E2E_TRACE: trace }, prime);
+      };
+      const variants = lane === "check" ? ["diagnostics", "linked"] : ["mismatched", "matching"];
+      // Only check needs both binaries. The other lanes use the same host
+      // across both targets, and both adapters use the ttsx strip host.
+      if (lane === "check") await measureLane(false, true);
+      if (lane === "check" || lane === "emit" || lane === "ttsx") await measureLane(true, true);
+      for (const compatible of [false, true, true, false])
+        record(lane, variants[Number(compatible)], await measureLane(compatible));
+      const names = lane === "check" ? ["cold"] : phases;
+      const metrics = names.map((phase) => milliseconds(phase, (r) => r[phase]));
+      metrics.push(peak);
+      const counts = (name, read) => ({ name, read, unit: "count", allowZero: true });
+      if (lane === "check") {
+        metrics.push(counts("Driver constructions", (r) => r.programs), counts("Native check starts", (r) => r.checks));
+      } else {
+        for (const phase of names) metrics.push(counts(phase + " driver constructions", (r) => r.trace[phase].programs));
+      }
+      compare(lane, ...variants, metrics);
+    });
   }
+  reports.failures = failures.map((failure) => failure.message);
   fs.writeFileSync(path.join(output, "samples.json"), JSON.stringify(reports, null, 2) + "\n");
   const text = lines.join("\n");
   fs.writeFileSync(path.join(output, "comparison.md"), text);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   console.log(text);
+  if (failures.length) throw new AggregateError(failures, "Workspace measurements failed");
 }
 
 if (require.main === module) {

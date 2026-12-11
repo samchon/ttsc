@@ -25,7 +25,7 @@ const { createRequire } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 
-const { sampleTree, compareSamples, fmt, change, comparisonRows } = require("./workspace-metrics.cjs");
+const { measurementCache, sampleTree, compareSamples, fmt, change, comparisonRows } = require("./workspace-metrics.cjs");
 
 const PROJECT = "packages/human";
 const CONFIG = "tsconfig.json";
@@ -98,7 +98,7 @@ const assert = (name, pass, detail) => {
   progress(`${pass === true ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
 
-main().then(
+runWatch().then(
   (code) => {
     process.exitCode = code;
   },
@@ -107,6 +107,19 @@ main().then(
     process.exitCode = 1;
   },
 );
+
+async function runWatch() {
+  // Comparison samples already have a private cache. A normal PR smoke
+  // test keeps its restored build cache, separate from the manual replay.
+  if (!profiling) return main();
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-automovie-profile-"));
+  try {
+    Object.assign(process.env, measurementCache(scratch));
+    return await main();
+  } finally {
+    fs.rmSync(scratch, { recursive: true });
+  }
+}
 
 async function main() {
   const config = path.join(project, CONFIG);
@@ -218,14 +231,7 @@ function compare(releaseFixture, candidateFixture, directory, version) {
     const variants = [
       { name: "release", fixture: releaseFixture, release: version },
       { name: "candidate", fixture: candidateFixture, release: "" },
-    ].map((variant) => {
-      const cache = path.join(scratch, variant.name, "cache");
-      const temp = path.join(scratch, variant.name, "build");
-      const plugin = path.join(scratch, variant.name, "plugin");
-      fs.mkdirSync(cache, { recursive: true });
-      fs.mkdirSync(temp, { recursive: true });
-      return { ...variant, cache, temp, plugin };
-    });
+    ].map((variant) => ({ ...variant, cache: measurementCache(path.join(scratch, variant.name)) }));
     const order = [...variants, ...variants.toReversed()];
     const runs = order.map((variant, index) => {
       const output = path.join(root, `sample-${index + 1}-${variant.name}`);
@@ -234,11 +240,8 @@ function compare(releaseFixture, candidateFixture, directory, version) {
           ...env,
           TTSC_AUTOMOVIE_RELEASE: variant.release,
           TTSC_AUTOMOVIE_COMPARE_SAMPLE: "1",
-          TTSC_CACHE_DIR: variant.plugin,
+          ...variant.cache,
           TTSC_GO_BINARY: go,
-          TTSC_GO_CACHE_DIR: variant.cache,
-          GOCACHE: variant.cache,
-          GOTMPDIR: variant.temp,
         },
         stdio: "inherit",
       });

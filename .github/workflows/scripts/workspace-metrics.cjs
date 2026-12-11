@@ -1,6 +1,16 @@
 "use strict";
 
 const fs = require("node:fs");
+const path = require("node:path");
+
+/** One variant's runs share native builds but never another variant's objects. */
+function measurementCache(root) {
+  const cache = path.join(root, "cache");
+  const temp = path.join(root, "build");
+  fs.mkdirSync(cache, { recursive: true });
+  fs.mkdirSync(temp, { recursive: true });
+  return { TTSC_CACHE_DIR: path.join(root, "plugin"), TTSC_GO_CACHE_DIR: cache, GOCACHE: cache, GOTMPDIR: temp };
+}
 
 /** Every descendant of `root` with its resident set size, from /proc. */
 function sampleTree(root) {
@@ -71,4 +81,4 @@ function comparisonRows(values) {
     `| ${name} (${unit}) | ${spread(base, before)} | ${spread(current, after)} | ${change(base, current)} |`);
 }
 
-module.exports = { sampleTree, compareSamples, fmt, change, comparisonRows };
+module.exports = { measurementCache, sampleTree, compareSamples, fmt, change, comparisonRows };

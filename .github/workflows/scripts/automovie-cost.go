@@ -20,6 +20,7 @@ import (
 type project struct {
   config string
   session *driver.Session
+  lint *linthost.LoadedProgramCheckState
   args []string
 }
 
@@ -44,11 +45,11 @@ func (p project) check(result *cycle, start time.Time) {
   }
   result.CompilerMs += elapsed(start)
   result.Files = append(result.Files, len(program.TSProgram.SourceFiles()))
-  if p.args == nil {
+  if p.lint == nil {
     return
   }
   start = time.Now()
-  lint, err := linthost.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, program.FS, p.args)
+  lint, err := p.lint.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, program.FS, p.args)
   if err != nil {
     panic(fmt.Errorf("%s: %w", p.config, err))
   }
@@ -101,6 +102,9 @@ func main() {
     defer session.Close()
     p := project{config: config, session: session}
     if mode != "compiler" {
+      // Match a resident registration. The edit and revert must see this
+      // project's validated rules, file results and workspace discovery.
+      p.lint = &linthost.LoadedProgramCheckState{}
       p.args = []string{"--cwd", cwd, "--tsconfig", config, "--plugins-json", manifest, "--workspace-projects"}
     }
     p.check(&cold, start)
