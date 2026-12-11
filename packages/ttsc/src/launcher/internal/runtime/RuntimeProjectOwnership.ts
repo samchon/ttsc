@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
+import { realPath } from "./realPath";
 
 /**
  * Physical installed-source and owning-project authority for runtime loading.
@@ -22,6 +24,84 @@ export namespace RuntimeProjectOwnership {
     boundary?: string;
   }
   const cache = new Map<string, Lookup>();
+
+  /** The local package namespace inside one pnpm workspace. */
+  interface WorkspaceScope {
+    workspace: string;
+    packageRoot: string | null;
+  }
+
+  const workspaceScopes = new Map<string, WorkspaceScope | null>();
+  const preparedScopes = new Map<string, WorkspaceScope | null>();
+
+  /**
+   * Whether a checked build from `tsconfig` crosses into another local package
+   * with its own compiler config. `real` is the physical source path. Package
+   * and workspace boundaries are stable for the runtime process.
+   *
+   * @evidence contracts/common.md#principled-implementation Both sides must share the same pnpm root, the source must cross a package boundary, and its nearest compiler config must be within that package.
+   * @evidence contracts/common.md#clear-and-simple-design This predicate owns the exception to checked build selection. The ordinary dependency lane still resolves project references and builds its own output.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical installed boundaries, package manifests and actual nearest configs drive selection without predicting plugin output.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
+   * @evidence contracts/portability.md#os-neutral-implementation Native realpath and path traversal preserve case and alias behavior. Relative containment uses the shared native path predicate.
+   * @evidence contracts/performance.md#efficient-algorithms The scope walk shares each visited suffix. Only a cross-package candidate consults the nearest config lookup.
+   * @evidence contracts/performance.md#reuse-equivalent-work Cached directories and prepared config scopes share stable runtime package observations. Nearest config selection retains its own validation.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config with no additional handles.
+   */
+  export function hasWorkspaceDependencyConfig(
+    real: string,
+    tsconfig: string,
+  ): boolean {
+    let prepared = preparedScopes.get(tsconfig);
+    if (prepared === undefined) {
+      prepared = workspaceScope(realPath(path.dirname(tsconfig)));
+      preparedScopes.set(tsconfig, prepared);
+    }
+    if (prepared === null) return false;
+    const source = workspaceScope(path.dirname(real));
+    if (
+      source === null ||
+      source.workspace !== prepared.workspace ||
+      source.packageRoot === null ||
+      source.packageRoot === prepared.packageRoot
+    )
+      return false;
+    const ownConfig = nearestTsconfig(real);
+    return (
+      ownConfig !== null &&
+      !isOutsideRelativePath(path.relative(source.packageRoot, ownConfig))
+    );
+  }
+
+  function workspaceScope(directory: string): WorkspaceScope | null {
+    const visited: string[] = [];
+    let scope: WorkspaceScope | null = null;
+    for (let current = directory; ; current = path.dirname(current)) {
+      const cached = workspaceScopes.get(current);
+      if (cached !== undefined) {
+        scope = cached;
+        break;
+      }
+      visited.push(current);
+      if (isInstalledDirectory(current)) break;
+      if (RuntimeFilesystem.isFile(path.join(current, "pnpm-workspace.yaml"))) {
+        scope = { workspace: current, packageRoot: null };
+        break;
+      }
+      if (path.dirname(current) === current) break;
+    }
+    for (let index = visited.length - 1; index >= 0; --index) {
+      const current = visited[index]!;
+      if (
+        scope !== null &&
+        RuntimeFilesystem.isFile(path.join(current, "package.json"))
+      ) {
+        scope = { workspace: scope.workspace, packageRoot: current };
+      }
+      workspaceScopes.set(current, scope);
+    }
+    return scope;
+  }
 
   /**
    * Whether a physical source path passes through an installed directory. A

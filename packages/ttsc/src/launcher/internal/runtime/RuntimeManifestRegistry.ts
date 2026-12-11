@@ -137,24 +137,28 @@ export namespace RuntimeManifestRegistry {
    * caller resolved for the module it is loading, and that emit.
    *
    * A manifest's prepared root is matched first, by its recorded source, so a
-   * root keeps precedence over other preparations. Every match, including that
-   * root, requires the ownership index's actual compiler output-to-source
+   * root keeps precedence over other preparations. The optional predicate
+   * qualifies output from other roots. Every match, including the prepared
+   * root, root, requires the ownership index's actual compiler output-to-source
    * observations and physical source identity. A file no manifest compiled gets
    * `null` and belongs to another lane, however many emitted files share its
    * name. Producer observations and immutable emit are trusted preparation
    * premises, not authenticated current contents; unavailable or ambiguous
    * provenance and native identity failures can throw rather than return null.
    *
-   * @evidence contracts/common.md#principled-implementation A prepared entry gets first ownership lookup, but every match must come from actual emitted-source observations in its build index; neither recorded entry filenames nor matching output stems prove source membership.
+   * @evidence contracts/common.md#principled-implementation A prepared entry gets first ownership lookup. Other matches also pass the caller's qualification. Every match requires actual emitted-source observations in its build index.
    * @evidence contracts/common.md#clear-and-simple-design Two explicit passes separate entry precedence from general build ownership, with one index helper owning memoized reverse mapping.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No basename fallback or unchecked-file substitution stands in for proof that a selected manifest compiled the requested source.
    * @evidence contracts/common.md#meaningful-documentation Native prose states prepared-entry precedence, trusted preparation premises, null lane selection and possible provenance/native identity exceptions without certifying current contents.
    * @evidence contracts/portability.md#os-neutral-implementation The caller's one physical resolution is compared with each prepared root's own, resolved once per manifest, and with the compiler's captured source coordinates in EmitOwnershipIndex; filename existence and OS-name case folding cannot certify ownership.
-   * @evidence contracts/performance.md#efficient-algorithms Two manifest passes enforce precedence without sorting; a lookup performs no native path resolution, because the caller resolved the module once and each prepared root is resolved once per manifest. First use constructs each index from output/provenance/refusal entries with native output identity observations; inherited read/snapshot costs also apply before the passes. Later queries reuse that association index, not its native alias observations.
+   * @evidence contracts/performance.md#efficient-algorithms Two manifest passes enforce precedence without sorting. The filter runs only for matching build output in the second pass. First use constructs each index from output and provenance entries. Later queries reuse the index and reobserve its native aliases.
    * @evidence contracts/performance.md#reuse-equivalent-work Immutable prepared emit permits one preindexed association record per manifest across import specifiers; query aliases remain fresh and a newly prepared build supplies a distinct manifest identity.
    * @evidence contracts/performance.md#bound-retention-and-release-resources WeakMap indexes follow retained manifest objects; this registry instance keeps registered snapshots and their association/refusal text without eviction while reachable. Current alias observations are call-local rather than a queried-spelling history; artifact storage and immutable-retention policy belong to preparation owners.
    */
-  export function findEntryEmit(real: string): {
+  export function findEntryEmit(
+    real: string,
+    accept: (manifest: RuntimeManifest) => boolean = () => true,
+  ): {
     /** Proven owning output; a later missing file remains an output read error. */
     emittedFile: string;
 
@@ -182,7 +186,7 @@ export namespace RuntimeManifestRegistry {
     }
     for (const candidate of manifests) {
       const emitted = ownershipIndex(candidate).findPhysical(real);
-      if (emitted !== null) {
+      if (emitted !== null && accept(candidate)) {
         return {
           emittedFile: emitted,
           manifest: candidate,
@@ -322,6 +326,12 @@ export namespace RuntimeManifestRegistry {
         return false;
       }
     }
+    if (
+      manifest.tsconfig !== undefined &&
+      (typeof manifest.tsconfig !== "string" ||
+        !path.isAbsolute(manifest.tsconfig))
+    )
+      return false;
     if (
       manifest.outputs !== undefined &&
       (!Array.isArray(manifest.outputs) ||

@@ -270,6 +270,13 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             launcher: sdk.installedTtsx,
             retain,
           });
+          const { case_installed_runtime_workspace_transforms } =
+            await import("../boundaries/case_installed_runtime_workspace_transforms");
+          case_installed_runtime_workspace_transforms({
+            project,
+            launcher: sdk.installedTtsx,
+            retain,
+          });
         });
         await run("runtime.workspace-type-gate", async () => {
           const {

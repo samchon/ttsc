@@ -49,6 +49,7 @@ function prepareEntry(filename: string): RuntimeManifest {
     emittedSourceProofFailures: execution.emittedSourceProofFailures,
     entryFile: execution.entryFile,
     entrySource: execution.entrySource,
+    tsconfig: execution.tsconfig,
     outputs: execution.outputs,
     moduleOptions: execution.moduleOptions,
     orphanCacheDir: execution.orphanCacheDir,
