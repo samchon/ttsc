@@ -4,11 +4,10 @@
 // TTSC_WATCH_DEBUG_INPUTS transcript.
 //
 // Usage: node automovie-watch.cjs <automovie checkout> <log directory> [--profile]
-// Profile mode replays the workload on Linux and captures lint's CPU profile
-// and its live Go heap at the two settled boundaries.
+// Profile mode replays a lint-only fixture on Linux and captures lint's CPU
+// profile and its live Go heap at the two settled boundaries.
 //
-// `packages/human` is the only automovie package that loads typia, beside
-// `@ttsc/lint`, and it delegates other workspace projects (#2012). A root
+// `packages/human` loads typia alongside `@ttsc/lint`. A root
 // watch of automovie needs about 26 GB; this one fits the runner's memory.
 //
 // Every expectation below is derived from the launcher's code on the branch it
@@ -33,6 +32,8 @@ const EDIT_TARGET = "src/index.ts";
 const LINT = "@ttsc/lint";
 const EVIDENCE = "@ttsc/evidence";
 const TYPIA = "typia";
+const lintOnly = process.env.AUTOMOVIE_LINT_ONLY === "true";
+const sharedHost = !lintOnly && !process.env.TTSC_AUTOMOVIE_RELEASE;
 const producerRoot = path.resolve(__dirname, "../../..");
 
 /** Generous bounds; a slower run fails by timeout instead of hanging the job. */
@@ -51,15 +52,14 @@ const RSS_BUDGET_KIB = 12 * 1024 * 1024;
  * An edit cycle's host time over that host's first, cold cycle. The cold
  * cycle loads and checks the whole Program; an edit re-checks only what the
  * edit affects (#2011). The first runs measured 0.20 to 0.23 for lint, and a
- * whole re-check costs about twice that. typia's resident host is typia's own
- * `check-serve`, which re-diagnoses its whole Program each cycle, so no ratio
- * bounds it.
+ * whole re-check costs about twice that. A shared host reports only the
+ * combined cycle, so this lint-only bound applies to separate lint replies.
  */
 const MAX_EDIT_RATIO = { [LINT]: 0.35 };
 
 const arguments_ = process.argv.slice(2);
-if (arguments_[0] === "--pin-release" && arguments_.length === 3) {
-  pinRelease(arguments_[1], arguments_[2]);
+if (arguments_[0] === "--pin" && [2, 3].includes(arguments_.length)) {
+  pinFixture(arguments_[1], arguments_[2]);
   return;
 }
 if (arguments_[0] === "--compare" && arguments_.length === 5) {
@@ -70,12 +70,16 @@ const [automovieArgument, logArgument, option, ...extra] = arguments_;
 if (!automovieArgument || !logArgument || (option !== undefined && option !== "--profile") || extra.length !== 0) {
   console.error([
     "usage: automovie-watch.cjs <fixture> <log directory> [--profile]",
-    "       automovie-watch.cjs --pin-release <fixture> <version>",
+    "       automovie-watch.cjs --pin <fixture> [release version]",
     "       automovie-watch.cjs --compare <release fixture> <candidate fixture> <log directory> <version>",
   ].join("\n"));
   process.exit(2);
 }
 const profiling = option === "--profile";
+if (profiling && !lintOnly) {
+  console.error("AutoMovie profiling requires a standalone lint host. Set AUTOMOVIE_LINT_ONLY=true for a lint-only fixture.");
+  process.exit(2);
+}
 if (profiling && process.platform !== "linux") {
   console.error("AutoMovie watch profiling requires Linux.");
   process.exit(2);
@@ -186,6 +190,8 @@ function verifyInstallation() {
   const compilerModule = fs.readFileSync(path.join(ttscRoot, "go.mod"), "utf8")
     .match(/^\s*github\.com\/microsoft\/typescript-go\s+(\S+)/m)?.[1];
   if (!compilerModule) throw new Error("installed ttsc does not pin the TypeScript-Go module");
+  const hasTypia = fs.existsSync(path.join(project, "node_modules", TYPIA));
+  if (lintOnly && hasTypia) throw new Error("lint-only fixture still installs typia in packages/human");
   const identity = {
     revision,
     profiling,
@@ -195,12 +201,14 @@ function verifyInstallation() {
     ttsc: ttsc.version,
     lint: lint.version,
     evidence: evidence.version,
-    typia: manifest(installed(TYPIA)).version,
+    typia: hasTypia ? manifest(installed(TYPIA)).version : null,
     typescript: manifest(installed("typescript")).version,
     node: process.version,
     go: cp.execFileSync(process.env.TTSC_GO_BINARY || "go", ["version"], { cwd: project, encoding: "utf8" }).trim(),
   };
-  progress(`ttsc ${revision} from ${ttscRoot}`);
+  const expected = lintOnly ? null : typiaVersion(release);
+  if (identity.typia !== expected) throw new Error(`expected typia@${expected}, installed ${identity.typia}`);
+  progress(`ttsc ${revision} from ${ttscRoot}, typia ${identity.typia}`);
   return { launcher: path.join(ttscRoot, ttsc.bin.ttsc), identity };
 }
 
@@ -212,15 +220,28 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-/** Override only the compiler packages replaced by the candidate's tarballs. */
-function pinRelease(fixture, version) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected an exact release version, got ${version}`);
-  const YAML = createRequire(path.join(producerRoot, "packages/evidence/package.json"))("yaml");
+function workspaceYaml() {
+  return createRequire(path.join(producerRoot, "packages/evidence/package.json"))("yaml");
+}
+
+/** Compare the last separate host with the version selected by this checkout. */
+function typiaVersion(release) {
+  if (release) return "15.5.0";
+  const lock = workspaceYaml().parse(fs.readFileSync(path.join(producerRoot, "pnpm-lock.yaml"), "utf8"));
+  return lock.catalogs.samchon.typia.version;
+}
+
+function pinFixture(fixture, version) {
+  const YAML = workspaceYaml();
   const workspaceFile = path.join(fixture, "pnpm-workspace.yaml");
   const workspace = YAML.parseDocument(fs.readFileSync(workspaceFile, "utf8"));
   if (workspace.errors.length !== 0) throw workspace.errors[0];
-  for (const name of ["ttsc", LINT, EVIDENCE, "@ttsc/unplugin", `@ttsc/${process.platform}-${process.arch}`])
-    workspace.setIn(["overrides", name], version);
+  workspace.setIn(["overrides", TYPIA], typiaVersion(version));
+  if (version !== undefined) {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected an exact release version, got ${version}`);
+    for (const name of ["ttsc", LINT, EVIDENCE, "@ttsc/unplugin", `@ttsc/${process.platform}-${process.arch}`])
+      workspace.setIn(["overrides", name], version);
+  }
   fs.writeFileSync(workspaceFile, workspace.toString());
 }
 
@@ -290,7 +311,7 @@ function describeComparison(runs) {
   const delegatedByVariant = new Map();
   for (const { variant, report, output } of runs) {
     const current = report.measures.identity;
-    const differing = ["fixture", "lockfile", "compilerModule", "typia", "typescript", "node", "go"]
+    const differing = ["fixture", "lockfile", "compilerModule", "typescript", "node", "go"]
       .filter((key) => current[key] !== identity[key]);
     if (current.profiling || differing.length !== 0)
       throw new Error(`${output}: incomparable watch input (${differing.join(", ") || "profiled"})`);
@@ -321,7 +342,10 @@ function describeComparison(runs) {
     })),
   ];
   const values = compareSamples(metrics, release, candidate);
-  const label = (group) => group[0].report.measures.identity.revision;
+  const label = (group) => {
+    const { revision, typia } = group[0].report.measures.identity;
+    return `${revision} with typia ${typia}`;
+  };
   const checks = ["Cold one-shot, including plugin builds", "Warm one-shot"].map((name, index) => ({
     name,
     before: release[index].report.measures.oneShot.durationMs / 1000,
@@ -333,11 +357,12 @@ function describeComparison(runs) {
     "## AutoMovie release comparison",
     "",
     `Release \`${label(release)}\`, candidate \`${label(candidate)}\`, fixture \`${identity.fixture}\`.`,
-    `TypeScript-Go \`${identity.compilerModule}\`, Node \`${identity.node}\`, Go \`${identity.go}\`, and typia \`${identity.typia}\`.`,
+    `TypeScript-Go \`${identity.compilerModule}\`, Node \`${identity.node}\`, Go \`${identity.go}\`.`,
     "",
     "Two runs per revision on one runner in release, candidate, candidate, release order.",
     "Each revision starts with empty native binary and Go object caches. Go module downloads are shared.",
     "Each watch starts with a fresh Program after a one-shot check warms its plugin executables.",
+    "The release answers lint and typia separately. The candidate's first reply includes both checks.",
     "",
     "| One-shot check (s) | Release | Candidate | Change |",
     "| --- | --- | --- | --- |",
@@ -525,10 +550,7 @@ class WatchSession {
 
   async captureHeap(label) {
     const lintReplies = this.events.filter((event) => event.kind === "reply" && event.data.plugin === LINT);
-    const targetReplies = lintReplies.length !== 0
-      ? lintReplies
-      : this.events.filter((event) => event.kind === "reply" && event.data.plugin === TYPIA);
-    const lintPids = new Set(targetReplies.map((event) => event.data.pid));
+    const lintPids = new Set(lintReplies.map((event) => event.data.pid));
     const hosts = sampleTree(this.child.pid).processes.filter((entry) => lintPids.has(entry.pid));
     if (hosts.length !== 1) throw new Error(`${label}: expected one live lint host, found ${hosts.length}`);
     const [{ pid, rssKiB }] = hosts;
@@ -745,44 +767,28 @@ function analyze(watch, measures) {
   const reported = new Set(startup.events.filter((e) => e.kind === "membership").map((e) => e.data.project));
   const delegated = [...reported].filter((file) => !roots.has(file));
   measures.delegated = delegated.map((file) => path.relative(automovie, file));
-  const isRelease = Boolean(process.env.TTSC_AUTOMOVIE_RELEASE);
   assert("startup: one build", startup.markers.length === 1 && startup.events.filter((e) => e.kind === "rebuilding").length === 1,
     `${startup.markers.length} markers`);
   assert("startup: no project listed", listings.size === 0, JSON.stringify(measures.listings));
   assert("startup: root project's membership came from its check", [...reported].some((file) => roots.has(file)),
     [...reported].map((file) => path.relative(automovie, file)).join(", "));
-  if (isRelease) {
-    assert("startup: delegated workspace projects reached", delegated.length !== 0, measures.delegated.join(", "));
-  } else {
-    assert("startup: single-Program workspace check (no delegated projects)",
-      delegated.length === 0 && reported.size === 1,
-      delegated.length === 0 ? "0 delegated" : measures.delegated.join(", "));
-  }
-  const byProject = countBy(startup.replies.map(projectKey));
+  assert("startup: single-Program workspace check (no delegated projects)",
+    delegated.length === 0 && reported.size === 1,
+    delegated.length === 0 ? "0 delegated" : measures.delegated.join(", "));
+  const hosts = sharedHost ? [TYPIA] : lintOnly ? [LINT] : [LINT, TYPIA];
   const lintReplies = startup.replies.filter((e) => e.data.plugin === LINT);
   const lintPids = new Set(lintReplies.map((e) => e.data.pid));
-  const lintProjects = new Set(lintReplies.map((e) => e.data.tsconfig));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
-  const sharedHost = !isRelease && lintPids.size === 0 && typiaPids.size === 1;
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
   measures.startupPrograms = {};
   for (const { data } of startup.replies)
     measures.startupPrograms[data.plugin] = (measures.startupPrograms[data.plugin] ?? 0) + data.programLoads;
   measures.startupChecks = startup.replies.length;
-  assert("startup: each resident project checked once", [...byProject.values()].every((count) => count === 1),
-    JSON.stringify(Object.fromEntries(byProject)));
-  if (sharedHost) {
-    assert("startup: single shared resident host answers root project",
-      startup.replies.length === 1 && roots.has(startup.typia?.data.tsconfig),
-      `${startup.replies.length} replies, tsconfig=${startup.typia?.data.tsconfig}`);
-  } else {
-    assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
-      startup.rootLint?.data.tsconfig);
-    assert("startup: one lint host serves every reported project",
-      lintPids.size === 1 && lintProjects.size === reported.size,
-      `${lintPids.size} lint hosts, ${lintProjects.size} lint projects, ${reported.size} reported projects`);
-    assert("startup: one typia host", typiaPids.size === 1, `${typiaPids.size}`);
-  }
+  assert(`startup: each root host answers once in order (${hosts.join(" + ")})`,
+    startup.replies.length === hosts.length &&
+      new Set(startup.replies.map(({ data }) => data.pid)).size === hosts.length &&
+      startup.replies.every(({ data }, index) => data.plugin === hosts[index] && roots.has(data.tsconfig)),
+    startup.replies.map(({ data }) => `${data.plugin}@${data.tsconfig}`).join(", "));
   assert("startup: each host loaded its Program once",
     startup.replies.every((event) => event.data.programLoads === 1 && event.data.reused === false), "");
   const baseline = measures.oneShot;
@@ -797,13 +803,12 @@ function analyze(watch, measures) {
   // These boundaries are observations in the launcher transcript. A span
   // includes all work between its two events, including transport and I/O.
   const membership = startup.events.find((event) => event.kind === "membership");
-  const firstReply = startup.rootLint ?? startup.typia;
+  const firstReply = startup.replies[0];
   const lastReply = startup.replies.at(-1);
   measures.startupStagesMs = {
     "Launch to watching": measures.watchingMs,
-    "Watching to root lint reply": firstReply?.at - watch.spawnedAt - measures.watchingMs,
-    "Root lint to typia reply": sharedHost ? 0 : startup.durations[TYPIA],
-    "Typia to final delegated reply": lastReply?.at - (startup.typia ?? firstReply)?.at,
+    "Watching to first host reply": firstReply?.at - watch.spawnedAt - measures.watchingMs,
+    "Additional host replies": lastReply?.at - firstReply?.at,
     "Final reply to first membership": membership?.at - lastReply?.at,
     "First membership to marker": startup.firstMarker?.at - membership?.at,
   };
@@ -826,7 +831,7 @@ function analyze(watch, measures) {
     assert(`${label}: cycle carries only the edited source`,
       change.reload !== true && change.invalidate !== true && change.changed?.length === 1 && targets.has(change.changed[0]),
       JSON.stringify(change));
-    const expected = sharedHost ? [TYPIA] : edit.expect === "TS2322" ? [LINT] : [LINT, TYPIA];
+    const expected = edit.expect === "TS2322" ? hosts.slice(0, 1) : hosts;
     const plugins = cycle.replies.map((event) => event.data.plugin);
     edit.replies = plugins.length;
     // A failing check host ends the cycle's checks, so typia keeps the change
@@ -912,7 +917,7 @@ function report(watch, measures) {
     "",
     `Scope: \`${PROJECT}/${CONFIG}\`, \`ttsc --watch --noEmit\`.`,
     `Edit target: \`${PROJECT}/${EDIT_TARGET}\`.`,
-    `Revision: \`${measures.identity.revision}\`. Fixture: \`${measures.identity.fixture}\`.`,
+    `Revision: \`${measures.identity.revision}\`. Fixture: \`${measures.identity.fixture}\`. Typia: \`${measures.identity.typia ?? "absent"}\`.`,
     "",
     "| Measure | Value |",
     "| --- | --- |",
@@ -932,7 +937,7 @@ function report(watch, measures) {
     `| Startup resident hosts | ${JSON.stringify(measures.startupReplies ?? {})} |`,
     `| Startup Programs | ${JSON.stringify(measures.startupPrograms ?? {})} |`,
     "",
-    "| Cycle | lint | typia | Resident checks | Listings | Unnamed refreshes |",
+    `| Cycle | lint | ${sharedHost ? "typia + lint" : "typia"} | Resident checks | Listings | Unnamed refreshes |`,
     "| --- | --- | --- | --- | --- | --- |",
     `| startup | ${seconds(measures.startupDurations?.[LINT])} | ${seconds(measures.startupDurations?.[TYPIA])} | ${
       measures.startupChecks ?? "n/a"
