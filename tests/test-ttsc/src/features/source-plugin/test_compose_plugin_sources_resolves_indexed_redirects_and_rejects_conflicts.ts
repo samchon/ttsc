@@ -105,7 +105,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
   const contribTarget: ITtscPlugin = {
     name: "shared-target",
     source: "/src/shared",
-    contributors: [{ module: "example.com/c", source: "/src/c" }],
+    contributors: [{ name: "contrib_c", source: "/src/c" }],
   };
   assert.throws(
     () =>
