@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:
       AUTOMOVIE_FIXTURE: db8bca053c840840fd15e6354cd0fc0e4eec9593
-      AUTOMOVIE_RELEASE: 0.39.8
+      AUTOMOVIE_RELEASE: 0.39.9
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
