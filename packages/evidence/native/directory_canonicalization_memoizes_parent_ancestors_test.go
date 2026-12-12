@@ -84,8 +84,14 @@ func TestDirectoryCanonicalizationMemoizesParentAncestors(t *testing.T) {
       t.Fatalf("resolveDirectory(%q) = %q, want %q", dir, got, want)
     }
   }
-  if count := counter.lstats[filepath.Clean(shared)]; count > 1 {
-    t.Fatalf("expected shared ancestor %q to be Lstat-checked at most once, got %d", shared, count)
+  sharedProbes := 0
+  for probed, count := range counter.lstats {
+    if filepath.Base(probed) == "shared" {
+      sharedProbes += count
+    }
+  }
+  if sharedProbes > 1 {
+    t.Fatalf("expected shared ancestor %q to be Lstat-checked at most once across all path spellings, got %d (%v)", shared, sharedProbes, counter.lstats)
   }
 
   link := filepath.Join(root, "linked-alpha")
@@ -94,6 +100,15 @@ func TestDirectoryCanonicalizationMemoizesParentAncestors(t *testing.T) {
     want := canonicalTypeScriptDirectory(link, evidenceInputReader{})
     if got != want {
       t.Fatalf("resolveDirectory(%q) = %q, want %q", link, got, want)
+    }
+  }
+
+  broken := filepath.Join(shared, "broken-link")
+  if err := os.Symlink(filepath.Join(root, "nonexistent-target"), broken); err == nil {
+    got := paths.resolveDirectory(broken)
+    want := canonicalTypeScriptDirectory(broken, evidenceInputReader{})
+    if got != want {
+      t.Fatalf("resolveDirectory(%q) = %q, want %q", broken, got, want)
     }
   }
 }

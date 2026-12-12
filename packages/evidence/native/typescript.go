@@ -290,13 +290,22 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
       // Go's Lstat reports IsDir()==false for both POSIX symlinks (ModeSymlink)
       // and Windows directory junctions (ModeIrregular), so a true answer
       // proves the leaf itself is a real directory with no link to follow.
-      if info, err := paths.inputs.Lstat(candidate); err == nil && info.IsDir() {
-        if evaluated, err := paths.inputs.EvalSymlinks(candidate); err == nil {
+      info, err := paths.inputs.Lstat(candidate)
+      if err == nil && info.IsDir() {
+        if evaluated, evalErr := paths.inputs.EvalSymlinks(candidate); evalErr == nil {
           resolved := filepath.ToSlash(evaluated)
           paths.directories[cleaned] = resolved
           paths.settledDirs[cleaned] = true
           return resolved
         }
+      } else if err != nil && os.IsNotExist(err) {
+        // The leaf itself is absent (not a broken link, which Lstat returns with
+        // err == nil). Because parentResolved is already settled and canonical,
+        // joining the missing leaf matches canonicalTypeScriptDirectory without
+        // re-walking settled ancestors.
+        resolved := filepath.ToSlash(candidate)
+        paths.directories[cleaned] = resolved
+        return resolved
       }
     }
   }

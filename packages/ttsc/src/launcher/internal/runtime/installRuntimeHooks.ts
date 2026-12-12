@@ -941,8 +941,10 @@ function loadJavaScript(
     RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire();
   // When Node already keeps full native require and require.resolve consults
   // public hooks, CommonJsRuntimeSource adaptation is a no-op; pass through
-  // without reading, parsing or rewriting every loaded CommonJS module.
-  if (keepsRequire && nativeRequireResolveHooks) return loaded;
+  // without reading, parsing or rewriting every loaded CommonJS module (except
+  // reading source to emit the opt-in E2E trace when TTSC_E2E_TRACE is set).
+  if (keepsRequire && nativeRequireResolveHooks && !process.env.TTSC_E2E_TRACE)
+    return loaded;
   const source =
     typeof loaded.source === "string"
       ? loaded.source
@@ -950,6 +952,15 @@ function loadJavaScript(
         ? Buffer.from(loaded.source as Uint8Array).toString("utf8")
         : readFileOrNull(filename);
   if (source === null) return loaded;
+  if (keepsRequire && nativeRequireResolveHooks) {
+    E2ETrace.runtimePreparation(
+      source,
+      filename,
+      loaded.format,
+      "ttsx-commonjs-javascript-load",
+    );
+    return loaded;
+  }
   if (keepsRequire || servesCommonJsFromSource(url)) {
     const preparedSource = inlineServedSourceMap(source, filename, filename);
     if (process.env.TTSC_E2E_TRACE)
