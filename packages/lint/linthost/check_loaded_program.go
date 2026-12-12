@@ -123,7 +123,7 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
 }
 
 func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
-  live := prog.tsProgram.SourceFiles()
+  live := &liveSourceFiles{files: prog.tsProgram.SourceFiles()}
   s.fileCache.prune(live)
   for config, sibling := range s.siblings {
     if _, reached := prog.reachedSiblings[config]; !reached {

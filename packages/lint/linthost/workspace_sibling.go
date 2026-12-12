@@ -82,7 +82,7 @@ func (s *siblingLintState) invalidateTypeFindings() {
   s.clearWholeCache()
 }
 
-func (s *siblingLintState) prune(live []*shimast.SourceFile) {
+func (s *siblingLintState) prune(live *liveSourceFiles) {
   if s == nil {
     return
   }
@@ -90,14 +90,8 @@ func (s *siblingLintState) prune(live []*shimast.SourceFile) {
   if !s.cachedValid || len(s.cachedFiles) == 0 {
     return
   }
-  keep := make(map[*shimast.SourceFile]struct{}, len(live))
-  for _, file := range live {
-    if file != nil {
-      keep[file] = struct{}{}
-    }
-  }
   for _, file := range s.cachedFiles {
-    if _, ok := keep[file]; !ok {
+    if !live.contains(file) {
       s.clearWholeCache()
       return
     }

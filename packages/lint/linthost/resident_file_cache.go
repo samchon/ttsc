@@ -152,25 +152,39 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
   c.mu.Unlock()
 }
 
+// liveSourceFiles belongs to one synchronous cleanup. The consumer and all
+// reached siblings share the Program's source identities (#2118).
+type liveSourceFiles struct {
+  files []*shimast.SourceFile
+  index map[*shimast.SourceFile]struct{}
+}
+
+// contains builds the index on the first cache entry. An edit replaces a
+// source at the same path, so only the exact pointer can keep a cached result.
+func (live *liveSourceFiles) contains(file *shimast.SourceFile) bool {
+  if live == nil || file == nil {
+    return false
+  }
+  if live.index == nil {
+    live.index = make(map[*shimast.SourceFile]struct{}, len(live.files))
+    for _, current := range live.files {
+      live.index[current] = struct{}{}
+    }
+  }
+  _, ok := live.index[file]
+  return ok
+}
+
 // prune drops any cached entry whose *ast.SourceFile is no longer part of the
 // active Program so edited or removed files cannot accumulate across cycles.
-func (c *residentFileLintCache) prune(live []*shimast.SourceFile) {
+func (c *residentFileLintCache) prune(live *liveSourceFiles) {
   if c == nil {
     return
   }
   c.mu.Lock()
   defer c.mu.Unlock()
-  if len(c.entries) == 0 {
-    return
-  }
-  keep := make(map[*shimast.SourceFile]struct{}, len(live))
-  for _, file := range live {
-    if file != nil {
-      keep[file] = struct{}{}
-    }
-  }
   for file := range c.entries {
-    if _, ok := keep[file]; !ok {
+    if !live.contains(file) {
       delete(c.entries, file)
     }
   }
