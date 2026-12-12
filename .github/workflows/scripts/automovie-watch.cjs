@@ -4,8 +4,8 @@
 // TTSC_WATCH_DEBUG_INPUTS transcript.
 //
 // Usage: node automovie-watch.cjs <automovie checkout> <log directory> [--profile]
-// Profile mode replays the workload on Linux and captures lint's CPU profile
-// and its live Go heap at the two settled boundaries.
+// Profile mode replays a lint-only fixture on Linux and captures lint's CPU
+// profile and its live Go heap at the two settled boundaries.
 //
 // `packages/human` loads typia alongside `@ttsc/lint`. A root
 // watch of automovie needs about 26 GB; this one fits the runner's memory.
@@ -33,6 +33,7 @@ const LINT = "@ttsc/lint";
 const EVIDENCE = "@ttsc/evidence";
 const TYPIA = "typia";
 const lintOnly = process.env.AUTOMOVIE_LINT_ONLY === "true";
+const sharedHost = !lintOnly && !process.env.TTSC_AUTOMOVIE_RELEASE;
 const producerRoot = path.resolve(__dirname, "../../..");
 
 /** Generous bounds; a slower run fails by timeout instead of hanging the job. */
@@ -75,6 +76,10 @@ if (!automovieArgument || !logArgument || (option !== undefined && option !== "-
   process.exit(2);
 }
 const profiling = option === "--profile";
+if (profiling && !lintOnly) {
+  console.error("AutoMovie profiling requires a standalone lint host. Set AUTOMOVIE_LINT_ONLY=true for a lint-only fixture.");
+  process.exit(2);
+}
 if (profiling && process.platform !== "linux") {
   console.error("AutoMovie watch profiling requires Linux.");
   process.exit(2);
@@ -357,6 +362,7 @@ function describeComparison(runs) {
     "Two runs per revision on one runner in release, candidate, candidate, release order.",
     "Each revision starts with empty native binary and Go object caches. Go module downloads are shared.",
     "Each watch starts with a fresh Program after a one-shot check warms its plugin executables.",
+    "The release answers lint and typia separately. The candidate's first reply includes both checks.",
     "",
     "| One-shot check (s) | Release | Candidate | Change |",
     "| --- | --- | --- | --- |",
@@ -544,10 +550,7 @@ class WatchSession {
 
   async captureHeap(label) {
     const lintReplies = this.events.filter((event) => event.kind === "reply" && event.data.plugin === LINT);
-    const targetReplies = lintReplies.length !== 0
-      ? lintReplies
-      : this.events.filter((event) => event.kind === "reply" && event.data.plugin === TYPIA);
-    const lintPids = new Set(targetReplies.map((event) => event.data.pid));
+    const lintPids = new Set(lintReplies.map((event) => event.data.pid));
     const hosts = sampleTree(this.child.pid).processes.filter((entry) => lintPids.has(entry.pid));
     if (hosts.length !== 1) throw new Error(`${label}: expected one live lint host, found ${hosts.length}`);
     const [{ pid, rssKiB }] = hosts;
@@ -764,7 +767,6 @@ function analyze(watch, measures) {
   const reported = new Set(startup.events.filter((e) => e.kind === "membership").map((e) => e.data.project));
   const delegated = [...reported].filter((file) => !roots.has(file));
   measures.delegated = delegated.map((file) => path.relative(automovie, file));
-  const sharedHost = !lintOnly && !process.env.TTSC_AUTOMOVIE_RELEASE;
   assert("startup: one build", startup.markers.length === 1 && startup.events.filter((e) => e.kind === "rebuilding").length === 1,
     `${startup.markers.length} markers`);
   assert("startup: no project listed", listings.size === 0, JSON.stringify(measures.listings));
@@ -773,30 +775,20 @@ function analyze(watch, measures) {
   assert("startup: single-Program workspace check (no delegated projects)",
     delegated.length === 0 && reported.size === 1,
     delegated.length === 0 ? "0 delegated" : measures.delegated.join(", "));
-  const byProject = countBy(startup.replies.map(projectKey));
+  const hosts = sharedHost ? [TYPIA] : lintOnly ? [LINT] : [LINT, TYPIA];
   const lintReplies = startup.replies.filter((e) => e.data.plugin === LINT);
   const lintPids = new Set(lintReplies.map((e) => e.data.pid));
-  const lintProjects = new Set(lintReplies.map((e) => e.data.tsconfig));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
   measures.startupPrograms = {};
   for (const { data } of startup.replies)
     measures.startupPrograms[data.plugin] = (measures.startupPrograms[data.plugin] ?? 0) + data.programLoads;
   measures.startupChecks = startup.replies.length;
-  assert("startup: each resident project checked once", [...byProject.values()].every((count) => count === 1),
-    JSON.stringify(Object.fromEntries(byProject)));
-  if (sharedHost) {
-    assert("startup: single shared resident host answers root project",
-      startup.replies.length === 1 && typiaPids.size === 1 && roots.has(startup.typia?.data.tsconfig),
-      `${startup.replies.length} replies, tsconfig=${startup.typia?.data.tsconfig}`);
-  } else {
-    assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
-      startup.rootLint?.data.tsconfig);
-    assert("startup: one lint host serves every reported project",
-      lintPids.size === 1 && lintProjects.size === reported.size,
-      `${lintPids.size} lint hosts, ${lintProjects.size} lint projects, ${reported.size} reported projects`);
-    assert("startup: expected typia host count", typiaPids.size === (lintOnly ? 0 : 1), `${typiaPids.size}`);
-  }
+  assert(`startup: each root host answers once in order (${hosts.join(" + ")})`,
+    startup.replies.length === hosts.length &&
+      new Set(startup.replies.map(({ data }) => data.pid)).size === hosts.length &&
+      startup.replies.every(({ data }, index) => data.plugin === hosts[index] && roots.has(data.tsconfig)),
+    startup.replies.map(({ data }) => `${data.plugin}@${data.tsconfig}`).join(", "));
   assert("startup: each host loaded its Program once",
     startup.replies.every((event) => event.data.programLoads === 1 && event.data.reused === false), "");
   const baseline = measures.oneShot;
@@ -811,13 +803,12 @@ function analyze(watch, measures) {
   // These boundaries are observations in the launcher transcript. A span
   // includes all work between its two events, including transport and I/O.
   const membership = startup.events.find((event) => event.kind === "membership");
-  const firstReply = startup.rootLint ?? startup.typia;
+  const firstReply = startup.replies[0];
   const lastReply = startup.replies.at(-1);
   measures.startupStagesMs = {
     "Launch to watching": measures.watchingMs,
-    "Watching to root lint reply": firstReply?.at - watch.spawnedAt - measures.watchingMs,
-    "Root lint to typia reply": sharedHost || lintOnly ? 0 : startup.durations[TYPIA],
-    "Typia to final delegated reply": lastReply?.at - (startup.typia ?? firstReply)?.at,
+    "Watching to first host reply": firstReply?.at - watch.spawnedAt - measures.watchingMs,
+    "Additional host replies": lastReply?.at - firstReply?.at,
     "Final reply to first membership": membership?.at - lastReply?.at,
     "First membership to marker": startup.firstMarker?.at - membership?.at,
   };
@@ -840,7 +831,7 @@ function analyze(watch, measures) {
     assert(`${label}: cycle carries only the edited source`,
       change.reload !== true && change.invalidate !== true && change.changed?.length === 1 && targets.has(change.changed[0]),
       JSON.stringify(change));
-    const expected = sharedHost ? [TYPIA] : lintOnly || edit.expect === "TS2322" ? [LINT] : [LINT, TYPIA];
+    const expected = edit.expect === "TS2322" ? hosts.slice(0, 1) : hosts;
     const plugins = cycle.replies.map((event) => event.data.plugin);
     edit.replies = plugins.length;
     // A failing check host ends the cycle's checks, so typia keeps the change
@@ -946,7 +937,7 @@ function report(watch, measures) {
     `| Startup resident hosts | ${JSON.stringify(measures.startupReplies ?? {})} |`,
     `| Startup Programs | ${JSON.stringify(measures.startupPrograms ?? {})} |`,
     "",
-    "| Cycle | lint | typia | Resident checks | Listings | Unnamed refreshes |",
+    `| Cycle | lint | ${sharedHost ? "typia + lint" : "typia"} | Resident checks | Listings | Unnamed refreshes |`,
     "| --- | --- | --- | --- | --- | --- |",
     `| startup | ${seconds(measures.startupDurations?.[LINT])} | ${seconds(measures.startupDurations?.[TYPIA])} | ${
       measures.startupChecks ?? "n/a"

@@ -15,9 +15,9 @@ on:
         type: boolean
         default: false
       profile:
-        description: Replay the watch with Go CPU and live heap profiles from lint
+        description: Replay a lint-only fixture with Go CPU and live heap profiles from the standalone lint host
         type: boolean
-        default: true
+        default: false
       isolate:
         description: Measure compiler and rule costs, workspace emit, runtime and bundler reuse
         type: boolean
@@ -41,10 +41,13 @@ jobs:
       AUTOMOVIE_RELEASE: 0.40.0
     steps:
       - name: Validate the lint-only fixture
-        if: inputs.lint_only_fixture
+        if: inputs.lint_only_fixture || inputs.profile
         env:
           COMPARE: ${{ inputs.compare }}
         run: |
+          if ($env:AUTOMOVIE_LINT_ONLY -ne 'true') {
+            throw 'Profiling requires a lint-only fixture. The shared typia host does not implement the lint profiling protocol.'
+          }
           if ($env:AUTOMOVIE_FIXTURE -notmatch '^[0-9a-f]{40}$' -or $env:COMPARE -eq 'true') {
             throw 'Use a full AutoMovie commit SHA and disable release comparison for a lint-only watch.'
           }
