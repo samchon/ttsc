@@ -45,6 +45,7 @@ import { AsyncWatchTopology } from "./watch/AsyncWatchTopology";
 import { type WatchInputChange } from "./watch/WatchInputChange";
 import { WatchSettlement } from "./watch/WatchSettlement";
 import { WorkspaceProjectWatch } from "./watch/WorkspaceProjectWatch";
+import { scheduleWatchBuild } from "./watch/scheduleWatchBuild";
 
 /**
  * CLI entry point for `ttsc`. Dispatches argv to the appropriate lane (build,
@@ -67,7 +68,7 @@ import { WorkspaceProjectWatch } from "./watch/WorkspaceProjectWatch";
  *   entry.
  * @evidence contracts/common.md#principled-implementation Command and schema identities select the declared build, check, edit and cache lanes; emit tri-state and ordered passthrough values preserve compiler authority. Cleanup prevalidates the complete target population and protected physical identities before removals, without atomic replacement or rollback guarantees.
  * @evidence contracts/common.md#clear-and-simple-design One public entry owns dispatch and reporting; private argument, cleanup, single-file and watch operations isolate their distinct lifecycles while sharing the package's flag and build owners.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Command names and debounce timing are declared CLI policy, not consumer-specific answers; completed build statuses are reported while entry exceptions map to 2 and process exit normalization remains explicit. Reuse validity belongs to maintained source-build owners rather than an assumed historical binary.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Command names and batch timing are declared CLI policy, not consumer-specific answers; completed build statuses are reported while entry exceptions map to 2 and process exit normalization remains explicit. Reuse validity belongs to maintained source-build owners rather than an assumed historical binary.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish synchronous dispatch from watch lifetime and explain cleanup authority; parameter and result descriptions are separated from acknowledgments following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution and physical identities anchor reporting, cache containment and deletion; environment lookup preserves native name identity, and process/watch behavior is delegated to supported package boundaries rather than shell commands.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argv tails and delegates parsing, project/plugin discovery, compiler/process work, native identity queries and cache traversal/deletion; these have input-byte/path/dependency and delegated callback costs beyond token cursors. Cleanup deduplicates accepted paths; watch adds topology discovery, fingerprinting and serialized rebuild work, not a fixed total-work bound.
@@ -767,7 +768,7 @@ function runWatch(
       process.stdout.write(
         `[ttsc] rebuilding at ${new Date().toLocaleTimeString()}\n`,
       );
-      // The debounced rebuild fires from setTimeout, outside runTtsc's
+      // The scheduled rebuild fires from setTimeout, outside runTtsc's
       // top-level try/catch. runBuild/runSingleFile/loadProjectPlugins/
       // readProjectConfig can throw (plugin go-build failure, tsconfig edited
       // to invalid JSON, single-file invariant). Catch here so a throwing
@@ -910,8 +911,7 @@ function runWatch(
       rerun = true;
       return;
     }
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(startRun, 60);
+    timer = scheduleWatchBuild(timer, startRun);
   };
 
   const close = (): Promise<void> => {
