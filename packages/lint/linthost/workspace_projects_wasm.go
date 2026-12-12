@@ -22,14 +22,6 @@ func (*workspaceProjects) configs() (string, []string) { return "", nil }
 
 type pnpmDiscovery struct{}
 
-type siblingLintState struct{}
-
-func (*siblingLintState) clear() {}
-
-func (*siblingLintState) invalidateTypeFindings() {}
-
-func (*siblingLintState) prune([]*shimast.SourceFile) {}
-
 func runSiblingWorkspaceLint(
   *program,
   *Engine,

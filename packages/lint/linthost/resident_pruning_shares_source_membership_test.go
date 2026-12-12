@@ -12,12 +12,13 @@ import (
 // siblings does not allocate a new Program index for each cache.
 //
 //  1. Load a Program and seed the consumer and one sibling with live entries.
-//  2. Compare cycle cleanup allocations with one and sixteen reached siblings.
-//  3. Replace a source and check that its old pointer leaves every cache.
+//  2. Require allocation-free warm cleanup for zero, one and sixteen siblings.
+//  3. Replace a source at the same path and check every cache.
+//  4. Drop all cached findings and check that cleanup releases the index.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs the resident cleanup over an actual Program and measures its allocations and retained file identities.
 // @evidence contracts/testing.md#independent-expectations Every cache sees the same Program. Replacing a file retires its original source pointer.
-// @evidence contracts/testing.md#distinguishing-cases The same generation has one or sixteen sibling consumers. A later generation changes one source and retains another.
+// @evidence contracts/testing.md#distinguishing-cases A consumer alone and one or sixteen siblings share the same generation. A later generation changes one source and retains another.
 // @evidence contracts/testing.md#execution-ownership The Go unit owns its temporary source tree, Program and resident caches.
 func TestResidentPruningSharesSourceMembership(t *testing.T) {
   root := realProjectPath(t.TempDir())
@@ -56,10 +57,9 @@ func TestResidentPruningSharesSourceMembership(t *testing.T) {
     }
     return testing.AllocsPerRun(20, finish)
   }
-  one, many := measure(1), measure(16)
-  t.Logf("allocations per cleanup with one and sixteen siblings: %.0f and %.0f", one, many)
-  if many > one+1 {
-    t.Fatal("cleanup allocated additional source indexes for sibling caches")
+  alone, one, many := measure(0), measure(1), measure(16)
+  if alone != 0 || one != 0 || many != 0 {
+    t.Fatalf("warm cleanup allocations with zero, one and sixteen siblings: %.0f, %.0f, %.0f", alone, one, many)
   }
   if len(state.siblings) != 16 {
     t.Fatal("cleanup dropped a reached sibling")
@@ -83,10 +83,19 @@ func TestResidentPruningSharesSourceMembership(t *testing.T) {
     }
   }
   check(&state.fileCache)
+  if len(state.sourceIndex) != 0 || state.sourceCount != len(prog.tsProgram.SourceFiles()) {
+    t.Fatal("cleanup must retain only empty index storage")
+  }
   for _, sibling := range state.siblings {
     check(&sibling.fileCache)
     if sibling.cachedValid || sibling.cachedFiles != nil {
       t.Fatal("whole sibling result retained a retired source")
     }
+  }
+  state.fileCache.clear()
+  clear(reached)
+  finish()
+  if state.sourceIndex != nil || state.sourceCount != 0 || len(state.siblings) != 0 {
+    t.Fatal("idle caches retained index storage or unreachable siblings")
   }
 }

@@ -240,12 +240,19 @@ export namespace WatchFileSnapshot {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The worker holds one batch at a time. Replies queue until the owner drains or closes the port.
    */
   export function assist({ files, cursor, port }: Work): void {
-    for (
-      let start = Atomics.add(cursor, 0, batchSize);
-      start < files.length;
-      start = Atomics.add(cursor, 0, batchSize)
-    )
-      port.postMessage(batch(files, start));
+    readBatches(files, cursor, (reply) => port.postMessage(reply));
+  }
+
+  function readBatches(
+    files: string[],
+    cursor: Int32Array,
+    deliver: (reply: Batch) => void,
+  ): void {
+    for (;;) {
+      const start = Atomics.add(cursor, 0, batchSize);
+      if (start >= files.length) return;
+      deliver(batch(files, start));
+    }
   }
 
   /**
@@ -318,12 +325,7 @@ export namespace WatchFileSnapshot {
           break;
         }
       }
-      for (
-        let start = Atomics.add(cursor, 0, batchSize);
-        start < files.length;
-        start = Atomics.add(cursor, 0, batchSize)
-      )
-        install(batch(files, start));
+      readBatches(files, cursor, install);
       for (const { port } of readers) {
         for (
           let reply = receiveMessageOnPort(port);

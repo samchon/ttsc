@@ -5,6 +5,7 @@ import (
   "io"
   "path/filepath"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
@@ -63,7 +64,7 @@ type LoadedProgramCheckObservations struct {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
 // @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Per-sibling state follows the same rules.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Only live SourceFiles, the current dependency graph, one consumer rule selection, currently reached sibling states and one workspace discovery survive. No compiler or checker lease is owned here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
   rules            residentRuleCache
@@ -73,6 +74,8 @@ type LoadedProgramCheckState struct {
   engineCwd        string
   engineBuilds     int
   fileCache        residentFileLintCache
+  sourceIndex      map[*shimast.SourceFile]struct{}
+  sourceCount      int
   siblings         map[string]*siblingLintState
   graph            *residentProgramGraph
   lastParsed       *tsoptions.ParsedCommandLine
@@ -84,6 +87,8 @@ func (s *LoadedProgramCheckState) clearResidentLintState() {
     delete(s.siblings, key)
   }
   s.siblings = nil
+  s.sourceIndex = nil
+  s.sourceCount = 0
   if s.graph != nil {
     s.graph.reset()
   }
@@ -122,16 +127,48 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
   }
 }
 
+// needsSourceIndex avoids indexing a Program when no surviving cache holds
+// a source. A sibling can have a whole result without per-file findings.
+func (s *LoadedProgramCheckState) needsSourceIndex(prog *program) bool {
+  if s.fileCache.size() != 0 {
+    return true
+  }
+  for config, sibling := range s.siblings {
+    if _, reached := prog.reachedSiblings[config]; reached && sibling != nil &&
+      (len(sibling.cachedFiles) != 0 || sibling.fileCache.size() != 0) {
+      return true
+    }
+  }
+  return false
+}
+
 func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
-  live := &liveSourceFiles{files: prog.tsProgram.SourceFiles()}
-  s.fileCache.prune(live)
+  // Reuse the storage but rebuild membership on every cycle (#2118). Even
+  // with the same number of files, an edit can replace a source at its path.
+  if s.needsSourceIndex(prog) {
+    files := prog.tsProgram.SourceFiles()
+    if s.sourceIndex == nil || s.sourceCount != len(files) {
+      s.sourceIndex = make(map[*shimast.SourceFile]struct{}, len(files))
+      s.sourceCount = len(files)
+    }
+    defer clear(s.sourceIndex)
+    for _, file := range files {
+      if file != nil {
+        s.sourceIndex[file] = struct{}{}
+      }
+    }
+  } else {
+    s.sourceIndex = nil
+    s.sourceCount = 0
+  }
+  s.fileCache.prune(s.sourceIndex)
   for config, sibling := range s.siblings {
     if _, reached := prog.reachedSiblings[config]; !reached {
       sibling.clear()
       delete(s.siblings, config)
       continue
     }
-    sibling.prune(live)
+    sibling.prune(s.sourceIndex)
   }
   prog.fileCache = nil
   prog.discovery = nil
