@@ -121,7 +121,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   diagnostics = append(diagnostics, swaggerProblems...)
   diagnostics = append(diagnostics, unreadableTypeScriptTags(typescript, governed, declared)...)
   var evalDiagnostics graphDiagnostics
-  cacheable := ctx.Inputs == nil && canCacheGraphEvaluation(config, typescript, markdown, prisma)
+  cacheable := canCacheGraphEvaluation(config, typescript, markdown, prisma)
   var evalDigest [32]byte
   if cacheable {
     evalDigest = graphEvaluationDigest(

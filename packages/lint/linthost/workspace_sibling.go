@@ -499,61 +499,50 @@ func isLintPluginTransform(transform, baseDir string, consulted *consultedWorksp
   }
 }
 
+type siblingPackageManifest struct {
+  Dependencies         map[string]any `json:"dependencies" yaml:"dependencies"`
+  DevDependencies      map[string]any `json:"devDependencies" yaml:"devDependencies"`
+  OptionalDependencies map[string]any `json:"optionalDependencies" yaml:"optionalDependencies"`
+  PeerDependencies     map[string]any `json:"peerDependencies" yaml:"peerDependencies"`
+}
+
+func (m siblingPackageManifest) declaresLint() bool {
+  for _, deps := range []map[string]any{
+    m.Dependencies,
+    m.DevDependencies,
+    m.OptionalDependencies,
+    m.PeerDependencies,
+  } {
+    if _, ok := deps["@ttsc/lint"]; ok {
+      return true
+    }
+  }
+  return false
+}
+
 func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInputs) (bool, error) {
   dir := filepath.Clean(pkgDir)
-  pkgPath := filepath.Join(dir, "package.json")
-  if info, err := consulted.Stat(pkgPath); err == nil && info.Mode().IsRegular() {
-    data, readErr := consulted.ReadFile(pkgPath)
+  for _, candidate := range []struct {
+    name      string
+    unmarshal func([]byte, any) error
+  }{
+    {name: "package.json", unmarshal: packagemanifest.Unmarshal},
+    {name: "package.yaml", unmarshal: yaml.Unmarshal},
+  } {
+    manifestPath := filepath.Join(dir, candidate.name)
+    info, err := consulted.Stat(manifestPath)
+    if err != nil || !info.Mode().IsRegular() {
+      continue
+    }
+    data, readErr := consulted.ReadFile(manifestPath)
     if readErr != nil {
-      return false, fmt.Errorf("@ttsc/lint: read %s: %w", pkgPath, readErr)
+      return false, fmt.Errorf("@ttsc/lint: read %s: %w", manifestPath, readErr)
     }
-    var manifest struct {
-      Dependencies         map[string]any `json:"dependencies"`
-      DevDependencies      map[string]any `json:"devDependencies"`
-      OptionalDependencies map[string]any `json:"optionalDependencies"`
-      PeerDependencies     map[string]any `json:"peerDependencies"`
+    var manifest siblingPackageManifest
+    if err := candidate.unmarshal(data, &manifest); err != nil {
+      return false, fmt.Errorf("@ttsc/lint: parse %s: %w", manifestPath, err)
     }
-    if err := packagemanifest.Unmarshal(data, &manifest); err != nil {
-      return false, fmt.Errorf("@ttsc/lint: parse %s: %w", pkgPath, err)
-    }
-    for _, deps := range []map[string]any{
-      manifest.Dependencies,
-      manifest.DevDependencies,
-      manifest.OptionalDependencies,
-      manifest.PeerDependencies,
-    } {
-      if _, ok := deps["@ttsc/lint"]; ok {
-        return true, nil
-      }
-    }
-    return false, nil
-  }
-  yamlPath := filepath.Join(dir, "package.yaml")
-  if info, err := consulted.Stat(yamlPath); err == nil && info.Mode().IsRegular() {
-    data, readErr := consulted.ReadFile(yamlPath)
-    if readErr != nil {
-      return false, fmt.Errorf("@ttsc/lint: read %s: %w", yamlPath, readErr)
-    }
-    var manifest struct {
-      Dependencies         map[string]any `yaml:"dependencies"`
-      DevDependencies      map[string]any `yaml:"devDependencies"`
-      OptionalDependencies map[string]any `yaml:"optionalDependencies"`
-      PeerDependencies     map[string]any `yaml:"peerDependencies"`
-    }
-    if err := yaml.Unmarshal(data, &manifest); err != nil {
-      return false, fmt.Errorf("@ttsc/lint: parse %s: %w", yamlPath, err)
-    }
-    for _, deps := range []map[string]any{
-      manifest.Dependencies,
-      manifest.DevDependencies,
-      manifest.OptionalDependencies,
-      manifest.PeerDependencies,
-    } {
-      if _, ok := deps["@ttsc/lint"]; ok {
-        return true, nil
-      }
-    }
-    return false, nil
+    return manifest.declaresLint(), nil
   }
   return false, nil
 }
@@ -661,6 +650,20 @@ func readTsconfigPlugins(
   return result, nil
 }
 
+func resolveExistingJSONFile(base string, consulted *consultedWorkspaceInputs) (string, bool) {
+  cleaned := filepath.Clean(base)
+  candidates := []string{cleaned}
+  if !strings.HasSuffix(strings.ToLower(cleaned), ".json") {
+    candidates = append(candidates, cleaned+".json")
+  }
+  for _, candidate := range candidates {
+    if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
+      return candidate, true
+    }
+  }
+  return "", false
+}
+
 func resolveSiblingTsconfigExtends(
   declaringConfig string,
   specifier string,
@@ -677,17 +680,7 @@ func resolveSiblingTsconfigExtends(
     if !filepath.IsAbs(location) {
       location = filepath.Join(filepath.Dir(declaringConfig), location)
     }
-    location = filepath.Clean(location)
-    candidates := []string{location}
-    if !strings.HasSuffix(strings.ToLower(location), ".json") {
-      candidates = append(candidates, location+".json")
-    }
-    for _, candidate := range candidates {
-      if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
-        return candidate, true
-      }
-    }
-    return "", false
+    return resolveExistingJSONFile(location, consulted)
   }
 
   // Bare package extends: walk ancestor node_modules.
@@ -705,15 +698,8 @@ func resolveSiblingTsconfigExtends(
             Tsconfig string `json:"tsconfig"`
           }
           if packagemanifest.Unmarshal(data, &manifest) == nil && manifest.Tsconfig != "" {
-            target := filepath.Clean(filepath.Join(pkgDir, filepath.FromSlash(manifest.Tsconfig)))
-            candidates := []string{target}
-            if !strings.HasSuffix(strings.ToLower(target), ".json") {
-              candidates = append(candidates, target+".json")
-            }
-            for _, candidate := range candidates {
-              if cInfo, cErr := consulted.Stat(candidate); cErr == nil && cInfo.Mode().IsRegular() {
-                return candidate, true
-              }
+            if resolved, ok := resolveExistingJSONFile(filepath.Join(pkgDir, filepath.FromSlash(manifest.Tsconfig)), consulted); ok {
+              return resolved, true
             }
           }
         }
@@ -722,17 +708,8 @@ func resolveSiblingTsconfigExtends(
       if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
         return candidate, true
       }
-    } else {
-      base := filepath.Join(pkgDir, filepath.FromSlash(subpath))
-      candidates := []string{base}
-      if !strings.HasSuffix(strings.ToLower(base), ".json") {
-        candidates = append(candidates, base+".json")
-      }
-      for _, candidate := range candidates {
-        if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
-          return candidate, true
-        }
-      }
+    } else if resolved, ok := resolveExistingJSONFile(filepath.Join(pkgDir, filepath.FromSlash(subpath)), consulted); ok {
+      return resolved, true
     }
     if dir == filepath.Dir(dir) {
       return "", false

@@ -87,11 +87,11 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
-      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
-      # The resident lint host is part of the change under test, so automovie
-      # takes @ttsc/lint from this checkout as well.
-      - run: node .github/workflows/scripts/consumer.cjs experimental/automovie --package=@ttsc/lint
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
+      # The resident lint host and evidence contributor are part of the change
+      # under test, so automovie takes both from this checkout as well.
+      - run: node .github/workflows/scripts/consumer.cjs experimental/automovie --package=@ttsc/lint --package=@ttsc/evidence
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/automovie
       - name: Pin the released toolchain

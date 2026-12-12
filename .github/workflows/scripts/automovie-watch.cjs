@@ -31,6 +31,7 @@ const PROJECT = "packages/human";
 const CONFIG = "tsconfig.json";
 const EDIT_TARGET = "src/index.ts";
 const LINT = "@ttsc/lint";
+const EVIDENCE = "@ttsc/evidence";
 const TYPIA = "typia";
 const producerRoot = path.resolve(__dirname, "../../..");
 
@@ -152,17 +153,19 @@ async function main() {
 function verifyInstallation() {
   const installed = (name) => fs.realpathSync(path.join(project, "node_modules", name));
   const ttscRoot = installed("ttsc");
-  const lintRoot = installed("@ttsc/lint");
+  const lintRoot = installed(LINT);
+  const evidenceRoot = installed(EVIDENCE);
   const manifest = (directory) => readJson(path.join(directory, "package.json"));
   const ttsc = manifest(ttscRoot);
   const lint = manifest(lintRoot);
+  const evidence = manifest(evidenceRoot);
   const release = process.env.TTSC_AUTOMOVIE_RELEASE;
   let revision;
   if (release) {
     if (profiling) throw new Error("Live heap profiling requires the candidate lint host.");
     const native = `@ttsc/${process.platform}-${process.arch}`;
     const platform = createRequire(path.join(ttscRoot, "package.json"))(`${native}/package.json`);
-    for (const { name, version } of [ttsc, lint, platform])
+    for (const { name, version } of [ttsc, lint, evidence, platform])
       if (version !== release) throw new Error(`expected ${name}@${release}, installed ${version}`);
     revision = `release ${release}`;
   } else {
@@ -174,6 +177,8 @@ function verifyInstallation() {
       throw new Error(`installed ttsc utility host is not the candidate: ${ttscRoot}`);
     if (!same(path.join(lintRoot, "linthost/check_serve.go"), "packages/lint/linthost/check_serve.go"))
       throw new Error(`installed @ttsc/lint is not the candidate: ${lintRoot}`);
+    if (!same(path.join(evidenceRoot, "native/graph_cache.go"), "packages/evidence/native/graph_cache.go"))
+      throw new Error(`installed @ttsc/evidence is not the candidate: ${evidenceRoot}`);
     if (profiling && !same(path.join(lintRoot, "plugin/watch_profile_linux.go"), "packages/lint/plugin/watch_profile_linux.go"))
       throw new Error(`installed @ttsc/lint does not have the candidate heap profiler: ${lintRoot}`);
     revision = gitObject(producerRoot, "HEAD");
@@ -189,6 +194,7 @@ function verifyInstallation() {
     compilerModule,
     ttsc: ttsc.version,
     lint: lint.version,
+    evidence: evidence.version,
     typia: manifest(installed(TYPIA)).version,
     typescript: manifest(installed("typescript")).version,
     node: process.version,
@@ -213,7 +219,7 @@ function pinRelease(fixture, version) {
   const workspaceFile = path.join(fixture, "pnpm-workspace.yaml");
   const workspace = YAML.parseDocument(fs.readFileSync(workspaceFile, "utf8"));
   if (workspace.errors.length !== 0) throw workspace.errors[0];
-  for (const name of ["ttsc", LINT, "@ttsc/unplugin", `@ttsc/${process.platform}-${process.arch}`])
+  for (const name of ["ttsc", LINT, EVIDENCE, "@ttsc/unplugin", `@ttsc/${process.platform}-${process.arch}`])
     workspace.setIn(["overrides", name], version);
   fs.writeFileSync(workspaceFile, workspace.toString());
 }
