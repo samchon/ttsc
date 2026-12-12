@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
+import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
+import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
+import {
+  deliverWatchEvent,
+  recordWatchers,
+  settleWatchEvents,
+} from "../../../../utils/src/RecordedWatchers";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies unrelated writes share project input probes only within a batch.
+ *
+ * 1. Deliver several unrelated edits together and count identity transactions.
+ * 2. Repeat in another turn and require fresh observations.
+ * 3. Mix a tracked edit into the burst and check its delivery.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Recorded directory notifications reach the topology's project input filters and its supplied native observation factory.
+ * @evidence contracts/testing.md#independent-expectations Unrelated names need one declaration view per poll. Only the authored data edit can change the input.
+ * @evidence contracts/testing.md#distinguishing-cases Multiple names share one quiet batch. Another turn needs another observation. A tracked file must still notify.
+ * @evidence contracts/testing.md#execution-ownership This watch unit uses temporary files with recorded subscriptions and no compiler.
+ */
+export async function test_watch_project_input_batch_reuses_rejected_event_probes(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-project-burst-"),
+  );
+  const data = path.join(root, "data.txt");
+  fs.writeFileSync(data, "before");
+  const unrelated = ["a.ts", "b.ts", "c.ts"].map((name) =>
+    path.join(root, name),
+  );
+  for (const file of unrelated) fs.writeFileSync(file, "");
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const changes: WatchInputChange[] = [];
+  let observations = 0;
+  const topology = new WatchTopology(
+    {
+      cwd: root,
+      projectRoot: root,
+      files: [],
+      tsconfig: path.join(root, "tsconfig.json"),
+    },
+    {
+      onError: (_, error) => {
+        throw error;
+      },
+      onInputChange: (change) => changes.push(change),
+      onTopologyChange: () => assert.fail("unexpected reload"),
+    },
+    recorder.openDirectoryWatch,
+    recorder.openFileWatch,
+    fs.readdirSync,
+    () => [],
+    (operations) => {
+      ++observations;
+      return createCaseSensitivityObservations(operations);
+    },
+  );
+  try {
+    topology.setProjectInputs({ files: [data], globs: [], root });
+    await settleWatchEvents();
+    observations = 0;
+    for (const expected of [1, 2]) {
+      for (const file of unrelated)
+        deliverWatchEvent(recorder.watchers, file, "change");
+      await settleWatchEvents();
+      assert.equal(observations, expected);
+      assert.deepEqual(changes, []);
+    }
+    fs.writeFileSync(data, "after");
+    for (const file of [...unrelated, data])
+      deliverWatchEvent(recorder.watchers, file, "change");
+    await settleWatchEvents();
+    assert.deepEqual(changes, [{ kind: "project", path: data }]);
+  } finally {
+    topology.close();
+  }
+}

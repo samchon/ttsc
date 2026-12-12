@@ -81,7 +81,7 @@ import { watchDirectory } from "./watchDirectory";
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
  * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
- * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Project-input attribution borrows one scan's deltas and identity transaction.
+ * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
  */
 export class WatchTopology {
@@ -354,7 +354,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
-   * @evidence contracts/performance.md#reuse-equivalent-work New compiler files share up to four concurrent readers (#2118). Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work New compiler files share up to four concurrent readers (#2118). Initial reports classify only edits after the read and preserve independent project baselines. Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
   public refresh(
@@ -581,11 +581,21 @@ export class WatchTopology {
       filesChanged && !selectionChanged
         ? compilerMembershipChange(this.files, next.files)
         : [];
-    const projectInputProgramOverlap = projectInputCompilerMembershipChange(
-      this.projectInputs,
-      compilerProgramMembershipChange,
-      this.projectInputIdentities(),
-    );
+    // Initial membership schedules no rebuild to consume the project inputs.
+    // Acknowledging it would overwrite edits still queued on their watcher.
+    // Classify only the members edited during the read below (#2118).
+    const reportSince = listings.values().next().value?.since;
+    const initialMembership =
+      !referencedMoved &&
+      !selectionChanged &&
+      (firstListing || (firstReport && reportSince !== undefined));
+    const projectInputProgramOverlap = initialMembership
+      ? []
+      : projectInputCompilerMembershipChange(
+          this.projectInputs,
+          compilerProgramMembershipChange,
+          this.projectInputIdentities(),
+        );
     const projectInputProgramChange =
       projectInputProgramOverlap.length !== 0 &&
       projectInputProgramOverlap.length ===
@@ -703,7 +713,6 @@ export class WatchTopology {
     // so its move still rebuilds, and so does a selection or project-input
     // change, except on a first report, which the build read as it is. Without
     // the build's start, no unheard member can be told from an edit.
-    const reportSince = listings.values().next().value?.since;
     const heard = firstReport ? undefined : this.heardBy(heardDirectories);
     const unheard = compilerProgramMembershipChange.filter(
       (file) =>
@@ -716,16 +725,6 @@ export class WatchTopology {
       !selectionChanged &&
       (firstReport || projectInputProgramOverlap.length === 0) &&
       (reportSince !== undefined || unheard.length === 0);
-    const editedAfterRead =
-      reportSince === undefined
-        ? []
-        : unheard.filter(
-            (file) =>
-              !changedBeforeRead(
-                addedChangedAt.get(this.pathKey(file)),
-                reportSince,
-              ),
-          );
     if (notify && changed) {
       if (compilerProgramMembershipChange.length !== 0) {
         // The list can arrive ahead of the config or response-file event.
@@ -733,33 +732,33 @@ export class WatchTopology {
         reportedReloads = this.reconcileCompilerReloadFiles(true);
         if (reportedReloads.size !== 0) return reportedReloads;
       }
-      const projectInputOverlap =
-        projectInputProgramOverlap.length === 0
-          ? undefined
-          : new Set(projectInputProgramOverlap);
-      if (firstListing && !referencedMoved && !selectionChanged) {
-        // A baseline starts no build by itself: the next one reads what the
-        // thrown one missed. A member changed since that build began rebuilds
-        // as its edit, which reached no watcher while the root waited.
-        for (const file of compilerProgramMembershipChange) {
+      if (initialMembership || ownMembership) {
+        // A listing after a failed build also covers edits the existing
+        // directory watchers could not attribute while membership was pending.
+        const since = firstListing ? firstListingSince : reportSince;
+        const editedAfterRead = (
+          firstListing ? compilerProgramMembershipChange : unheard
+        ).filter((file) => {
           const key = this.pathKey(file);
-          if (
-            next.files.has(key) &&
-            (firstListingSince === undefined ||
-              !changedBeforeRead(addedChangedAt.get(key), firstListingSince))
-          )
-            this.callbacks.onInputChange({
-              kind: projectInputOverlap?.has(file) ? "project" : "compiler",
-              path: file,
-            });
+          return (
+            (!firstListing || next.files.has(key)) &&
+            (since === undefined ||
+              !changedBeforeRead(addedChangedAt.get(key), since))
+          );
+        });
+        const projectEdits = new Set(
+          initialMembership
+            ? projectInputCompilerMembershipChange(
+                this.projectInputs,
+                editedAfterRead,
+                this.projectInputIdentities(),
+              )
+            : projectInputProgramOverlap,
+        );
+        for (const file of editedAfterRead) {
+          if (projectEdits.has(file)) this.reportInitialProjectEdit(file);
+          else this.callbacks.onInputChange({ kind: "compiler", path: file });
         }
-      } else if (ownMembership) {
-        // The build compiled this membership itself.
-        for (const file of editedAfterRead)
-          this.callbacks.onInputChange({
-            kind: projectInputOverlap?.has(file) ? "project" : "compiler",
-            path: file,
-          });
       } else if (projectInputProgramChange !== undefined) {
         const changedPath =
           projectInputProgramChange.length === 1
@@ -790,6 +789,43 @@ export class WatchTopology {
       }
     }
     return reportedReloads;
+  }
+
+  /**
+   * Acknowledge only the bytes the compiler watcher just stamped (#2118).
+   * Advancing the whole project would swallow unrelated pending edits. Leave a
+   * different spelling, a missing file or a new match to its own watcher, which
+   * can also reconcile aliases and membership.
+   */
+  private reportInitialProjectEdit(file: string): void {
+    const identities = this.projectInputIdentities();
+    const key = identities.resolve(file).key;
+    const stamp = this.compilerFileSnapshots.get(this.pathKey(file));
+    if (
+      stamp?.fingerprint &&
+      this.projectInputMatches.get(key) === file &&
+      this.projectInputFileSnapshots.has(key) &&
+      this.projectInputFingerprints.get(key) !== stamp.fingerprint
+    ) {
+      const population = this.projectInputPopulation();
+      const reload = projectInputReloadEventShouldNotify(
+        {
+          changed: file,
+          changedInputs: [file],
+          globs: population.globs,
+          reloadDirectories: population.reloadDirectories,
+          reloadFiles: population.reloadFiles ?? [],
+        },
+        identities,
+      );
+      this.projectInputFingerprints.set(key, stamp.fingerprint);
+      this.projectInputFileSnapshots.set(key, stamp);
+      if (reload) {
+        this.reportConfigChange(file);
+        return;
+      }
+    }
+    this.callbacks.onInputChange({ kind: "project", path: file });
   }
 
   /**
@@ -1416,11 +1452,18 @@ export class WatchTopology {
     this.pendingNotifications.clear();
     if (this.closed) return;
     const refreshes: DirectoryRefresh[] = [];
+    const batch: ProjectInputBatch = {};
     for (const notification of pending) {
       if (notification.lane === "project-input") {
-        this.refreshProjectInputs(notification.location, notification.changed);
+        this.refreshProjectInputs(
+          notification.location,
+          notification.changed,
+          false,
+          batch,
+        );
         continue;
       }
+      batch.admission = undefined;
       this.decideCompilerDirectoryNotification(notification, refreshes);
     }
     if (refreshes.length === 0 || this.closed) return;
@@ -2669,13 +2712,20 @@ export class WatchTopology {
     location: string,
     changed?: string,
     skipUnobservedProjectInputWatchRoots = false,
+    batch?: ProjectInputBatch,
   ): boolean {
-    this.beginLexicalTransaction();
+    // Only consecutive rejected notifications from the same poll can share
+    // observations. Drop the view before any scan, rebind or callback (#2118).
+    const admission = batch?.admission;
+    if (batch) batch.admission = undefined;
+    if (!admission) this.beginLexicalTransaction();
     try {
       const previous = this.projectInputMatches;
       const identities = this.projectInputIdentities();
       // Admission and reload classification must use the same declarations.
-      const population = this.projectInputPopulation();
+      const population = admission?.population ?? this.projectInputPopulation();
+      const matches =
+        admission?.matches ?? createProjectInputMatcher(population, identities);
       const changedKey =
         changed === undefined ? undefined : identities.resolve(changed).key;
       const directlyMatched =
@@ -2683,7 +2733,7 @@ export class WatchTopology {
         (previous.has(changedKey!) ||
           // A removed child can no longer be statted, but changes its parent.
           previous.has(identities.resolve(path.dirname(changed)).key) ||
-          createProjectInputMatcher(population, identities)(changed));
+          matches(changed));
       const topologyMatched =
         changed !== undefined &&
         (!directlyMatched || !!process.env.TTSC_WATCH_DEBUG_INPUTS) &&
@@ -2693,8 +2743,10 @@ export class WatchTopology {
           previous,
           identities,
         );
-      if (changed !== undefined && !directlyMatched && !topologyMatched)
+      if (changed !== undefined && !directlyMatched && !topologyMatched) {
+        if (batch) batch.admission = admission ?? { population, matches };
         return false;
+      }
       if (
         changed !== undefined &&
         this.isProjectInputCompilerOutput(changed, identities)
@@ -3370,6 +3422,13 @@ type ResolvedWatchTopology = {
   outputFiles: Map<string, string>;
   outputs: Map<string, string>;
   reloadFiles: Map<string, string>;
+};
+
+type ProjectInputBatch = {
+  admission?: {
+    population: ITtscProjectInputSnapshot;
+    matches: (location: string) => boolean;
+  };
 };
 
 type PendingNotification = {
