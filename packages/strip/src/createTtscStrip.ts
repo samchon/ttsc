@@ -78,7 +78,11 @@ export default function createTtscStrip(
     // (samchon/ttsc#1856). An executable strip config is evaluated under the
     // whole environment; a variable it reads is outside every proof, as for
     // every plugin configuration, and `ttsx --no-cache` is the opt-out.
-    capabilities: { emitProvenance: true, environmentInputs: true },
+    capabilities: {
+      emitProvenance: true,
+      environmentInputs: true,
+      preservesCheckSources: true,
+    },
     hostInputHashes: configInputs.hashes,
     hostInputRealpaths: configInputs.realpaths,
     hostInputs: configInputs.inputs,
@@ -122,7 +126,11 @@ type TtscStripDescriptor = {
    * and reads only ttsc's own variables and `NODE_PATH`, which the runtime
    * build key already holds.
    */
-  capabilities: { emitProvenance: true; environmentInputs: true };
+  capabilities: {
+    emitProvenance: true;
+    environmentInputs: true;
+    preservesCheckSources: true;
+  };
 
   /** Evaluation-time fingerprints used to validate descriptor reuse. */
   hostInputHashes: TtscStripInputs["hashes"];

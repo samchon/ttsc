@@ -9,6 +9,10 @@ import (
   "sort"
   "strings"
   "sync"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  "github.com/microsoft/typescript-go/shim/vfs"
 )
 
 // LinkedPluginsEnv is the environment variable ttsc sets to pass the JSON
@@ -16,6 +20,8 @@ import (
 // a JSON array of PluginEntry objects; an empty or absent value means no
 // linked plugins are active.
 const LinkedPluginsEnv = "TTSC_LINKED_PLUGINS_JSON"
+
+const linkedCheckDiagnosticsEnv = "TTSC_LINKED_CHECK_DIAGNOSTICS"
 
 // PluginConfigDirEnv is the environment variable through which the ttsc
 // launcher passes the project root that plugin config-file discovery and
@@ -171,6 +177,77 @@ type PluginContext struct {
   reportFileComplete             func(string)
   reportEveryFileComplete        func()
   readEnvironment                func(string) (string, bool)
+  reportWorkspaceChecks          func(string, []string, map[string]string)
+  reportLinkedCheckInputProof    func(LinkedCheckInputProof)
+  checkState                     *any
+  linkedCheckFS                  vfs.FS
+}
+
+// CheckState returns storage for this linked diagnostic registration on the
+// current Program, or nil outside a linked diagnostic invocation. A check may
+// keep its latest prepared state here and must validate the observed inputs
+// before reuse. Only access the slot synchronously during CheckDiagnostics.
+//
+// @evidence contracts/common.md#principled-implementation A separate slot for each configured position keeps identical registrations independent.
+// @evidence contracts/common.md#clear-and-simple-design The driver owns the lifetime and the plugin owns the stored type and its validation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No process registry or plugin name determines ownership.
+// @evidence contracts/common.md#meaningful-documentation The comment states the allowed caller, lifetime and validation requirement.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The slot stores a Go value without filesystem or process operations.
+// @evidence contracts/performance.md#efficient-algorithms Each call returns the pointer selected for this invocation.
+// @evidence contracts/performance.md#reuse-equivalent-work Repeated diagnostics on this Program may reuse a validated result of the same registration.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each registration holds one replaceable value until the owning Program is released.
+func (ctx PluginContext) CheckState() *any {
+  return ctx.checkState
+}
+
+// LinkedCheckFileSystem returns the filesystem used to make rule input reads.
+// It retains the invocation's filesystem overlays while leaving the compiler's
+// observation ledger to the compiler. Other hooks receive nil.
+//
+// @evidence contracts/common.md#principled-implementation Linked check reads use the invocation's actual underlying filesystem without modifying the compiler's immutable input witnesses.
+// @evidence contracts/common.md#clear-and-simple-design The check receives the filesystem it should observe and publishes those observations through a separate callback.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The driver supplies the current Program's backing filesystem, never an unconditional disk substitute.
+// @evidence contracts/common.md#meaningful-documentation The prose states the scope and identifies which observers own the reads.
+// @evidence contracts/portability.md#os-neutral-implementation The supplied VFS retains its native path and case policy.
+// @evidence contracts/performance.md#efficient-algorithms The accessor returns the already-selected filesystem without performing reads or allocating another wrapper.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor provides a filesystem and retains no prior observations.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor borrows the current Program's filesystem and acquires no handles.
+func (ctx PluginContext) LinkedCheckFileSystem() vfs.FS {
+  return ctx.linkedCheckFS
+}
+
+// ReportWorkspaceChecks publishes delegation and the inputs used to choose it.
+// It is available during a linked diagnostic check on the owning Program.
+//
+// @evidence contracts/common.md#principled-implementation Delegation metadata belongs to the same generation and check that produced the findings.
+// @evidence contracts/common.md#clear-and-simple-design One report carries the owner, peer configs and consulted inputs together.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An ordinary transform context cannot claim to have checked workspace ownership.
+// @evidence contracts/common.md#meaningful-documentation The prose names the active phase and the destination of the report.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The callback transfers observed native paths without accessing the filesystem.
+// @evidence contracts/performance.md#efficient-algorithms This operation forwards the report once to the generation's collector.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The Program owns when its current check result may be reused.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The Program stores the report. The callback retains no independent state.
+func (ctx PluginContext) ReportWorkspaceChecks(owner string, configs []string, inputs map[string]string) {
+  if ctx.reportWorkspaceChecks != nil {
+    ctx.reportWorkspaceChecks(owner, configs, inputs)
+  }
+}
+
+// ReportLinkedCheckInputProof reports the inputs a linked check observed
+// outside the native compiler's own input reader.
+//
+// @evidence contracts/common.md#principled-implementation The check's native observations join the same generation that consumed them.
+// @evidence contracts/common.md#clear-and-simple-design The Program combines the check and compiler input evidence after the callback receives it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A foreign hook cannot attach this proof through an ordinary transform context, and missing inputs are not reconstructed.
+// @evidence contracts/common.md#meaningful-documentation The comment names the reporting phase and what its separate input set represents.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The callback transfers existing native witnesses without filesystem access.
+// @evidence contracts/performance.md#efficient-algorithms The callback invokes the current generation's collector once and makes no intermediate copy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The Program owns when the current generation's check evidence can be reused.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The context owns no separate native resource. The Program retains its report until invalidation.
+func (ctx PluginContext) ReportLinkedCheckInputProof(proof LinkedCheckInputProof) {
+  if ctx.reportLinkedCheckInputProof != nil {
+    ctx.reportLinkedCheckInputProof(proof)
+  }
 }
 
 // ReportObservationIncomplete declares that this hook's input population could
@@ -541,6 +618,13 @@ type CheckingProgramPlugin interface {
   CheckProgram(*Program, PluginContext) error
 }
 
+// linkedDiagnosticPlugin reads the same Program as the compiler's full check.
+// The launcher can link a check implementation into an executable transform
+// host without changing the host's command or invoking a mutation hook.
+type linkedDiagnosticPlugin interface {
+  CheckDiagnostics(*Program, PluginContext) []Diagnostic
+}
+
 // EmitTransformPlugin contributes an emit-phase AST transformer. The returned
 // PluginTransform runs first in tsgo's per-file emit chain, sharing the emit
 // EmitContext with the builtin transformers, so a plugin returns AST instead of
@@ -576,11 +660,14 @@ type EmitTransformPlugin interface {
 }
 
 type linkedPluginState struct {
-  cwd          string
-  declarations *pluginFileDeclarations
-  entries      []PluginEntry
-  inputs       *pluginHostInputScopes
-  tsconfig     string
+  cwd              string
+  declarations     *pluginFileDeclarations
+  entries          []PluginEntry
+  inputs           *pluginHostInputScopes
+  transformScopes  *linkedTransformProjects
+  tsconfig         string
+  checkDiagnostics string
+  checkState       []any
 }
 
 // pluginHostInputScopes keeps one observation set per plugin hook. A hash from
@@ -592,9 +679,11 @@ type linkedPluginState struct {
 // complete observation by itself, and every hook must see the value the
 // generation records, so the first read of a name fixes it for all of them.
 type pluginHostInputScopes struct {
-  mu          sync.Mutex
-  scopes      []*pluginHostInputs
-  environment map[string]*string
+  mu               sync.Mutex
+  scopes           []*pluginHostInputs
+  checkScopes      []*pluginHostInputs
+  diagnosticScopes []*pluginHostInputs
+  environment      map[string]*string
 }
 
 // readEnvironment returns the generation's recorded value of name, reading and
@@ -692,15 +781,39 @@ func newPluginHostInputs() *pluginHostInputs {
   }
 }
 
-func (inputs *pluginHostInputScopes) newScope() *pluginHostInputs {
+type hookLifetime uint8
+
+const (
+  programHook hookLifetime = iota
+  checkingHook
+  diagnosticHook
+)
+
+func (inputs *pluginHostInputScopes) newScope(lifetime hookLifetime) *pluginHostInputs {
   scope := newPluginHostInputs()
   if inputs == nil {
     return scope
   }
   inputs.mu.Lock()
-  inputs.scopes = append(inputs.scopes, scope)
+  switch lifetime {
+  case diagnosticHook:
+    inputs.diagnosticScopes = append(inputs.diagnosticScopes, scope)
+  case checkingHook:
+    inputs.checkScopes = append(inputs.checkScopes, scope)
+  default:
+    inputs.scopes = append(inputs.scopes, scope)
+  }
   inputs.mu.Unlock()
   return scope
+}
+
+func (inputs *pluginHostInputScopes) clearDiagnosticScopes() {
+  if inputs == nil {
+    return
+  }
+  inputs.mu.Lock()
+  inputs.diagnosticScopes = nil
+  inputs.mu.Unlock()
 }
 
 func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
@@ -709,7 +822,10 @@ func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  return append([]*pluginHostInputs(nil), inputs.scopes...)
+  current := make([]*pluginHostInputs, 0, len(inputs.scopes)+len(inputs.checkScopes)+len(inputs.diagnosticScopes))
+  current = append(current, inputs.scopes...)
+  current = append(current, inputs.checkScopes...)
+  return append(current, inputs.diagnosticScopes...)
 }
 
 func (inputs *pluginHostInputs) addHash(file string, hash *string) {
@@ -916,30 +1032,54 @@ func RegisterPlugin(plugin any) {
   pluginRegistry = append(pluginRegistry, plugin)
 }
 
-// loadLinkedPluginState reads the linked-plugin manifest from the environment
-// and returns the hydrated state. Returns a zero-entry state (not an error)
-// when the environment variable is absent or empty.
-func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) {
-  input := strings.TrimSpace(os.Getenv(LinkedPluginsEnv))
+// ParsePluginEntries decodes a linked manifest in registration order. Blank
+// input means no manifest. An explicit empty list still participates in
+// validation of the caller's linked transform plan.
+//
+// @evidence contracts/common.md#principled-implementation JSON decoding targets PluginEntry directly, preserving positions and native JSON value types.
+// @evidence contracts/common.md#clear-and-simple-design The command line and environment use one decoder and add their own error context.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed input never becomes a partial registration list.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes absent input from a supplied empty manifest.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No paths or environment names are interpreted here.
+// @evidence contracts/performance.md#efficient-algorithms One JSON decode reads the supplied bytes and allocates the resulting entries and their configurations.
+// @evidence contracts/performance.md#reuse-equivalent-work A utility command passes its decoded entries to LoadProgram and uses their count for verbose reporting.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The invocation owns the returned list. The decoder holds no process-wide cache.
+func ParsePluginEntries(input string) ([]PluginEntry, error) {
+  input = strings.TrimSpace(input)
   if input == "" {
-    return linkedPluginState{
-      cwd:          cwd,
-      declarations: newPluginFileDeclarations(),
-      inputs:       newPluginHostInputScopes(),
-      tsconfig:     tsconfigPath,
-    }, nil
+    return nil, nil
   }
   var entries []PluginEntry
   if err := json.Unmarshal([]byte(input), &entries); err != nil {
-    return linkedPluginState{}, fmt.Errorf("ttsc driver: invalid %s: %w", LinkedPluginsEnv, err)
+    return nil, err
   }
-  return linkedPluginState{
+  if entries == nil {
+    entries = []PluginEntry{}
+  }
+  return entries, nil
+}
+
+func loadLinkedPluginState(cwd, tsconfigPath string, prepared *[]PluginEntry) (linkedPluginState, error) {
+  state := linkedPluginState{
     cwd:          cwd,
     declarations: newPluginFileDeclarations(),
-    entries:      entries,
     inputs:       newPluginHostInputScopes(),
     tsconfig:     tsconfigPath,
-  }, nil
+  }
+  var err error
+  if prepared != nil {
+    state.entries = *prepared
+  } else {
+    state.entries, err = ParsePluginEntries(os.Getenv(LinkedPluginsEnv))
+    if err != nil {
+      return linkedPluginState{}, fmt.Errorf("ttsc driver: invalid %s: %w", LinkedPluginsEnv, err)
+    }
+  }
+  if state.entries != nil {
+    state.transformScopes, err = loadLinkedTransformProjects(state.entries)
+    state.checkDiagnostics = os.Getenv(linkedCheckDiagnosticsEnv)
+  }
+  return state, err
 }
 
 // sourcePreamble calls SourcePreamble on every SourcePreamblePlugin in
@@ -948,7 +1088,10 @@ func loadLinkedPluginState(cwd, tsconfigPath string) (linkedPluginState, error) 
 func (state linkedPluginState) sourcePreamble() (string, error) {
   var out strings.Builder
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    if !state.projectWide(index) {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return "", fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -969,7 +1112,10 @@ func (state linkedPluginState) sourcePreamble() (string, error) {
 // An entry that does not implement ProgramPlugin is silently skipped.
 func (state linkedPluginState) apply(prog *Program) error {
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    if !state.projectWide(index) {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -988,13 +1134,23 @@ func (state linkedPluginState) apply(prog *Program) error {
 // CheckProgram where implemented, which leaves the Program untouched, and
 // ApplyProgram otherwise.
 func (state linkedPluginState) check(prog *Program) error {
+  // Each pass reruns all read-only hooks. Preamble and mutation observations
+  // describe the resident trees and survive until the Program changes.
+  if state.inputs != nil {
+    state.inputs.mu.Lock()
+    state.inputs.checkScopes = nil
+    state.inputs.mu.Unlock()
+  }
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    if !state.projectWide(index) {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
     if !ok {
       return fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
     if checking, ok := plugin.(CheckingProgramPlugin); ok {
-      if err := checking.CheckProgram(prog, state.contextAt(index, entry)); err != nil {
+      if err := checking.CheckProgram(prog, state.contextWithInputs(index, entry, state.inputs.newScope(checkingHook))); err != nil {
         return err
       }
       continue
@@ -1010,11 +1166,57 @@ func (state linkedPluginState) check(prog *Program) error {
   return nil
 }
 
+// diagnostics runs registered check contributors on the resident generation.
+// Other linked entries belong to their existing transform hooks.
+func (state linkedPluginState) checksDiagnostics(noEmit bool) bool {
+  return state.checkDiagnostics == "transform" || state.checkDiagnostics == "1" && noEmit
+}
+
+func (state *linkedPluginState) diagnostics(prog *Program) []Diagnostic {
+  if !state.checksDiagnostics(prog.TSProgram.Options().NoEmit.IsTrue()) {
+    return nil
+  }
+  if prog.SourcePreamble != "" {
+    return []Diagnostic{{Severity: SeverityError, Message: "driver: a linked check requires unmodified compiler input text"}}
+  }
+  defer prog.beginLinkedAnalysis()()
+  var diagnostics []Diagnostic
+  for index, entry := range state.entries {
+    if entry.Stage != "check" {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
+    if checker, compatible := plugin.(linkedDiagnosticPlugin); ok && compatible {
+      context := state.contextWithInputs(index, entry, state.inputs.newScope(diagnosticHook))
+      if state.checkState == nil {
+        state.checkState = make([]any, len(state.entries))
+      }
+      context.checkState = &state.checkState[index]
+      context.reportWorkspaceChecks = prog.addLinkedWorkspaceChecks
+      context.reportLinkedCheckInputProof = prog.addLinkedCheckInputProof
+      context.linkedCheckFS = prog.FS
+      if prog.inputObserver != nil {
+        context.linkedCheckFS = prog.inputObserver.FS
+      }
+      diagnostics = append(diagnostics, checker.CheckDiagnostics(prog, context)...)
+      continue
+    }
+    diagnostics = append(diagnostics, Diagnostic{
+      Severity: SeverityError,
+      Message:  fmt.Sprintf("driver: linked check %q at position %d has no diagnostic implementation", entry.Name, index),
+    })
+  }
+  return diagnostics
+}
+
 // hasMutatingCheckPlugins reports a ProgramPlugin without CheckProgram, whose
 // analysis outcome can only be had by mutating the Program.
 func (state linkedPluginState) hasMutatingCheckPlugins() bool {
   for index := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    if !state.projectWide(index) {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
     if !ok {
       continue
     }
@@ -1037,7 +1239,10 @@ func (state linkedPluginState) keepsASTs() bool {
 
 func (state linkedPluginState) hasProgramPlugins() bool {
   for index := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    if !state.projectWide(index) {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
     if !ok {
       continue
     }
@@ -1048,26 +1253,80 @@ func (state linkedPluginState) hasProgramPlugins() bool {
   return false
 }
 
-// emitTransforms collects an emit-phase PluginTransform from every registered
-// EmitTransformPlugin, in registration order. Entries that do not implement
-// EmitTransformPlugin, or whose transform is nil, are skipped.
-func (state linkedPluginState) emitTransforms() ([]PluginTransform, error) {
-  var out []PluginTransform
+// projectWide reports a hook that runs over the whole Program. A hook scoped
+// to a non-default file transform project joins only that project's emit
+// chain, and a project that cannot run per file keeps its hooks off.
+func (state linkedPluginState) projectWide(index int) bool {
+  runs, owned := state.transformScopes.hooks(index)
+  return runs && !owned
+}
+
+// emitTransforms prepares one chain per project. Host hooks form a common prefix.
+// Unrestricted linked hooks participate in every chain at their registered position.
+func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
+  owners, fallback, err := state.transformScopes.sourceProjects(program)
+  if err != nil {
+    return linkedEmitTransforms{}, err
+  }
+  // An incomplete plan must not run a factory twice or publish its inputs.
+  var files []*shimast.SourceFile
+  if plan := state.transformScopes; plan != nil && plan.Default != nil && !plan.inactive && !program.TSProgram.Options().NoEmit.IsTrue() {
+    files = shimcompiler.SourceFilesToEmit(&pluginEmitHost{program: program.TSProgram, checker: program.Checker})
+    if err := plan.validateCoverage(program, owners, files); err != nil {
+      return linkedEmitTransforms{}, err
+    }
+  }
+  chainCount := 1
+  if state.transformScopes != nil {
+    chainCount += len(state.transformScopes.Projects)
+  }
+  var prefix []PluginTransform
+  for _, transform := range host {
+    if transform != nil {
+      prefix = append(prefix, transform)
+    }
+  }
+  out := linkedEmitTransforms{files: files, sources: owners, fallback: fallback, chains: make([][]PluginTransform, chainCount), active: len(prefix) != 0}
+  for index := range out.chains {
+    // Appending linked hooks must allocate a chain independent of the shared prefix.
+    out.chains[index] = prefix[:len(prefix):len(prefix)]
+  }
   for index, entry := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    if runs, _ := state.transformScopes.hooks(index); !runs {
+      continue
+    }
+    plugin, ok := state.pluginAt(index)
     if !ok {
-      return nil, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
+      return linkedEmitTransforms{}, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
     emitter, ok := plugin.(EmitTransformPlugin)
     if !ok {
       continue
     }
-    transform, err := emitter.EmitTransform(state.contextAt(index, entry))
-    if err != nil {
-      return nil, err
+    context := state.contextAt(index, entry)
+    project := -1
+    if state.transformScopes != nil {
+      project = state.transformScopes.Entries[index]
     }
-    if transform != nil {
-      out = append(out, transform)
+    if project >= 0 && !state.transformScopes.isDefault(project) {
+      scope := state.transformScopes.Projects[project]
+      context.Cwd, context.Tsconfig = scope.Cwd, scope.Tsconfig
+    }
+    transform, err := emitter.EmitTransform(context)
+    if err != nil {
+      return linkedEmitTransforms{}, err
+    }
+    if transform == nil {
+      continue
+    }
+    out.active = true
+    if project >= 0 {
+      chain := project + 1
+      out.chains[chain] = append(out.chains[chain], transform)
+    } else {
+      for chain := range out.chains {
+        out.chains[chain] = append(out.chains[chain], transform)
+      }
     }
   }
   return out, nil
@@ -1093,7 +1352,10 @@ func registeredPlugin(index int) (any, bool) {
 // separately. Environment reads go to the generation ledger, which fixes one
 // value per name for every hook.
 func (state linkedPluginState) contextAt(index int, entry PluginEntry) PluginContext {
-  inputs := state.inputs.newScope()
+  return state.contextWithInputs(index, entry, state.inputs.newScope(programHook))
+}
+
+func (state linkedPluginState) contextWithInputs(index int, entry PluginEntry, inputs *pluginHostInputs) PluginContext {
   declaration := state.declarations.forPlugin(index)
   return PluginContext{
     Cwd:                            state.cwd,

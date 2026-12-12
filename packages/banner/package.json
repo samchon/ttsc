@@ -33,7 +33,8 @@
     "src",
     "go.mod",
     "plugin/banner.go",
-    "plugin/main.go"
+    "plugin/main.go",
+    "!**/*_test.go"
   ],
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",

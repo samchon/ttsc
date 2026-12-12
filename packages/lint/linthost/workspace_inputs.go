@@ -3,26 +3,20 @@ package linthost
 import (
   "crypto/sha256"
   "encoding/hex"
-  "maps"
   "os"
   "path/filepath"
   "strings"
 )
-
-// workspaceInputReader is the filesystem view workspace ownership consults.
-type workspaceInputReader interface {
-  ReadFile(name string) ([]byte, error)
-  Stat(name string) (os.FileInfo, error)
-}
 
 // consultedWorkspaceInputs records what workspace ownership consulted, so a
 // watch can observe every file whose change could move a delegation.
 //
 // Each absolute path maps to its observation when consulted: "sha256:<hex>" of
 // the bytes read, the "file", "directory" or "other" kind of a stat, "missing",
-// or "unavailable" for any other failure. A read outranks a stat of the same
-// path. Reads go through the generation's project input reader when one exists,
-// so a one-shot check keeps its cache observations.
+// or "unavailable" for any other failure. An alias stores its resolved path.
+// A wildcard parent stores "entries:<hex>" over its target and direct children.
+// A read outranks a stat of the same path. Reads use the generation's project
+// input reader when one exists, so a one-shot check keeps its cache observations.
 type consultedWorkspaceInputs struct {
   next     *projectInputReader
   observed map[string]string
@@ -78,18 +72,30 @@ func (c *consultedWorkspaceInputs) record(name string, observation string, read 
     return
   }
   key := filepath.Clean(absolute)
-  if !read && strings.HasPrefix(c.observed[key], "sha256:") {
+  if !read && (strings.HasPrefix(c.observed[key], "sha256:") || strings.HasPrefix(c.observed[key], "entries:")) {
     return
   }
   c.observed[key] = observation
 }
 
-// snapshot returns a copy of the observations, or nil when none were made.
+// recordAlias gives the watch and the native input proof the same realpath
+// witness from membership discovery. A later filesystem lookup could observe
+// a different target from the one that decided ownership.
+func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
+  if c.next != nil {
+    c.next.observe(name, observedInput{proof: transformInputObservation{
+      Realpath: &transformInputRealpathObservation{OK: true, Path: physical},
+    }})
+  }
+  c.record(name, "realpath:"+physical, false)
+}
+
+// snapshot transfers the completed check's observations to its response.
 func (c *consultedWorkspaceInputs) snapshot() map[string]string {
   if c == nil || len(c.observed) == 0 {
     return nil
   }
-  return maps.Clone(c.observed)
+  return c.observed
 }
 
 func workspaceInputFailure(err error) string {

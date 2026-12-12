@@ -114,7 +114,9 @@
   "homepage": "https://ttsc.dev",
   "dependencies": {
     "acorn": "8.16.0",
-    "cjs-module-lexer": "2.2.1"
+    "cjs-module-lexer": "2.2.1",
+    "tinyglobby": "0.2.12",
+    "yaml": "catalog:utils"
   },
   "peerDependencies": {
     "typescript": ">=6.0.0 || >=7.1.0-0"
@@ -152,7 +154,8 @@
     "src",
     "targets",
     "tools",
-    "utility"
+    "utility",
+    "!**/*_test.go"
   ],
   "keywords": [
     "tsgo",

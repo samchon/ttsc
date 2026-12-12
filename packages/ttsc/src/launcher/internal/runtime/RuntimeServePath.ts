@@ -9,3 +9,4 @@
 export { RuntimeEntrySources } from "./RuntimeEntrySources";
 export { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
 export { RuntimeModuleFormat } from "./RuntimeModuleFormat";
+export { RuntimeProjectOwnership } from "./RuntimeProjectOwnership";

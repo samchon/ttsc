@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { PnpmWorkspace } from "../../internal/PnpmWorkspace";
 import { resolveNodeBinary } from "../../internal/resolveNodeBinary";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { HostInputObservationPhase } from "../../plugin/internal/load/HostInputObservationPhase";
@@ -17,11 +18,13 @@ import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscPa
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { CompilationSnapshot } from "./CompilationSnapshot";
 import { ResidentTransformChannel } from "./ResidentTransformChannel";
+import { NativePluginArguments } from "./build/NativePluginArguments";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./build/normalizeBuildOutput";
 import { buildNativeCompiler } from "./buildNativeCompiler";
 import { graphManifestProjections } from "./input/graphManifestProjections";
+import { mergeHostInputs } from "./mergeHostInputs";
 import { outputText } from "./outputText";
 import { packageRootDir } from "./packageRootDir";
 import { parseNativeTransformOutput } from "./parseNativeTransformOutput";
@@ -35,10 +38,9 @@ import { assertSharedHostCompatibility } from "./sharedHost/assertSharedHostComp
 import { clearInheritedSemanticConfigPath } from "./sharedHost/clearInheritedSemanticConfigPath";
 import { clearInheritedTsgoArgs } from "./sharedHost/clearInheritedTsgoArgs";
 import { inheritedSidecarEnv } from "./sharedHost/inheritedSidecarEnv";
-import { linkedTransformPlugins } from "./sharedHost/linkedTransformPlugins";
+import { linkedNativeCheck } from "./sharedHost/linkedNativeCheck";
 import { publishLinkedTransformPlugins } from "./sharedHost/publishLinkedTransformPlugins";
 import { resolvePluginConfigDir } from "./sharedHost/resolvePluginConfigDir";
-import { selectSharedHostPlugin } from "./sharedHost/selectSharedHostPlugin";
 import { spawnNative } from "./spawnNative";
 
 /**
@@ -48,7 +50,9 @@ import { spawnNative } from "./spawnNative";
  * compiler host (`cmd/ttsc api-transform`) which returns a JSON map of
  * transformed TypeScript sources. When plugins are present:
  *
- * 1. Check-stage plugins run first and stop on a nonzero accumulated status.
+ * 1. Check-stage plugins run first and stop on a nonzero accumulated status. A
+ *    linked check instead runs on the transform host's Program before the
+ *    transform hooks execute.
  * 2. If there are no transform-stage plugins the host is used as the transformer.
  * 3. If transform plugins exist they are dispatched through the shared-host binary
  *    with linked plugins passed via `TTSC_LINKED_PLUGINS_JSON`.
@@ -74,7 +78,7 @@ import { spawnNative } from "./spawnNative";
  * @returns A `{ result, typescript }` pair where `typescript` maps output paths
  *   to their transformed TypeScript source text, and `pluginSources` the state
  *   of every Go source directory the plugins supplied to their binaries.
- * @evidence contracts/common.md#principled-implementation Discovery and check/transform stages use their owning native binaries; evaluation-time witnesses are revalidated, explicit observation limits survive every lane, and changed or conflicting proven inputs lose their unavailable exemption rather than gaining admission.
+ * @evidence contracts/common.md#principled-implementation An admitted linked check uses the utility host's transform Program. Other checks keep their own binaries. Witness revalidation preserves losses and conflicts across all producing stages.
  * @evidence contracts/common.md#clear-and-simple-design One router composes built-in and plugin-backed transforms; envelope parsers, environment construction, proof merging and negative-only observation limits have separate shared helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing input proof cannot be repaired by a postcompile baseline; conventional deferred config reads accept only the actual native consumer's proof, while malformed required TypeScript output is a protocol error.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe transform lanes and stage ordering; separated result members distinguish output, advisory graph/dependency data, evaluation witnesses and unstable source markers under documentation guidance.
@@ -157,6 +161,7 @@ export function transformProjectInMemory(
     env: inheritedSidecarEnv(options.env, options.binary),
     pluginConfigDir: options.pluginConfigDir,
     projectRoot: options.projectRoot,
+    skipStandaloneCheck: true,
     tsconfig: options.tsconfig,
   });
   return CompilationSnapshot.run(
@@ -295,21 +300,14 @@ function transformProjectWithNativeHost(
     projectHostInputs,
     projectInputPhase,
   );
-  const observedHostInputs = mergeHostInputs(
-    baseline?.hostInputs,
-    projectHostInputs,
-  );
-  const observedHostInputHashes = mergeCompatibleHostInputHashes(
-    baseline?.hostInputHashes ?? {},
-    projectHostInputHashes,
-    baseline?.hostInputs ?? [],
-    projectHostInputs,
-  );
-  const observedHostInputRealpaths = mergeCompatibleHostInputHashes(
-    baseline?.hostInputRealpaths ?? {},
-    projectHostInputRealpaths,
-    baseline?.hostInputs ?? [],
-    projectHostInputs,
+  const observed = mergeHostInputs(
+    baseline,
+    {
+      hostInputs: projectHostInputs,
+      hostInputHashes: projectHostInputHashes,
+      hostInputRealpaths: projectHostInputRealpaths,
+    },
+    "neither",
   );
   const env = inheritedSidecarEnv(options.env, options.binary);
   const line = CompilerTarget.resolve(
@@ -344,33 +342,10 @@ function transformProjectWithNativeHost(
     outputText(res.stdout),
     outputText(res.stderr),
   );
-  const finalObservedHostInputHashes = revalidateHostInputHashes(
-    observedHostInputHashes,
-    observedHostInputs,
-  );
-  const finalOutputHostInputHashes = revalidateHostInputHashes(
-    output.hostInputHashes ?? {},
-    output.hostInputs ?? [],
-  );
-  const finalObservedHostInputRealpaths = revalidateHostInputRealpaths(
-    observedHostInputRealpaths,
-    observedHostInputs,
-  );
-  const finalOutputHostInputRealpaths = revalidateHostInputRealpaths(
-    output.hostInputRealpaths ?? {},
-    output.hostInputs ?? [],
-  );
-  const hostInputHashes = mergeCompatibleHostInputHashes(
-    finalObservedHostInputHashes,
-    finalOutputHostInputHashes,
-    observedHostInputs,
-    output.hostInputs,
-  );
-  const hostInputRealpaths = mergeCompatibleHostInputHashes(
-    finalObservedHostInputRealpaths,
-    finalOutputHostInputRealpaths,
-    observedHostInputs,
-    output.hostInputs,
+  const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
+    observed,
+    output,
+    "both",
   );
   return {
     ...envelopeSideChannels(output),
@@ -389,7 +364,7 @@ function transformProjectWithNativeHost(
     ),
     hostInputHashes,
     hostInputRealpaths,
-    hostInputs: mergeHostInputs(observedHostInputs, output.hostInputs),
+    hostInputs,
     nativeHostInputs: output.hostInputs ?? [],
     // A declared compiler source replaces the compiler the target pins.
     ...(SourcePluginWorkspace.compilerSourceDeclaration(env) === undefined
@@ -427,65 +402,62 @@ function transformProjectWithPlugins(
   volatile?: string[];
 } {
   const { project } = loaded;
-  const checks = loaded.nativePlugins.filter(
-    (plugin) => plugin.stage === "check",
-  );
-  const transformers = loaded.nativePlugins.filter(
-    (plugin) => plugin.stage === "transform",
-  );
-  const tsgoBinary =
-    loaded.nativePlugins.length === 0
-      ? ""
-      : resolveTsgo({
-          ...options,
-          cwd: project.root,
-          env: SidecarEnvironment.merge(process.env, options.env),
-        }).binary;
+  const checks: ITtscLoadedNativePlugin[] = [];
+  const transformers: ITtscLoadedNativePlugin[] = [];
+  let executable: ITtscLoadedNativePlugin | undefined;
+  let multipleExecutables = false;
+  for (const plugin of loaded.nativePlugins) {
+    if (plugin.stage === "check") checks.push(plugin);
+    else {
+      transformers.push(plugin);
+      if (plugin.kind !== "linked") {
+        if (executable) multipleExecutables = true;
+        else executable = plugin;
+      }
+    }
+  }
+  const linkedCheck =
+    transformers.length !== 0 && !executable
+      ? checks.find((plugin) => plugin.linkedCheck)
+      : undefined;
+  const standaloneChecks =
+    linkedCheck === undefined
+      ? checks
+      : checks.filter((plugin) => plugin !== linkedCheck);
+  const configOrigin = resolvePluginConfigDir(options);
+  const tsgoBinary = resolveTsgo({
+    ...options,
+    cwd: project.root,
+    env: SidecarEnvironment.merge(process.env, options.env),
+  }).binary;
   const checked = runNativeChecks(
     options,
     project,
     tsgoBinary,
+    configOrigin,
     loaded.nativePlugins,
-    checks,
+    standaloneChecks,
     loaded.identities,
   );
-  const checkedHostInputs = mergeHostInputs(
-    loaded.hostInputs,
-    checked.hostInputs,
-  );
-  const checkedHostInputHashes = mergeCompatibleHostInputHashes(
-    revalidateHostInputHashes(loaded.hostInputHashes, loaded.hostInputs),
-    revalidateHostInputHashes(
-      checked.hostInputHashes ?? {},
-      checked.hostInputs ?? [],
-    ),
-    loaded.hostInputs,
-    checked.hostInputs,
-    loaded.deferredHostInputs,
-  );
-  const checkedHostInputRealpaths = mergeCompatibleHostInputHashes(
-    revalidateHostInputRealpaths(loaded.hostInputRealpaths, loaded.hostInputs),
-    revalidateHostInputRealpaths(
-      checked.hostInputRealpaths ?? {},
-      checked.hostInputs ?? [],
-    ),
-    loaded.hostInputs,
-    checked.hostInputs,
-    loaded.deferredHostInputs,
-  );
-  // A forwarded config may await its first consuming native stage, but a
-  // check's missing or conflicting proof cannot be replaced by a later stage.
-  const checkDeclaredInputs = new Set(
-    (checked.hostInputs ?? []).map((input) => path.resolve(input)),
-  );
-  const deferredTransformInputs = loaded.deferredHostInputs.filter(
-    (input) => !checkDeclaredInputs.has(path.resolve(input)),
-  );
-  const unprovenCheckInputs = [...checkDeclaredInputs].filter(
-    (input) =>
-      !Object.hasOwn(checkedHostInputHashes, input) ||
-      !Object.hasOwn(checkedHostInputRealpaths, input),
-  );
+  // A linked check runs inside the transform. With no intervening invocation
+  // the discovery witnesses can go straight to that single boundary.
+  const checkedInputs = standaloneChecks.length
+    ? mergeHostInputs(loaded, checked, "both", loaded.deferredHostInputs)
+    : undefined;
+  const checkProof = checkedInputs ?? loaded;
+  const {
+    hostInputs: checkedHostInputs,
+    hostInputHashes: checkedHostInputHashes,
+    hostInputRealpaths: checkedHostInputRealpaths,
+  } = checkProof;
+  const unprovenCheckInputs =
+    checkedInputs === undefined
+      ? []
+      : [...checkedInputs.secondDeclared].filter(
+          (input) =>
+            !Object.hasOwn(checkedHostInputHashes, input) ||
+            !Object.hasOwn(checkedHostInputRealpaths, input),
+        );
   if (checked.status !== 0) {
     return {
       ...(checked.graph === undefined ? {} : { graph: checked.graph }),
@@ -509,25 +481,10 @@ function transformProjectWithPlugins(
   }
   if (transformers.length === 0) {
     const transformed = transformProjectWithNativeHost(options, project);
-    const finalLoadedHostInputHashes = revalidateHostInputHashes(
-      checkedHostInputHashes,
-      checkedHostInputs,
-    );
-    const finalLoadedHostInputRealpaths = revalidateHostInputRealpaths(
-      checkedHostInputRealpaths,
-      checkedHostInputs,
-    );
-    const hostInputHashes = mergeCompatibleHostInputHashes(
-      finalLoadedHostInputHashes,
-      transformed.hostInputHashes,
-      checkedHostInputs,
-      transformed.hostInputs,
-    );
-    const hostInputRealpaths = mergeCompatibleHostInputHashes(
-      finalLoadedHostInputRealpaths,
-      transformed.hostInputRealpaths,
-      checkedHostInputs,
-      transformed.hostInputs,
+    const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
+      checkProof,
+      transformed,
+      "first",
     );
     return {
       ...envelopeSideChannels(transformed),
@@ -548,35 +505,54 @@ function transformProjectWithPlugins(
       ),
       hostInputHashes,
       hostInputRealpaths,
-      hostInputs: mergeHostInputs(checkedHostInputs, transformed.hostInputs),
+      hostInputs,
       nativeHostInputs: [
         ...(checked.hostInputs ?? []),
         ...transformed.nativeHostInputs,
       ],
-      result: appendBuildOutput(checked, transformed.result),
+      result: appendBuildOutput(checked, transformed.result, project.root),
       typescript: transformed.typescript,
     };
   }
-  assertSharedHostCompatibility(transformers, "source-to-source");
-
-  const plugin = selectSharedHostPlugin(transformers);
+  if (multipleExecutables)
+    assertSharedHostCompatibility(transformers, "source-to-source");
+  const plugin = executable ?? transformers[0]!;
+  const transformOptions =
+    linkedCheck === undefined
+      ? options
+      : {
+          ...options,
+          env: linkedNativeCheck.environment(
+            options.env,
+            createNativeArgs(
+              "check",
+              project,
+              undefined,
+              linkedCheck,
+              configOrigin,
+            ).slice(1),
+            "transform",
+          ),
+        };
+  const manifest = NativePluginArguments.transformManifest(
+    transformers,
+    !executable,
+    linkedCheck,
+  );
   const res = runNativeTransform(
     plugin,
-    createNativeTransformArgs(
-      project,
-      transformers,
-      resolvePluginConfigDir(options),
-    ),
+    createNativeArgs("transform", project, manifest.argv, plugin, configOrigin),
     project,
     nativePluginEnv(
-      options,
+      transformOptions,
       project.root,
       tsgoBinary,
-      loaded.nativePlugins,
-      plugin,
+      manifest.linked,
+      configOrigin,
       loaded.identities,
     ),
     resident,
+    loaded.identities,
   );
   if (res.error) {
     throw new Error(
@@ -593,40 +569,15 @@ function transformProjectWithPlugins(
     stdout: "",
     stderr: outputText(res.stderr),
   };
-  const revalidationPhase = HostInputObservationPhase.create();
-  const finalLoadedHostInputHashes = revalidateHostInputHashes(
-    checkedHostInputHashes,
-    checkedHostInputs,
-    revalidationPhase,
-  );
-  const finalOutputHostInputHashes = revalidateHostInputHashes(
-    output.hostInputHashes ?? {},
-    output.hostInputs ?? [],
-    revalidationPhase,
-  );
-  const finalLoadedHostInputRealpaths = revalidateHostInputRealpaths(
-    checkedHostInputRealpaths,
-    checkedHostInputs,
-    revalidationPhase,
-  );
-  const finalOutputHostInputRealpaths = revalidateHostInputRealpaths(
-    output.hostInputRealpaths ?? {},
-    output.hostInputs ?? [],
-    revalidationPhase,
-  );
-  const hostInputHashes = mergeCompatibleHostInputHashes(
-    finalLoadedHostInputHashes,
-    finalOutputHostInputHashes,
-    checkedHostInputs,
-    output.hostInputs,
-    deferredTransformInputs,
-  );
-  const hostInputRealpaths = mergeCompatibleHostInputHashes(
-    finalLoadedHostInputRealpaths,
-    finalOutputHostInputRealpaths,
-    checkedHostInputs,
-    output.hostInputs,
-    deferredTransformInputs,
+  const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
+    checkProof,
+    output,
+    "both",
+    checkedInputs === undefined
+      ? loaded.deferredHostInputs
+      : loaded.deferredHostInputs.filter(
+          (input) => !checkedInputs.secondDeclared.has(path.resolve(input)),
+        ),
   );
   return {
     ...envelopeSideChannels(output),
@@ -634,7 +585,11 @@ function transformProjectWithPlugins(
       checked.environmentInputs,
       output.environmentInputs,
     ),
-    graph: mergeTransformGraphs(checked.graph, output.graph, checks.length),
+    graph: mergeTransformGraphs(
+      checked.graph,
+      output.graph,
+      standaloneChecks.length,
+    ),
     ...observationLimitations(
       [loaded, checked, output],
       hostInputHashes,
@@ -643,12 +598,12 @@ function transformProjectWithPlugins(
     ),
     hostInputHashes,
     hostInputRealpaths,
-    hostInputs: mergeHostInputs(checkedHostInputs, output.hostInputs),
+    hostInputs,
     nativeHostInputs: [
       ...(checked.hostInputs ?? []),
       ...(output.hostInputs ?? []),
     ],
-    result: appendBuildOutput(checked, result),
+    result: appendBuildOutput(checked, result, project.root),
     typescript: output.typescript,
   };
 }
@@ -665,6 +620,7 @@ function runNativeTransform(
   project: ITtscParsedProjectConfig,
   env: NodeJS.ProcessEnv,
   resident: ResidentTransformChannel.IEnd | undefined,
+  identities: PluginContentIdentities.Store | undefined,
 ): {
   error?: Error;
   status: number | null;
@@ -675,12 +631,19 @@ function runNativeTransform(
     resident !== undefined &&
     plugin.capabilities?.residentTransform === true
   ) {
-    const answer = ResidentTransformChannel.call(resident, {
-      binary: plugin.binary,
-      args: args.slice(1),
-      cwd: project.root,
-      env,
-    });
+    const answer = ResidentTransformChannel.call(
+      resident,
+      {
+        binary: plugin.binary,
+        args: args.slice(1),
+        cwd: project.root,
+        env,
+        linkedProjects:
+          plugin.kind === "linked" &&
+          plugin.capabilities.residentTransformProjects === true,
+      },
+      identities,
+    );
     if (answer !== undefined) return answer;
   }
   return spawnNative(plugin.binary, args, {
@@ -688,42 +651,6 @@ function runNativeTransform(
     cwd: project.root,
     env,
   });
-}
-
-/** Keep evaluation proof only when the same input still has the same state. */
-function revalidateHostInputHashes(
-  initial: Readonly<Record<string, string | null>>,
-  inputs: readonly string[],
-  phase?: HostInputObservationPhase.Phase,
-): Record<string, string | null> {
-  const current = hashHostInputPaths(inputs, phase);
-  return Object.fromEntries(
-    inputs.flatMap((input) => {
-      const absolute = path.resolve(input);
-      return Object.prototype.hasOwnProperty.call(initial, absolute) &&
-        initial[absolute] === current[absolute]
-        ? ([[absolute, current[absolute]!]] as const)
-        : [];
-    }),
-  );
-}
-
-/** Keep evaluation proof only while each lexical path selects the same target. */
-function revalidateHostInputRealpaths(
-  initial: Readonly<Record<string, string | null>>,
-  inputs: readonly string[],
-  phase?: HostInputObservationPhase.Phase,
-): Record<string, string | null> {
-  const current = realpathHostInputPaths(inputs, phase);
-  return Object.fromEntries(
-    inputs.flatMap((input) => {
-      const absolute = path.resolve(input);
-      return Object.prototype.hasOwnProperty.call(initial, absolute) &&
-        initial[absolute] === current[absolute]
-        ? ([[absolute, current[absolute]!]] as const)
-        : [];
-    }),
-  );
 }
 
 /**
@@ -816,81 +743,6 @@ function envelopeSideChannels(output: {
   };
 }
 
-/** Merge JavaScript- and native-host universal inputs by absolute path. */
-function mergeHostInputs(
-  ...groups: readonly (readonly string[] | undefined)[]
-): string[] {
-  return [
-    ...new Set(
-      groups.flatMap((group) =>
-        (group ?? []).map((file) => path.resolve(file)),
-      ),
-    ),
-  ].sort();
-}
-
-/** Keep only native/descriptor fingerprints that agree on shared paths. */
-function mergeCompatibleHostInputHashes(
-  first: Readonly<Record<string, string | null>>,
-  second: Readonly<Record<string, string | null>> | undefined,
-  firstInputs: readonly string[],
-  secondInputs: readonly string[] | undefined,
-  deferredFirstInputs: readonly string[] = [],
-): Record<string, string | null> {
-  const firstDeclared = new Set(
-    firstInputs.map((input) => path.resolve(input)),
-  );
-  const secondDeclared = new Set(
-    (secondInputs ?? []).map((input) => path.resolve(input)),
-  );
-  const deferredFirst = new Set(
-    deferredFirstInputs.map((input) => path.resolve(input)),
-  );
-  const output = Object.fromEntries(
-    Object.entries(first).flatMap(([file, hash]) => {
-      const absolute = path.resolve(file);
-      return firstDeclared.has(absolute) ? [[absolute, hash] as const] : [];
-    }),
-  );
-  const unproven = new Set<string>();
-  for (const input of firstInputs) {
-    const absolute = path.resolve(input);
-    if (!Object.prototype.hasOwnProperty.call(first, absolute)) {
-      delete output[absolute];
-      // A conventional `configFile` is only forwarded by the JavaScript
-      // loader. Let the native consumer supply its own compile-time proof; if
-      // it does not, no second entry can repopulate this path and the adapter
-      // still rejects the generation as unproven.
-      if (!deferredFirst.has(absolute)) unproven.add(absolute);
-    }
-  }
-  for (const input of secondInputs ?? []) {
-    const absolute = path.resolve(input);
-    if (!Object.prototype.hasOwnProperty.call(second ?? {}, absolute)) {
-      delete output[absolute];
-      unproven.add(absolute);
-    }
-  }
-  for (const [file, hash] of Object.entries(second ?? {})) {
-    const absolute = path.resolve(file);
-    if (!secondDeclared.has(absolute)) continue;
-    if (unproven.has(absolute)) continue;
-    if (
-      Object.prototype.hasOwnProperty.call(output, absolute) &&
-      output[absolute] !== hash
-    ) {
-      // Two evaluation stages observed different states. Dropping proof makes
-      // persistent adapters replace the generation without turning advisory
-      // cache metadata into a user-facing compile failure.
-      delete output[absolute];
-      unproven.add(absolute);
-      continue;
-    }
-    output[absolute] = hash;
-  }
-  return output;
-}
-
 /**
  * Run every check-stage plugin in sequence, short-circuiting on the first
  * failure. Returns the aggregated `TtscBuildResult` (status 0 when all pass).
@@ -899,6 +751,7 @@ function runNativeChecks(
   options: ITtscCompilerContext,
   project: ITtscParsedProjectConfig,
   tsgoBinary: string,
+  configOrigin: string | undefined,
   nativePlugins: readonly ITtscLoadedNativePlugin[],
   checks: readonly ITtscLoadedNativePlugin[],
   identities: PluginContentIdentities.Store | undefined,
@@ -909,35 +762,39 @@ function runNativeChecks(
     stdout: "",
     stderr: "",
   };
+  if (checks.length === 0) return result;
+  const pluginsJSON =
+    NativePluginArguments.serializeNativePlugins(nativePlugins);
+  const projectDirectory = path.dirname(project.path);
+  const launch = {
+    additionalProjectRoots: [projectDirectory],
+    cwd: project.root,
+    env: nativePluginEnv(
+      options,
+      project.root,
+      tsgoBinary,
+      [],
+      configOrigin,
+      identities,
+    ),
+  };
+  const roots = [
+    projectDirectory,
+    ...systemTempOutsideProject.invocationRoot(options.cwd ?? process.cwd()),
+  ];
   let snapshotsComplete = true;
   for (const plugin of checks) {
+    const args = createNativeArgs(
+      "check",
+      project,
+      pluginsJSON,
+      plugin,
+      configOrigin,
+    );
     const checked = runNativeCheckWithObservations(
       plugin,
       (extraArgs) => {
-        const res = spawnNative(
-          plugin.binary,
-          [
-            ...createNativeCheckArgs(
-              project,
-              nativePlugins,
-              plugin,
-              resolvePluginConfigDir(options),
-            ),
-            ...extraArgs,
-          ],
-          {
-            additionalProjectRoots: [path.dirname(project.path)],
-            cwd: project.root,
-            env: nativePluginEnv(
-              options,
-              project.root,
-              tsgoBinary,
-              nativePlugins,
-              plugin,
-              identities,
-            ),
-          },
-        );
+        const res = spawnNative(plugin.binary, [...args, ...extraArgs], launch);
         if (res.error) {
           throw new Error(
             `ttsc.transform.check: failed to spawn ${plugin.binary}: ${res.error.message}`,
@@ -956,15 +813,10 @@ function runNativeChecks(
       },
       "check",
       project.root,
-      [
-        path.dirname(project.path),
-        ...systemTempOutsideProject.invocationRoot(
-          options.cwd ?? process.cwd(),
-        ),
-      ],
+      roots,
     );
     snapshotsComplete &&= checked.graph?.compilationSnapshot !== undefined;
-    result = appendBuildOutput(result, checked);
+    result = appendBuildOutput(result, checked, project.root);
     if (!snapshotsComplete && result.graph?.compilationSnapshot !== undefined) {
       const { compilationSnapshot: _snapshot, ...unqualified } = result.graph;
       result.graph = unqualified;
@@ -976,59 +828,24 @@ function runNativeChecks(
   return result;
 }
 
-/** Build the CLI argument list for the `transform` subcommand. */
-function createNativeTransformArgs(
+/** A linked check receives its manifest from the enclosing transform. */
+function createNativeArgs(
+  verb: "check" | "transform",
   project: ITtscParsedProjectConfig,
-  plugins: readonly ITtscLoadedNativePlugin[],
-  pluginConfigOrigin?: string,
-): string[] {
-  const args = [
-    "transform",
-    "--tsconfig=" + project.path,
-    "--plugins-json=" + serializeNativePlugins(plugins),
-    "--cwd=" + project.root,
-  ];
-  if (
-    selectSharedHostPlugin(plugins).capabilities?.projectContextArgs === true
-  ) {
-    args.push(...createNativeProjectContextArgs(project, pluginConfigOrigin));
-  }
-  return args;
-}
-
-/** Build the CLI argument list for the `check` subcommand. */
-function createNativeCheckArgs(
-  project: ITtscParsedProjectConfig,
-  plugins: readonly ITtscLoadedNativePlugin[],
+  pluginsJSON: string | undefined,
   plugin: ITtscLoadedNativePlugin,
   pluginConfigOrigin?: string,
 ): string[] {
   const args = [
-    "check",
+    verb,
     "--tsconfig=" + project.path,
-    "--plugins-json=" + serializeNativePlugins(plugins),
+    ...(pluginsJSON === undefined ? [] : ["--plugins-json=" + pluginsJSON]),
     "--cwd=" + project.root,
   ];
   if (plugin.capabilities?.projectContextArgs === true) {
     args.push(...createNativeProjectContextArgs(project, pluginConfigOrigin));
   }
   return args;
-}
-
-/**
- * Serialize the plugin list to a JSON string for `--plugins-json=`. Only the
- * fields the native binary needs are included to keep the arg short.
- */
-function serializeNativePlugins(
-  plugins: readonly ITtscLoadedNativePlugin[],
-): string {
-  return JSON.stringify(
-    plugins.map((plugin) => ({
-      config: plugin.config,
-      name: plugin.name,
-      stage: plugin.stage,
-    })),
-  );
 }
 
 /**
@@ -1049,11 +866,10 @@ function nativePluginEnv(
   options: ITtscCompilerContext,
   projectRoot: string,
   tsgoBinary: string,
-  nativePlugins?: readonly ITtscLoadedNativePlugin[],
-  plugin?: ITtscLoadedNativePlugin,
+  linked: readonly ITtscLoadedNativePlugin[] | string,
+  pluginConfigDir: string | undefined,
   identities?: PluginContentIdentities.Store,
 ): NodeJS.ProcessEnv {
-  const pluginConfigDir = resolvePluginConfigDir(options);
   const env = SidecarEnvironment.merge(
     process.env,
     {
@@ -1070,6 +886,11 @@ function nativePluginEnv(
   const node = resolveNodeBinary(env, projectRoot, identities);
   SidecarEnvironment.write(env, BATCH_ENV, "1");
   SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
+  SidecarEnvironment.write(
+    env,
+    "TTSC_PNPM_WORKSPACE_HELPER",
+    PnpmWorkspace.helperPath,
+  );
   SidecarEnvironment.write(
     env,
     "TTSC_NATIVE_PLUGIN_RECORD_ROOT",
@@ -1089,13 +910,7 @@ function nativePluginEnv(
   // to an outer ttsc run and must not reach these sidecars.
   clearInheritedTsgoArgs(env, options.env);
   clearInheritedSemanticConfigPath(env, options.env);
-  publishLinkedTransformPlugins(
-    env,
-    options.env,
-    plugin?.stage === "transform"
-      ? linkedTransformPlugins(nativePlugins ?? [])
-      : [],
-  );
+  publishLinkedTransformPlugins(env, options.env, linked);
   return env;
 }
 

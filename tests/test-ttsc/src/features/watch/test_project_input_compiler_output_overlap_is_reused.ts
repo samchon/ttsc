@@ -10,10 +10,11 @@ import { projectInputCompilerOutputContains } from "../../../../../packages/ttsc
  * 1. Query 1,000 declarations under an output containing the last compiler file.
  * 2. Start a new identity transaction with the compiler file outside that output.
  * 3. Check the contained-project and adjacent-path controls without a scan.
+ * 4. Replace compiler membership, output files and alias targets independently.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production output-directory classifier and counts its containment questions to the supplied identity operation by observed path.
  * @evidence contracts/testing.md#independent-expectations Literal sibling paths and the explicit last-member position establish which directory contains a compiler file. One scan of 1,000 inputs is enough for each of the separately observed membership populations.
- * @evidence contracts/testing.md#distinguishing-cases Overlap and product-only claims must both reuse their scan. An output containing the project root and a candidate in a sibling with the same prefix cannot be suppressed.
+ * @evidence contracts/testing.md#distinguishing-cases Overlap and product-only claims reuse their scan. A replaced input map changes the overlap. A new output list or retargeted alias drops the old match. A containing project root and adjacent paths remain observable.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner invokes this direct classifier test. Authored identity observations and maps exercise the cache without starting a native watcher or compiler.
  */
 export function test_project_input_compiler_output_overlap_is_reused(): void {
@@ -29,14 +30,23 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
   );
   const compilerInputs = new Map(outside.map((input) => [input, input]));
   const last = outside.at(-1)!;
-  const directoryOverlaps: Parameters<
+  const cache: Parameters<
     typeof projectInputCompilerOutputContains
-  >[0]["directoryOverlaps"] = new WeakMap();
+  >[0]["cache"] = new WeakMap();
   function observe() {
     const inspected: string[] = [];
+    const resolved: string[] = [];
+    const aliases = new Map<string, string>();
     return {
       inspected,
+      resolved,
+      aliases,
       identities: {
+        resolve(file: string) {
+          resolved.push(file);
+          const key = aliases.get(file) ?? file;
+          return { key, path: key };
+        },
         isWithin(parent: string, candidate: string): boolean {
           if (path.extname(candidate) === ".ts") inspected.push(candidate);
           return (
@@ -53,15 +63,21 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
   const contains = (
     observations: ReturnType<typeof observe>,
     location: string,
-    inputRoot = projectRoot,
+    overrides: Partial<
+      Pick<
+        Parameters<typeof projectInputCompilerOutputContains>[0],
+        "projectRoot" | "compilerInputs" | "outputFiles"
+      >
+    > = {},
   ) =>
     projectInputCompilerOutputContains({
       compilerInputs,
-      directoryOverlaps,
+      cache,
       identities: observations.identities,
       location,
       outputs,
-      projectRoot: inputRoot,
+      projectRoot,
+      ...overrides,
     });
   for (const declaration of declarations)
     assert.equal(contains(overlap, declaration), false, declaration);
@@ -76,6 +92,34 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
   const excluded = observe();
   const adjacent = path.join(root, "generated-other", "input.json");
   assert.equal(contains(excluded, adjacent), false);
-  assert.equal(contains(excluded, declarations[0]!, output), false);
+  assert.equal(
+    contains(excluded, declarations[0]!, { projectRoot: output }),
+    false,
+  );
   assert.deepEqual(excluded.inspected, []);
+
+  const exact = path.join(projectRoot, "generated.js");
+  const alias = path.join(root, "link.js");
+  const outputFiles = new Map([[exact, exact]]);
+  const first = observe();
+  first.aliases.set(alias, exact);
+  const next = observe();
+  assert.deepEqual(
+    [
+      contains(first, alias, { outputFiles }),
+      contains(first, alias, { outputFiles }),
+      contains(first, alias, { outputFiles: new Map() }),
+      contains(next, alias, { outputFiles }),
+      contains(next, declarations[0]!),
+      contains(next, declarations[0]!, {
+        compilerInputs: new Map([[last, mixed]]),
+      }),
+    ],
+    [true, true, false, false, true, false],
+  );
+  for (const observation of [first, next])
+    assert.equal(
+      observation.resolved.filter((file) => file === exact).length,
+      1,
+    );
 }

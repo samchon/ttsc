@@ -1,0 +1,461 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
+import { realPath } from "../../../launcher/internal/runtime/realPath";
+import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
+import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
+import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
+import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
+import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
+import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { isOutsideRelativePath } from "../isOutsideRelativePath";
+import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
+import { isLinkedTransform } from "../sharedHost/isLinkedTransform";
+import type { BuildExecution } from "./BuildExecution";
+import type { RunBuildOptions } from "./RunBuildOptions";
+import type { WatchInputPublication } from "./WatchInputPublication";
+import { observeWorkspaceInput } from "./observeWorkspaceInput";
+import { workspaceInputsChanged } from "./workspaceInputsChanged";
+
+/**
+ * Select workspace transform chains before invoking the emitter. A checked
+ * Program already supplies its source list. Otherwise, only a project whose
+ * source root can reach another package needs a compiler listing. One native
+ * host validates each candidate's effective options and actual roots before
+ * running the selected emit hooks. Unsupported owners keep the entry chain.
+ *
+ * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner. TypeScript-Go validates native options, root membership and hooks.
+ * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project in its own context and links the union once.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler membership and registered hook kinds govern eligibility independently of plugin names.
+ * @evidence contracts/common.md#meaningful-documentation The prose identifies discovery, admission and fallback.
+ * @evidence contracts/portability.md#os-neutral-implementation Absolute native paths preserve the compiler spelling alongside physical package identity.
+ * @evidence contracts/performance.md#efficient-algorithms One directory cache, owner map and registration map serve each invocation. An unrestricted root can reach the workspace root from a child package without listing candidates. At the workspace root, bounded discovery can rule out a compiler listing even with forwarded options.
+ * @evidence contracts/performance.md#reuse-equivalent-work The check supplies membership when available and one registration can serve multiple owners with distinct entry options.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Classifications expire with the build. Persistent descriptor and binary reuse belongs to the source loader.
+ */
+export namespace WorkspaceTransformPlan {
+  type Execution = ReturnType<typeof BuildExecution.resolveExecutionContext>;
+  type Load = ReturnType<typeof loadProjectPlugins>;
+  type Workspace = NonNullable<
+    ReturnType<typeof RuntimeProjectOwnership.workspaceBuild>
+  >;
+
+  type Publish = NonNullable<RunBuildOptions["onWorkspaceSources"]>;
+  type Owner = Pick<
+    Load,
+    | "workspace"
+    | "hostInputs"
+    | "hostInputHashes"
+    | "hostInputRealpaths"
+    | "compilerTarget"
+    | "project"
+    | "descriptorReadsDeclared"
+    | "discoveryInputsComplete"
+    | "observationsComplete"
+    | "workspaceReplayRequired"
+  >;
+
+  interface Operations {
+    files?: readonly string[];
+    sources(): readonly string[];
+    build(
+      options: RunBuildOptions,
+      execution: Execution,
+      compilers: readonly ITtscLoadedNativePlugin[],
+    ): TtscBuildResult;
+    load(
+      tsconfig: string,
+      publish?: Publish,
+    ): WatchInputPublication.Sequence<Owner>;
+  }
+
+  interface Admission {
+    compilers: readonly ITtscLoadedNativePlugin[];
+    configs: string[];
+    roots: (string | undefined)[];
+    entries: number[];
+    registrations: number[];
+    transforms: ITtscLoadedNativePlugin[];
+    inputs: Record<string, string>;
+    aliases: Record<string, string>;
+    directories: readonly string[];
+  }
+
+  // Keep only the latest validated chain. Source assignments are always
+  // rebuilt from this cycle's actual membership and current package links.
+  const admissions = new WeakMap<Execution, Admission>();
+
+  /**
+   * Return undefined when the ordinary upstream emitter owns this build.
+   *
+   * @evidence contracts/common.md#principled-implementation Uses the actual owner descriptors before invoking the compiler. The driver can reject an incomplete plan before writing.
+   * @evidence contracts/common.md#clear-and-simple-design Every bypass delegates to the same original build or upstream fallthrough.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A disabled plugin load cannot acquire an owner or start another compiler.
+   * @evidence contracts/common.md#meaningful-documentation The result distinguishes upstream fallthrough from a completed compiler action.
+   * @evidence contracts/portability.md#os-neutral-implementation Temporary paths are selected outside the project and removed on success and failure.
+   * @evidence contracts/performance.md#efficient-algorithms Each participating owner loads once. Repeated source registrations are indexed by physical source.
+   * @evidence contracts/performance.md#reuse-equivalent-work The existing utility binary serves all covered sources. Only new libraries require one combined link.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The plan file is deleted on exit. One validated admission per watched execution survives until its replacement or release.
+   */
+  export function* emit(
+    options: RunBuildOptions,
+    execution: Execution,
+    compilers: readonly ITtscLoadedNativePlugin[],
+    operations: Operations,
+  ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
+    const ordinary = () =>
+      compilers.length === 0
+        ? undefined
+        : operations.build(options, execution, compilers);
+    if (
+      options.emit === false ||
+      options.plugins === false ||
+      options.forceEmitProvenance ||
+      execution.pluginConfigDir !== undefined ||
+      SidecarEnvironment.read(options.env, "TTSC_PLUGIN_CONFIG_DIR") !==
+        undefined ||
+      !compilers.every(isLinkedTransform) ||
+      (compilers.length !== 0 &&
+        compilers[0]!.capabilities?.fileTransformProjects !== true) ||
+      SidecarEnvironment.read(options.env, "TTSC_LINKED_TRANSFORM_PROJECTS") !==
+        undefined
+    )
+      return ordinary();
+
+    const inputs: Record<string, string> | undefined =
+      options.onWorkspaceInputs === undefined ? undefined : {};
+    const observe =
+      inputs === undefined
+        ? undefined
+        : (paths: readonly string[], observed?: string) => {
+            for (const file of paths) {
+              if (inputs[file]?.startsWith("entries:")) continue;
+              if (observed !== undefined) inputs[file] = observed;
+              else inputs[file] ??= observeWorkspaceInput(file, "");
+            }
+          };
+    const scope = RuntimeProjectOwnership.workspaceBuild(
+      execution.tsconfig,
+      observe,
+    );
+    try {
+      const owners = new Map<string, string[]>();
+      const unowned: string[] = [];
+      if (
+        scope !== undefined &&
+        (operations.files !== undefined ||
+          canReachOwner(options, execution, scope))
+      )
+        for (const file of operations.files ?? operations.sources()) {
+          if (/\.d\.[cm]?ts$/i.test(file)) continue;
+          const real = realPath(file);
+          if (real !== file) observe?.([file], "realpath:" + real);
+          const owner = scope.owner(real);
+          if (owner === null) unowned.push(file);
+          else {
+            let sources = owners.get(owner);
+            if (sources === undefined) owners.set(owner, (sources = []));
+            sources.push(file);
+          }
+        }
+      if (owners.size === 0) {
+        admissions.delete(execution);
+        if (options.onWorkspaceSources) yield options.onWorkspaceSources([]);
+        return ordinary();
+      }
+
+      const admission = yield* prepare(
+        options,
+        execution,
+        compilers,
+        [...owners.keys()],
+        operations,
+        inputs,
+      );
+      const { entries, registrations, transforms } = admission;
+      const projects = [
+        {
+          cwd: execution.projectRoot,
+          tsconfig: execution.tsconfig,
+          sources: [] as string[],
+        },
+      ];
+      for (const [index, tsconfig] of admission.configs.entries()) {
+        const cwd = admission.roots[index];
+        const sources = owners.get(tsconfig)!;
+        if (cwd === undefined) unowned.push(...sources);
+        else projects.push({ cwd, tsconfig, sources });
+      }
+      if (projects.length === 1 || transforms.length === 0) return ordinary();
+      const directory = systemTempOutsideProject(execution.projectRoot, [
+        path.dirname(execution.tsconfig),
+      ]);
+      const planFile = path.join(
+        directory,
+        `ttsc-transform-plan-${randomUUID()}.json`,
+      );
+      try {
+        fs.writeFileSync(
+          planFile,
+          JSON.stringify({
+            projects,
+            entries,
+            registrations,
+            default: 0,
+            unowned,
+          }),
+        );
+        if (compilers.length === 0) options.onWorkspaceEmit?.();
+        const result = operations.build(
+          {
+            ...options,
+            env: SidecarEnvironment.merge(options.env, {
+              TTSC_LINKED_TRANSFORM_PROJECTS: planFile,
+            }),
+          },
+          { ...execution, nativePlugins: transforms },
+          transforms,
+        );
+        if (inputs) recordInputs(inputs, result);
+        return result;
+      } finally {
+        fs.rmSync(planFile, { force: true });
+      }
+    } finally {
+      if (inputs) options.onWorkspaceInputs!(inputs);
+    }
+  }
+
+  function* prepare(
+    options: RunBuildOptions,
+    execution: Execution,
+    compilers: readonly ITtscLoadedNativePlugin[],
+    configs: string[],
+    operations: Operations,
+    inputs?: Record<string, string>,
+  ): WatchInputPublication.Sequence<Admission> {
+    const cached = admissions.get(execution);
+    if (
+      inputs &&
+      options.onWorkspaceSources &&
+      cached &&
+      cached.compilers.length === compilers.length &&
+      compilers.every((plugin, index) => plugin === cached.compilers[index]) &&
+      cached.configs.length === configs.length &&
+      configs.every((config, index) => config === cached.configs[index]) &&
+      !workspaceInputsChanged(cached.inputs) &&
+      !workspaceInputsChanged(cached.aliases) &&
+      (cached.transforms.length === 0 ||
+        fs.existsSync(cached.transforms[0]!.binary))
+    ) {
+      Object.assign(inputs, cached.inputs);
+      yield options.onWorkspaceSources(cached.directories);
+      if (
+        cached.transforms.length !== 0 &&
+        cached.transforms[0]!.binary !== compilers[0]?.binary
+      )
+        touchPluginCacheEntryInUse(cached.transforms[0]!.binary);
+      return cached;
+    }
+    admissions.delete(execution);
+    const roots: (string | undefined)[] = [];
+    const entries = compilers.map(() => 0);
+    const registrations = compilers.map((_, index) => index);
+    const positions = new Map(
+      compilers.map((plugin, index) => [plugin.source, index]),
+    );
+    const sources = compilers.map((plugin) => plugin.source);
+    const dependencies: Omit<ITtscLoadedNativePlugin, "binary">[] = [];
+    const observed: Record<string, string> = {};
+    const aliases: Record<string, string> = {};
+    const watched = new Set<string>();
+    let reusable =
+      inputs !== undefined && options.onWorkspaceSources !== undefined;
+    let linker: Load["workspace"];
+    const environment: NonNullable<Load["workspaceInputs"]> = {};
+    const publish = options.onWorkspaceSources;
+    let target = execution.pluginLoad?.compilerTarget;
+    let project = 0;
+    for (const tsconfig of configs) {
+      let owner: Owner;
+      let selected: readonly string[] = [];
+      try {
+        owner = yield* operations.load(
+          tsconfig,
+          publish === undefined
+            ? undefined
+            : (...args: Parameters<Publish>) => {
+                const [directories, identities, workspace, repaired] = args;
+                selected = directories;
+                if (workspace !== undefined)
+                  Object.assign(environment, workspace);
+                return publish(
+                  watched.size === 0
+                    ? directories
+                    : [
+                        ...watched,
+                        ...directories.filter((dir) => !watched.has(dir)),
+                      ],
+                  identities,
+                  workspace === undefined ? undefined : { ...environment },
+                  repaired,
+                );
+              },
+        );
+      } catch (error) {
+        if (inputs)
+          inputs[tsconfig] = observeWorkspaceInput(tsconfig, "sha256:");
+        throw error;
+      }
+      if (inputs) {
+        // A later owner can fail before the plan is complete. Keep the
+        // watch current without caching a partially loaded chain.
+        reusable = recordInputs(observed, owner, inputs) && reusable;
+        for (const [file, physical] of Object.entries(
+          owner.hostInputRealpaths,
+        )) {
+          if (typeof physical === "string") {
+            const witness = "realpath:" + physical;
+            if (aliases[file] !== undefined && aliases[file] !== witness)
+              reusable = false;
+            aliases[file] = witness;
+          }
+        }
+        for (const directory of selected) watched.add(directory);
+      }
+      reusable &&=
+        owner.descriptorReadsDeclared &&
+        owner.discoveryInputsComplete &&
+        owner.observationsComplete !== false &&
+        !owner.workspaceReplayRequired;
+      if (owner.compilerTarget !== undefined)
+        target ??= CompilerTarget.resolve(
+          execution.projectRoot,
+          options.env ?? process.env,
+          execution.identities,
+        );
+      if (
+        owner.compilerTarget !== undefined &&
+        (!owner.workspace || owner.compilerTarget !== target)
+      ) {
+        roots.push(undefined);
+        continue;
+      }
+      roots.push(owner.project.root);
+      ++project;
+      for (const plugin of owner.workspace?.plugins ?? []) {
+        let position = positions.get(plugin.source);
+        if (position === undefined) {
+          position = sources.length;
+          positions.set(plugin.source, position);
+          sources.push(plugin.source);
+          linker ??= owner.workspace;
+        }
+        registrations.push(position);
+        entries.push(project);
+        dependencies.push(plugin);
+      }
+    }
+    const directories = [...watched];
+    let binary = compilers[0]?.binary;
+    if (linker) {
+      try {
+        binary = linker.link(sources);
+      } finally {
+        const linked = linker.environment();
+        if (linked) {
+          reusable = false;
+          if (publish)
+            yield publish(directories, undefined, {
+              ...environment,
+              ...linked,
+            });
+        }
+      }
+    }
+    const transforms =
+      linker === undefined
+        ? [...compilers]
+        : compilers.map((plugin) => ({ ...plugin, binary: binary! }));
+    for (const plugin of dependencies)
+      transforms.push({ ...plugin, binary: binary! });
+    const admission = {
+      compilers,
+      configs,
+      roots,
+      entries,
+      registrations,
+      transforms,
+      inputs: observed,
+      aliases,
+      directories,
+    };
+    if (reusable) admissions.set(execution, admission);
+    return admission;
+  }
+
+  function recordInputs(
+    inputs: Record<string, string>,
+    result: Pick<TtscBuildResult, "hostInputs" | "hostInputHashes">,
+    watch?: Record<string, string>,
+  ): boolean {
+    let complete = true;
+    for (const file of result.hostInputs ?? []) {
+      const hash = result.hostInputHashes?.[file];
+      const observed =
+        hash === HostInputObservationPhase.DIRECTORY_HASH
+          ? "directory"
+          : typeof hash === "string"
+            ? "sha256:" + hash
+            : hash === null
+              ? "missing"
+              : observeWorkspaceInput(file, "sha256:");
+      if (
+        hash === undefined ||
+        (inputs[file] !== undefined && inputs[file] !== observed)
+      )
+        complete = false;
+      inputs[file] = observed;
+      if (watch) watch[file] = observed;
+    }
+    return complete;
+  }
+
+  /** TypeScript-Go defaults rootDir to the selected config's directory. */
+  function canReachOwner(
+    options: RunBuildOptions,
+    execution: Execution,
+    scope: Workspace,
+  ): boolean {
+    const compiler = execution.project.compilerOptions;
+    const root =
+      options.passthrough?.length || compiler.preserveSymlinks === true
+        ? undefined
+        : typeof compiler.rootDir === "string"
+          ? realPath(
+              path.resolve(path.dirname(execution.tsconfig), compiler.rootDir),
+            )
+          : scope.directory;
+    // A wider root can admit any member, but it cannot create a member.
+    const unrestricted =
+      root === undefined ||
+      isOutsideRelativePath(path.relative(scope.root, root));
+    if (unrestricted && scope.root !== scope.workspaceRoot) return true;
+    const candidates = scope.candidates();
+    if (candidates === null) return true;
+    for (const member of candidates) {
+      if (member === scope.root) continue;
+      if (unrestricted) return true;
+      if (isOutsideRelativePath(path.relative(scope.root, member))) continue;
+      if (
+        !isOutsideRelativePath(path.relative(root, member)) ||
+        !isOutsideRelativePath(path.relative(member, root))
+      )
+        return true;
+    }
+    return false;
+  }
+}

@@ -44,7 +44,11 @@ export default function createTtscPaths(
     // The driver reads no environment variable, so a project that uses only
     // this plugin keeps its runtime emit across unrelated environment changes
     // (samchon/ttsc#1852).
-    capabilities: { emitProvenance: true, environmentInputs: true },
+    capabilities: {
+      emitProvenance: true,
+      environmentInputs: true,
+      preservesCheckSources: true,
+    },
     // The descriptor reads no file outside its module graph, which lets a
     // launch reuse its evaluation (samchon/ttsc#1561).
     hostInputHashes: {},
@@ -67,7 +71,11 @@ type TtscPathsDescriptor = {
    * The bundled driver host records actual writes and their physical sources,
    * and the path rewrite reads no environment variable.
    */
-  capabilities: { emitProvenance: true; environmentInputs: true };
+  capabilities: {
+    emitProvenance: true;
+    environmentInputs: true;
+    preservesCheckSources: true;
+  };
 
   /** No external files are read while this factory constructs its descriptor. */
   hostInputHashes: Record<string, string | null>;

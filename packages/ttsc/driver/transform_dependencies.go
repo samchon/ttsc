@@ -187,7 +187,7 @@ func appendDependencyEntry(into map[string][]string, key string, inputs map[stri
 func (state linkedPluginState) transformContributors() []int {
   contributors := make([]int, 0, len(state.entries))
   for index := range state.entries {
-    plugin, ok := registeredPlugin(index)
+    plugin, ok := state.pluginAt(index)
     if !ok {
       contributors = append(contributors, index)
       continue

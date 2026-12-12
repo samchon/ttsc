@@ -3,8 +3,58 @@ package driver
 import (
   "encoding/json"
   "fmt"
+  "maps"
   "path/filepath"
 )
+
+type linkedWorkspaceChecks struct {
+  Owner   string            `json:"workspaceOwner,omitempty"`
+  Configs []string          `json:"workspaceConfigs,omitempty"`
+  Inputs  map[string]string `json:"workspaceInputs,omitempty"`
+  seen    map[string]struct{}
+}
+
+func (p *Program) addLinkedWorkspaceChecks(owner string, configs []string, inputs map[string]string) {
+  report := &p.linkedWorkspaceChecks
+  if len(configs) != 0 {
+    if report.Owner == "" {
+      report.Owner = owner
+    }
+    if report.seen == nil {
+      report.seen = make(map[string]struct{}, len(configs))
+    }
+    for _, config := range configs {
+      if _, exists := report.seen[config]; !exists {
+        report.seen[config] = struct{}{}
+        report.Configs = append(report.Configs, config)
+      }
+    }
+  }
+  if report.Inputs == nil {
+    report.Inputs = maps.Clone(inputs)
+  } else {
+    maps.Copy(report.Inputs, inputs)
+  }
+}
+
+// LinkedWorkspaceChecks returns the delegation reported by the current
+// generation's linked diagnostic checks. The returned collections are
+// read-only and valid until the generation's diagnostics are invalidated.
+//
+// @evidence contracts/common.md#principled-implementation The current Program owns the check reports, which invalidation clears with its findings.
+// @evidence contracts/common.md#clear-and-simple-design The resident host and one-shot writer read one Program-owned report.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts This accessor neither loads a second Program nor guesses which sibling owns a file.
+// @evidence contracts/common.md#meaningful-documentation The comment states the shared collections' mutability and lifetime.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation It returns observations without interpreting paths or accessing the filesystem.
+// @evidence contracts/performance.md#efficient-algorithms The result borrows the existing collections in constant time and allocates nothing.
+// @evidence contracts/performance.md#reuse-equivalent-work Reuse follows the Program's diagnostic generation and expires with its invalidation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The Program owns the collections. The accessor does not retain resources.
+func (p *Program) LinkedWorkspaceChecks() (owner string, configs []string, inputs map[string]string) {
+  if p == nil {
+    return "", nil, nil
+  }
+  return p.linkedWorkspaceChecks.Owner, p.linkedWorkspaceChecks.Configs, p.linkedWorkspaceChecks.Inputs
+}
 
 // WriteCheckObservationsJSON publishes the linked-hook input observations of a
 // completed check invocation to its caller-owned absolute private path. The
@@ -58,6 +108,7 @@ func WriteCheckRecoveryObservationsJSON(fileName string, program *Program, recov
   hashes := map[string]*string{}
   realpaths := map[string]*string{}
   var environment map[string]*string
+  var workspace linkedWorkspaceChecks
   var complete *bool
   var graph *TransformGraph
   var compiler map[string]TransformInputObservation
@@ -83,11 +134,13 @@ func WriteCheckRecoveryObservationsJSON(fileName string, program *Program, recov
       realpaths = recorded
     }
     environment = program.PluginEnvironmentInputs()
+    workspace = program.linkedWorkspaceChecks
     // Taken after the graph, whose resolution replay joins this population, so
     // a predicate that moved while the Program was in use withdraws it.
     compiler, compilerComplete = program.CompilerObservations()
   }
   data, err := json.Marshal(struct {
+    linkedWorkspaceChecks
     Graph                *TransformGraph    `json:"graph,omitempty"`
     HostInputs           []string           `json:"hostInputs"`
     HostInputHashes      map[string]*string `json:"hostInputHashes"`
@@ -99,7 +152,7 @@ func WriteCheckRecoveryObservationsJSON(fileName string, program *Program, recov
     // is proof only while CompilerObservationsComplete is true.
     CompilerObservations         map[string]TransformInputObservation `json:"compilerObservations,omitempty"`
     CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete,omitempty"`
-  }{graph, inputs, hashes, realpaths, environment, complete, compiler, compilerComplete})
+  }{workspace, graph, inputs, hashes, realpaths, environment, complete, compiler, compilerComplete})
   if err != nil {
     return err
   }

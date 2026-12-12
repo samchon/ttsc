@@ -21,9 +21,11 @@ npx ttsc check     # same thing, named subcommand
 
 No files written. Non-zero exit on failure. This is the CI form.
 
-When linked workspace projects report the same TypeScript source diagnostic with matching details, `ttsc` prints one copy per run or watch cycle. Each project still checks with its own compiler options and reports its own lint findings.
+When project or plugin phases report the same TypeScript source diagnostic with matching details, `ttsc` prints one copy in that run or watch cycle. Each project uses its own compiler options and reports its own lint findings.
 
 ## Watch
+
+If a workspace transform fails to load, watch keeps tracking the configs read for earlier projects and the failing project's config. Fix the config and save it to retry.
 
 ```bash
 npx ttsc --watch
@@ -34,6 +36,8 @@ Re-compiles on save. Pass `--preserveWatchOutput` to keep your scrollback.
 `ttsc --watch src/main.ts` builds the file through its project and follows that project's Program and references as a project watch does. Editing a module the file imports therefore starts a cycle, also after a failed build.
 
 When a native plugin's generated Go workspace selects a separate SDK, watch mode also checks the selected SDK's metadata. Changes there reload the plugin even if project and plugin source files stay the same. If the first plugin build fails, watch mode keeps observing the external Go files the build already inspected, so a repair there can trigger another build.
+
+If an output directory also contains source files, watch mode keeps observing those inputs. It checks the overlap again when compiler membership changes. A link that moves to a new target is resolved again on the next watch decision.
 
 The watcher follows TypeScript-Go's resolved program inputs instead of guessing from directory names. It reconciles the set after each build and when directory topology changes, so newly included folders, `extends` configs, project references, loaded declarations, and selected Go plugin sources join the running session. A Go plugin is watched as its build reads it: the whole Go module its `source` belongs to, so an edit to a sibling package or to the module's `go.mod` rebuilds the session, along with every contributor's source, while a write below the module's `node_modules`, `.git`, or `.ttsc` does not. A plugin rebuilds only when what its build reads changed, so a notification that moved nothing there, such as Windows reporting a directory whose access time a build changed, rebuilds nothing; a new directory in the module is watched as soon as it is heard. A check-stage plugin may also publish exact local files and glob populations through the project-input protocol; missing exact paths and zero-match globs remain live, while unrelated workspace documents stay quiet. Executable plugin-selection dependencies additionally declare exact reload files and immediate directory topology, causing a fresh launcher evaluation when module resolution or contributor selection changes. Compiler output and ttsc's own build cache are not inputs: a build's writes there neither rebuild the session nor make it list the program again, so an emit-mode build stays quiet until a real input changes.
 
@@ -49,7 +53,7 @@ On POSIX, a selected config and its project root must have physical paths that c
 
 A named change to a tracked compiler file is decided from its bytes. A late notification for bytes already admitted to the Program stays quiet, while a same-size rewrite within the filesystem's timestamp granularity still rebuilds. When a JSON file is both a compiler source and a declared project input, the project-input decision consumes the edit once even if both watchers hear it. Replacing a config file's physical owner also reloads it when its bytes are equal, because that identity can change resolution. A directory-watch gap compares the bytes of every affected tracked file; ordinary broad reconciliation checks time and size first.
 
-In a project watch, `ttsc --watch` as well as `ttsc check --watch`, a capable check-stage sidecar and its no-emit Program stay resident across ordinary saves and declared external-data changes, including projects with a transform plugin. In `ttsc check --watch`, the first-party transforms (`@ttsc/paths`, `@ttsc/banner`, `@ttsc/strip`) keep their Program resident too. Other transform hosts, such as typia's, can run their own check once per cycle. Every cycle creates fresh rule and reporting state. An unsupported check sidecar or protocol failure uses the one-shot check path.
+With either project watch command, a capable check sidecar keeps its no-emit Program across ordinary saves and declared external-data changes. In `ttsc check --watch`, lint can share that Program with linked transforms such as `@ttsc/paths` and `@ttsc/strip` when their compiler arguments agree. Independent transform hosts such as typia can check in their own process. Each check refreshes its rule and reporting state. The launcher uses a one-shot check when a sidecar lacks resident support or its resident protocol fails.
 
 A resident Program moves forward as `tsc --watch` moves its own. A cycle type-checks again only the files an edit affects, and the other files keep their diagnostics. An edit that moves imports, or a file added or removed, rebuilds the Program. The rebuild takes every file the previous Program parsed that still reads the same, and those files keep their diagnostics too. A host whose plugins change the parsed ASTs checks every file on each cycle.
 
@@ -163,6 +167,16 @@ Use `ttsc clean` to remove idle caches; binaries rebuild on next use. If an owne
 Every CI job and every container build starts from a clean filesystem, so a source plugin recompiles on each one unless the cache is carried across. [Build cache](/docs/ttsc/cache) covers that: what invalidates the cache, why a CI key has to separate architectures and not only operating systems, the `npm ci` ordering trap that silently disables the cache, and worked GitHub Actions and Docker recipes.
 
 An experimental publisher package cache can provide exact Go package actions during a cold source-plugin build. It is opt-in and requires a trusted artifact manifest; [Build cache → Publisher package artifacts](/docs/ttsc/cache#publisher-package-artifacts) lists the controls, supported tuple, fallback and cleanup behavior.
+
+## Workspace sources in your output
+
+A relative import, a `paths` mapping or an `include` pattern can bring a second package's TypeScript source into your output. For example, your app can emit files from an engine that uses a transform even when the app has no transforms of its own. In a pnpm workspace, ttsc uses the nearest `tsconfig.json` inside the engine package to select those files' transforms and options.
+
+The projects can share an emitter when their linked Go transforms run per file and their effective compiler options agree apart from `rootDir`, `outDir`, `declarationDir` and `tsBuildInfoFile`. The engine's config must select the emitted files and its other root files must be present in your Program. Project references, a different compiler target, a whole-Program transform or a source preamble keep the original project-wide behavior. The entry project still controls output paths, declarations and source maps.
+
+When a check already identified the source files, ttsc uses its list. Otherwise a build that can reach another package may ask the compiler for the list before emitting. Standalone projects skip that lookup. A workspace root also skips it when its package list is empty or a pattern like `packages/*` has no candidate packages, even with forwarded compiler options. Use `--no-plugins` to disable transforms throughout the build.
+
+Watch mode rechecks package membership and config selection and reuses a prepared chain while its inputs remain valid. When several plugins share a binary, the watcher checks its presence and updates its cache record once per cycle. Reloading the project releases the previous selection and its diagnostics.
 
 ## Kept compiler configs
 

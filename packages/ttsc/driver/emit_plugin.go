@@ -215,7 +215,7 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, node *shimas
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported factories, original-node ownership, and compiler transformers replace hardcoded import aliases or patched checker functions; noEmitOnError withholds writes until both phases succeed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain ordering, context integration, maps/BOM, and declaration delegation following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler output paths and native containment checks govern writes; no shell or OS-specific output directory is assumed.
-// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native whole-program emission and authored source-map correction own output work. Otherwise one original-tree member index precedes the eligible-file loop; each file runs the ordered callback chain and builtin transforms, followed by printing/maps and any native declaration pass. AST size, callback count/work, output bytes, native path checks and declaration work govern cost; callbacks may perform additional traversals.
+// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native emission and source-map correction own the work. Preparation indexes original members and builds one chain per project from the shared host prefix and linked hooks. Each original source selects and runs its chain once. AST size, callback work, output bytes, path checks and declaration work govern cost.
 // @evidence contracts/performance.md#reuse-equivalent-work Linked program hooks are latched per generation, and the existing checker/resolver serves all per-file transforms instead of constructing independent compiler programs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation retains original-member references and, under noEmitOnError, all pending output text without a byte cap. Success flushes once; return ends this local ownership, not caller-held output or Program/checker lifetimes. Write failure can leave an already-written prefix; no rollback is promised.
 func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, writeFile shimcompiler.WriteFile) ([]Diagnostic, error) {
@@ -232,12 +232,9 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, err
   }
-  linked, err := p.plugins.emitTransforms()
+  selected, err := p.plugins.emitTransforms(p, transforms)
   if err != nil {
     return nil, err
-  }
-  if len(linked) != 0 {
-    transforms = append(append([]PluginTransform{}, transforms...), linked...)
   }
   options := p.TSProgram.Options()
   if options.NoEmit.IsTrue() {
@@ -254,14 +251,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if result := handleNoEmit(context.Background(), p.TSProgram); result != nil {
     return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
   }
-  hasTransform := false
-  for _, transform := range transforms {
-    if transform != nil {
-      hasTransform = true
-      break
-    }
-  }
-  if !hasTransform {
+  if !selected.active {
     correctSourceMap := p.NewSourceMapCorrector()
     result, diagnostics, err := p.EmitAllRaw(func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
       corrected, err := correctSourceMap(string(fileName), text)
@@ -298,15 +288,15 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // that option keep upstream's emit-despite-errors behavior.
   output := newPluginEmitOutput(writeFile, options.NoEmitOnError.IsTrue())
   correctSourceMap := p.NewSourceMapCorrector()
-  for _, sf := range shimcompiler.SourceFilesToEmit(host) {
+  if selected.files == nil {
+    selected.files = shimcompiler.SourceFilesToEmit(host)
+  }
+  for _, sf := range selected.files {
     paths := shimcompiler.OutputPathsFor(sf, options, host)
     if paths.JsFilePath() != "" && !p.outputEscapesOutDir(paths.JsFilePath()) {
       ec := shimprinter.NewEmitContext()
       out := sf
-      for _, transform := range transforms {
-        if transform == nil {
-          continue
-        }
+      for _, transform := range selected.chainFor(sf) {
         if next := transform(ec, out); next != nil {
           out = next
         }

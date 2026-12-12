@@ -234,10 +234,9 @@ export class WatchTopology {
   private projectInputLinkWatchers = new Map<string, DirectoryWatcher>();
   private projectInputEntryWatchers = new Map<string, DirectoryWatcher>();
   private projectInputEntryCoverage = new Map<string, string>();
-  private projectInputCompilerOutputOverlaps = new WeakMap<
-    ProjectInputPathIdentityContext,
-    Map<string, boolean>
-  >();
+  private readonly projectInputOutputs: Parameters<
+    typeof projectInputCompilerOutputContains
+  >[0]["cache"] = new WeakMap();
   private reloadFiles = new Map<string, string>();
 
   /**
@@ -782,7 +781,7 @@ export class WatchTopology {
       matches,
       this.readDirectory,
     );
-    const changedInputs = projectInputChangedPaths({
+    const { changedInputs } = projectInputDelta({
       next: matches,
       nextFingerprints: fingerprints,
       previous: this.projectInputMatches,
@@ -1142,11 +1141,12 @@ export class WatchTopology {
   private syncDirectoryWatchers(): boolean {
     const previous = new Map(this.directoryWatchers);
     const desired = new Map(this.directories);
+    const identities = this.projectInputIdentities();
     for (const [key, location] of this.observedDirectories) {
       if (
         WatchPaths.isDirectory(location) === false ||
         this.isCompilerOutputDirectory(location) ||
-        this.isProjectInputDirectory(location)
+        this.isProjectInputDirectory(location, identities)
       ) {
         this.observedDirectories.delete(key);
         continue;
@@ -1334,10 +1334,11 @@ export class WatchTopology {
    */
   private observeCreatedDirectories(created: readonly string[]): boolean {
     if (process.platform === "win32") return false;
+    const identities = this.projectInputIdentities();
     let observed = created.filter(
       (directory) =>
         !this.isCompilerOutputDirectory(directory) &&
-        !this.isProjectInputDirectory(directory),
+        !this.isProjectInputDirectory(directory, identities),
     );
     const extensions = new Set(
       [...this.files.values()].map((file) => path.extname(file).toLowerCase()),
@@ -2053,7 +2054,7 @@ export class WatchTopology {
     }
     for (const glob of this.projectInputDeclarations("glob")) {
       const root = literalGlobRoot(glob);
-      if (this.isProjectInputCompilerOutputDirectory(root, identities)) {
+      if (this.isProjectInputCompilerOutput(root, identities, "directory")) {
         continue;
       }
       const location = this.projectInputWatchRoot("glob", glob, root);
@@ -2084,7 +2085,9 @@ export class WatchTopology {
       );
     }
     for (const directory of this.projectInputDeclarations("reload-directory")) {
-      if (this.isProjectInputCompilerOutputDirectory(directory, identities)) {
+      if (
+        this.isProjectInputCompilerOutput(directory, identities, "directory")
+      ) {
         continue;
       }
       const location = this.projectInputWatchRoot(
@@ -2565,29 +2568,30 @@ export class WatchTopology {
     try {
       const previous = this.projectInputMatches;
       const identities = this.projectInputIdentities();
-      // One population for the whole decision. Every question below is asked of
-      // the same declarations, and rebuilding it per question would both cost
-      // more and let two answers disagree about what was declared.
+      if (
+        changed !== undefined &&
+        this.isProjectInputCompilerOutput(changed, identities)
+      )
+        return false;
+      // Admission and reload classification must use the same declarations.
       const population = this.projectInputPopulation();
       const directlyMatched =
         changed !== undefined &&
         (previous.has(identities.resolve(changed).key) ||
-          matchesProjectInput(population, changed, identities));
+          // A removed child can no longer be statted, but changes its parent.
+          previous.has(identities.resolve(path.dirname(changed)).key) ||
+          createProjectInputMatcher(population, identities)(changed));
       const topologyMatched =
         changed !== undefined &&
+        (!directlyMatched || !!process.env.TTSC_WATCH_DEBUG_INPUTS) &&
         projectInputTopologyMayAffect(
           population,
           changed,
           previous,
           identities,
         );
-      if (
-        changed !== undefined &&
-        (this.isProjectInputCompilerOutput(changed, identities) ||
-          (directlyMatched === false && topologyMatched === false))
-      ) {
+      if (changed !== undefined && !directlyMatched && !topologyMatched)
         return false;
-      }
       // Rearm before snapshotting. A watcher that has to be replaced stops
       // delivering the moment it is closed, so a scan taken first would become
       // the baseline for a window in which nothing was watched, and anything
@@ -2601,42 +2605,26 @@ export class WatchTopology {
         this.syncProjectInputWatchers();
       }
       const next = this.collectProjectInputMatches();
-      const membershipChanged = WatchPaths.mapsEqual(previous, next) === false;
-      // A named notification reads the named path's bytes and any file whose
-      // metadata or owner moved; one that names nothing reads every file
-      // (samchon/ttsc#1748).
-      const scanned =
-        changed === undefined ||
-        membershipChanged ||
-        directlyMatched ||
-        topologyMatched
-          ? fingerprintProjectInputMatches(
-              next,
-              this.readDirectory,
-              changed === undefined
-                ? undefined
-                : {
-                    fingerprints: this.projectInputFingerprints,
-                    named: identities.resolve(changed).key,
-                    snapshots: this.projectInputFileSnapshots,
-                  },
-            )
+      // Every admitted event needs a scan. Only an unnamed event needs all bytes.
+      const scanned = fingerprintProjectInputMatches(
+        next,
+        this.readDirectory,
+        changed === undefined
+          ? undefined
           : {
               fingerprints: this.projectInputFingerprints,
+              named: identities.resolve(changed).key,
               snapshots: this.projectInputFileSnapshots,
-            };
+            },
+      );
       const nextFingerprints = scanned.fingerprints;
-      const contentChanged =
-        WatchPaths.mapsEqual(
-          this.projectInputFingerprints,
-          nextFingerprints,
-        ) === false;
-      const changedInputs = projectInputChangedPaths({
+      const { changedInputs, membershipChanged } = projectInputDelta({
         next,
         nextFingerprints,
         previous,
         previousFingerprints: this.projectInputFingerprints,
       });
+      const contentChanged = changedInputs.length !== 0;
       const reconciledChange = reconcileProjectInputChange({
         changed,
         changedInputs,
@@ -2755,8 +2743,11 @@ export class WatchTopology {
     for (const directory of this.projectInputDeclarations("reload-directory")) {
       if (
         WatchPaths.isDirectory(directory) &&
-        this.isProjectInputCompilerOutputDirectory(directory, identities) ===
-          false
+        this.isProjectInputCompilerOutput(
+          directory,
+          identities,
+          "directory",
+        ) === false
       ) {
         const identity = identities.resolve(directory);
         matches.set(identity.key, identity.path);
@@ -2767,7 +2758,7 @@ export class WatchTopology {
       const root = literalGlobRoot(glob);
       if (
         WatchPaths.isDirectory(root) === false ||
-        this.isProjectInputCompilerOutputDirectory(root, identities)
+        this.isProjectInputCompilerOutput(root, identities, "directory")
       ) {
         continue;
       }
@@ -2839,12 +2830,13 @@ export class WatchTopology {
    * failed-refresh selector explicitly names or cannot find the reload input.
    */
   private refreshFromDirectories(refreshes: readonly DirectoryRefresh[]): void {
+    const identities = this.projectInputIdentities();
     for (const { changed } of refreshes) {
       if (
         changed !== undefined &&
         WatchPaths.isDirectory(changed) &&
         this.isCompilerOutputDirectory(changed) === false &&
-        this.isProjectInputDirectory(changed) === false
+        this.isProjectInputDirectory(changed, identities) === false
       ) {
         this.observedDirectories.set(this.pathKey(changed), changed);
       }
@@ -2938,35 +2930,31 @@ export class WatchTopology {
     );
   }
 
-  private isProjectInputCompilerOutputDirectory(
+  private isProjectInputCompilerOutput(
     location: string,
     identities: ProjectInputPathIdentityContext,
+    kind: "file" | "directory" = "file",
   ): boolean {
     return projectInputCompilerOutputContains({
       compilerInputs: this.files,
-      directoryOverlaps: this.projectInputCompilerOutputOverlaps,
+      cache: this.projectInputOutputs,
       identities,
       location,
+      outputFiles: kind === "file" ? this.outputFiles : undefined,
       outputs: this.outputs,
       projectRoot: this.projectInputs.root,
     });
   }
 
-  private isProjectInputCompilerOutput(
+  /**
+   * A caller asking about many directories passes one identity transaction, so
+   * each declared input is resolved once rather than once per directory.
+   */
+  private isProjectInputDirectory(
     location: string,
     identities: ProjectInputPathIdentityContext,
   ): boolean {
-    const key = identities.resolve(location).key;
-    return (
-      [...this.outputFiles.values()].some(
-        (output) => identities.resolve(output).key === key,
-      ) || this.isProjectInputCompilerOutputDirectory(location, identities)
-    );
-  }
-
-  private isProjectInputDirectory(location: string): boolean {
     const resolved = path.resolve(location);
-    const identities = this.projectInputIdentities();
     return (
       this.projectInputs.files.some(
         (file) =>
@@ -3997,24 +3985,33 @@ function isSymbolicLink(location: string): boolean {
   }
 }
 
-function matchesProjectInput(
+/**
+ * Match locations against one project-input snapshot within one identity
+ * transaction. The exact-file keys are resolved once on the first query, so a
+ * membership change of C compiler files against N declared files costs O(C + N)
+ * identity lookups instead of O(C × N).
+ */
+function createProjectInputMatcher(
   snapshot: ITtscProjectInputSnapshot,
-  location: string,
   identities: ProjectInputPathIdentityContext,
-): boolean {
-  const key = identities.resolve(location).key;
-  return (
-    snapshot.files.some((file) => identities.resolve(file).key === key) ||
-    (snapshot.reloadFiles ?? []).some(
-      (file) => identities.resolve(file).key === key,
-    ) ||
-    (snapshot.reloadDirectories ?? []).some((directory) =>
-      identities.isWithin(directory, location),
-    ) ||
-    snapshot.globs.some((glob) =>
-      matchesProjectInputGlob(glob, location, identities),
-    )
-  );
+): (location: string) => boolean {
+  let files: ReadonlySet<string> | undefined;
+  return (location) => {
+    files ??= new Set(
+      [...snapshot.files, ...(snapshot.reloadFiles ?? [])].map(
+        (file) => identities.resolve(file).key,
+      ),
+    );
+    return (
+      files.has(identities.resolve(location).key) ||
+      (snapshot.reloadDirectories ?? []).some((directory) =>
+        identities.isWithin(directory, location),
+      ) ||
+      snapshot.globs.some((glob) =>
+        matchesProjectInputGlob(glob, location, identities),
+      )
+    );
+  };
 }
 
 /**
@@ -4084,30 +4081,35 @@ function reconcileProjectInputChange(input: {
   return observed.length === 1 ? observed[0] : undefined;
 }
 
-function projectInputChangedPaths(input: {
+/**
+ * Each snapshot has one fingerprint per match. A new spelling of the same
+ * identity changes membership alone. Keep removals and edits in previous order,
+ * followed by additions in current order.
+ */
+function projectInputDelta(input: {
   next: ReadonlyMap<string, string>;
   nextFingerprints: ReadonlyMap<string, string>;
   previous: ReadonlyMap<string, string>;
   previousFingerprints: ReadonlyMap<string, string>;
-}): string[] {
-  const changed = new Map<string, string>();
-  const keys = new Set([
-    ...input.previous.keys(),
-    ...input.next.keys(),
-    ...input.previousFingerprints.keys(),
-    ...input.nextFingerprints.keys(),
-  ]);
-  for (const key of keys) {
-    if (
-      input.previous.has(key) === input.next.has(key) &&
-      input.previousFingerprints.get(key) === input.nextFingerprints.get(key)
-    ) {
-      continue;
+}): { changedInputs: string[]; membershipChanged: boolean } {
+  const { next, nextFingerprints, previous, previousFingerprints } = input;
+  const changedInputs: string[] = [];
+  let retained = 0;
+  let membershipChanged = previous.size !== next.size;
+  for (const [key, before] of previous) {
+    const after = next.get(key);
+    if (before !== after) membershipChanged = true;
+    if (after === undefined) changedInputs.push(before);
+    else {
+      retained++;
+      if (previousFingerprints.get(key) !== nextFingerprints.get(key))
+        changedInputs.push(after);
     }
-    const location = input.next.get(key) ?? input.previous.get(key);
-    if (location !== undefined) changed.set(key, location);
   }
-  return [...changed.values()];
+  if (retained < next.size)
+    for (const [key, location] of next)
+      if (!previous.has(key)) changedInputs.push(location);
+  return { changedInputs, membershipChanged };
 }
 
 function compilerMembershipChange(
@@ -4129,10 +4131,11 @@ function projectInputCompilerMembershipChange(
   changed: readonly string[],
   identities: ProjectInputPathIdentityContext,
 ): string[] {
+  const matches = createProjectInputMatcher(snapshot, identities);
   return changed.filter(
     (location) =>
-      matchesProjectInput(snapshot, location, identities) &&
-      ProjectInputWatchRules.projectInputPathMayAffectProgram(location),
+      ProjectInputWatchRules.projectInputPathMayAffectProgram(location) &&
+      matches(location),
   );
 }
 

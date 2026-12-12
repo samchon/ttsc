@@ -6,6 +6,7 @@ const cp = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { compilerPackages, consumerTarball } = require("./consumer-tarballs.cjs");
 
 const producerRoot = path.resolve(__dirname, "../../..");
 const YAML = createRequire(path.join(producerRoot, "packages/evidence/package.json"))("yaml");
@@ -13,14 +14,12 @@ const [consumerArgument, ...rest] = process.argv.slice(2);
 const goModules = rest.filter((argument) => argument.startsWith("--go=")).map((argument) => argument.slice(5));
 const packages = rest.filter((argument) => argument.startsWith("--package=")).map((argument) => argument.slice(10));
 const consumer = path.resolve(consumerArgument);
-const tarballs = path.join(producerRoot, "experimental", "tarballs");
-const platform = `${process.platform}-${process.arch}`;
-const artifacts = {
-  ttsc: "ttsc.tgz",
-  "@ttsc/unplugin": "ttsc-unplugin.tgz",
-  [`@ttsc/${platform}`]: `ttsc-${platform}.tgz`,
-  ...Object.fromEntries(packages.map((name) => [name, `${name.replace(/^@/, "").replace("/", "-")}.tgz`])),
-};
+const artifacts = Object.fromEntries(
+  [...compilerPackages, "@ttsc/unplugin", ...packages].map((name) => [
+    name,
+    consumerTarball(name),
+  ]),
+);
 const relative = (to) => path.relative(consumer, to).split(path.sep).join("/");
 
 const workspaceFile = path.join(consumer, "pnpm-workspace.yaml");
@@ -28,7 +27,7 @@ const workspace = YAML.parse(fs.readFileSync(workspaceFile, "utf8"));
 workspace.overrides = {
   ...workspace.overrides,
   ...Object.fromEntries(
-    Object.entries(artifacts).map(([name, file]) => [name, `file:${relative(path.join(tarballs, file))}`]),
+    Object.entries(artifacts).map(([name, file]) => [name, `file:${relative(file)}`]),
   ),
 };
 fs.writeFileSync(workspaceFile, YAML.stringify(workspace));
@@ -54,7 +53,7 @@ fs.writeFileSync(
   path.join(consumer, ".pnpmfile.cjs"),
   `const artifacts = ${JSON.stringify(
     Object.fromEntries(
-      Object.entries(artifacts).map(([name, file]) => [name, `file:${path.join(tarballs, file).split(path.sep).join("/")}`]),
+      Object.entries(artifacts).map(([name, file]) => [name, `file:${file.split(path.sep).join("/")}`]),
     ),
   )};
 const declaredCatalogs = ${JSON.stringify(declaredCatalogs)};

@@ -594,6 +594,9 @@
           "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project"
         },
         {
+          "id": "test_transform_async_shares_the_linked_lint_program"
+        },
+        {
           "id": "utility/lint-descriptor-isolation"
         },
         {

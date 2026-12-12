@@ -39,6 +39,8 @@ checker := prog.Checker                  // type-aware queries
 
 `Program.SourceFiles()` returns the Program's resident non-declaration implementation files. Imported raw TypeScript or JavaScript dependencies can be present, so a consumer that needs project-owned files must apply its own root predicate. `Program.Diagnostics()` runs `GetDiagnosticsOfAnyProgram` + `SortAndDeduplicateDiagnostics` and drops the unused-overload-signature noise that tsgo emits internally. **Always `defer prog.Close()`**, without it the checker pool fills up and subsequent loads stall.
 
+Source access inside a linked analysis hook reads the current Program without starting a second plugin pass.
+
 ## Emit
 
 ```go
@@ -210,7 +212,21 @@ Among the first-party utility plugins, `@ttsc/banner` and `@ttsc/strip` declare 
 
 The driver runs these hooks itself; the host binary needs no list of linked packages. `SourcePreamble` applies inside `LoadProgram`. `ApplyProgram` runs once per Program, triggered by the first call to `SourceFiles()` / `SourceFile()` or by any driver emit lane. This includes `EmitWithPluginTransformers`, so hosts using their own transforms still honor linked plugins.
 
-`EmitTransform` transforms join the per-file chain after the host's own transforms, in registration order. Calling `ApplyLinkedPlugins()` explicitly remains valid and idempotent.
+`EmitTransform` transforms join the per-file chain after the host's own transforms, in registration order by default. With a file-scoped plan, configured positions set the order. Several positions can use one registration with separate project options and input observations. Calling `ApplyLinkedPlugins()` explicitly remains valid and idempotent.
+
+For a [workspace source](/docs/ttsc/compile#workspace-sources-in-your-output), read `ctx.Cwd`, `ctx.Tsconfig` and `ctx.Entry.Config` in the transform factory. They belong to the selected project. The original source file selects the chain even if an earlier transform replaces its tree. A plugin that also implements `ApplyProgram` or `SourcePreamble` stays on the project-wide path.
+
+A linked diagnostic adapter can store its most recent preparation in `ctx.CheckState()`. The pointer is available only during `CheckDiagnostics`. Each configured position gets its own slot on the Program. External input changes can invalidate diagnostics while the slot survives, so validate the inputs again before reusing its value. Replace obsolete state and release any resources you own.
+
+For hosts that return transformed TypeScript source, a `ProgramPlugin` with a read-only `CheckProgram` can also provide this optional method, as `@ttsc/strip` does.
+
+```go
+SourceTransform(driver.PluginContext) (func(*ast.SourceFile) *ast.SourceFile, error)
+```
+
+The factory runs afresh for each configured occurrence on each request. Use its context to read and report external inputs and declare file dependencies. The returned function must produce the same printable source as `ApplyProgram` without changing or retaining compiler trees. JavaScript emission still uses `ApplyProgram`.
+
+Every entry must support this contract and run at the transform stage. A source preamble, file-scoped plan, project reference or content mapper prevents sharing. To reuse a checked Program, the host also verifies the config directory, ordered roots, compiler options and compiler input observations.
 
 A `ProgramPlugin` may also implement `CheckingProgramPlugin`. Its `CheckProgram(*Program, PluginContext) error` must return exactly the error `ApplyProgram` would return for the same Program and context, and must not mutate the Program. `Program.CheckLinkedPlugins()` answers an analysis-only check with it: it calls `CheckProgram` where implemented and `ApplyProgram` otherwise, in registration order, and latches nothing. `Program.HasMutatingLinkedCheckPlugins()` reports whether some linked `ProgramPlugin` lacks `CheckProgram`. When it returns false, a resident check host can keep the Program between watch cycles. `@ttsc/paths` and `@ttsc/strip` implement it.
 

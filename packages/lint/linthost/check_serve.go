@@ -69,6 +69,7 @@ type serveCheckResponse struct {
 // cycles, diagnostics writers, and output buffers remain request-scoped so no
 // rule or reporter state leaks between watch cycles.
 type residentCheckState struct {
+  LoadedProgramCheckState
   program *program
   // retired is the Program apply dropped. It stays reachable until the next
   // load finishes, so that load takes its unchanged files from the parse
@@ -79,19 +80,13 @@ type residentCheckState struct {
   // parsedFiles is the parse cache of the process, shared with every other
   // project it serves. A state made without one makes its own on first load,
   // so a reload still takes the files of its dropped Program.
-  parsedFiles      *shimcompiler.ParsedFileCache
-  programLoads     int
-  programUpdates   int
-  rules            residentRuleCache
-  engine           *Engine
-  engineGeneration uint64
-  engineSerial     bool
-  engineCwd        string
-  engineBuilds     int
-  fileCache        residentFileLintCache
+  parsedFiles    *shimcompiler.ParsedFileCache
+  programLoads   int
+  programUpdates int
 }
 
 func (s *residentCheckState) close() {
+  s.discovery = nil
   if s.program != nil {
     s.program.close()
     s.program = nil
@@ -127,13 +122,13 @@ func (s *residentCheckState) closeRetired() {
   }
 }
 
-func (s *residentCheckState) resetEngine() {
+func (s *LoadedProgramCheckState) resetEngine() {
   s.engine = nil
   s.engineGeneration = 0
   s.fileCache.clear()
 }
 
-func (s *residentCheckState) acquireEngine(opts *subcommandOpts) (*Engine, error) {
+func (s *LoadedProgramCheckState) acquireEngine(opts *subcommandOpts) (*Engine, error) {
   rules, generation, err := s.rules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
     s.resetEngine()
@@ -315,6 +310,7 @@ type checkServeProjects struct {
   current     string
   projects    map[string]*checkServeProject
   parsedFiles *shimcompiler.ParsedFileCache
+  discovery   pnpmDiscovery
 }
 
 // checkServeProject is one project's options, working directory and state.
@@ -335,6 +331,7 @@ func newCheckServeProjects(base *subcommandOpts, directory string) *checkServePr
 }
 
 func (s *checkServeProjects) close() {
+  s.discovery = pnpmDiscovery{}
   for key, project := range s.projects {
     project.state.close()
     delete(s.projects, key)
@@ -364,7 +361,7 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
   project := &checkServeProject{
     opts:      opts,
     directory: directory,
-    state:     &residentCheckState{parsedFiles: s.parsedFiles},
+    state:     &residentCheckState{parsedFiles: s.parsedFiles, LoadedProgramCheckState: LoadedProgramCheckState{discovery: &s.discovery}},
   }
   s.projects[key] = project
   return project, nil
@@ -427,6 +424,9 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     if project, ok := s.projects[key]; ok {
       project.state.close()
       delete(s.projects, key)
+      if len(s.projects) == 0 {
+        s.discovery = pnpmDiscovery{}
+      }
     }
     response = serveCheckResponse{}
     return
@@ -536,22 +536,14 @@ func (s *residentCheckState) run(
     s.program.projectCycle = nil
   }
 
-  var workspace *workspaceProjects
-  var consulted *consultedWorkspaceInputs
-  if opts.workspaceProjects {
-    consulted = newConsultedWorkspaceInputs(nil)
-    workspace = discoverWorkspaceProjects(s.program.identity.LogicalConfigPath, consulted)
-  }
-  s.fileCache.prepare(engine, opts.cwd)
-  s.program.fileCache = &s.fileCache
+  s.prepareLintCycle(s.program, engine)
   astDiags, lintDiags, timing, err := collectScopedDiagnostics(
     s.program,
     engine,
-    workspace,
+    opts.workspaceProjects,
+    nil,
   )
-  s.program.fileCache = nil
-  s.fileCache.prune(s.program.tsProgram.SourceFiles())
-  s.program.workspaceInputs = consulted.snapshot()
+  s.finishLintCycle(s.program)
   if err != nil {
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, reused)

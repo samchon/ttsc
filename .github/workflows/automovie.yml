@@ -5,6 +5,23 @@ name: automovie
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      compare:
+        description: Compare two ordinary watches per revision on the same runner
+        type: boolean
+        default: false
+      profile:
+        description: Replay the watch with Go CPU and live heap profiles from lint
+        type: boolean
+        default: true
+      isolate:
+        description: Measure compiler and rule costs, workspace emit, runtime and bundler reuse
+        type: boolean
+        default: false
+
+defaults:
+  run:
+    shell: pwsh
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,7 +30,10 @@ concurrency:
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
+    env:
+      AUTOMOVIE_FIXTURE: db8bca053c840840fd15e6354cd0fc0e4eec9593
+      AUTOMOVIE_RELEASE: 0.39.9
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -31,17 +51,26 @@ jobs:
         with:
           repository: samchon/automovie
           # The commit the asserted counts were measured on.
-          ref: db8bca053c840840fd15e6354cd0fc0e4eec9593
+          ref: ${{ env.AUTOMOVIE_FIXTURE }}
           path: experimental/automovie
+      - uses: actions/checkout@v7
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        with:
+          repository: samchon/automovie
+          ref: ${{ env.AUTOMOVIE_FIXTURE }}
+          path: experimental/automovie-release
       - name: Locate Go caches
         id: go-cache
-        shell: bash
         run: |
-          printf 'modules=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'objects=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'GOCACHE=%s\n' "$(go env GOCACHE)" >> "$GITHUB_ENV"
-          printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
-          printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
+          $moduleCache = go env GOMODCACHE
+          $objectCache = go env GOCACHE
+          $runnerImage = $env:ImageOS ?? 'default'
+          $cacheEpoch = [Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 604800)
+          "modules=$moduleCache" >> $env:GITHUB_OUTPUT
+          "objects=$objectCache" >> $env:GITHUB_OUTPUT
+          "GOCACHE=$objectCache" >> $env:GITHUB_ENV
+          "image=$runnerImage" >> $env:GITHUB_OUTPUT
+          "epoch=$cacheEpoch" >> $env:GITHUB_OUTPUT
       # A host-only build restores the shared snapshot; only a full build saves it.
       - name: Restore Go modules and objects
         uses: actions/cache/restore@v4
@@ -65,8 +94,32 @@ jobs:
       - run: node .github/workflows/scripts/consumer.cjs experimental/automovie --package=@ttsc/lint
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/automovie
+      - name: Pin the released toolchain
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        run: node .github/workflows/scripts/automovie-watch.cjs --pin-release experimental/automovie-release $env:AUTOMOVIE_RELEASE
+      - name: Install the released toolchain
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        run: pnpm install --no-frozen-lockfile
+        working-directory: experimental/automovie-release
       - name: Run the watch experiment
-        run: node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
+        id: measure-watch
+        env:
+          AUTOMOVIE_COMPARE: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
+        run: |
+          if ($env:AUTOMOVIE_COMPARE -eq 'true') {
+            node .github/workflows/scripts/automovie-watch.cjs --compare experimental/automovie-release experimental/automovie experimental/automovie-watch-logs $env:AUTOMOVIE_RELEASE
+          } else {
+            node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
+          }
+      - name: Build the measurement fixtures
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.isolate }}
+        run: pnpm --filter @ttsc/strip --filter @ttsc/metro -r --workspace-concurrency=1 build
+      - name: Isolate rule costs and project reuse
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.isolate }}
+        run: node .github/workflows/scripts/workspace-cost.cjs experimental/automovie experimental/automovie-watch-logs
+      - name: Profile the resident lint host
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.profile && (steps.measure-watch.outcome == 'success' || steps.measure-watch.outcome == 'failure') }}
+        run: node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs/profile --profile
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

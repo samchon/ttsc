@@ -4,6 +4,8 @@ import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtsc
 import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOptions";
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
 import { createNativeProjectContextArgs } from "../project/createNativeProjectContextArgs";
+import { linkedNativeCheck } from "../sharedHost/linkedNativeCheck";
+import { linkedTransformPlugins } from "../sharedHost/linkedTransformPlugins";
 import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
 import type { BuildExecution } from "./BuildExecution";
 import { PassthroughFlags } from "./PassthroughFlags";
@@ -45,7 +47,7 @@ export namespace NativePluginArguments {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Capability checks and omission of build-only modifiers protect actual strict-host protocol differences without recognizing plugin names or altering foreign flag parsers.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain shared-host selection, no-emit compatibility modifiers and the optional private provenance path's capability/absolute-path premise.
    * @evidence contracts/portability.md#os-neutral-implementation Native output paths resolve against execution cwd and remain individual argv elements; JSON serialization preserves plugin payload without shell escaping.
-   * @evidence contracts/performance.md#efficient-algorithms Plugin projection/JSON encoding follows plugin count, name/stage text and configuration serialization work. Selected-host capability lookups may each scan the plugin list; optional project-context serialization and native output-path resolution add payload/path-text costs. Returned argv storage follows composed bytes.
+   * @evidence contracts/performance.md#efficient-algorithms Plugin projection and JSON encoding follow plugin count and configuration bytes. One host selection supplies both capability checks. Project-context serialization and native output-path resolution add payload and path work.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work This pure argv composition coordinates no shared producer or retained cross-request result.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Arguments are returned to the process owner and no process or persistent buffer is acquired here.
@@ -55,15 +57,18 @@ export namespace NativePluginArguments {
     options: RunBuildOptions,
     plugins: readonly ITtscLoadedNativePlugin[],
     provenancePath?: string,
+    pluginsJSON = serializeNativePlugins(plugins),
+    host = selectSharedHostPlugin(plugins),
   ): string[] {
     const args = [
       options.emit === false ? "check" : "build",
       "--tsconfig=" + execution.tsconfig,
-      "--plugins-json=" + serializeNativePlugins(plugins),
+      "--plugins-json=" + pluginsJSON,
       "--cwd=" + execution.projectRoot,
     ];
+    const capabilities = host.capabilities;
     if (provenancePath !== undefined) {
-      if (selectSharedHostPlugin(plugins).capabilities?.emitProvenance !== true)
+      if (capabilities?.emitProvenance !== true)
         throw new Error(
           "ttsc: native compiler host does not support emit provenance",
         );
@@ -73,9 +78,7 @@ export namespace NativePluginArguments {
         );
       args.push("--emit-provenance-json=" + provenancePath);
     }
-    if (
-      selectSharedHostPlugin(plugins).capabilities?.projectContextArgs === true
-    ) {
+    if (capabilities?.projectContextArgs === true) {
       args.push(
         ...createNativeProjectContextArgs(
           execution.project,
@@ -112,20 +115,21 @@ export namespace NativePluginArguments {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Optional flags use descriptor capabilities rather than special plugin names or monkey-patched foreign flag sets.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains command effects, full configuration delivery and capability-dependent fields.
    * @evidence contracts/portability.md#os-neutral-implementation cwd and output locations retain native path semantics; each protocol flag is a separate argv element and plugin configuration is JSON, not shell text.
-   * @evidence contracts/performance.md#efficient-algorithms Composition serializes plugin count/name/stage/config fields; capability-gated timing selection projects the unexpanded forwarded argv frame with token/name/value costs. Optional project-context encoding and native output-path resolution add text work; returned storage follows argv bytes.
+   * @evidence contracts/performance.md#efficient-algorithms A supplied manifest serves all checks in the phase. Without one, composition serializes plugin count, name, stage and config fields here. Capability-gated timing selection projects the forwarded argv frame. Project-context encoding and native output-path resolution add text work.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Building one command does not coordinate completed or in-flight execution across consumers.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller can supply the same manifest string to each host in the phase while their optional arguments still follow their own capabilities.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No sidecar or persistent argument cache is owned by this composer.
    */
   export function createNativeCheckArgs(
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
     options: RunBuildOptions,
     plugin: ITtscLoadedNativePlugin,
+    pluginsJSON = serializeNativePlugins(execution.nativePlugins),
   ): string[] {
     const args = [
       nativeCheckSubcommand(options),
       "--tsconfig=" + execution.tsconfig,
-      "--plugins-json=" + serializeNativePlugins(execution.nativePlugins),
+      "--plugins-json=" + pluginsJSON,
       "--cwd=" + execution.projectRoot,
     ];
     if (
@@ -299,12 +303,84 @@ export namespace NativePluginArguments {
   export function serializeNativePlugins(
     plugins: readonly ITtscLoadedNativePlugin[],
   ): string {
-    return JSON.stringify(
-      plugins.map((plugin) => ({
-        config: plugin.config,
-        name: plugin.name,
-        stage: plugin.stage,
-      })),
+    return JSON.stringify(nativePluginEntries(plugins));
+  }
+
+  /**
+   * Select the transform host and both manifests for an ordinary build or
+   * resident analysis. Caller-requested checks remain environment-only.
+   *
+   * @evidence contracts/common.md#principled-implementation The loaded executable and invocation environment determine the projection.
+   * @evidence contracts/common.md#clear-and-simple-design The two command paths share host and registration selection.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Each host follows its actual kind.
+   * @evidence contracts/common.md#meaningful-documentation The prose identifies the callers and check channel.
+   * @evidence contracts/portability.md#os-neutral-implementation The linked check selector reads environment names with native identity.
+   * @evidence contracts/performance.md#efficient-algorithms One host selection precedes serialization.
+   * @evidence contracts/performance.md#reuse-equivalent-work The argument composer consumes the host that selected the manifest.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Both results transfer to the command owner.
+   */
+  export function transformHost(
+    transforms: readonly ITtscLoadedNativePlugin[],
+    nativePlugins: readonly ITtscLoadedNativePlugin[],
+    env: NodeJS.ProcessEnv | undefined,
+  ) {
+    const host = selectSharedHostPlugin(transforms);
+    const manifest = transformManifest(
+      transforms,
+      host.kind === "linked",
+      linkedNativeCheck.selected(nativePlugins, env),
+      "environment",
     );
+    return { host, manifest };
+  }
+
+  /**
+   * Prepare the host's argument and linked registration manifests. Both use the
+   * same JSON when all transforms are linked and no check belongs only to the
+   * caller's environment.
+   *
+   * @evidence contracts/common.md#principled-implementation The selected host determines whether executable entries are present. Only linked transforms and the selected check enter the registration list.
+   * @evidence contracts/common.md#clear-and-simple-design Resident and one-shot hosts use one projection for both channels.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Explicitly requested environment checks never change the command's argument list.
+   * @evidence contracts/common.md#meaningful-documentation The prose describes the equivalence required to share JSON.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Neither projection resolves paths or invokes a shell.
+   * @evidence contracts/performance.md#efficient-algorithms The mixed path selects linked registrations in one pass.
+   * @evidence contracts/performance.md#reuse-equivalent-work Identical payloads share a single serialization.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the caller retains the resulting payloads for this launch.
+   */
+  export function transformManifest(
+    transforms: readonly ITtscLoadedNativePlugin[],
+    allLinked: boolean,
+    check?: ITtscLoadedNativePlugin,
+    channel: "both" | "environment" = "both",
+  ) {
+    const argv = serializeNativePlugins(
+      check && channel === "both" ? [...transforms, check] : transforms,
+    );
+    if (allLinked && (!check || channel === "both"))
+      return { argv, linked: argv };
+    const linked = allLinked
+      ? [...transforms]
+      : linkedTransformPlugins(transforms);
+    if (check) linked.push(check);
+    return { argv, linked };
+  }
+
+  /**
+   * Project native plugin entries for command arguments and server JSON.
+   *
+   * @evidence contracts/common.md#principled-implementation Each descriptor contributes its config, name and stage in the configured order.
+   * @evidence contracts/common.md#clear-and-simple-design Command and server protocols share the field projection while encoding their own enclosing values.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No host binary, path resolution or plugin implementation enters the projection.
+   * @evidence contracts/common.md#meaningful-documentation The comment names both consumers of the projected entries.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation handles descriptor data without native process or filesystem operations.
+   * @evidence contracts/performance.md#efficient-algorithms One pass constructs an entry per plugin without traversing config payloads.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Mutable configurations are borrowed from the current input without caching projections.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned entries are caller-owned and no process or retained state is acquired.
+   */
+  export function nativePluginEntries(
+    plugins: readonly ITtscLoadedNativePlugin[],
+  ): Pick<ITtscLoadedNativePlugin, "config" | "name" | "stage">[] {
+    return plugins.map(({ config, name, stage }) => ({ config, name, stage }));
   }
 }

@@ -122,5 +122,5 @@ Metro uses one transformer key per run, so a fingerprint change re-transforms ev
 
 ## Caveats (v1)
 
-- **Cost model.** The transform core type-checks the whole project. Metro runs a multi-process worker pool, and the workers share each compile through the session `withTtsc` opens: the first worker to need a project state compiles it, and the others adopt it once they have proven that state themselves. A cold build and each edit therefore compile the project once, not once per worker. A resident incremental compiler is the next step, tracked in [#255](https://github.com/samchon/ttsc/issues/255).
+- **Cost model.** The transform core type-checks the whole project. Metro workers share each compile through the session `withTtsc` opens. The first worker compiles a project state. Other workers verify that state before adopting the output. Within one worker, [compatible projects](/docs/setup/unplugin#cache-and-watch-invalidation) can also share a checked Program. Metro still selects a project for each file and records its discovery inputs in the cache fingerprint.
 - **Type errors fail the build.** The pass type-checks, and a project type error surfaces as a Metro build error, matching every other `ttsc` integration.

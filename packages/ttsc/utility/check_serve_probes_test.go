@@ -2,6 +2,8 @@ package utility
 
 import (
   "errors"
+  "os"
+  "path/filepath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -10,7 +12,8 @@ import (
 // registration at its own position, so the check-serve tests register their
 // probes once, in a fixed order: index 0 answers CheckProgram, index 1 is a
 // ProgramPlugin without it. A one-entry manifest selects only the checking
-// probe; a two-entry manifest adds the mutating one.
+// probe; a two-entry manifest adds the mutating one. A check-stage manifest
+// also asks the checking probe for diagnostics and delegation.
 func init() {
   driver.RegisterPlugin(checkServeCheckingProbe{})
   driver.RegisterPlugin(checkServeProgramPluginProbe{})
@@ -18,6 +21,7 @@ func init() {
 
 // checkServeCheckingFailure makes the checking probe fail its next answers.
 var checkServeCheckingFailure bool
+var checkServeProgramPluginCalls int
 
 // checkServeCheckingProbe would panic if mutated through ApplyProgram, and
 // answers CheckProgram with the configured outcome.
@@ -27,16 +31,33 @@ func (checkServeCheckingProbe) ApplyProgram(*driver.Program, driver.PluginContex
   panic("check-serve must answer through CheckProgram")
 }
 
-func (checkServeCheckingProbe) CheckProgram(*driver.Program, driver.PluginContext) error {
+func (checkServeCheckingProbe) CheckProgram(program *driver.Program, _ driver.PluginContext) error {
+  if len(program.SourceFiles()) != 1 {
+    return errors.New("probe: missing source")
+  }
   if checkServeCheckingFailure {
     return errors.New("probe: configured failure")
   }
   return nil
 }
 
-// checkServeProgramPluginProbe is a no-op ProgramPlugin without CheckProgram.
+// checkServeProgramPluginProbe reads the current source from its ApplyProgram hook.
 type checkServeProgramPluginProbe struct{}
 
-func (checkServeProgramPluginProbe) ApplyProgram(*driver.Program, driver.PluginContext) error {
+func (checkServeProgramPluginProbe) ApplyProgram(program *driver.Program, _ driver.PluginContext) error {
+  checkServeProgramPluginCalls++
+  if len(program.SourceFiles()) != 1 {
+    return errors.New("probe: missing source")
+  }
   return nil
+}
+
+func (checkServeCheckingProbe) CheckDiagnostics(_ *driver.Program, ctx driver.PluginContext) []driver.Diagnostic {
+  input := filepath.Join(ctx.Cwd, "pnpm-workspace.yaml")
+  if _, err := os.Stat(input); os.IsNotExist(err) {
+    ctx.ReportWorkspaceChecks("", nil, map[string]string{input: "missing"})
+    return []driver.Diagnostic{{Severity: driver.SeverityError, Message: "probe: workspace removed"}}
+  }
+  ctx.ReportWorkspaceChecks(ctx.Tsconfig, []string{filepath.Join(ctx.Cwd, "peer", "tsconfig.json")}, map[string]string{input: "file"})
+  return []driver.Diagnostic{{Severity: driver.SeverityWarning, Message: "probe: workspace present"}}
 }

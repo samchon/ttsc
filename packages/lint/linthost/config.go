@@ -440,13 +440,7 @@ func (r boundProjectRuleResolver) ConfigDirectories() []string {
 }
 
 func (r boundProjectRuleResolver) residentRuleConfigState() residentRuleConfigState {
-  resolver, ok := r.RuleResolver.(interface {
-    residentRuleConfigState() residentRuleConfigState
-  })
-  if !ok {
-    return residentRuleConfigState{}
-  }
-  return resolver.residentRuleConfigState()
+  return ruleConfigState(r.RuleResolver)
 }
 
 // ResolveRules implements RuleResolver. A flat RuleConfig has no glob scoping,
@@ -740,13 +734,12 @@ func (r InlineRuleResolver) ResolveProjectRules(names []string) (map[string]Proj
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ConfigStore is a declaration of data shape and coordinates no computation that could be shared.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ConfigStore is a declaration of data shape; the code that holds its values owns their lifetime.
 type ConfigStore struct {
-  patterns          *userPatternCache
-  cacheDependencies []configDependencyFingerprint
-  cacheFiles        []string
-  directories       []string
-  entries           []ConfigEntry
-  paths             []string
-  resolutionRoot    string
+  patterns       *userPatternCache
+  cache          residentRuleConfigState
+  directories    []string
+  entries        []ConfigEntry
+  paths          []string
+  resolutionRoot string
 }
 
 // ConfigPaths returns the config, extends and evaluated public dependency files
@@ -800,15 +793,7 @@ func (s *ConfigStore) residentRuleConfigState() residentRuleConfigState {
   if s == nil {
     return residentRuleConfigState{}
   }
-  dependencies := make([]configDependencyFingerprint, len(s.cacheDependencies))
-  for index, dependency := range s.cacheDependencies {
-    dependencies[index] = dependency
-    dependencies[index].Realpath = cloneConfigDependencyRealpath(dependency.Realpath)
-  }
-  return residentRuleConfigState{
-    dependencies: dependencies,
-    files:        append([]string(nil), s.cacheFiles...),
-  }
+  return s.cache
 }
 
 // RuleOptions implements the file-agnostic RuleResolver compatibility method.
@@ -1684,24 +1669,27 @@ func appendResidentConfigEvaluation(
   location string,
   evaluated evaluatedConfigFile,
 ) {
+  location = filepath.Clean(location)
+  tracked := false
   if evaluated.dependenciesTracked {
     for _, dependency := range evaluated.dependencyDigests {
       cloned := dependency
       cloned.Realpath = cloneConfigDependencyRealpath(dependency.Realpath)
-      store.cacheDependencies = append(store.cacheDependencies, cloned)
+      store.cache.dependencies = append(store.cache.dependencies, cloned)
+      if dependency.Kind == configDependencyFile && filepath.Clean(dependency.Path) == location {
+        tracked = true
+      }
     }
-    // JSON retains its existing timestamp-window resident guard as well as
-    // the new consumed-byte proof. Executable evaluations keep their own
-    // dependency population and never acquire this JSON-only path guard.
+    // Executable configs carry their own pre/post dependency proof. JSON
+    // additionally needs the timestamp guard even with a tracked file.
     if !strings.EqualFold(filepath.Ext(location), ".json") {
       return
     }
   }
-  location = filepath.Clean(location)
-  if !containsPath(store.cacheFiles, location) {
-    store.cacheFiles = append(store.cacheFiles, location)
-    sort.Strings(store.cacheFiles)
+  if store.cache.files == nil {
+    store.cache.files = make(map[string]bool)
   }
+  store.cache.files[location] = store.cache.files[location] || tracked
 }
 
 func appendConfigPaths(store *ConfigStore, paths []string) {

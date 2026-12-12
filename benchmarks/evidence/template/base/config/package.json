@@ -10,6 +10,7 @@
   ],
   "devDependencies": {
     "@ttsc/lint": "catalog:typescript",
+    "ttsc": "catalog:typescript",
     "typescript": "catalog:typescript"
   }
 }

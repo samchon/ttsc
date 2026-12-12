@@ -4,10 +4,9 @@ import { resolveNodeBinary } from "../../internal/resolveNodeBinary";
 import { loadProjectPlugins } from "../../plugin/internal/load/loadProjectPlugins";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
-import type { ITtscLoadedNativePlugin } from "../../structures/internal/ITtscLoadedNativePlugin";
 import { ResidentTransformProcess } from "./ResidentTransformProcess";
 import type { StartedResidentTransform } from "./StartedResidentTransform";
-import { readProjectConfig } from "./project/readProjectConfig";
+import { NativePluginArguments } from "./build/NativePluginArguments";
 import { resolveBinary } from "./resolveBinary";
 import { resolveTsgo } from "./resolveTsgo";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
@@ -16,7 +15,6 @@ import { assertSharedHostCompatibility } from "./sharedHost/assertSharedHostComp
 import { clearInheritedSemanticConfigPath } from "./sharedHost/clearInheritedSemanticConfigPath";
 import { clearInheritedTsgoArgs } from "./sharedHost/clearInheritedTsgoArgs";
 import { inheritedSidecarEnv } from "./sharedHost/inheritedSidecarEnv";
-import { linkedTransformPlugins } from "./sharedHost/linkedTransformPlugins";
 import { publishLinkedTransformPlugins } from "./sharedHost/publishLinkedTransformPlugins";
 import { resolvePluginConfigDir } from "./sharedHost/resolvePluginConfigDir";
 import { selectSharedHostPlugin } from "./sharedHost/selectSharedHostPlugin";
@@ -57,16 +55,9 @@ export function startResidentTransform(
   context: ITtscCompilerContext,
 ): StartedResidentTransform {
   const cwd = path.resolve(context.cwd ?? process.cwd());
-  const project = readProjectConfig({
-    cwd,
-    projectRoot: context.projectRoot,
-    tsconfig: context.tsconfig,
-  });
+  const env = SidecarEnvironment.merge(process.env, context.env);
   const loaded = loadProjectPlugins({
-    binary:
-      resolveBinary({
-        env: SidecarEnvironment.merge(process.env, context.env),
-      }) ?? "",
+    binary: resolveBinary({ env }) ?? "",
     cacheDir:
       context.cacheDir ??
       SidecarEnvironment.read(context.env, "TTSC_CACHE_DIR"),
@@ -75,8 +66,9 @@ export function startResidentTransform(
     env: inheritedSidecarEnv(context.env, context.binary),
     pluginConfigDir: context.pluginConfigDir,
     projectRoot: context.projectRoot,
-    tsconfig: project.path,
+    tsconfig: context.tsconfig,
   });
+  const { project } = loaded;
   const transformers = loaded.nativePlugins.filter(
     (plugin) => plugin.stage === "transform",
   );
@@ -89,16 +81,20 @@ export function startResidentTransform(
   assertSharedHostCompatibility(transformers, "source-to-source");
 
   const host = selectSharedHostPlugin(transformers);
+  const manifest = NativePluginArguments.transformManifest(
+    transformers,
+    host.kind === "linked",
+  );
   const tsgoBinary = resolveTsgo({
     ...context,
     cwd: project.root,
-    env: SidecarEnvironment.merge(process.env, context.env),
+    env,
   }).binary;
   const resident = new ResidentTransformProcess({
     args: [
       "serve",
       `--tsconfig=${project.path}`,
-      `--plugins-json=${serializeNativePlugins(transformers)}`,
+      `--plugins-json=${manifest.argv}`,
       `--cwd=${project.root}`,
     ],
     binary: host.binary,
@@ -107,7 +103,7 @@ export function startResidentTransform(
       context,
       project.root,
       tsgoBinary,
-      loaded.nativePlugins,
+      manifest.linked,
       loaded.identities,
     ),
   });
@@ -129,7 +125,7 @@ function residentEnv(
   context: ITtscCompilerContext,
   projectRoot: string,
   tsgoBinary: string,
-  nativePlugins: readonly ITtscLoadedNativePlugin[],
+  linked: Parameters<typeof publishLinkedTransformPlugins>[2],
   identities: PluginContentIdentities.Store | undefined,
 ): NodeJS.ProcessEnv {
   const pluginConfigDir = resolvePluginConfigDir(context);
@@ -168,27 +164,6 @@ function residentEnv(
   // to an outer ttsc run and must not reach the resident sidecar.
   clearInheritedTsgoArgs(env, context.env);
   clearInheritedSemanticConfigPath(env, context.env);
-  publishLinkedTransformPlugins(
-    env,
-    context.env,
-    linkedTransformPlugins(nativePlugins),
-  );
+  publishLinkedTransformPlugins(env, context.env, linked);
   return env;
-}
-
-/**
- * Serialize the plugin list to the `--plugins-json` /
- * `TTSC_LINKED_PLUGINS_JSON` shape the native host reads: only the fields it
- * needs, to keep the arg short.
- */
-function serializeNativePlugins(
-  plugins: readonly ITtscLoadedNativePlugin[],
-): string {
-  return JSON.stringify(
-    plugins.map((plugin) => ({
-      config: plugin.config,
-      name: plugin.name,
-      stage: plugin.stage,
-    })),
-  );
 }

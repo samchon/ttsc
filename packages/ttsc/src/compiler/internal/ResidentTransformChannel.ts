@@ -4,6 +4,8 @@ import {
   receiveMessageOnPort,
 } from "node:worker_threads";
 
+import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
+import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import type { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import { ResidentTransformServeHosts } from "./ResidentTransformServeHosts";
 
@@ -83,23 +85,30 @@ export namespace ResidentTransformChannel {
 
   /**
    * Make one call from the worker and wait for its answer, or `undefined` for
-   * the one-shot command.
+   * the one-shot command. Fingerprint the binary here so a cold read never
+   * blocks the thread serving other workers.
    *
    * @evidence contracts/common.md#principled-implementation The flag is lowered before the call and the answer is read only after it is raised, so an answer belongs to its call.
    * @evidence contracts/common.md#clear-and-simple-design Post, wait and receive in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing answer runs the one-shot command instead of guessing.
    * @evidence contracts/common.md#meaningful-documentation The summary states both outcomes.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Atomics and ports behave the same on every platform.
-   * @evidence contracts/performance.md#efficient-algorithms One clone each way; the thread sleeps rather than spins.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The calling thread's registry owns reuse.
+   * @evidence contracts/portability.md#os-neutral-implementation The shared executable reader checks native file and target identity before dispatch.
+   * @evidence contracts/performance.md#efficient-algorithms A digest miss streams the binary once. Only the fingerprint crosses the port alongside the request.
+   * @evidence contracts/performance.md#reuse-equivalent-work The load's store can prove unchanged bytes. Unavailable identity prevents process reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The answer transfers to the caller.
    */
   export function call(
     end: IEnd,
     request: ResidentTransformServeHosts.ICall,
+    identities?: PluginContentIdentities.Store,
   ): ResidentTransformServeHost.IAnswer | undefined {
+    const binaryIdentity = runtimeExecutableIdentity(
+      request.binary,
+      identities,
+    );
+    if (binaryIdentity === undefined) return undefined;
     Atomics.store(end.flag, 0, 0);
-    end.port.postMessage(request);
+    end.port.postMessage({ ...request, binaryIdentity });
     Atomics.wait(end.flag, 0, 0);
     const received = receiveMessageOnPort(end.port);
     return (

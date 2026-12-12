@@ -149,6 +149,7 @@ func (s *Session) Apply(absPath, content string) bool {
     s.prog.TSProgram = newProg
     // The previous generation's answer would keep its Program reachable.
     s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
+    s.prog.InvalidateLinkedDiagnostics()
     s.prog.Checker = checker
     s.prog.checkerRelease = release
     s.prog.Host = newHost

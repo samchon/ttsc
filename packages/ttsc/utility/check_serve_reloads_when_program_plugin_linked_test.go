@@ -18,11 +18,12 @@ import (
 //  2. Run two cycles around a content edit of a known source.
 //  3. Require two loads, no update and no reuse.
 //
-// @evidence contracts/testing.md#behavioral-verification Two real checkServeState cycles with a linked ProgramPlugin lacking CheckProgram must report two loads, zero updates and no reuse; a host that kept the Program would report one load and an update.
-// @evidence contracts/testing.md#independent-expectations The residency rule (no reuse while any linked ProgramPlugin lacks CheckProgram) fixes the literal counts; both probes return nil, so diagnostics are not the subject.
+// @evidence contracts/testing.md#behavioral-verification Two real checkServeState cycles with a linked ProgramPlugin lacking CheckProgram must report two loads, zero updates and no reuse. Source access by either probe must complete without re-entering ApplyProgram.
+// @evidence contracts/testing.md#independent-expectations The residency rule fixes the load and update counts. Each cycle invokes the mutating probe once.
 // @evidence contracts/testing.md#distinguishing-cases Owns the mutating-hook case, also beside a checking plugin; TestCheckServeKeepsProgramForCheckingProgramPlugin owns a checking plugin alone, and TestCheckServeReusesProgramAndMatchesColdCheck reuse without linked plugins.
 // @evidence contracts/testing.md#execution-ownership A Go unit in the utility package process; check_serve_probes_test.go registers the probes once at fixed positions.
 func TestCheckServeReloadsWhenProgramPluginLinked(t *testing.T) {
+  checkServeProgramPluginCalls = 0
   root := writeCheckServeProject(t, "export const value = 1;\n")
   source := filepath.Join(root, "src", "main.ts")
   base, ok := parseHostOptions(
@@ -46,7 +47,7 @@ func TestCheckServeReloadsWhenProgramPluginLinked(t *testing.T) {
   second := serveCheckLine(t, state, checkServeRequest{Changed: []string{source}})
   if first.Status != 0 || second.Status != 0 ||
     second.Telemetry.ProgramLoads != 2 || second.Telemetry.ProgramUpdates != 0 ||
-    second.Telemetry.Reused {
-    t.Fatalf("program-plugin cycles = %#v then %#v", first, second)
+    second.Telemetry.Reused || checkServeProgramPluginCalls != 2 {
+    t.Fatalf("program-plugin cycles = %#v then %#v with %d calls", first, second, checkServeProgramPluginCalls)
   }
 }

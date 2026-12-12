@@ -485,6 +485,12 @@ importers:
       cjs-module-lexer:
         specifier: 2.2.1
         version: 2.2.1
+      tinyglobby:
+        specifier: 0.2.12
+        version: 0.2.12
+      yaml:
+        specifier: catalog:utils
+        version: 2.9.0
     devDependencies:
       '@types/node':
         specifier: catalog:utils
@@ -6755,6 +6761,10 @@ packages:
   tinyexec@1.1.2:
     resolution: {integrity: sha512-dAqSqE/RabpBKI8+h26GfLq6Vb3JVXs30XYQjdMjaj/c2tS8IYYMbIzP599KtRj7c57/wYApb3QjgRgXmrCukA==}
     engines: {node: '>=18'}
+
+  tinyglobby@0.2.12:
+    resolution: {integrity: sha512-qkf4trmKSIiMTs/E63cxH+ojC2unam7rJ0WrauAzpT3ECNTxGRMlaXxVbfxMUC/w0LaYk6jQ4y/nGR9uBO3tww==}
+    engines: {node: '>=12.0.0'}
 
   tinyglobby@0.2.16:
     resolution: {integrity: sha512-pn99VhoACYR8nFHhxqix+uvsbXineAasWm5ojXoN8xEwK5Kd3/TrhNn1wByuD52UxWRLy8pu+kRMniEi6Eq9Zg==}
@@ -13546,6 +13556,11 @@ snapshots:
   tinycolor2@1.6.0: {}
 
   tinyexec@1.1.2: {}
+
+  tinyglobby@0.2.12:
+    dependencies:
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
 
   tinyglobby@0.2.16:
     dependencies:

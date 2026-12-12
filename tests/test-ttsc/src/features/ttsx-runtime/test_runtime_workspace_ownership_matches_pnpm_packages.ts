@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeProjectOwnership";
+
+/**
+ * Verifies which pnpm workspace dependencies can select their own config.
+ *
+ * 1. Create workspaces using an omitted list, wildcards and negated patterns.
+ * 2. Query physical sources with different manifests and config boundaries.
+ * 3. Compare the selected packages with the corresponding pnpm list results.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Calls the runtime ownership predicate over real temporary paths, workspace manifests and compiler configs.
+ * @evidence contracts/testing.md#independent-expectations pnpm 10.6.4 lists the authored alternative manifest and glob cases. A package needs its own config to change the runtime selection.
+ * @evidence contracts/testing.md#distinguishing-cases Covers absent patterns, direct and recursive hidden directories, escaped and unescaped parentheses, native case aliases, negations, an unproven absolute exclusion, ignored directories, alternate manifests and an absent own config.
+ * @evidence contracts/testing.md#execution-ownership The ttsc unit runner owns a fresh directory and removes its ordinary files after collecting all case results. No consumer or compiler subprocess runs in this test.
+ */
+export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-workspace-owner-"));
+  const failures: Error[] = [];
+  try {
+    for (const scenario of [
+      {
+        name: "omitted",
+        workspace: "linkWorkspacePackages: true\n",
+        members: [],
+      },
+      {
+        name: "wildcard",
+        workspace: 'packages: ["packages/*/", "!packages/excluded/"]\n',
+        members: ["ordinary", "json5", "yaml", "dir(alt)"],
+      },
+      {
+        name: "extglob",
+        workspace: 'packages: ["packages/!(excluded)"]\n',
+        members: [".hidden", "ordinary", "json5", "yaml", "dir(alt)"],
+      },
+      {
+        name: "double-negation",
+        workspace: 'packages: ["packages/*", "!!packages/excluded"]\n',
+        members: ["ordinary", "json5", "yaml", "excluded", "dir(alt)"],
+      },
+      {
+        name: "absolute-exclusion",
+        workspace: 'packages: ["packages/*", "!/packages/excluded"]\n',
+        members: [],
+      },
+      {
+        name: "hidden-from-static-prefix",
+        workspace: 'packages: ["packages/.hidden/**"]\n',
+        members: [".hidden", ".hidden/child"],
+      },
+      {
+        name: "hidden-after-globstar",
+        workspace: 'packages: ["packages/**/.hidden/**"]\n',
+        members: [],
+      },
+      {
+        name: "unescaped-parentheses",
+        workspace: 'packages: ["packages/dir(alt)"]\n',
+        members: [],
+      },
+      {
+        name: "escaped-parentheses",
+        workspace: "packages: ['packages/dir\\(alt\\)']\n",
+        members: ["dir(alt)"],
+      },
+      {
+        name: "native-prefix",
+        workspace: 'packages: ["PACKAGES/ordinary"]\n',
+        members: [],
+      },
+    ]) {
+      const write = (file: string, contents: string) => {
+        const target = path.join(root, scenario.name, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, contents);
+        return fs.realpathSync.native(target);
+      };
+      write("pnpm-workspace.yaml", scenario.workspace);
+      write("package.json", '{"name":"root"}');
+      const selected = write("tsconfig.json", "{}");
+      const source = write("entry.ts", "export {};");
+      assert.equal(
+        RuntimeProjectOwnership.hasWorkspaceDependencyConfig(source, selected),
+        false,
+      );
+      const sources = [
+        ".hidden",
+        ".hidden/child",
+        "ordinary",
+        "json5",
+        "yaml",
+        "excluded",
+        "bower_components",
+        "no-config",
+        "no-manifest",
+        "dir(alt)",
+      ].map((name) => {
+        const directory = `packages/${name}`;
+        const manifest =
+          name === "json5"
+            ? ["package.json5", "{ name: 'json5' }"]
+            : name === "yaml"
+              ? ["package.yaml", "name: yaml\n"]
+              : ["package.json", JSON.stringify({ name })];
+        if (name !== "no-manifest")
+          write(`${directory}/${manifest[0]}`, manifest[1]!);
+        if (name !== "no-config") write(`${directory}/tsconfig.json`, "{}");
+        return [
+          name,
+          write(`${directory}/src/index.ts`, "export {};"),
+        ] as const;
+      });
+      for (const [packageName, dependency] of sources) {
+        const expected =
+          scenario.members.includes(packageName) ||
+          (scenario.name === "native-prefix" &&
+            packageName === "ordinary" &&
+            fs.existsSync(
+              path.join(root, scenario.name, "PACKAGES", "ordinary"),
+            ));
+        const actual = RuntimeProjectOwnership.hasWorkspaceDependencyConfig(
+          dependency,
+          selected,
+        );
+        if (actual !== expected)
+          failures.push(
+            new Error(
+              `${scenario.name}/${packageName}: expected ${expected}, got ${actual}`,
+            ),
+          );
+      }
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
+  if (failures.length)
+    throw new AggregateError(failures, "pnpm workspace package ownership");
+}

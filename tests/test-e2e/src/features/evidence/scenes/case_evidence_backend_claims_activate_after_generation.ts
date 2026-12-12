@@ -28,7 +28,7 @@ import { pnpmInvocation } from "../../../internal/pnpmInvocation";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual preparation installs packed compiler/lint/unplugin/platform/Evidence artifacts; real owner scripts must pass disabled and fail enabled with named obligations, no empty reference and all generated package accessors.
  * @evidence contracts/testing.md#independent-expectations Unlock order comes from the delivered backend instruction, hosts from static probe inputs, requirement documents from delivered headings and accessor addresses from the real SDK generator's tags, independently of Evidence diagnostics.
- * @evidence contracts/testing.md#distinguishing-cases Disabled positive controls separate broken generation from activation; every enabled claim must owe something, and installed-package claims must owe SDK accessors even when their Markdown reference already reports obligations.
+ * @evidence contracts/testing.md#distinguishing-cases The shared lint config resolves its lint peer to the installed candidate compiler. Disabled positive controls separate broken generation from activation. Enabled installed-package claims must owe SDK accessors even when the Markdown reference already reports obligations.
  * @evidence contracts/testing.md#execution-ownership test_e2e_evidence_batch invokes this selected case; an explicit native build applies the benchmark's typia transform, then ordinary Node calls the actual emitted workspace API. This case judges each owning package script without launching a benchmark campaign.
  * @evidence contracts/e2e.md#necessary-boundary The pnpm workspace links, real Prisma/SDK generation and compiler-owned claim populations are the connection previously exercised by test_benchmark_evidence_backend_gates_activate_each_claim; in-process decoded-config tests cannot establish these installed populations.
  * @evidence contracts/e2e.md#shared-execution One native preparation build, generated workspace, installation and plugin cache serve both positive owners and all five staged transitions. Go validates and reuses objects in the run's cache. The emitted preparation modules link the benchmark's dependencies. Caller-owned archives avoid repacking an existing frozen toolchain.
@@ -241,8 +241,20 @@ export async function case_evidence_backend_claims_activate_after_generation(
     const nativeManifest = createRequire(compilerManifest).resolve(
       `@ttsc/${process.platform}-${process.arch}/package.json`,
     );
+    const requireFromConfig = createRequire(
+      path.join(workspace, "config", "package.json"),
+    );
+    const configCompiler = requireFromConfig.resolve("ttsc/package.json");
+    const lintCompiler = createRequire(
+      requireFromConfig.resolve("@ttsc/lint/package.json"),
+    ).resolve("ttsc/package.json");
+    assert.equal(
+      fs.realpathSync.native(lintCompiler),
+      fs.realpathSync.native(configCompiler),
+      "The shared lint config must pass its candidate compiler to lint.",
+    );
     const storePhysical = fs.realpathSync.native(virtualStore);
-    for (const manifest of [compilerManifest, nativeManifest]) {
+    for (const manifest of [compilerManifest, nativeManifest, configCompiler]) {
       const physical = fs.realpathSync.native(manifest);
       const relative = path.relative(storePhysical, physical);
       assert.ok(

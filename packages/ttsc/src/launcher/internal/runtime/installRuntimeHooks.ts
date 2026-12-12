@@ -1258,8 +1258,7 @@ function recordPluginDescriptorProjectInputs(
  * file, never from another file's output that shares its name. The lanes, in
  * order:
  *
- * 1. A checked entry build that compiled it (`ttsx`'s entry project, or a root
- *    `ttsc/register` prepared).
+ * 1. A checked entry build that compiled it and can supply its project policy.
  * 2. At a JavaScript-to-TypeScript boundary under `ttsc/register`, a newly
  *    prepared checked root.
  * 3. The build of its nearest `tsconfig.json`, when that build compiled it, or
@@ -1850,8 +1849,27 @@ class RuntimeEmitOwnershipError extends Error {}
  * next lane and run something else.
  */
 function serveEntryEmit(real: string): ServedSource | null {
-  const owner = runtimeServePath().RuntimeManifestRegistry.findEntryEmit(real);
+  const owner = findServedEntryEmit(real);
   return owner === null ? null : entryEmitSource(owner, real);
+}
+
+/**
+ * The entry's compiler may emit an imported workspace source under the wrong
+ * project.
+ */
+function findServedEntryEmit(real: string) {
+  const { RuntimeManifestRegistry, RuntimeProjectOwnership } =
+    runtimeServePath();
+  return RuntimeManifestRegistry.findEntryEmit(
+    real,
+    (manifest) =>
+      manifest.tsconfig === undefined ||
+      process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1" ||
+      !RuntimeProjectOwnership.hasWorkspaceDependencyConfig(
+        real,
+        manifest.tsconfig,
+      ),
+  );
 }
 
 /**
@@ -1866,11 +1884,12 @@ function serveInlinedEntryEmit(
   real: string,
   entry: boolean,
 ): ServedSource | null {
-  const { RuntimeEntrySources, RuntimeManifestRegistry } = runtimeServePath();
-  const owner = RuntimeManifestRegistry.findEntryEmit(real);
+  const { RuntimeEntrySources } = runtimeServePath();
+  const owner = findServedEntryEmit(real);
   if (owner === null) {
     return null;
   }
+  servedBuilds.delete(real);
   const prepare = () => withInlineSourceMap(entryEmitSource(owner, real));
   return entry
     ? RuntimeEntrySources.serve(owner.manifest, owner.emittedFile, prepare)
@@ -2032,19 +2051,12 @@ function compiledSourceOf(
   if (candidates.length === 0) return undefined;
   let compiledBy: ((source: string) => boolean) | undefined;
   try {
-    const { RuntimeManifestRegistry } = runtimeServePath();
     const parentReal = modulePhysicalPath(parent);
-    const entry = RuntimeManifestRegistry.findEntryEmit(parentReal);
-    if (entry !== null)
-      compiledBy = (source) =>
-        RuntimeManifestRegistry.findEntryEmit(source)?.manifest ===
-        entry.manifest;
-    else {
-      const built = servedBuilds.get(parentReal);
-      if (built !== undefined)
-        compiledBy = (source) =>
-          builtProjectIndex(built).findPhysical(source) !== null;
-    }
+    const built = servedBuilds.get(parentReal);
+    if (built !== undefined) {
+      const index = builtProjectIndex(built);
+      compiledBy = (source) => index.findPhysical(source) !== null;
+    } else compiledBy = findServedEntryEmit(parentReal)?.containsSource;
   } catch {
     return undefined;
   }

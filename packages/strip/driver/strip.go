@@ -35,11 +35,7 @@ type plugin struct{}
 // Embedded bodies become source-located empty statements so required body
 // slots remain present, while retained AST nodes keep their identity.
 func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error {
-  config, err := loadStripConfigMapWithReporters(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
-  if err != nil {
-    return err
-  }
-  rewriter, err := parseStrip(config)
+  rewriter, err := prepareStrip(ctx)
   if err != nil {
     return err
   }
@@ -59,12 +55,41 @@ func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error
 // cannot, so the same configuration steps decide the same error, and the
 // source ASTs stay untouched for a resident check host (samchon/ttsc#1864).
 func (plugin) CheckProgram(_ *driver.Program, ctx driver.PluginContext) error {
+  _, err := prepareStrip(ctx)
+  return err
+}
+
+func prepareStrip(ctx driver.PluginContext) (*stripRewriter, error) {
   config, err := loadStripConfigMapWithReporters(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
   if err != nil {
-    return err
+    return nil, err
   }
-  _, err = parseStrip(config)
-  return err
+  return parseStrip(config)
+}
+
+// SourceTransform projects strip's statements for the resident source printer.
+// The native visitor copies changed ancestors and shares unchanged nodes.
+// Required body positions keep an empty statement, as in ApplyProgram.
+func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
+  rewriter, err := prepareStrip(ctx)
+  if err != nil {
+    return nil, err
+  }
+  ctx.ReportDependenciesComplete()
+  if len(rewriter.calls) == 0 && !rewriter.stripDebugger {
+    return nil, nil
+  }
+  var visitor *shimast.NodeVisitor
+  visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
+    if shouldStripStatement(node, rewriter) {
+      if node.Parent != nil && node.Parent.CanHaveStatements() {
+        return nil
+      }
+      return emptyStatement(node)
+    }
+    return visitor.VisitEachChild(node)
+  }, shimast.NewNodeFactory(shimast.NodeFactoryHooks{}), shimast.NodeVisitorHooks{})
+  return visitor.VisitSourceFile, nil
 }
 
 // stripRewriter holds the resolved strip configuration for a single build.

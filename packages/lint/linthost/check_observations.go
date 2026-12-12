@@ -4,6 +4,7 @@ import (
   "encoding/json"
   "errors"
   "fmt"
+  "maps"
   "os"
   "path/filepath"
   "sort"
@@ -47,6 +48,33 @@ func lintInputKey(cwd, name string) string {
     return filepath.ToSlash(name)
   }
   return filepath.ToSlash(relative)
+}
+
+// recordRuleConfigInputs captures resolver-owned file and directory witnesses.
+// An observed path guard alone cannot supply the bytes of an executable config.
+func (p *program) recordRuleConfigInputs(rules RuleResolver) {
+  if p.inputReader == nil {
+    return
+  }
+  state := ruleConfigState(rules)
+  p.configInputs = state.dependencies
+  for _, tracked := range state.files {
+    if !tracked {
+      p.inputReader.Unavailable()
+      return
+    }
+  }
+}
+
+// rawRuleInputs projects only raw file bytes read by rules, not compiler text.
+func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complete bool) {
+  if p == nil || p.inputReader == nil {
+    return nil, nil, false
+  }
+  reader := p.inputReader
+  reader.mu.Lock()
+  defer reader.mu.Unlock()
+  return maps.Clone(reader.inputs), maps.Clone(reader.realpaths), !reader.incomplete
 }
 
 // checkGraph projects this Program's resident sources and observed predicates.
@@ -123,41 +151,48 @@ func (p *program) checkGraph() *lintCheckGraph {
       graph.InputProofFailures[key] = string(failure)
     }
   }
-  for _, input := range p.configInputs {
-    key := lintInputKey(p.cwd, input.Path)
-    observation := graph.InputObservations[key]
-    observation.NativePredicates = append(observation.NativePredicates, nativeInputPredicate{Version: 1, Kind: input.Kind, Digest: input.Digest, IdentityStable: input.IdentityStable, Realpath: cloneConfigDependencyRealpath(input.Realpath), Scope: input.Scope})
-    graph.InputObservations[key] = observation
-    graph.ResolutionInputs = append(graph.ResolutionInputs, key)
-    if !input.IdentityStable {
-      graph.InputProofFailures[key] = "config-identity-unavailable"
-    }
-  }
-  if p.inputReader != nil {
-    p.inputReader.mu.Lock()
-    for name, predicate := range p.inputReader.nativeInputs {
-      key := lintInputKey(p.cwd, name)
-      observation := graph.InputObservations[key]
-      observation.NativePredicates = append(observation.NativePredicates, predicate)
-      graph.InputObservations[key] = observation
-      graph.ResolutionInputs = append(graph.ResolutionInputs, key)
-    }
-    for name, predicate := range p.inputReader.directoryInputs {
-      key := lintInputKey(p.cwd, name)
-      observation := graph.InputObservations[key]
-      observation.NativePredicates = append(observation.NativePredicates, predicate)
-      graph.InputObservations[key] = observation
-      graph.ResolutionInputs = append(graph.ResolutionInputs, key)
-    }
-    p.inputReader.mu.Unlock()
-  }
+  projectKey := func(name string) string { return lintInputKey(p.cwd, name) }
+  graph.ResolutionInputs = append(graph.ResolutionInputs, p.attachRulePredicates(graph.InputObservations, graph.InputProofFailures, projectKey)...)
   sort.Strings(graph.ResolutionInputs)
-  for key, observation := range graph.InputObservations {
+  return graph
+}
+
+// attachRulePredicates joins config-loader and contributor facts without
+// asserting the compiler read them. Same-kind conflicts retain a failure.
+func (p *program) attachRulePredicates(observations map[string]transformInputObservation, failures map[string]string, projection func(string) string) []string {
+  touched := map[string]struct{}{}
+  attach := func(name string, predicate nativeInputPredicate) {
+    key := projection(name)
+    observation := observations[key]
+    observation.NativePredicates = append(observation.NativePredicates, predicate)
+    observations[key] = observation
+    touched[key] = struct{}{}
+    if !predicate.IdentityStable {
+      failures[key] = "config-identity-unavailable"
+    }
+  }
+  for _, input := range p.configInputs {
+    attach(input.Path, nativeInputPredicate{Version: 1, Kind: input.Kind, Digest: input.Digest, IdentityStable: input.IdentityStable, Realpath: cloneConfigDependencyRealpath(input.Realpath), Scope: input.Scope})
+  }
+  if reader := p.inputReader; reader != nil {
+    reader.mu.Lock()
+    for name, predicate := range reader.nativeInputs {
+      attach(name, predicate)
+    }
+    for name, predicate := range reader.directoryInputs {
+      attach(name, predicate)
+    }
+    reader.mu.Unlock()
+  }
+  paths := make([]string, 0, len(touched))
+  for key := range touched {
+    paths = append(paths, key)
+    observation := observations[key]
     unique := map[string]nativeInputPredicate{}
     byKind := map[string]nativeInputPredicate{}
     for _, predicate := range observation.NativePredicates {
       if prior, seen := byKind[predicate.Kind]; seen && (prior.Digest != predicate.Digest || prior.IdentityStable != predicate.IdentityStable || !equalObservedString(prior.Realpath, predicate.Realpath)) {
-        graph.InputProofFailures[key] = "config-predicate-conflict"
+        failures[key] = "config-predicate-conflict"
       }
       byKind[predicate.Kind] = predicate
       unique[predicate.Kind+":"+predicate.Scope] = predicate
@@ -169,9 +204,9 @@ func (p *program) checkGraph() *lintCheckGraph {
     sort.Slice(observation.NativePredicates, func(i, j int) bool {
       return observation.NativePredicates[i].Kind+":"+observation.NativePredicates[i].Scope < observation.NativePredicates[j].Kind+":"+observation.NativePredicates[j].Scope
     })
-    graph.InputObservations[key] = observation
+    observations[key] = observation
   }
-  return graph
+  return paths
 }
 
 // writeCheckObservations publishes before the owning Program is released.
@@ -183,18 +218,16 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
     return fmt.Errorf("@ttsc/lint: check observations path must be absolute: %q", name)
   }
   inputs := []string{}
-  hashes, physicals := map[string]*string{}, map[string]*string{}
-  complete := p != nil && p.tsProgram != nil && p.inputReader != nil
-  if p != nil && p.inputReader != nil {
-    reader := p.inputReader
-    reader.mu.Lock()
-    complete = complete && !reader.incomplete
-    for name, hash := range reader.inputs {
-      inputs = append(inputs, name)
-      hashes[name] = hash
-      physicals[name] = reader.realpaths[name]
-    }
-    reader.mu.Unlock()
+  hashes, physicals, complete := p.rawRuleInputs()
+  complete = complete && p.tsProgram != nil
+  if hashes == nil {
+    hashes = map[string]*string{}
+  }
+  if physicals == nil {
+    physicals = map[string]*string{}
+  }
+  for name := range hashes {
+    inputs = append(inputs, name)
   }
   sort.Strings(inputs)
   var graph *lintCheckGraph

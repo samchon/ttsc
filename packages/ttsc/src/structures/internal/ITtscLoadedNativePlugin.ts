@@ -37,6 +37,9 @@ export interface ITtscLoadedNativePlugin {
   /** Whether this source owns a process or is linked into another host. */
   kind: "executable" | "linked";
 
+  /** The selected compiler host also contains this check implementation. */
+  linkedCheck?: true;
+
   /** Optional human label used in diagnostics and native manifests. */
   name?: string;
 

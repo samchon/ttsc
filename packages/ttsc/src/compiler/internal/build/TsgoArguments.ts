@@ -251,11 +251,40 @@ export namespace TsgoArguments {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned array transfers to the composer.
    */
   export function emitNoCheckArgs(options: RunBuildOptions): string[] {
-    return (options.programChecked === true ||
-      options.skipDiagnosticsCheck === true) &&
+    return skipEmitCheck(options) ? ["--noCheck"] : [];
+  }
+
+  function skipEmitCheck(options: RunBuildOptions): boolean {
+    return (
+      (options.programChecked === true ||
+        options.skipDiagnosticsCheck === true) &&
       !PassthroughFlags.forwardsTerminalTsgoFlag(options)
-      ? ["--noCheck"]
-      : [];
+    );
+  }
+
+  /**
+   * Can the native check and transform commands use the same compiler
+   * arguments? Both forward the same user flags and root. Only the build adds
+   * map and no-check flags. Only the check can redirect incremental state.
+   *
+   * @evidence contracts/common.md#principled-implementation A forced map or skipped semantic check changes the build prefix. A distinct diagnostic state file changes the check suffix.
+   * @evidence contracts/common.md#clear-and-simple-design The argument composers and this predicate share the terminal command exception.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The decision uses the command options independently of the selected plugins.
+   * @evidence contracts/common.md#meaningful-documentation The comment identifies common and command-specific arguments.
+   * @evidence contracts/portability.md#os-neutral-implementation The commands must pass the same state path spelling. No filesystem equivalence is inferred.
+   * @evidence contracts/performance.md#efficient-algorithms Only a requested check omission needs a scan for terminal flags. Otherwise the predicate reads fixed fields.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equivalent commands share one projection and serialization of the forwarded arguments and private destinations.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state survives the call.
+   */
+  export function canShareNativeCheck(options: RunBuildOptions): boolean {
+    const destinations = options.privateOutputDestinations;
+    return (
+      options.forceRuntimeSourceMap === undefined &&
+      (destinations?.diagnosticsTsBuildInfoFile === undefined ||
+        destinations.diagnosticsTsBuildInfoFile ===
+          destinations.tsBuildInfoFile) &&
+      !skipEmitCheck(options)
+    );
   }
 
   /**

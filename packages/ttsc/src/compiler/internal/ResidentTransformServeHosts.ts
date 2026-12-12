@@ -1,7 +1,7 @@
-import fs from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 
+import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
@@ -15,9 +15,10 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * the per-invocation ones match an earlier generation, a resident host answers
  * instead, as `tsc --watch` keeps one compiler across changes: the generation's
  * own arguments and per-invocation variables (the temporary directories and the
- * compilation-snapshot document) travel with its request, and the answer is the
- * one-shot run's. The binary is identified by its path and its file identity,
- * so a rebuilt binary gets a new host.
+ * compilation snapshot) travel with its request. Generated utility hosts also
+ * receive the linked manifest in argv and semantic config with each request.
+ * The binary's identity includes its target and bytes. A rewrite can keep both
+ * the file size and the modification time.
  *
  * {@link run} resolves `undefined` instead of an answer when the host for the
  * key is answering another generation, or dies; the caller then runs the
@@ -32,8 +33,8 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * @evidence contracts/common.md#clear-and-simple-design One registry owns keying, selection and retirement; the host client owns its process and protocol.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is cached; each generation runs in a host. Batch tuning, which belongs to a process that ends with its batch, is withheld from resident hosts rather than started in them.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the key, the request-scoped variables, fallback, bounds and lifetime.
- * @evidence contracts/portability.md#os-neutral-implementation Environment names are compared under the platform's own name identity through SidecarEnvironment, the variables libuv's Windows spawn supplies from the parent are named as that spawn would supply them, and the binary's identity comes from a native stat.
- * @evidence contracts/performance.md#efficient-algorithms A call stats the binary once, sorts the environment once to form its key and looks the key up in one map.
+ * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment handles native names and Windows spawn inheritance. The executable identity includes physical path and file metadata.
+ * @evidence contracts/performance.md#efficient-algorithms One executable fingerprint, one environment sort and one registry lookup serve a call. The worker uses the plugin load's digest store.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching invocation reuses the host process and, through it, the previous generation's parsed files and per-file diagnostics.
  * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS hosts live, busy ones included, because a host starts only after admission makes room for it; each idle one lives at most IDLE_MS behind an unreferenced timer, and none keeps the process alive.
  */
@@ -44,6 +45,11 @@ export namespace ResidentTransformServeHosts {
     "TMP",
     "TMPDIR",
     "TTSC_COMPILATION_SNAPSHOT",
+  ] as const;
+
+  const LINKED_REQUEST_SCOPED = [
+    ...REQUEST_SCOPED,
+    "TTSC_SEMANTIC_CONFIG_PATH",
   ] as const;
 
   /** Most hosts alive at once, the bound the transform worker pool keeps. */
@@ -68,6 +74,9 @@ export namespace ResidentTransformServeHosts {
     /** The plugin host executable. */
     binary: string;
 
+    /** This request's executable fingerprint when supplied by the worker. */
+    binaryIdentity?: string;
+
     /** The `transform` command's arguments after the verb. */
     args: string[];
 
@@ -76,24 +85,28 @@ export namespace ResidentTransformServeHosts {
 
     /** The command's complete environment. */
     env: NodeJS.ProcessEnv;
+
+    /** Generated utility hosts install the linked manifest from each command. */
+    linkedProjects?: boolean;
   }
 
   /**
-   * Answer one generation from a resident host, or resolve `undefined` for the
-   * caller to run the one-shot command.
+   * Split one command into the reusable process identity and the request's
+   * environment. Generated utility hosts install their manifest from argv.
    *
-   * @evidence contracts/common.md#principled-implementation A host is selected only by the invocation key; a busy, dead or unstartable host yields to the one-shot command.
-   * @evidence contracts/common.md#clear-and-simple-design Selection, the run and retirement scheduling follow in one function.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer.
-   * @evidence contracts/common.md#meaningful-documentation The namespace paragraphs state the policy this function applies.
-   * @evidence contracts/portability.md#os-neutral-implementation The environment split uses native name identity.
-   * @evidence contracts/performance.md#efficient-algorithms One stat, one sorted key and one map lookup per call, plus admission over at most MAX_HOSTS entries before a host starts.
-   * @evidence contracts/performance.md#reuse-equivalent-work A matching idle host answers the generation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired.
+   * @evidence contracts/common.md#principled-implementation Every process input except the explicit request fields participates in the invocation key.
+   * @evidence contracts/common.md#clear-and-simple-design The same preparation returns the key and both environment layers to the dispatcher.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only generated utility commands omit the duplicated manifest. An unidentifiable executable falls back to one-shot dispatch.
+   * @evidence contracts/common.md#meaningful-documentation The comment describes what crosses the request boundary.
+   * @evidence contracts/portability.md#os-neutral-implementation The native environment helper handles Windows aliases and the spawn-inherited Windows variables.
+   * @evidence contracts/performance.md#efficient-algorithms Only direct calls without a worker fingerprint stream the executable here. Environment sorting costs O(n log n) comparisons.
+   * @evidence contracts/performance.md#reuse-equivalent-work Request-local fields can vary without forcing another equivalent compiler process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned strings and copied environment. No process starts during preparation.
    */
-  export async function run(
-    call: ICall,
-  ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+  export function prepare(call: ICall) {
+    const identity =
+      call.binaryIdentity ?? runtimeExecutableIdentity(call.binary);
+    if (identity === undefined) return undefined;
     const env: NodeJS.ProcessEnv = { ...call.env };
     if (process.platform === "win32")
       // The one-shot spawn would receive these from this process when its
@@ -103,17 +116,44 @@ export namespace ResidentTransformServeHosts {
         if (SidecarEnvironment.read(env, name) === undefined)
           SidecarEnvironment.write(env, name, process.env[name]);
     const environment: Record<string, string | null> = {};
-    for (const name of REQUEST_SCOPED) {
+    if (call.linkedProjects)
+      SidecarEnvironment.write(env, "TTSC_LINKED_PLUGINS_JSON", undefined);
+    for (const name of call.linkedProjects
+      ? LINKED_REQUEST_SCOPED
+      : REQUEST_SCOPED) {
       environment[name] = SidecarEnvironment.read(env, name) ?? null;
       SidecarEnvironment.write(env, name, undefined);
     }
     SidecarEnvironment.write(env, BATCH_ENV, undefined);
-    let key: string;
     try {
-      key = invocationKey(call.binary, call.cwd, env);
+      return {
+        key: invocationKey(call.binary, identity, call.cwd, env),
+        env,
+        environment,
+      };
     } catch {
       return undefined;
     }
+  }
+  /**
+   * Answer one generation from a resident host, or resolve `undefined` for the
+   * caller to run the one-shot command.
+   *
+   * @evidence contracts/common.md#principled-implementation A host is selected only by the invocation key; a busy, dead or unstartable host yields to the one-shot command.
+   * @evidence contracts/common.md#clear-and-simple-design Selection, the run and retirement scheduling follow in one function.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer.
+   * @evidence contracts/common.md#meaningful-documentation The namespace paragraphs state the policy this function applies.
+   * @evidence contracts/portability.md#os-neutral-implementation The environment split uses native name identity.
+   * @evidence contracts/performance.md#efficient-algorithms Preparation supplies one key for one map lookup. Admission visits at most MAX_HOSTS entries before a host starts.
+   * @evidence contracts/performance.md#reuse-equivalent-work A matching idle host answers the generation.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired.
+   */
+  export async function run(
+    call: ICall,
+  ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+    const prepared = prepare(call);
+    if (!prepared) return undefined;
+    const { key, env, environment } = prepared;
     let entry = HOSTS.get(key);
     if (entry !== undefined && !entry.host.alive) {
       retire(key, entry);
@@ -192,13 +232,13 @@ export namespace ResidentTransformServeHosts {
   /** The invocation key: binary identity, working directory and environment. */
   function invocationKey(
     binary: string,
+    identity: string,
     cwd: string,
     env: NodeJS.ProcessEnv,
   ): string {
-    const stat = fs.statSync(binary, { bigint: true });
     return JSON.stringify([
       path.resolve(binary),
-      `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`,
+      identity,
       path.resolve(cwd),
       Object.entries(env)
         .filter((entry): entry is [string, string] => entry[1] !== undefined)

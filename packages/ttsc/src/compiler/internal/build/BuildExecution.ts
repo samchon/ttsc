@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
@@ -33,7 +34,7 @@ import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCom
 import { clearInheritedSemanticConfigPath } from "../sharedHost/clearInheritedSemanticConfigPath";
 import { clearInheritedTsgoArgs } from "../sharedHost/clearInheritedTsgoArgs";
 import { inheritedSidecarEnv } from "../sharedHost/inheritedSidecarEnv";
-import { linkedTransformPlugins } from "../sharedHost/linkedTransformPlugins";
+import { linkedNativeCheck } from "../sharedHost/linkedNativeCheck";
 import { publishLinkedTransformPlugins } from "../sharedHost/publishLinkedTransformPlugins";
 import { resolvePluginConfigDir } from "../sharedHost/resolvePluginConfigDir";
 import { selectSharedHostPlugin } from "../sharedHost/selectSharedHostPlugin";
@@ -49,6 +50,8 @@ import type { RunBuildOptions } from "./RunBuildOptions";
 import { TsgoArguments } from "./TsgoArguments";
 import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
+import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
+import { WorkspaceTransformPlan } from "./WorkspaceTransformPlan";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
@@ -78,6 +81,15 @@ import { runExternalEmitProvenance } from "./runExternalEmitProvenance";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No persistent resource is acquired by this namespace; synchronous commands and resident sessions have separate owners.
  */
 export namespace BuildExecution {
+  interface SharedCheck {
+    manifest: string;
+    host: ITtscLoadedNativePlugin;
+    args: string[];
+    tsgoArgs: string | undefined;
+    options: RunBuildOptions & { env: NodeJS.ProcessEnv };
+    workspaceProjects: boolean;
+    timingLabel: string;
+  }
   /**
    * Merge extra environment variables over `process.env`, always injecting
    * `TTSC_NODE_BINARY` selected by the runtime capability owner. Explicit
@@ -149,6 +161,7 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
   ): NodeJS.ProcessEnv {
     const env = mergeEnv(
       {
@@ -176,6 +189,7 @@ export namespace BuildExecution {
       plugin,
       tsgoArgs,
       batch,
+      linkedManifest,
     );
   }
 
@@ -209,6 +223,7 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
   ): NodeJS.ProcessEnv {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     SidecarEnvironment.write(
@@ -218,6 +233,11 @@ export namespace BuildExecution {
     );
     SidecarEnvironment.write(env, BATCH_ENV, batch ? "1" : undefined);
     SidecarEnvironment.write(env, "TTSC_NODE_BINARY", nodeBinary);
+    SidecarEnvironment.write(
+      env,
+      "TTSC_PNPM_WORKSPACE_HELPER",
+      PnpmWorkspace.helperPath,
+    );
     SidecarEnvironment.write(env, "TTSC_TSGO_BINARY", execution.tsgo.binary);
     SidecarEnvironment.write(
       env,
@@ -267,13 +287,12 @@ export namespace BuildExecution {
       SidecarEnvironment.read(extra, "TTSC_PLUGIN_CONFIG_DIR") ??
         execution.pluginConfigDir,
     );
-    publishLinkedTransformPlugins(
-      env,
-      extra,
+    const linked =
       plugin?.stage === "transform"
-        ? linkedTransformPlugins(execution.nativePlugins)
-        : [],
-    );
+        ? (linkedManifest ??
+          linkedNativeCheck.plugins(execution.nativePlugins, extra))
+        : [];
+    publishLinkedTransformPlugins(env, extra, linked);
     return env;
   }
 
@@ -455,10 +474,14 @@ export namespace BuildExecution {
       };
     }
     if (execution.nativePlugins.length > 0) {
-      const compilers = execution.nativePlugins.filter(
-        (plugin) => plugin.stage === "transform",
-      );
-      const consumer = runNativeCheckPlugins(buildOptions, execution, timing);
+      const shared =
+        execution.sharedCheck === undefined
+          ? planSharedNativeCheck(buildOptions, execution)
+          : (execution.sharedCheck ?? undefined);
+      const consumer =
+        shared === undefined
+          ? runNativeCheckPlugins(buildOptions, execution, timing)
+          : runSharedNativeCheck(shared, execution, timing);
       if (consumer.status !== 0 || buildOptions.emit === false) {
         let analyzed = consumer;
         if (consumer.status !== 0) {
@@ -471,7 +494,7 @@ export namespace BuildExecution {
               buildOptions,
               execution,
             );
-        } else if (buildOptions.format !== true) {
+        } else if (shared === undefined && buildOptions.format !== true) {
           // Format is write-only. A check continues through the consumer's
           // normal analyzer before the delegated projects add diagnostics.
           const transformed = runAnalysisTransformHosts(
@@ -511,7 +534,9 @@ export namespace BuildExecution {
         buildOptions,
         execution,
         checked,
-        compilers,
+        execution.nativePlugins.filter(
+          (plugin) => plugin.stage === "transform",
+        ),
         timing,
       );
     }
@@ -547,6 +572,10 @@ export namespace BuildExecution {
       return runSnapshotCompilerBuild(execution, buildOptions);
     }
 
+    const scoped = WatchInputPublication.run(
+      workspaceEmit(buildOptions, execution, [], timing),
+    );
+    if (scoped !== undefined) return scoped;
     const args = TsgoArguments.createTsgoBuildArgs(execution, buildOptions, {
       // `--verbose` promises the emitted-file list on every lane, and the list
       // only exists if tsgo is asked for it. ttsc adds the flag for itself here
@@ -565,6 +594,138 @@ export namespace BuildExecution {
   }
 
   /**
+   * Plan a no-emit check whose compiler host already links the check adapter.
+   * Different compiler arguments, write commands and stand-alone hosts keep
+   * their ordinary dispatch.
+   *
+   * @evidence contracts/common.md#principled-implementation The native build records the actual linked adapter, and matching compiler arguments admit a common Program for ordinary analysis only.
+   * @evidence contracts/common.md#clear-and-simple-design Both one-shot and resident checks use the same plan and existing argument composers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The plan never guesses compatibility from a plugin name or alters the compiler options to make the hosts agree.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the native ownership, argument equivalence, and no-write conditions.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths remain separate arguments and SidecarEnvironment owns native environment-name equivalence.
+   * @evidence contracts/performance.md#efficient-algorithms The planner scans the current descriptors and compares only command-specific options before composing the accepted arguments.
+   * @evidence contracts/performance.md#reuse-equivalent-work A shared check prepares one compiler argument payload. The command and linked registration environment use the same manifest.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller receives the arguments and owns any later child process.
+   */
+  export function planSharedNativeCheck(
+    options: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+  ): SharedCheck | undefined {
+    if (
+      options.emit !== false ||
+      options.fix === true ||
+      options.format === true
+    )
+      return undefined;
+    const check = execution.nativePlugins.find((entry) => entry.linkedCheck);
+    if (check === undefined || !TsgoArguments.canShareNativeCheck(options))
+      return undefined;
+    const transforms = execution.nativePlugins.filter(
+      (entry) => entry.stage === "transform",
+    );
+    if (transforms.length === 0) return undefined;
+    const lintArgs = NativePluginArguments.createNativeCheckArgs(
+      execution,
+      options,
+      check,
+      "",
+    );
+    if (
+      lintArgs.includes("--diagnostics") ||
+      lintArgs.includes("--extendedDiagnostics")
+    )
+      return undefined;
+    const host = selectSharedHostPlugin(transforms);
+    const env = linkedNativeCheck.environment(options.env, lintArgs.slice(1));
+    const manifest = NativePluginArguments.serializeNativePlugins([
+      ...transforms,
+      check,
+    ]);
+    return {
+      host,
+      manifest,
+      args: NativePluginArguments.createNativeBuildArgs(
+        execution,
+        options,
+        transforms,
+        undefined,
+        manifest,
+        host,
+      ),
+      tsgoArgs: TsgoArguments.createNativeCheckTsgoArgs(execution, options),
+      options: {
+        ...options,
+        env,
+      },
+      workspaceProjects: lintArgs.includes("--workspace-projects"),
+      timingLabel: NativePluginArguments.transformHostTimingLabel(transforms),
+    };
+  }
+
+  /**
+   * Run the shared check once and return that Program's diagnostics and
+   * workspace report. The caller applies its ordinary diagnostic recovery and
+   * delegated-project policy after the process finishes.
+   *
+   * @evidence contracts/common.md#principled-implementation A single native check supplies both consumer diagnostic stages and the delegated-project metadata.
+   * @evidence contracts/common.md#clear-and-simple-design The runner shares the native command and observation boundary used by one-shot checks while retaining caller-owned recovery.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No second native check is dispatched here and no missing workspace observation is inferred.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the source of the report and which policy belongs to the caller.
+   * @evidence contracts/portability.md#os-neutral-implementation Project roots and observation artifacts pass through the native spawn helpers.
+   * @evidence contracts/performance.md#efficient-algorithms One child receives the prepared arguments, plus an observation file when workspace delegation is enabled.
+   * @evidence contracts/performance.md#reuse-equivalent-work The native check reuses its owning Program for the two stages. This runner does not cache results across requests.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The native observation boundary owns the artifact cleanup; the returned report belongs to the caller.
+   */
+  export function runSharedNativeCheck(
+    plan: NonNullable<ReturnType<typeof planSharedNativeCheck>>,
+    execution: ReturnType<typeof resolveExecutionContext>,
+    timing: BuildTiming.BuildTiming,
+  ): TtscBuildResult {
+    const run = (extraArgs: readonly string[]) =>
+      runNativePluginCommand(
+        plan.host,
+        [...plan.args, ...extraArgs],
+        plan.options,
+        execution,
+        "ttsc.check",
+        timing,
+        plan.timingLabel,
+        plan.tsgoArgs,
+        plan.manifest,
+      );
+    if (!plan.workspaceProjects) return run([]);
+    const result = runNativeCheckWithObservations(
+      plan.host,
+      run,
+      "check",
+      execution.projectRoot,
+      [path.dirname(execution.tsconfig), plan.options.cwd ?? process.cwd()],
+      true,
+    );
+    if (result.workspaceInputs !== undefined)
+      plan.options.onWorkspaceInputs?.(result.workspaceInputs);
+    return result;
+  }
+
+  /**
+   * Complete a synchronous emit and reject asynchronous source handoffs.
+   *
+   * @evidence contracts/common.md#principled-implementation The common emit sequence owns the actual admission, check and dispatch decisions.
+   * @evidence contracts/common.md#clear-and-simple-design The synchronous entry point supplies only the watch completion policy.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A pending asynchronous registration cannot be treated as complete.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the synchronous boundary.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Completion selects no paths or native arguments.
+   * @evidence contracts/performance.md#efficient-algorithms Iteration resumes once per source handoff.
+   * @evidence contracts/performance.md#reuse-equivalent-work The watch and synchronous caller run one emission algorithm.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The wrapper holds no session state.
+   */
+  export function runPreparedEmitPhase(
+    ...args: Parameters<typeof runPreparedEmitSteps>
+  ): TtscBuildResult {
+    return WatchInputPublication.run(runPreparedEmitSteps(...args));
+  }
+
+  /**
    * Run the emit phase after check plugins and delegated workspace checks have
    * succeeded. Shared by one-shot builds and emitting watch cycles so transform
    * hosts, snapshot compilation and direct TypeScript-Go emission follow one
@@ -580,39 +741,33 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host or run as the independent no-emit pass, lets the emitting compiler skip its own semantic check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
-  export function runPreparedEmitPhase(
+  export function* runPreparedEmitSteps(
     buildOptions: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
     checked: TtscBuildResult,
     compilers: readonly ITtscLoadedNativePlugin[],
     timing: BuildTiming.BuildTiming,
-  ): TtscBuildResult {
+  ): WatchInputPublication.Sequence<TtscBuildResult> {
     // A check host's acknowledged complete report already checked this
     // Program, and it passed; the emit need not check every file again.
     const reported =
       checked.status === 0 &&
       checked.typeScriptDiagnosticsReported === true &&
       checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
-    if (compilers.length !== 0) {
-      assertSharedHostCompatibility(compilers, "emit");
-      const compiled = buildWithNativeCompilerPlugins(
-        reported ? { ...buildOptions, programChecked: true } : buildOptions,
+    const compiled = yield* workspaceEmit(
+      reported ? { ...buildOptions, programChecked: true } : buildOptions,
+      execution,
+      compilers,
+      timing,
+      checked.programFiles,
+    );
+    if (compiled !== undefined) {
+      return completeNativeTransform(
+        checked,
+        compiled,
+        buildOptions,
         execution,
-        compilers,
-        timing,
       );
-      const result = appendBuildOutput(checked, compiled);
-      if (
-        compiled.status !== 0 &&
-        compiled.typeScriptDiagnosticsReported !== true
-      ) {
-        return appendTypeScriptDiagnosticsAfterPluginFailure(
-          result,
-          buildOptions,
-          execution,
-        );
-      }
-      return result;
     }
     if (
       buildOptions.forceEmitProvenance === true &&
@@ -630,6 +785,7 @@ export namespace BuildExecution {
       return appendBuildOutput(
         checked,
         runSnapshotCompilerBuild(execution, buildOptions),
+        execution.projectRoot,
       );
     }
     let programChecked = reported;
@@ -706,7 +862,29 @@ export namespace BuildExecution {
       compilers,
       timing,
     );
-    const result = appendBuildOutput(checked, compiled);
+    return completeNativeTransform(checked, compiled, buildOptions, execution);
+  }
+
+  /**
+   * Merge a transform host's result with earlier checks. A failing host that
+   * did not report its complete compiler diagnostics needs a recovery check.
+   *
+   * @evidence contracts/common.md#principled-implementation The actual transform status and diagnostic acknowledgement decide whether to collect additional TypeScript diagnostics. Both phases report relative to the selected project root.
+   * @evidence contracts/common.md#clear-and-simple-design A shared completion step serves analysis, emit and resident transform results. The process caller retains transport and timing ownership.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A transform failure keeps its status. Only a complete report from that host can avoid recovery after a failure.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the merge and recovery boundary.
+   * @evidence contracts/portability.md#os-neutral-implementation The selected native project root anchors diagnostic paths. The delegated recovery check owns executable and argument resolution.
+   * @evidence contracts/performance.md#efficient-algorithms One result merge compares eligible reports from the two phases. Additional compiler work runs only for a failed response without a complete diagnostic acknowledgement.
+   * @evidence contracts/performance.md#reuse-equivalent-work A completed compiler report from the transform stands for the recovery diagnostic pass.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The merged result transfers to the caller and this step retains no process or historical reports.
+   */
+  export function completeNativeTransform(
+    checked: TtscBuildResult,
+    compiled: TtscBuildResult,
+    buildOptions: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+  ): TtscBuildResult {
+    const result = appendBuildOutput(checked, compiled, execution.projectRoot);
     return compiled.status === 0 ||
       compiled.typeScriptDiagnosticsReported === true
       ? result
@@ -918,6 +1096,65 @@ export namespace BuildExecution {
     };
   }
 
+  function* workspaceEmit(
+    options: RunBuildOptions,
+    execution: ReturnType<typeof resolveExecutionContext>,
+    compilers: readonly ITtscLoadedNativePlugin[],
+    timing: BuildTiming.BuildTiming,
+    files?: readonly string[],
+  ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
+    if (compilers.length !== 0)
+      assertSharedHostCompatibility(compilers, "emit");
+    const build = (
+      selectedOptions: RunBuildOptions,
+      selected: typeof execution,
+      plugins: readonly ITtscLoadedNativePlugin[],
+    ) =>
+      buildWithNativeCompilerPlugins(
+        selectedOptions,
+        selected,
+        plugins,
+        timing,
+      );
+    if (
+      options.fix ||
+      options.format ||
+      PassthroughFlags.forwardsTerminalTsgoFlag(options)
+    )
+      return compilers.length === 0
+        ? undefined
+        : build(options, execution, compilers);
+    let loader:
+      | { env: NodeJS.ProcessEnv; binary: string; cacheDir?: string }
+      | undefined;
+    return yield* WorkspaceTransformPlan.emit(options, execution, compilers, {
+      build,
+      files,
+      sources: () =>
+        runTsgo(execution, ["--listFilesOnly"], options, "hidden")
+          .programFiles ?? [],
+      load: (tsconfig, onWatchInputs) => {
+        if (!loader) {
+          const env = inheritedSidecarEnv(options.env, options.binary);
+          loader = {
+            env,
+            binary: resolveBinary({ env }) ?? "",
+            cacheDir:
+              options.cacheDir ??
+              SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
+          };
+        }
+        return loadProjectPlugins.steps({
+          ...loader,
+          onWatchInputs,
+          workspaceOwner: true,
+          cwd: path.dirname(tsconfig),
+          tsconfig,
+        });
+      },
+    });
+  }
+
   /**
    * Dispatch a build through the shared-host native plugin. The host plugin is
    * the one that owns the process (non-linked); all other transform plugins
@@ -929,12 +1166,17 @@ export namespace BuildExecution {
     plugins: readonly ITtscLoadedNativePlugin[],
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
-    const host = selectSharedHostPlugin(plugins);
+    const { host, manifest } = NativePluginArguments.transformHost(
+      plugins,
+      execution.nativePlugins,
+      options.env,
+    );
     const run = (provenancePath?: string): TtscBuildResult =>
       runNativeCheckWithObservations(
         {
           capabilities:
-            options.runtimeCacheDir === undefined
+            options.runtimeCacheDir === undefined &&
+            options.onWorkspaceInputs === undefined
               ? undefined
               : host.capabilities,
         },
@@ -947,6 +1189,8 @@ export namespace BuildExecution {
                 options,
                 plugins,
                 provenancePath,
+                manifest.argv,
+                host,
               ),
               ...observationArgs,
             ],
@@ -956,6 +1200,7 @@ export namespace BuildExecution {
             timing,
             NativePluginArguments.transformHostTimingLabel(plugins),
             TsgoArguments.createNativeBuildTsgoArgs(execution, options),
+            manifest.linked,
           ),
         "build",
         execution.projectRoot,
@@ -1602,22 +1847,30 @@ export namespace BuildExecution {
     execution: ReturnType<typeof resolveExecutionContext>,
     timing: BuildTiming.BuildTiming,
   ): TtscBuildResult {
-    let workspaceConfigs: Set<string> | undefined;
-    let workspaceOwner: string | undefined;
-    let workspaceInputs: Record<string, string> | undefined;
+    const workspace = new WorkspaceCheckReports();
     let out: TtscBuildResult = {
       diagnostics: [],
       status: 0,
       stdout: "",
       stderr: "",
     };
-    for (const plugin of execution.nativePlugins.filter(
+    const checks = execution.nativePlugins.filter(
       (plugin) => plugin.stage === "check",
-    )) {
+    );
+    if (checks.length === 0) return out;
+    const pluginsJSON = NativePluginArguments.serializeNativePlugins(
+      execution.nativePlugins,
+    );
+    const tsgoArgs = TsgoArguments.createNativeCheckTsgoArgs(
+      execution,
+      options,
+    );
+    for (const plugin of checks) {
       const args = NativePluginArguments.createNativeCheckArgs(
         execution,
         options,
         plugin,
+        pluginsJSON,
       );
       const result = runNativeCheckWithObservations(
         plugin,
@@ -1630,7 +1883,7 @@ export namespace BuildExecution {
             "ttsc.check",
             timing,
             `ttsc check plugin ${plugin.name} time`,
-            TsgoArguments.createNativeCheckTsgoArgs(execution, options),
+            tsgoArgs,
           ),
         args[0],
         execution.projectRoot,
@@ -1643,22 +1896,11 @@ export namespace BuildExecution {
         options.checkWorkspaceProjects !== undefined &&
           args.includes("--workspace-projects"),
       );
-      if (result.workspaceConfigs?.length) {
-        workspaceConfigs ??= new Set();
-        workspaceOwner ??= result.workspaceOwner;
-        for (const config of result.workspaceConfigs)
-          workspaceConfigs.add(config);
-      }
-      if (result.workspaceInputs !== undefined)
-        workspaceInputs = { ...workspaceInputs, ...result.workspaceInputs };
-      out = appendBuildOutput(out, result);
+      workspace.add(result);
+      out = appendBuildOutput(out, result, execution.projectRoot);
       if (out.status !== 0) break;
     }
-    if (workspaceInputs !== undefined)
-      options.onWorkspaceInputs?.(workspaceInputs);
-    return workspaceConfigs === undefined
-      ? out
-      : { ...out, workspaceConfigs: [...workspaceConfigs], workspaceOwner };
+    return workspace.finish(out, options);
   }
 
   /**
@@ -1845,9 +2087,17 @@ export namespace BuildExecution {
     timing: BuildTiming.BuildTiming,
     timingLabel: string,
     tsgoArgs?: string,
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
   ): TtscBuildResult {
     const startedAt = process.hrtime.bigint();
-    const env = nativePluginEnv(options.env, execution, plugin, tsgoArgs, true);
+    const env = nativePluginEnv(
+      options.env,
+      execution,
+      plugin,
+      tsgoArgs,
+      true,
+      linkedManifest,
+    );
     const diagnosticsToken =
       label === "ttsc.build" || (label === "ttsc.check" && args[0] === "check")
         ? `ttsc:diagnostics-complete:${randomUUID()}`
@@ -2011,12 +2261,8 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Selection metadata is build-owned and loader caches keep their existing ownership; a suspended handoff retains only the current acquisition generation here.
    */
   export function* resolveExecutionContextSteps(
-    options: TtscCommonOptions & {
-      emit?: boolean;
-      onWatchInputs?: TtscPluginSourceInputsHandler;
-      resolvedProject?: ITtscParsedProjectConfig;
-      tsconfig?: string;
-    },
+    options: RunBuildOptions,
+    dispatch?: "one-shot",
   ) {
     const cwd = path.resolve(options.cwd ?? process.cwd());
     const compilerSelection = CompilerProjectSelection.read(options);
@@ -2037,6 +2283,31 @@ export namespace BuildExecution {
     // any never gains a cache directory; the load and every later native spawn
     // of this invocation prove their unchanged inputs through it (#1722, #1723).
     let identities: PluginContentIdentities.Store | undefined;
+    let sharedCheck: SharedCheck | null | undefined;
+    const pluginConfigDir = resolvePluginConfigDir({
+      cwd,
+      pluginConfigDir: options.pluginConfigDir,
+    });
+    const selection = (nativePlugins: ITtscLoadedNativePlugin[]) => ({
+      compilerSelection,
+      cwd,
+      ...(identities === undefined ? {} : { identities }),
+      nativePlugins,
+      ...(pluginLoad === undefined ? {} : { pluginLoad }),
+      pluginConfigDir,
+      // Absent means the caller still needs to plan. Null records a decision
+      // to keep the standalone check after inspecting the loaded plugins.
+      ...(sharedCheck === undefined ? {} : { sharedCheck }),
+      pluginSetupFailure,
+      project,
+      projectNoEmit: project.compilerOptions.noEmit === true,
+      projectRoot,
+      rewriteRelativeImportExtensionsForEmit:
+        options.emit === true &&
+        project.compilerOptions.allowImportingTsExtensions === true,
+      tsgo,
+      tsconfig,
+    });
     try {
       if (
         compilerSelection.inspectionError === undefined &&
@@ -2056,6 +2327,21 @@ export namespace BuildExecution {
           env,
         });
         pluginLoad = yield* loadProjectPlugins.steps({
+          skipStandaloneCheck:
+            dispatch === "one-shot" &&
+            options.onProjectInputs === undefined &&
+            options.runtimeCacheDir === undefined &&
+            !options.forceEmitProvenance
+              ? (plugins): boolean => {
+                  const candidate = selection(plugins);
+                  sharedCheck =
+                    planSharedNativeCheck(
+                      applyProjectNoEmit(options, candidate),
+                      candidate,
+                    ) ?? null;
+                  return sharedCheck !== null;
+                }
+              : undefined,
           binary: resolveBinary({ env }) ?? "",
           cacheDir,
           cwd,
@@ -2079,26 +2365,7 @@ export namespace BuildExecution {
         stderr: `${error instanceof Error ? error.message : String(error)}\n`,
       };
     }
-    return {
-      compilerSelection,
-      cwd,
-      ...(identities === undefined ? {} : { identities }),
-      nativePlugins,
-      ...(pluginLoad === undefined ? {} : { pluginLoad }),
-      pluginConfigDir: resolvePluginConfigDir({
-        cwd,
-        pluginConfigDir: options.pluginConfigDir,
-      }),
-      pluginSetupFailure,
-      project,
-      projectNoEmit: project.compilerOptions.noEmit === true,
-      projectRoot,
-      rewriteRelativeImportExtensionsForEmit:
-        options.emit === true &&
-        project.compilerOptions.allowImportingTsExtensions === true,
-      tsgo,
-      tsconfig,
-    };
+    return selection(nativePlugins);
   }
 
   /**

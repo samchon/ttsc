@@ -31,7 +31,8 @@
     "src",
     "go.mod",
     "plugin/main.go",
-    "plugin/strip.go"
+    "plugin/strip.go",
+    "!**/*_test.go"
   ],
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",

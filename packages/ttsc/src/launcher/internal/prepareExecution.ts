@@ -145,6 +145,9 @@ export function prepareExecution(
   /** Physical source-entry spelling used for emit ownership and Node loading. */
   entrySource: string;
 
+  /** Selected config whose compiler and plugin policy produced the output. */
+  tsconfig: string;
+
   /** Effective project module settings used to classify emitted runtime files. */
   moduleOptions: OwningModuleOptions;
 
@@ -209,6 +212,7 @@ export function prepareExecution(
       systemProjectRoots: context.systemProjectRoots,
       runtimeRunsDir: path.dirname(context.processDir),
       entrySource: entry,
+      tsconfig: context.tsconfig,
       outputs: context.outputs,
       bundledOutputs: context.bundledOutputs,
       emittedSources: executionProvenance(context),

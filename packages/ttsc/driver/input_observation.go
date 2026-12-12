@@ -121,6 +121,9 @@ type TransformInputObservation struct {
   // FileExists records the requested file predicate, including false.
   FileExists *bool `json:"fileExists,omitempty"`
 
+  // NativePredicates records configuration and rule filesystem witnesses.
+  NativePredicates []NativeInputPredicate `json:"nativePredicates,omitempty"`
+
   // ReadFile records read success and the digest of returned compiler text.
   ReadFile *TransformInputReadObservation `json:"readFile,omitempty"`
 
@@ -129,6 +132,26 @@ type TransformInputObservation struct {
 
   // Stat records "missing" for a null adapter result, otherwise directory/file.
   Stat *string `json:"stat,omitempty"`
+}
+
+// NativeInputPredicate is a versioned input witness captured by a rule or
+// its configuration loader. It uses the observer's encoding for the named kind.
+//
+// @evidence contracts/common.md#principled-implementation Version, kind, digest, resolved identity and consumer scope describe the same observed native input.
+// @evidence contracts/common.md#clear-and-simple-design The witness keeps raw observations separate from compiler text and lookup predicates.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Consumers must validate the producer's kind-specific encoding. These fields do not infer missing bytes or identity.
+// @evidence contracts/common.md#meaningful-documentation Native prose distinguishes loader-owned input encoding from the compiler's own predicate scheme.
+// @evidence contracts/portability.md#os-neutral-implementation Realpath carries the native observer's recorded absolute path or nil.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The record has no processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The record supports a consumer's later proof but owns no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The fields retain no native handle or task.
+type NativeInputPredicate struct {
+  Version        int     `json:"version"`
+  Kind           string  `json:"kind"`
+  Digest         string  `json:"digest"`
+  IdentityStable bool    `json:"identityStable"`
+  Realpath       *string `json:"realpath"`
+  Scope          string  `json:"scope"`
 }
 
 type observedInput struct {
@@ -336,53 +359,95 @@ func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
     fs.failObservation(key, previous, next.failure)
     return
   }
-  if previous.proof.FileExists != nil && next.proof.FileExists != nil && *previous.proof.FileExists != *next.proof.FileExists {
-    fs.failObservation(key, previous, inputProofFileExistsChanged)
-    return
+  proof, failure := mergeInputObservation(previous.proof, next.proof)
+  fs.observations[key] = observedInput{proof: proof, failure: failure}
+}
+
+func mergeInputObservation(previous, next TransformInputObservation) (TransformInputObservation, inputProofFailure) {
+  if previous.FileExists != nil && next.FileExists != nil && *previous.FileExists != *next.FileExists {
+    return previous, inputProofFileExistsChanged
   }
-  if previous.proof.DirectoryExists != nil && next.proof.DirectoryExists != nil && *previous.proof.DirectoryExists != *next.proof.DirectoryExists {
-    fs.failObservation(key, previous, inputProofDirectoryExistsChanged)
-    return
+  if previous.DirectoryExists != nil && next.DirectoryExists != nil && *previous.DirectoryExists != *next.DirectoryExists {
+    return previous, inputProofDirectoryExistsChanged
   }
-  if previous.proof.Stat != nil && next.proof.Stat != nil && *previous.proof.Stat != *next.proof.Stat {
-    fs.failObservation(key, previous, inputProofStatChanged)
-    return
+  if previous.Stat != nil && next.Stat != nil && *previous.Stat != *next.Stat {
+    return previous, inputProofStatChanged
   }
-  if previous.proof.ReadFile != nil && next.proof.ReadFile != nil && !sameReadObservation(previous.proof.ReadFile, next.proof.ReadFile) {
-    fs.failObservation(key, previous, inputProofContentChanged)
-    return
+  if previous.ReadFile != nil && next.ReadFile != nil && !sameReadObservation(previous.ReadFile, next.ReadFile) {
+    return previous, inputProofContentChanged
   }
-  if previous.proof.Realpath != nil && next.proof.Realpath != nil && !sameRealpathObservation(previous.proof.Realpath, next.proof.Realpath) {
-    fs.failObservation(key, previous, inputProofRealpathChanged)
-    return
+  if previous.Realpath != nil && next.Realpath != nil && !sameRealpathObservation(previous.Realpath, next.Realpath) {
+    return previous, inputProofRealpathChanged
   }
-  if previous.proof.AccessibleEntries != nil && next.proof.AccessibleEntries != nil && !sameEntriesObservation(previous.proof.AccessibleEntries, next.proof.AccessibleEntries) {
-    fs.failObservation(key, previous, inputProofAccessibleEntriesChanged)
-    return
+  if previous.AccessibleEntries != nil && next.AccessibleEntries != nil && !sameEntriesObservation(previous.AccessibleEntries, next.AccessibleEntries) {
+    return previous, inputProofAccessibleEntriesChanged
   }
-  if previous.proof.AccessibleEntries == nil {
-    previous.proof.AccessibleEntries = next.proof.AccessibleEntries
+  if previous.AccessibleEntries == nil {
+    previous.AccessibleEntries = next.AccessibleEntries
   }
-  if previous.proof.FileExists == nil {
-    previous.proof.FileExists = next.proof.FileExists
+  if previous.FileExists == nil {
+    previous.FileExists = next.FileExists
   }
-  if previous.proof.DirectoryExists == nil {
-    previous.proof.DirectoryExists = next.proof.DirectoryExists
+  if previous.DirectoryExists == nil {
+    previous.DirectoryExists = next.DirectoryExists
   }
-  if previous.proof.Stat == nil {
-    previous.proof.Stat = next.proof.Stat
+  if previous.Stat == nil {
+    previous.Stat = next.Stat
   }
-  if previous.proof.ReadFile == nil {
-    previous.proof.ReadFile = next.proof.ReadFile
+  if previous.ReadFile == nil {
+    previous.ReadFile = next.ReadFile
   }
-  if previous.proof.Realpath == nil {
-    previous.proof.Realpath = next.proof.Realpath
+  if previous.Realpath == nil {
+    previous.Realpath = next.Realpath
   }
-  if !transformInputObservationCompatible(previous.proof) {
-    fs.failObservation(key, previous, inputProofPredicateConflict)
-    return
+  if !transformInputObservationCompatible(previous) {
+    return previous, inputProofPredicateConflict
   }
-  fs.observations[key] = previous
+  if len(next.NativePredicates) != 0 {
+    native, ok := mergeNativeInputPredicates(previous.NativePredicates, next.NativePredicates)
+    if !ok {
+      return previous, inputProofPredicateConflict
+    }
+    previous.NativePredicates = native
+  }
+  if previous.Realpath != nil && previous.Realpath.OK {
+    for _, predicate := range previous.NativePredicates {
+      if predicate.IdentityStable && predicate.Realpath != nil && filepath.Clean(*predicate.Realpath) != filepath.Clean(previous.Realpath.Path) {
+        return previous, inputProofRealpathChanged
+      }
+    }
+  }
+  return previous, ""
+}
+
+func mergeNativeInputPredicates(previous, next []NativeInputPredicate) ([]NativeInputPredicate, bool) {
+  if len(previous) == 0 {
+    return next, true
+  }
+  merged := slices.Clone(previous)
+  for _, predicate := range next {
+    duplicate := false
+    for _, prior := range merged {
+      if prior.Kind != predicate.Kind {
+        continue
+      }
+      if prior.Version != predicate.Version || prior.Digest != predicate.Digest || prior.IdentityStable != predicate.IdentityStable || !equalNativeInputPaths(prior.Realpath, predicate.Realpath) {
+        return nil, false
+      }
+      duplicate = duplicate || prior.Scope == predicate.Scope
+    }
+    if !duplicate {
+      merged = append(merged, predicate)
+    }
+  }
+  return merged, true
+}
+
+func equalNativeInputPaths(left, right *string) bool {
+  if left == nil || right == nil {
+    return left == right
+  }
+  return *left == *right
 }
 
 func sameEntriesObservation(left, right *TransformInputEntriesObservation) bool {

@@ -498,38 +498,9 @@ func runProject(opts *subcommandOpts) (code int) {
     return 2
   }
   observedProgram = prog
-  if prog.inputReader != nil {
-    if source, ok := rules.(interface {
-      residentRuleConfigState() residentRuleConfigState
-    }); ok {
-      state := source.residentRuleConfigState()
-      prog.configInputs = state.dependencies
-      // A JSON resident path guard is not itself consumed-byte authority.
-      // It is covered only by its separately retained actual file fingerprint.
-      for _, file := range state.files {
-        observed := false
-        for _, input := range state.dependencies {
-          if input.Kind == configDependencyFile && filepath.Clean(input.Path) == filepath.Clean(file) {
-            observed = true
-            break
-          }
-        }
-        if !observed {
-          prog.inputReader.Unavailable()
-        }
-      }
-    }
-  }
+  prog.recordRuleConfigInputs(rules)
 
-  var workspace *workspaceProjects
-  var consulted *consultedWorkspaceInputs
-  if opts.workspaceProjects {
-    consulted = newConsultedWorkspaceInputs(prog.inputReader)
-    workspace = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted)
-  }
-  astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, workspace)
-  // Ownership consults files lazily while the cycle selects sources.
-  prog.workspaceInputs = consulted.snapshot()
+  astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, opts.workspaceProjects, prog.inputReader)
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2
@@ -604,7 +575,19 @@ type residentRuleCache struct {
 // files that deliberately stay out of ConfigPaths and external watch lists.
 type residentRuleConfigState struct {
   dependencies []configDependencyFingerprint
-  files        []string
+  // Each file reports whether its raw-byte digest is already in dependencies.
+  files map[string]bool
+}
+
+// ruleConfigState borrows the immutable config proof prepared by the loader.
+// A resolver that does not publish dependencies cannot justify reuse.
+func ruleConfigState(resolver RuleResolver) residentRuleConfigState {
+  if source, ok := resolver.(interface {
+    residentRuleConfigState() residentRuleConfigState
+  }); ok {
+    return source.residentRuleConfigState()
+  }
+  return residentRuleConfigState{}
 }
 
 type residentRuleConfigSnapshot struct {
@@ -752,37 +735,35 @@ func ruleConfigDiscoveryUnchanged(configs *residentRuleConfigSnapshot, cwd, tsco
 // JavaScript runtime start, would have picked up regardless; the edit this
 // guard is for lands well inside the evaluation and is well past the tick.
 //
-// Read first and stated second, in that order. A write landing between the two
+// Read first and stat second, in that order. A write landing between the two
 // moves the modification time forward and is caught; stating it first would
 // leave the window the check exists to close.
 func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConfigSnapshot {
   if configCacheDisabled() {
     return nil
   }
-  source, ok := resolver.(interface {
-    residentRuleConfigState() residentRuleConfigState
-  })
-  if !ok {
-    return nil
-  }
-  state := source.residentRuleConfigState()
+  state := ruleConfigState(resolver)
   if len(state.files) == 0 && len(state.dependencies) == 0 {
     return nil
   }
   if !configDependencyDigestsAreCurrent(state.dependencies) {
     return nil
   }
-  configs := make(map[string][sha256.Size]byte, len(state.files))
-  for _, location := range state.files {
-    contents, err := os.ReadFile(location)
-    if err != nil {
-      return nil
+  // A tracked JSON file already has a validated raw-byte digest. It still
+  // needs the timestamp guard, but no second read here or on every reuse.
+  configs := make(map[string][sha256.Size]byte)
+  for location, tracked := range state.files {
+    if !tracked {
+      contents, err := os.ReadFile(location)
+      if err != nil {
+        return nil
+      }
+      configs[location] = sha256.Sum256(contents)
     }
     info, err := os.Stat(location)
     if err != nil || info.ModTime().After(started) {
       return nil
     }
-    configs[location] = sha256.Sum256(contents)
   }
   return &residentRuleConfigSnapshot{
     dependencies: state.dependencies,
@@ -902,24 +883,42 @@ type lintDiagnosticsTiming struct {
 }
 
 func collectDiagnosticsTimed(prog *program, engine *Engine) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
-  return collectScopedDiagnostics(prog, engine, nil)
+  return collectScopedDiagnostics(prog, engine, false, nil)
 }
 
 // collectScopedDiagnostics runs the consumer compiler unchanged and gives the
 // lint engine only the source files retained by the selected lint scope.
-func collectScopedDiagnostics(prog *program, engine *Engine, workspace *workspaceProjects) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
+func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
   timing := lintDiagnosticsTiming{}
   astDiags := prog.programDiagnostics()
   lintStarted := time.Now()
-  var findings []*Finding
-  if workspace == nil {
-    findings = prog.runLintCycle(engine)
-  } else {
-    findings = prog.runCycleOver(engine, prog.workspaceLintSourceFiles(workspace))
-    prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
-  }
+  findings, err := collectScopedLint(prog, engine, delegateWorkspace, reader)
   timing.lint = time.Since(lintStarted)
-  return astDiags, findingsToLintDiagnostics(findings), timing, nil
+  return astDiags, findingsToLintDiagnostics(findings), timing, err
+}
+
+func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
+  if !delegateWorkspace {
+    return prog.runLintCycle(engine), nil
+  }
+  // Only an implicit implementation import can move lint to another project.
+  // An explicit-root or declaration-only Program has no use for discovery.
+  var consulted *consultedWorkspaceInputs
+  var workspace *workspaceProjects
+  var err error
+  sources := prog.workspaceLintSourceFiles(func(physical string, caseSensitive bool) bool {
+    if consulted == nil {
+      consulted = newConsultedWorkspaceInputs(reader)
+      workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted, prog.discovery)
+    }
+    return workspace.skipConsumerLint(physical, caseSensitive)
+  })
+  prog.workspaceInputs = consulted.snapshot()
+  if err != nil {
+    return nil, err
+  }
+  prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+  return prog.runCycleOver(engine, sources), nil
 }
 
 func findingsToLintDiagnostics(findings []*Finding) []*shimdw.LintDiagnostic {

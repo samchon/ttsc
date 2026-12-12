@@ -31,6 +31,7 @@ export function test_workspace_check_reports_validate_consulted_ownership_inputs
     [manifest]: digest,
     [modules]: "missing",
     [directory]: "directory",
+    [path.dirname(directory)]: "entries:" + "0".repeat(64),
     [sibling]: "file",
     [path.join(root, "socket")]: "other",
     [path.join(root, "denied")]: "unavailable",
@@ -51,6 +52,7 @@ export function test_workspace_check_reports_validate_consulted_ownership_inputs
   for (const [label, invalid] of [
     ["relative key", { "pnpm-workspace.yaml": digest }],
     ["short digest", { [manifest]: "sha256:0123" }],
+    ["short listing digest", { [directory]: "entries:0123" }],
     ["uppercase digest", { [manifest]: digest.toUpperCase() }],
     ["unknown kind", { [manifest]: "symlink" }],
     ["non-string observation", { [manifest]: 1 }],

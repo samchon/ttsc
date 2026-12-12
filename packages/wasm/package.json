@@ -14,7 +14,8 @@
     "shim-vendor",
     "go.mod",
     "go.sum",
-    "README.md"
+    "README.md",
+    "!**/*_test.go"
   ],
   "publishConfig": {
     "access": "public"

@@ -66,7 +66,11 @@ export function test_strip_factory_rejects_inline_calls(): void {
         },
       }),
       {
-        capabilities: { emitProvenance: true, environmentInputs: true },
+        capabilities: {
+          emitProvenance: true,
+          environmentInputs: true,
+          preservesCheckSources: true,
+        },
         hostInputHashes: { [config]: null },
         hostInputRealpaths: { [config]: null },
         hostInputs: [config],

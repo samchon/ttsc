@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { NativePluginArguments } from "../../../compiler/internal/build/NativePluginArguments";
 import { outputText } from "../../../compiler/internal/outputText";
 import { createNativeProjectContextArgs } from "../../../compiler/internal/project/createNativeProjectContextArgs";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
@@ -230,7 +231,7 @@ function resolveTtscserverEnv(launch: LSPLaunchOptions): TtscserverEnvironment {
   const transport = materializeLSPPluginManifest(
     {
       initialProjectInputs: Object.fromEntries(context.initialProjectInputs),
-      plugins: serializeNativePlugins(context.nativePlugins),
+      plugins: NativePluginArguments.nativePluginEntries(context.nativePlugins),
       projectContext: context.projectContext,
       ...(selectionInputs === undefined ? {} : { selectionInputs }),
       lspPlugins: lspPlugins.map((plugin) => ({
@@ -415,8 +416,8 @@ function captureInitialLSPProjectInputs(options: {
     string,
     LSPProjectInputDigest.InitialLSPProjectInputSnapshot
   >();
-  const pluginsJSON = JSON.stringify(
-    serializeNativePlugins(options.nativePlugins),
+  const pluginsJSON = NativePluginArguments.serializeNativePlugins(
+    options.nativePlugins,
   );
   for (const plugin of options.nativePlugins) {
     if (
@@ -585,16 +586,6 @@ function lspSelectionSignature(
       stage: plugin.stage,
     })),
   });
-}
-
-function serializeNativePlugins(
-  plugins: readonly ITtscLoadedNativePlugin[],
-): unknown[] {
-  return plugins.map((plugin) => ({
-    config: plugin.config,
-    name: plugin.name,
-    stage: plugin.stage,
-  }));
 }
 
 function formatError(error: unknown): string {

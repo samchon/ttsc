@@ -24,6 +24,12 @@
  */
 export interface ITtscPluginCapabilities {
   /**
+   * A linked transform uses the same authored source text as a standalone
+   * check. It adds no source preamble before the compiler loads its Program.
+   */
+  preservesCheckSources?: true;
+
+  /**
    * Whether a check-stage host accepts `--check-observations-json=<absolute
    * private path>` and writes the host input observations from that same check
    * Program to the private channel. This opt-in applies to the actual check
@@ -217,6 +223,15 @@ export interface ITtscPluginCapabilities {
 
   /** Whether a check host can delegate reached pnpm projects to the CLI. */
   workspaceProjectChecks?: true;
+
+  /**
+   * Whether a build host reads a file transform plan and runs each emitted
+   * source's own project chain, reporting unclassified sources before any
+   * write. Only ttsc's shared driver host sets it.
+   *
+   * @default false
+   */
+  fileTransformProjects?: true;
 
   /**
    * Whether the sidecar accepts `--singleThreaded` and `--checkers` on its

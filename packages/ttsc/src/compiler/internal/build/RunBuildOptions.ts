@@ -44,9 +44,11 @@ export type RunBuildOptions = TtscBuildOptions & {
     consumerReport?: { result: TtscBuildResult; cwd: string },
   ) => Promise<TtscBuildResult>;
   /**
-   * Receives what workspace ownership consulted in this build's checks, keyed
-   * by absolute path; see TtscBuildResult.workspaceInputs. A watch observes
-   * these paths, since their changes can move a delegation.
+   * Receives what workspace ownership consulted in this build, keyed by
+   * absolute path; see TtscBuildResult.workspaceInputs. The checks and the
+   * emit's file transform plan each report their own record, so a consumer
+   * watching the build merges them. A watch observes these paths, since their
+   * changes can move a delegation or a file's transform chain.
    */
   onWorkspaceInputs?: (inputs: Readonly<Record<string, string>>) => void;
   /**
@@ -232,6 +234,12 @@ export type RunBuildOptions = TtscBuildOptions & {
    * options or private output isolation.
    */
   watchBuildInfoFile?: string;
+
+  /** Retire upstream incremental state when a workspace host takes over emit. */
+  onWorkspaceEmit?: () => void;
+
+  /** Include owner Go sources in the watch's plugin reload population. */
+  onWorkspaceSources?: TtscPluginSourceInputsHandler;
 
   /**
    * Session-private upstream `.tsbuildinfo` path for the pre-emit type-check

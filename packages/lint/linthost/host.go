@@ -55,14 +55,18 @@ type program struct {
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.
   workspaceInputs map[string]string
+  discovery       *pnpmDiscovery
   tsProgram       *shimcompiler.Program
   parsed          *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
   // processes those hosts share on the TypeScript 7.1 target; close releases it.
-  hosts        *shimcompiler.ProjectHosts
-  checker      *shimchecker.Checker
-  identity     publicrule.ProjectIdentity
-  projectCycle *projectCycle
+  hosts   *shimcompiler.ProjectHosts
+  checker *shimchecker.Checker
+  // A borrowed checker already belongs to the transform host's Program.
+  // File rules use it serially instead of borrowing a second lease.
+  borrowedChecker bool
+  identity        publicrule.ProjectIdentity
+  projectCycle    *projectCycle
   // Resident reuse also requires the exact compiler argument observation.
   argumentIdentity  string
   argumentsReusable bool
@@ -566,7 +570,7 @@ func (p *program) runCycleOver(engine *Engine, files []*shimast.SourceFile) []*F
 // shared standalone checker, including access to project-rule results.
 func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*Finding {
   var borrow borrowFileChecker
-  if p.tsProgram != nil && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
+  if p.tsProgram != nil && !p.borrowedChecker && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
     ctx := context.Background()
     borrow = func(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
       return p.tsProgram.GetTypeCheckerForFileExclusive(ctx, file)
@@ -796,7 +800,7 @@ func (p *program) userSourceFiles() []*shimast.SourceFile {
 // workspaceLintSourceFiles delegates only implicit workspace implementation files.
 // The consumer's explicit roots, including declarations and JavaScript,
 // still use its own config even when their directory belongs to a sibling.
-func (p *program) workspaceLintSourceFiles(workspace *workspaceProjects) []*shimast.SourceFile {
+func (p *program) workspaceLintSourceFiles(skipImplicit func(string, bool) bool) []*shimast.SourceFile {
   roots := p.projectSourceFileNames()
   out := make([]*shimast.SourceFile, 0)
   caseSensitive := p.tsProgram.UseCaseSensitiveFileNames()
@@ -821,7 +825,7 @@ func (p *program) workspaceLintSourceFiles(workspace *workspaceProjects) []*shim
     }
     physical := p.resolvePhysicalPath(absolute)
     if _, ok := roots[filepath.ToSlash(physical)]; ok ||
-      (isImportedLintSourceFile(f) && !workspace.skipConsumerLint(physical, caseSensitive)) {
+      (isImportedLintSourceFile(f) && !skipImplicit(physical, caseSensitive)) {
       out = append(out, f)
     }
   }

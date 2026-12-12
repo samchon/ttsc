@@ -61,6 +61,7 @@ type hostOptions struct {
   // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
   // IncrementalDiagnostics; resident check-serve sets it (#2011).
   incrementalDiagnostics bool
+  residentTransform      bool
   // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
   // dropped Program, whose unchanged files its reload takes.
   lendFrom *driver.Program
@@ -188,11 +189,18 @@ func RunCheckWithIO(args []string, stdout, stderr io.Writer) (status int) {
   if !ok {
     return 2
   }
+  return reportAnalysisCheck(opts, prog, diags)
+}
+
+// reportAnalysisCheck reports a complete diagnostic batch before running the
+// linked analysis hooks. The token acknowledges the batch even if a hook
+// fails afterward. Both cold and resident checks use this order.
+func reportAnalysisCheck(opts hostOptions, prog *driver.Program, diags []driver.Diagnostic) int {
   writeProgramDiagnostics(opts, prog, diags)
-  if len(diags) != 0 {
+  if driver.CountErrors(diags) != 0 {
     return 2
   }
-  if err := prog.ApplyLinkedPlugins(); err != nil {
+  if err := prog.CheckLinkedPlugins(); err != nil {
     fmt.Fprintln(opts.stderr, err)
     return 2
   }
@@ -245,7 +253,7 @@ func RunBuild(args []string) int {
 // The native environment supplies the token; command status stays independent.
 //
 // @evidence contracts/common.md#principled-implementation A loaded build delegates withholding to native noEmitOnError while retaining project and emit diagnostics with status two. Completed emission publishes the same generation's successful writer ownership even when another output failed; failed metadata alone returns three, and successful noEmit publishes an empty map. The shared report helper acknowledges a loaded Program's fully delivered diagnostic batch with the current PID and captured command fingerprint; configuration, partial delivery and another command cannot certify completion.
-// @evidence contracts/common.md#clear-and-simple-design One loaded program delegates linked emission and shared diagnostic classification; successful writer keys supply the verbose count. Check and build share one completion-aware diagnostic writer before their later hook or emission work.
+// @evidence contracts/common.md#clear-and-simple-design Explicit no-emit builds delegate to the shared analysis check. Emitting builds use the same completion-aware diagnostic writer before dispatching emit. Successful writer keys supply the verbose count.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler error output is not converted into success; banner handling follows the source-preamble contract rather than expected fixture output.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs identify stream ownership, failure statuses, private metadata admission and caller artifact removal following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Driver loading and DefaultWriteFile own native paths and filesystem APIs; output streams are not replaced globally.
@@ -270,10 +278,9 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
       }
     }
   }()
-  writeProgramDiagnostics(opts, prog, diags)
   if opts.noEmit {
-    if len(diags) != 0 {
-      return 2
+    if status := reportAnalysisCheck(opts, prog, diags); status != 0 {
+      return status
     }
     if opts.provenanceJSON != "" {
       if err := driver.WriteEmitProvenanceJSON(opts.provenanceJSON, map[string][]string{}); err != nil {
@@ -283,6 +290,7 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
     }
     return 0
   }
+  writeProgramDiagnostics(opts, prog, diags)
   if opts.verbose {
     opts.quiet = false // --verbose overrides the default --quiet=true
   }
@@ -429,10 +437,13 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   }
   if len(diags) != 0 {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
-  } else if prog != nil {
+  }
+  hasErrors := driver.CountErrors(diags) != 0
+  if prog != nil && !hasErrors {
     if err := prog.ApplyLinkedPlugins(); err != nil {
       fmt.Fprintln(opts.stderr, err)
       diags = append(diags, driver.Diagnostic{Message: err.Error()})
+      hasErrors = true
     } else {
       out.SourceMaps = map[string]json.RawMessage{}
       for _, file := range prog.SourceFiles() {
@@ -493,7 +504,7 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
     fmt.Fprintf(opts.stderr, "ttsc utility: transform response write failed: %v\n", err)
     return 3, prog
   }
-  if len(diags) != 0 {
+  if hasErrors {
     return 2, prog
   }
   return 0, prog
@@ -677,6 +688,8 @@ func loadUtilityProgram(opts hostOptions) (*driver.Program, []driver.PluginEntry
   }
   if len(diags) != 0 {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
+  }
+  if driver.CountErrors(diags) != 0 {
     if prog != nil {
       _ = prog.Close()
     }
@@ -696,8 +709,9 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     fmt.Fprintln(opts.stderr, err)
     return nil, nil, nil, false
   }
-  restoreEnv := setLinkedPluginManifest(opts.pluginsJSON)
-  defer restoreEnv()
+  if !opts.residentTransform {
+    defer setLinkedPluginManifest(opts.pluginsJSON)()
+  }
 
   prog, diags, err := driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
     ForceEmit:              opts.emit,
@@ -710,6 +724,8 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     FS:                     opts.fs,
     OnFailureInputs:        opts.failureInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
+    LinkedPlugins:          &entries,
+    SourceOutput:           opts.residentTransform,
     LendFrom:               opts.lendFrom,
     CheckLinkedPluginsOnly: opts.checkLinkedPluginsOnly,
     ParsedFiles:            opts.parsedFiles,
@@ -728,11 +744,8 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
 // PluginEntry. An empty or whitespace-only string is treated as "no plugins"
 // (returns nil, nil) rather than a JSON error.
 func parsePluginEntries(input string) ([]driver.PluginEntry, error) {
-  if strings.TrimSpace(input) == "" {
-    return nil, nil
-  }
-  var entries []driver.PluginEntry
-  if err := json.Unmarshal([]byte(input), &entries); err != nil {
+  entries, err := driver.ParsePluginEntries(input)
+  if err != nil {
     return nil, fmt.Errorf("ttsc utility: invalid --plugins-json: %w", err)
   }
   return entries, nil
@@ -744,7 +757,11 @@ func parsePluginEntries(input string) ([]driver.PluginEntry, error) {
 // intended to be called via defer immediately after setLinkedPluginManifest.
 func setLinkedPluginManifest(input string) func() {
   previous, existed := os.LookupEnv(driver.LinkedPluginsEnv)
-  if strings.TrimSpace(input) == "" {
+  empty := strings.TrimSpace(input) == ""
+  if empty && !existed || !empty && previous == input {
+    return func() {}
+  }
+  if empty {
     _ = os.Unsetenv(driver.LinkedPluginsEnv)
   } else {
     _ = os.Setenv(driver.LinkedPluginsEnv, input)

@@ -9,7 +9,7 @@ import type { OwningModuleOptions } from "./OwningModuleOptions";
  * transport shape does not authenticate its producer or current artifact bytes;
  * trusted preparation and immutable emit are registry/index premises.
  *
- * @evidence contracts/common.md#principled-implementation Native source/emit roots, actual output-to-source observations and owning format options bind serving to one checked preparation; optional entry/output-list/policy fields cannot replace the required compiler provenance.
+ * @evidence contracts/common.md#principled-implementation Selected config, native source/emit roots, output-to-source observations and owning format options bind serving to one checked preparation. The config qualifies cross-package access without replacing compiler provenance.
  * @evidence contracts/common.md#clear-and-simple-design One serializable build manifest groups serving identity and its run-owned caches, keeping loader callbacks and mutable lock state outside the transport.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Explicit entry/output ownership and plugin policy replace basename guesses or independently chosen transform behavior for later roots.
  * @evidence contracts/common.md#meaningful-documentation The purpose and separated member comments explain trusted preparation scope, native coordinates, producer provenance, relative output separators, format defaults, caller-owned orphan storage lifetime and false-only plugin policy without member tags.
@@ -19,6 +19,9 @@ import type { OwningModuleOptions } from "./OwningModuleOptions";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export interface RuntimeManifest {
+  /** Selected compiler config of the checked preparation, when supplied. */
+  readonly tsconfig?: string;
+
   /** Project root of the entry's owning tsconfig. */
   readonly projectRoot: string;
 
