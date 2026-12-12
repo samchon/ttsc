@@ -21,8 +21,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * case policy of every program directory, and listed each referenced project
  * with a compiler process.
  *
- * 1. Refresh with a report equal to the last membership, and assert no listing and
- *    no case probe of a directory below the sources.
+ * 1. Report the same member with compiler separators. Expect no new probes.
  * 2. Report a member more, and assert its edit is heard.
  * 3. Edit a source of the referenced project, and assert the next refresh lists
  *    that project alone and watches what it gained.
@@ -112,8 +111,8 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     topology.refresh(false, [main]);
     await settleWatchEvents();
 
-    // 1. An equal report keeps the topology.
-    await refresh([main]);
+    // 1. The compiler host uses slashes even after a native listing on Windows.
+    await refresh([main.split(path.sep).join("/")]);
     assert.equal(listed.length, 0);
     assert.deepEqual(
       probes.filter((directory) =>
