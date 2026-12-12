@@ -153,14 +153,16 @@ function resolveWithinProject(
         identities: identities(),
       })
     : null;
-  const cached = runtimeProved
-    ? readCapabilityResolution({
-        cwd,
-        tsconfig,
-        version,
-        identities: identities(),
-      })
-    : null;
+  const cached =
+    authority !== null
+      ? readCapabilityResolution({
+          cwd,
+          file: authority,
+          tsconfig,
+          version,
+          identities: identities(),
+        })
+      : null;
   E2ETrace.capabilityResolution("lookup", {
     cwd,
     tsconfig,
@@ -428,6 +430,7 @@ function resolved(
             return false;
           const current = readCapabilityResolution({
             cwd,
+            file: authority,
             tsconfig,
             version,
             identities: identities(),

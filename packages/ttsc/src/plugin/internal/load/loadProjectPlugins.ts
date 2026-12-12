@@ -45,6 +45,7 @@ import { resolvePluginGoModule } from "../source/resolvePluginGoModule";
 import { selectedRecordIdentityTempParent } from "../source/selectedRecordIdentityTempParent";
 import { COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { DiscoveryManifestProjection } from "./DiscoveryManifestProjection";
+import { HostInputMetadataSignatures } from "./HostInputMetadataSignatures";
 import { HostInputObservationPhase } from "./HostInputObservationPhase";
 import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { PluginDescriptorAdmission } from "./PluginDescriptorAdmission";
@@ -1563,7 +1564,7 @@ function readProjectHostInputSnapshot(options: {
     const beforePhase = HostInputObservationPhase.create();
     const before = hashHostInputPaths(hostInputs, beforePhase);
     const beforeRealpaths = realpathHostInputPaths(hostInputs, beforePhase);
-    const beforeSignatures = hostInputMetadataSignatures(hostInputs);
+    const beforeSignatures = HostInputMetadataSignatures.observeAll(hostInputs);
     const candidateProject = readProjectConfig(projectOptions);
     const discovered = includePluginDiscovery
       ? {
@@ -1581,7 +1582,8 @@ function readProjectHostInputSnapshot(options: {
     const afterPhase = HostInputObservationPhase.create();
     const after = hashHostInputPaths(candidateInputs, afterPhase);
     const afterRealpaths = realpathHostInputPaths(candidateInputs, afterPhase);
-    const afterSignatures = hostInputMetadataSignatures(candidateInputs);
+    const afterSignatures =
+      HostInputMetadataSignatures.observeAll(candidateInputs);
     if (
       equalHostInputLists(hostInputs, candidateInputs) &&
       equalHostInputHashes(before, after) &&
@@ -1703,68 +1705,6 @@ function revalidateHostInputRealpaths(
         : [];
     }),
   );
-}
-
-/**
- * Metadata identity that survives content-preserving reads but exposes A-B-A
- * replacement. Missing paths are tied to the nearest existing ancestor whose
- * directory metadata changes when the missing branch appears or disappears.
- */
-function hostInputMetadataSignature(file: string): string | undefined {
-  const requested = path.resolve(file);
-  let current = requested;
-  for (;;) {
-    try {
-      const link = fs.lstatSync(current, { bigint: true });
-      let target = link;
-      if (link.isSymbolicLink()) {
-        try {
-          target = fs.statSync(current, { bigint: true });
-        } catch {
-          // A broken link's own metadata cannot expose its target appearing
-          // and disappearing during evaluation. Decline cache proof instead.
-          return undefined;
-        }
-      }
-      return [
-        path.relative(current, requested),
-        link.dev,
-        link.ino,
-        link.mode,
-        link.size,
-        link.mtimeNs,
-        link.ctimeNs,
-        target.dev,
-        target.ino,
-        target.mode,
-        target.size,
-        target.mtimeNs,
-        target.ctimeNs,
-      ].join(":");
-    } catch (error) {
-      if (!isMissingPathError(error)) return undefined;
-      const parent = path.dirname(current);
-      if (parent === current) return undefined;
-      current = parent;
-    }
-  }
-}
-
-function hostInputMetadataSignatures(
-  files: readonly string[],
-): Record<string, string> | undefined {
-  const output: Record<string, string> = {};
-  for (const file of files) {
-    const signature = hostInputMetadataSignature(file);
-    if (signature === undefined) return undefined;
-    output[path.resolve(file)] = signature;
-  }
-  return output;
-}
-
-function isMissingPathError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 // The direct evaluator preloads ttsx's supported Node hook, whose
@@ -2927,6 +2867,7 @@ function readTtsxDescriptorInputs(
       }
     }
   }
+  const observedSignatures = HostInputMetadataSignatures.createBatch();
   for (const [resolved, observed] of realpaths) {
     const currentRealpath = HostInputObservationPhase.realpath(
       resolved,
@@ -2934,7 +2875,7 @@ function readTtsxDescriptorInputs(
     );
     if (
       currentRealpath === observed &&
-      signatures.get(resolved) === hostInputMetadataSignature(resolved)
+      signatures.get(resolved) === observedSignatures.signature(resolved)
     ) {
       continue;
     }

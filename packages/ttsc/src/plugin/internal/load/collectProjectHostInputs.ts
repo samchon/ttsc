@@ -1,4 +1,4 @@
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
@@ -18,7 +18,7 @@ import { moduleResolutionBaseSelects } from "./moduleResolutionBaseSelects";
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc identifies ancestry and missing discovery candidates; the private helper explains the selected-root stopping condition, with paragraph/tag separation following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native resolve/dirname/join and Node createRequire search paths construct OS-neutral host inputs; package-name slash splitting is package-specifier grammar, not filesystem parsing.
  * @evidence contracts/performance.md#efficient-algorithms Config paths are natively normalized and indexed; discovery additionally walks nearest-manifest ancestors, reads/parses manifest bytes and resolves each direct dependency through Node search roots and physical candidate checks. Candidate generation/query work can repeat before Set deduplication. Final sorting costs depend on unique input count and path-text comparisons; native metadata, path/topology and manifest/name bytes remain part of the cost.
- * @evidence contracts/performance.md#reuse-equivalent-work The operation assembles one shared universal input population for the load; identical candidate paths are retained once by the Set, and an optional caller-owned discovery record captures the resolved project manifest and direct-dependency manifest paths so the same load's entry resolver can reuse those bracketed observations without re-resolving every dependency.
+ * @evidence contracts/performance.md#reuse-equivalent-work The operation assembles one shared universal input population for the load; identical candidate paths are retained once by the Set, one project-manifest createRequire instance and its bare-package search-path list are reused across direct dependencies of this call, and an optional caller-owned discovery record captures the resolved project manifest and direct-dependency manifest paths so the same load's entry resolver can reuse those bracketed observations without re-resolving every dependency.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The Set and returned array belong to this call, with no cross-call retention or acquired open resource.
  */
@@ -63,6 +63,19 @@ export function collectProjectHostInputs(
     }
     if (projectManifest !== undefined) {
       const requireFromManifest = createRequire(manifest);
+      let bareSearchPaths: readonly string[] | null | undefined;
+      const searchPathsFor = (packageName: string): readonly string[] => {
+        if (
+          packageName.startsWith(".") ||
+          packageName.startsWith("#") ||
+          path.isAbsolute(packageName) ||
+          isBuiltin(packageName)
+        ) {
+          return requireFromManifest.resolve.paths(packageName) ?? [];
+        }
+        bareSearchPaths ??= requireFromManifest.resolve.paths(packageName);
+        return bareSearchPaths ?? [];
+      };
       for (const dependency of PluginPackageResolution.directDependencyNames(
         projectManifest,
       )) {
@@ -70,6 +83,7 @@ export function collectProjectHostInputs(
           PluginPackageResolution.resolveDependencyPackageJson(
             dependency,
             projectRoot,
+            requireFromManifest,
           );
         // Only record dependency manifests when the lexical project root
         // matches the physical root ProjectPluginEntries resolves from.
@@ -78,7 +92,7 @@ export function collectProjectHostInputs(
         }
         for (const candidate of collectDependencyManifestCandidates(
           dependency,
-          requireFromManifest,
+          searchPathsFor(dependency),
           dependencyManifest,
         )) {
           inputs.add(candidate);
@@ -100,11 +114,11 @@ export function collectProjectHostInputs(
  */
 function collectDependencyManifestCandidates(
   packageName: string,
-  requireFromParent: NodeRequire,
+  searchPaths: readonly string[],
   selectedManifest: string | undefined,
 ): string[] {
   const out: string[] = [];
-  for (const searchPath of requireFromParent.resolve.paths(packageName) ?? []) {
+  for (const searchPath of searchPaths) {
     const packageDirectory = path.join(searchPath, ...packageName.split("/"));
     out.push(path.join(packageDirectory, "package.json"));
     if (moduleResolutionBaseSelects(packageDirectory, selectedManifest, []))

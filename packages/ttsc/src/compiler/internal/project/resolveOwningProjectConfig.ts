@@ -106,7 +106,8 @@ export function resolveOwningProjectConfig(props: {
     props.onConfig?.(discovered);
     return discovered;
   }
-  const discoveredReferences = readReferences(discovered, props.onConfig);
+  const discoveredResult = readReferences(discovered, props.onConfig);
+  const discoveredReferences = discoveredResult.references;
   if (discoveredReferences.length === 0) {
     // Only a config that was read whole and names no reference is kept: one
     // whose references name nothing on disk yet can gain an owner without
@@ -114,7 +115,7 @@ export function resolveOwningProjectConfig(props: {
     // that moved under it is read once more by the next lookup.
     if (
       kept !== undefined &&
-      declaresNoReference(discovered) &&
+      discoveredResult.declaresNoReference &&
       configSignature(discovered) === kept
     )
       props.unreferenced!.set(discovered, kept);
@@ -167,36 +168,48 @@ export function resolveOwningProjectConfig(props: {
   return selectReferencedProject(discovered, discoveredReferences, {
     identity: (config) => identities.resolve(config).key,
     contains,
-    readReferences: (config) => readReferences(config, props.onConfig),
+    readReferences: (config) =>
+      readReferences(config, props.onConfig).references,
   });
 }
 
 /**
- * The config files `config` references, resolved, in declaration order. A
- * reference that names nothing on disk is skipped, as the compiler reports it
- * on its own.
+ * The config files `config` references, resolved, in declaration order,
+ * together with whether the parsed config declares no `references` entry at all
+ * (absent or empty list) so no later filesystem change short of editing it can
+ * give it a reference edge. A reference that names nothing on disk is skipped,
+ * as the compiler reports it on its own.
  *
  * Only string paths in a references array become candidates. Node anchors them
  * at this config's native directory and stat distinguishes files from directory
  * shorthand. References are direct edges, not inherited through extends.
  *
- * One pass preserves declaration order without sorting. The caller's visited
- * set prevents duplicate config traversal; this helper retains no historical
- * graph and rereads current edges for a later request.
+ * One read/parse pass preserves declaration order without sorting and avoids a
+ * second read/parse to classify unreferenced configs. The caller's visited set
+ * prevents duplicate config traversal; this helper retains no historical graph
+ * and rereads current edges for a later request.
  */
 function readReferences(
   config: string,
   onConfig: ((config: string) => void) | undefined,
-): string[] {
+): { references: string[]; declaresNoReference: boolean } {
   onConfig?.(config);
   let parsed: unknown;
   try {
     parsed = readJsoncFile(config);
   } catch {
-    return [];
+    return { references: [], declaresNoReference: false };
   }
   const references = (parsed as { references?: unknown }).references;
-  if (!Array.isArray(references)) return [];
+  if (references === undefined) {
+    return { references: [], declaresNoReference: true };
+  }
+  if (!Array.isArray(references)) {
+    return { references: [], declaresNoReference: false };
+  }
+  if (references.length === 0) {
+    return { references: [], declaresNoReference: true };
+  }
   const out: string[] = [];
   for (const reference of references) {
     const spelled = (reference as { path?: unknown } | null)?.path;
@@ -207,24 +220,7 @@ function readReferences(
       : target;
     if (isFile(file)) out.push(file);
   }
-  return out;
-}
-
-/**
- * Whether `config` parses and its `references` is absent or an empty list, so
- * no later filesystem change short of editing it can give it a reference edge.
- */
-function declaresNoReference(config: string): boolean {
-  try {
-    const references = (readJsoncFile(config) as { references?: unknown })
-      .references;
-    return (
-      references === undefined ||
-      (Array.isArray(references) && references.length === 0)
-    );
-  } catch {
-    return false;
-  }
+  return { references: out, declaresNoReference: false };
 }
 
 /**
