@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      lint_only_fixture:
+        description: AutoMovie commit without a direct typia dependency for a single lint-only watch
+        type: string
+        required: false
       compare:
         description: Compare two ordinary watches per revision on the same runner
         type: boolean
@@ -32,9 +36,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:
-      AUTOMOVIE_FIXTURE: db8bca053c840840fd15e6354cd0fc0e4eec9593
-      AUTOMOVIE_RELEASE: 0.39.9
+      AUTOMOVIE_FIXTURE: ${{ inputs.lint_only_fixture || 'db8bca053c840840fd15e6354cd0fc0e4eec9593' }}
+      AUTOMOVIE_LINT_ONLY: ${{ inputs.lint_only_fixture != '' }}
+      AUTOMOVIE_RELEASE: 0.40.0
     steps:
+      - name: Validate the lint-only fixture
+        if: inputs.lint_only_fixture
+        env:
+          COMPARE: ${{ inputs.compare }}
+        run: |
+          if ($env:AUTOMOVIE_FIXTURE -notmatch '^[0-9a-f]{40}$' -or $env:COMPARE -eq 'true') {
+            throw 'Use a full AutoMovie commit SHA and disable release comparison for a lint-only watch.'
+          }
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
@@ -92,11 +105,13 @@ jobs:
       # The resident lint host and evidence contributor are part of the change
       # under test, so automovie takes both from this checkout as well.
       - run: node .github/workflows/scripts/consumer.cjs experimental/automovie --package=@ttsc/lint --package=@ttsc/evidence
+      - run: node .github/workflows/scripts/automovie-watch.cjs --pin experimental/automovie
+        if: "!inputs.lint_only_fixture"
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/automovie
       - name: Pin the released toolchain
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
-        run: node .github/workflows/scripts/automovie-watch.cjs --pin-release experimental/automovie-release $env:AUTOMOVIE_RELEASE
+        run: node .github/workflows/scripts/automovie-watch.cjs --pin experimental/automovie-release $env:AUTOMOVIE_RELEASE
       - name: Install the released toolchain
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
         run: pnpm install --no-frozen-lockfile
