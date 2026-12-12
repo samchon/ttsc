@@ -32,6 +32,7 @@ import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
+import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchPaths } from "./WatchPaths";
 import { compilerMayReadName } from "./compilerMayReadName";
@@ -160,7 +161,7 @@ export class WatchTopology {
 
   /** The plugin inputs whose directories the last sync already watched. */
   private watchedExtraInputs = new Set<string>();
-  private compilerFileSnapshots = new Map<string, CompilerFileSnapshot>();
+  private compilerFileSnapshots = new Map<string, WatchFileSnapshot.Stamp>();
 
   /**
    * The last compiler listing of each project the topology resolved, by its
@@ -230,7 +231,10 @@ export class WatchTopology {
    * its fingerprint was taken, by match key; a named notification re-reads only
    * the files whose metadata moved (samchon/ttsc#1748).
    */
-  private projectInputFileSnapshots = new Map<string, CompilerFileSnapshot>();
+  private projectInputFileSnapshots = new Map<
+    string,
+    WatchFileSnapshot.Stamp
+  >();
   private projectInputMatches = new Map<string, string>();
   private projectInputGlobKeys = new Set<string>();
   private projectInputs: ITtscProjectInputSnapshot = {
@@ -350,7 +354,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
-   * @evidence contracts/performance.md#reuse-equivalent-work Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work New compiler files share up to four concurrent readers (#2118). Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
   public refresh(
@@ -437,11 +441,13 @@ export class WatchTopology {
     const reportFollows = report.reportFollows === true;
     this.beginLexicalTransaction();
     const listings = new Map<string, CompilerListing>();
-    // resolveWatchTopology asks for the selected root project first.
+    // The host can report slash paths where --listFilesOnly and native
+    // notifications use backslashes. Compare the same spelling for topology
+    // reuse and listing ownership without folding case (#2118).
     let reported =
       programFiles === undefined || programFiles.length === 0
         ? undefined
-        : [...programFiles];
+        : programFiles.map((file) => path.resolve(file));
     const built = reported !== undefined;
     let rootProject = true;
     // Whether the report answers a root project nothing listed: its first
@@ -622,22 +628,17 @@ export class WatchTopology {
       }
       // When each file a report added last changed, to tell an edit its build
       // read from one after it.
-      for (const [key, file] of next.files) {
-        // Only a file with no stamp yet is seeded. Restamping one that already
-        // has a baseline would advance it past a change nobody reported, and the
-        // next unnamed event would then read that change as no change at all.
-        if (!this.compilerFileSnapshots.has(key)) {
-          const snapshot = readWatchFileSnapshot(file);
-          if (built || firstListing)
-            addedChangedAt.set(key, statsChangedAt(snapshot.stats));
-          this.compilerFileSnapshots.set(
-            key,
-            compilerFileSnapshot(snapshot.stats, snapshot.fingerprint),
-          );
-        }
-      }
+      // Never restamp a retained member. Its previous bytes must still
+      // distinguish a pending edit when an unnamed notification arrives.
+      const added: [string, string][] = [];
+      for (const entry of next.files)
+        if (!this.compilerFileSnapshots.has(entry[0])) added.push(entry);
+      WatchFileSnapshot.seed(
+        added,
+        this.compilerFileSnapshots,
+        built || firstListing ? addedChangedAt : undefined,
+      );
     }
-    // The directories watched before this refresh registers new ones.
     const heardDirectories = this.directories;
     this.directories = next.directories;
     this.fixedOutputFiles = next.fixedOutputFiles;
@@ -1153,18 +1154,21 @@ export class WatchTopology {
   ): CompilerFileMovement {
     const key = this.pathKey(location);
     const previous = this.compilerFileSnapshots.get(key);
-    let snapshot: CompilerFileSnapshot;
+    let snapshot: WatchFileSnapshot.Stamp;
     if (strong || previous === undefined) {
-      const read = readWatchFileSnapshot(location);
-      snapshot = compilerFileSnapshot(read.stats, read.fingerprint);
+      const read = WatchFileSnapshot.read(location);
+      snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
     } else {
-      const metadata = compilerFileSnapshot(readWatchFileStat(location), "");
+      const metadata = WatchFileSnapshot.stamp(
+        WatchFileSnapshot.stat(location),
+        "",
+      );
       if (
         previous.content !== metadata.content ||
         previous.owner !== metadata.owner
       ) {
-        const read = readWatchFileSnapshot(location);
-        snapshot = compilerFileSnapshot(read.stats, read.fingerprint);
+        const read = WatchFileSnapshot.read(location);
+        snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
       } else {
         snapshot = { ...metadata, fingerprint: previous.fingerprint };
       }
@@ -2977,7 +2981,7 @@ export class WatchTopology {
         try {
           entries = fs.readdirSync(current, { withFileTypes: true });
         } catch (error) {
-          if (isVanishedFilesystemEntry(error)) continue;
+          if (WatchFileSnapshot.vanished(error)) continue;
           throw error;
         }
         for (const entry of entries) {
@@ -3368,12 +3372,6 @@ type ResolvedWatchTopology = {
   reloadFiles: Map<string, string>;
 };
 
-type CompilerFileSnapshot = {
-  content: string;
-  fingerprint: string;
-  owner: string;
-};
-
 type PendingNotification = {
   changed: string | undefined;
   gap: boolean;
@@ -3393,7 +3391,7 @@ type DirectoryRefresh = {
  * last-access time moves neither (#2018).
  */
 function compilerContentChangedAt(location: string): number | undefined {
-  return statsChangedAt(readWatchFileStat(location));
+  return WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(location));
 }
 
 /**
@@ -3403,23 +3401,12 @@ function compilerContentChangedAt(location: string): number | undefined {
  */
 function compilerEntryChangedAt(location: string): number | undefined {
   try {
-    return statsChangedAt(
+    return WatchFileSnapshot.changedAt(
       fs.lstatSync(location, { bigint: true, throwIfNoEntry: false }),
     );
   } catch {
     return undefined;
   }
-}
-
-/**
- * The later of a stat's modification and change times, in milliseconds with the
- * microseconds as a fraction, so a time keeps the granularity its filesystem
- * recorded it with.
- */
-function statsChangedAt(stats: fs.BigIntStats | undefined): number | undefined {
-  if (stats === undefined) return undefined;
-  const latest = stats.mtimeNs > stats.ctimeNs ? stats.mtimeNs : stats.ctimeNs;
-  return Number(latest / 1_000n) / 1_000;
 }
 
 type CompilerListing = {
@@ -4061,14 +4048,6 @@ function collectTopologyDirectories(
   return directories;
 }
 
-function isVanishedFilesystemEntry(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
-}
-
 /** Distinguish replacement of a directory at the same physical spelling. */
 function pluginWatchRootIdentity(directory: fs.PathLike): string | undefined {
   try {
@@ -4176,37 +4155,6 @@ function projectInputDeclarationKey(
   declaration: string,
 ): string {
   return `${kind}\0${resolveProjectInputPath(declaration)}`;
-}
-
-/**
- * Metadata, fingerprint, and physical-owner identities for a tracked file.
- *
- * Modification time and size avoid a read on an ordinary broad scan. A strong
- * event compares the fingerprint, so a timestamp collision cannot hide an edit
- * and a metadata-only notification does not create a build. Exact device and
- * inode values detect replacement even when Windows file IDs exceed the safe
- * integer range; they also identify a POSIX per-file watcher's owner.
- */
-function compilerFileSnapshot(
-  stats: fs.BigIntStats | undefined,
-  fingerprint: string,
-): CompilerFileSnapshot {
-  return stats === undefined
-    ? { content: "", fingerprint: "", owner: "" }
-    : {
-        content: `${stats.mtimeNs}:${stats.size}`,
-        fingerprint,
-        owner: `${stats.dev}:${stats.ino}`,
-      };
-}
-
-/** Classify the entry and supply its fingerprint metadata in one query. */
-function readWatchFileStat(location: string): fs.BigIntStats | undefined {
-  try {
-    return fs.statSync(location, { bigint: true, throwIfNoEntry: false });
-  } catch {
-    return undefined;
-  }
 }
 
 function isSymbolicLink(location: string): boolean {
@@ -4510,14 +4458,14 @@ function fingerprintProjectInputMatches(
   previous?: {
     fingerprints: ReadonlyMap<string, string>;
     named: string;
-    snapshots: ReadonlyMap<string, CompilerFileSnapshot>;
+    snapshots: ReadonlyMap<string, WatchFileSnapshot.Stamp>;
   },
 ): {
   fingerprints: Map<string, string>;
-  snapshots: Map<string, CompilerFileSnapshot>;
+  snapshots: Map<string, WatchFileSnapshot.Stamp>;
 } {
   const fingerprints = new Map<string, string>();
-  const snapshots = new Map<string, CompilerFileSnapshot>();
+  const snapshots = new Map<string, WatchFileSnapshot.Stamp>();
   for (const [key, location] of matches) {
     const before = previous?.snapshots.get(key);
     const kept = previous?.fingerprints.get(key);
@@ -4527,7 +4475,7 @@ function fingerprintProjectInputMatches(
       before !== undefined &&
       kept !== undefined
     ) {
-      const stats = readWatchFileStat(location);
+      const stats = WatchFileSnapshot.stat(location);
       if (stats?.isDirectory()) {
         fingerprints.set(
           key,
@@ -4535,7 +4483,7 @@ function fingerprintProjectInputMatches(
         );
         continue;
       }
-      const metadata = compilerFileSnapshot(stats, "");
+      const metadata = WatchFileSnapshot.stamp(stats, "");
       if (
         metadata.content !== "" &&
         before.content === metadata.content &&
@@ -4545,13 +4493,13 @@ function fingerprintProjectInputMatches(
         snapshots.set(key, { ...metadata, fingerprint: kept });
         continue;
       }
-      const read = readWatchFileSnapshot(location);
-      const snapshot = compilerFileSnapshot(read.stats, read.fingerprint);
+      const read = WatchFileSnapshot.read(location);
+      const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
       fingerprints.set(key, snapshot.fingerprint);
       snapshots.set(key, snapshot);
       continue;
     }
-    const read = readWatchFileSnapshot(location);
+    const read = WatchFileSnapshot.read(location);
     if (read.stats?.isDirectory()) {
       fingerprints.set(
         key,
@@ -4559,7 +4507,7 @@ function fingerprintProjectInputMatches(
       );
       continue;
     }
-    const snapshot = compilerFileSnapshot(read.stats, read.fingerprint);
+    const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
     fingerprints.set(key, snapshot.fingerprint);
     snapshots.set(key, snapshot);
   }
@@ -4571,61 +4519,14 @@ function fingerprintProjectInputMatches(
  * comparable state: a reload naming one stands for any change of its entries.
  */
 function configAnnouncementState(location: string): string | undefined {
-  const { stats, fingerprint } = readWatchFileSnapshot(location);
+  const { stats, fingerprint } = WatchFileSnapshot.read(location);
   if (stats === undefined) return "";
   if (!stats.isFile()) return undefined;
   return `${stats.dev}:${stats.ino}:${fingerprint}`;
 }
 
-/**
- * Reusable synchronous read buffer shared by `readWatchFileSnapshot` so
- * snapshotting thousands of Program files allocates no per-file Buffer
- * (#2113).
- */
-const WATCH_FILE_READ_BUFFER = Buffer.allocUnsafe(64 * 1024);
-
-/**
- * Read a file's bigint metadata and SHA-256 content digest through a single
- * open file descriptor, avoiding a redundant `statSync` open/close and per-file
- * buffer allocation (#2113).
- */
-function readWatchFileSnapshot(location: string): {
-  fingerprint: string;
-  stats: fs.BigIntStats | undefined;
-} {
-  try {
-    const descriptor = fs.openSync(location, "r");
-    try {
-      const stats = fs.fstatSync(descriptor, { bigint: true });
-      if (!stats.isFile()) return { fingerprint: "", stats };
-      const hash = crypto.createHash("sha256");
-      // Match readFileSync's snapshot length when stat reported a size.
-      let remaining = Number(stats.size) || Infinity;
-      while (remaining > 0) {
-        const size = fs.readSync(
-          descriptor,
-          WATCH_FILE_READ_BUFFER,
-          0,
-          Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
-          null,
-        );
-        if (size === 0) break;
-        hash.update(WATCH_FILE_READ_BUFFER.subarray(0, size));
-        remaining -= size;
-      }
-      return { fingerprint: hash.digest("hex"), stats };
-    } finally {
-      fs.closeSync(descriptor);
-    }
-  } catch (error) {
-    if (isVanishedFilesystemEntry(error))
-      return { fingerprint: "", stats: undefined };
-    return { fingerprint: "", stats: readWatchFileStat(location) };
-  }
-}
-
 function fingerprintProjectInputFile(location: string): string {
-  return readWatchFileSnapshot(location).fingerprint;
+  return WatchFileSnapshot.read(location).fingerprint;
 }
 
 function fingerprintProjectInputDirectory(
