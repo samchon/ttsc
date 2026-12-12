@@ -105,6 +105,7 @@ export async function test_analysis_watch_skips_inferred_compiler_outputs(): Pro
       analysis.changes.some(
         (change) =>
           change.kind === "project" &&
+          change.path !== undefined &&
           path.resolve(change.path) === inferredProduct,
       ),
       `expected analysis-only watch to report ${inferredProduct}, got ${JSON.stringify(analysis.changes)}`,
@@ -114,7 +115,8 @@ export async function test_analysis_watch_skips_inferred_compiler_outputs(): Pro
   }
 
   // Control: emitting watch on the composite project itself suppresses its own
-  // inferred output file in outDir.
+  // inferred output file in outDir (either by skipping outDir watch coverage or
+  // by filtering events delivered under it).
   const emitting = startWatch(
     depRoot,
     path.join(depRoot, "tsconfig.json"),
@@ -122,7 +124,19 @@ export async function test_analysis_watch_skips_inferred_compiler_outputs(): Pro
   );
   try {
     fs.writeFileSync(inferredProduct, "export const dep = 3;\n", "utf8");
-    deliverWatchEvent(emitting.watchers, inferredProduct, "change");
+    const observed = emitting.watchers.some((watcher) => {
+      if (!watcher.active) return false;
+      const relative = path.relative(watcher.location, inferredProduct);
+      return (
+        relative === "" ||
+        relative === path.basename(inferredProduct) ||
+        (watcher.recursive &&
+          !relative.startsWith("..") &&
+          !path.isAbsolute(relative))
+      );
+    });
+    if (observed)
+      deliverWatchEvent(emitting.watchers, inferredProduct, "change");
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(
       emitting.changes.length,

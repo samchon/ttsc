@@ -121,7 +121,7 @@ func (g *residentProgramGraph) update(current *shimcompiler.Program, structureRe
     if file == nil || strings.HasPrefix(string(file.FileName()), "bundled:///") {
       continue
     }
-    nextFiles[file.Path()] = file
+    nextFiles[shimcompiler.ProgramPathKey(current, file.FileName())] = file
   }
 
   // First checked generation: initialize the graph and mark every file affected.
@@ -309,7 +309,7 @@ func sortedReferencedPaths(program *shimcompiler.Program, file *shimast.SourceFi
   if len(raw) == 0 {
     return nil
   }
-  self := file.Path()
+  self := shimcompiler.ProgramPathKey(program, file.FileName())
   refs := make([]shimtspath.PathKey, 0, len(raw))
   for _, referenced := range raw {
     key := shimtspath.PathKey(referenced)
@@ -320,7 +320,7 @@ func sortedReferencedPaths(program *shimcompiler.Program, file *shimast.SourceFi
     if source == nil || strings.HasPrefix(string(source.FileName()), "bundled:///") {
       continue
     }
-    refs = append(refs, source.Path())
+    refs = append(refs, shimcompiler.ProgramPathKey(program, source.FileName()))
   }
   slices.Sort(refs)
   return slices.Compact(refs)

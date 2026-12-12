@@ -124,6 +124,11 @@ export class AsyncWatchTopology {
           this.observedMembershipRevision = reply.membershipRevision;
           this.callbacks.onTopologyChange();
           break;
+        case "debug":
+          if (this.callbacks.onDebug !== undefined)
+            this.callbacks.onDebug(reply.text);
+          else process.stdout.write(reply.text);
+          break;
         case "error":
           this.callbacks.onError(
             reply.location,

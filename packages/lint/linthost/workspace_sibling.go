@@ -583,7 +583,7 @@ func readTsconfigPlugins(
     return tsconfigPluginsResult{}, fmt.Errorf("@ttsc/lint: read %s: %w", configPath, err)
   }
   norm := shimtspath.NormalizePath(configPath)
-  raw, diags := tsoptions.ParseConfigFileTextToJson(norm, shimtspath.PathKey(norm), string(packagemanifest.Text(data)))
+  raw, diags := tsoptions.ParseConfigFileTextToJson(shimtspath.RootedFilePath(norm), shimtspath.PathKey(norm), string(packagemanifest.Text(data)))
   if len(diags) > 0 {
     return tsconfigPluginsResult{}, fmt.Errorf("@ttsc/lint: parse %s: %s", configPath, diags[0].String())
   }

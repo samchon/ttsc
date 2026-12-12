@@ -24,6 +24,7 @@ const send = (reply: WatchTopologyWorkerProtocol.Reply): void =>
 const topology = new WatchTopology(
   workerData as WatchTopologyWorkerProtocol.Options,
   {
+    onDebug: (text) => send({ event: "debug", text }),
     onError: (location, error) =>
       send({ event: "error", location, error: serializeCompilerError(error) }),
     onInputChange: (change) => {

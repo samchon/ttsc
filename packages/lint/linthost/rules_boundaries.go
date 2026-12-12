@@ -6,7 +6,6 @@ import (
   "os"
   "path/filepath"
   "regexp"
-  "sort"
   "strings"
   "sync"
 
@@ -41,23 +40,24 @@ func (boundariesNoPrivate) ReadsExternalState() bool    { return true }
 func (boundariesNoUnknown) ReadsExternalState() bool    { return true }
 
 func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
-  opts := decodeBoundariesOptions(ctx)
+  opts, optsKey := decodeBoundariesOptionsCached(ctx)
   if len(opts.Elements) == 0 {
     return
   }
-  source := classifyBoundaryFile(string(ctx.File.FileName()), opts.Elements)
+  fileName := string(ctx.File.FileName())
+  source := classifyBoundaryFileCached(ctx, optsKey, fileName, opts.Elements)
   if source == nil {
     return
   }
-  for _, dep := range collectBoundaryDependencies(node) {
+  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
     if !dep.relative {
       continue
     }
-    targetPath, ok := resolveBoundaryImport(string(ctx.File.FileName()), dep.specifier)
+    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
     if !ok {
       continue
     }
-    target := classifyBoundaryFile(targetPath, opts.Elements)
+    target := classifyBoundaryFileCached(ctx, optsKey, targetPath, opts.Elements)
     if target == nil {
       continue
     }
@@ -77,8 +77,8 @@ func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (boundariesExternal) Check(ctx *Context, node *shimast.Node) {
-  opts := decodeBoundariesOptions(ctx)
-  for _, dep := range collectBoundaryDependencies(node) {
+  opts, _ := decodeBoundariesOptionsCached(ctx)
+  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
     if dep.relative {
       continue
     }
@@ -99,20 +99,21 @@ func (boundariesExternal) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (boundariesEntryPoint) Check(ctx *Context, node *shimast.Node) {
-  opts := decodeBoundariesOptions(ctx)
+  opts, optsKey := decodeBoundariesOptionsCached(ctx)
   if len(opts.Elements) == 0 {
     return
   }
-  source := classifyBoundaryFile(string(ctx.File.FileName()), opts.Elements)
-  for _, dep := range collectBoundaryDependencies(node) {
+  fileName := string(ctx.File.FileName())
+  source := classifyBoundaryFileCached(ctx, optsKey, fileName, opts.Elements)
+  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
     if !dep.relative {
       continue
     }
-    targetPath, ok := resolveBoundaryImport(string(ctx.File.FileName()), dep.specifier)
+    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
     if !ok {
       continue
     }
-    target := classifyBoundaryFile(targetPath, opts.Elements)
+    target := classifyBoundaryFileCached(ctx, optsKey, targetPath, opts.Elements)
     if target == nil || len(target.Entry) == 0 {
       continue
     }
@@ -131,23 +132,24 @@ func (boundariesEntryPoint) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (boundariesNoPrivate) Check(ctx *Context, node *shimast.Node) {
-  opts := decodeBoundariesOptions(ctx)
+  opts, optsKey := decodeBoundariesOptionsCached(ctx)
   if len(opts.Elements) == 0 {
     return
   }
-  source := classifyBoundaryFile(string(ctx.File.FileName()), opts.Elements)
+  fileName := string(ctx.File.FileName())
+  source := classifyBoundaryFileCached(ctx, optsKey, fileName, opts.Elements)
   if source == nil {
     return
   }
-  for _, dep := range collectBoundaryDependencies(node) {
+  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
     if !dep.relative {
       continue
     }
-    targetPath, ok := resolveBoundaryImport(string(ctx.File.FileName()), dep.specifier)
+    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
     if !ok {
       continue
     }
-    target := classifyBoundaryFile(targetPath, opts.Elements)
+    target := classifyBoundaryFileCached(ctx, optsKey, targetPath, opts.Elements)
     if target == nil || len(target.Private) == 0 {
       continue
     }
@@ -159,19 +161,20 @@ func (boundariesNoPrivate) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (boundariesNoUnknown) Check(ctx *Context, node *shimast.Node) {
-  opts := decodeBoundariesOptions(ctx)
+  opts, optsKey := decodeBoundariesOptionsCached(ctx)
   if len(opts.Elements) == 0 {
     return
   }
-  for _, dep := range collectBoundaryDependencies(node) {
+  fileName := string(ctx.File.FileName())
+  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
     if !dep.relative {
       continue
     }
-    targetPath, ok := resolveBoundaryImport(string(ctx.File.FileName()), dep.specifier)
+    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
     if !ok {
       continue
     }
-    if classifyBoundaryFile(targetPath, opts.Elements) != nil {
+    if classifyBoundaryFileCached(ctx, optsKey, targetPath, opts.Elements) != nil {
       continue
     }
     reportBoundaryDependency(ctx, dep, fmt.Sprintf(
@@ -245,12 +248,113 @@ type boundaryDependency struct {
   specifiers []string
 }
 
+type boundaryDepsMemoKey struct{}
+type boundaryResolveMemoKey struct{}
+
+type boundaryResolvedImport struct {
+  path string
+  ok   bool
+}
+
+type boundaryClassifyKey struct {
+  cwd      string
+  optsKey  string
+  fileName string
+}
+
+var (
+  boundariesOptionsCacheMu sync.RWMutex
+  boundariesOptionsCache   = map[string]boundariesOptions{}
+
+  boundaryClassifyCacheMu sync.RWMutex
+  boundaryClassifyCache   = map[boundaryClassifyKey]*boundaryFile{}
+)
+
+const (
+  boundariesOptionsCacheLimit = 256
+  boundaryClassifyCacheLimit  = 16384
+)
+
 func decodeBoundariesOptions(ctx *Context) boundariesOptions {
-  var opts boundariesOptions
-  if ctx != nil {
-    _ = ctx.DecodeOptions(&opts)
-  }
+  opts, _ := decodeBoundariesOptionsCached(ctx)
   return opts
+}
+
+func decodeBoundariesOptionsCached(ctx *Context) (boundariesOptions, string) {
+  if ctx == nil || len(ctx.Options) == 0 {
+    return boundariesOptions{}, ""
+  }
+  key := string(ctx.Options)
+  boundariesOptionsCacheMu.RLock()
+  cached, ok := boundariesOptionsCache[key]
+  boundariesOptionsCacheMu.RUnlock()
+  if ok {
+    return cached, key
+  }
+  var opts boundariesOptions
+  _ = ctx.DecodeOptions(&opts)
+  boundariesOptionsCacheMu.Lock()
+  if len(boundariesOptionsCache) >= boundariesOptionsCacheLimit {
+    clear(boundariesOptionsCache)
+  }
+  boundariesOptionsCache[key] = opts
+  boundariesOptionsCacheMu.Unlock()
+  return opts, key
+}
+
+func collectBoundaryDependenciesCached(ctx *Context, node *shimast.Node) []boundaryDependency {
+  if cached, ok := ctx.fileValue(boundaryDepsMemoKey{}); ok {
+    return cached.([]boundaryDependency)
+  }
+  deps := collectBoundaryDependencies(node)
+  ctx.setFileValue(boundaryDepsMemoKey{}, deps)
+  return deps
+}
+
+func resolveBoundaryImportCached(ctx *Context, sourceFileName, specifier string) (string, bool) {
+  if ctx == nil || ctx.fileMemo == nil {
+    return resolveBoundaryImport(sourceFileName, specifier)
+  }
+  var resolved map[string]boundaryResolvedImport
+  if existing, ok := ctx.fileValue(boundaryResolveMemoKey{}); ok {
+    resolved = existing.(map[string]boundaryResolvedImport)
+  } else {
+    resolved = make(map[string]boundaryResolvedImport, 8)
+    ctx.setFileValue(boundaryResolveMemoKey{}, resolved)
+  }
+  if hit, ok := resolved[specifier]; ok {
+    return hit.path, hit.ok
+  }
+  target, ok := resolveBoundaryImport(sourceFileName, specifier)
+  resolved[specifier] = boundaryResolvedImport{path: target, ok: ok}
+  return target, ok
+}
+
+func classifyBoundaryFileCached(ctx *Context, optsKey, fileName string, elements []boundaryElement) *boundaryFile {
+  if optsKey == "" {
+    return classifyBoundaryFile(fileName, elements)
+  }
+  cwd := ""
+  if ctx != nil && ctx.CurrentDirectory != "" {
+    cwd = ctx.CurrentDirectory
+  } else if wd, err := os.Getwd(); err == nil {
+    cwd = wd
+  }
+  key := boundaryClassifyKey{cwd: cwd, optsKey: optsKey, fileName: fileName}
+  boundaryClassifyCacheMu.RLock()
+  cached, ok := boundaryClassifyCache[key]
+  boundaryClassifyCacheMu.RUnlock()
+  if ok {
+    return cached
+  }
+  result := classifyBoundaryFileWithCwd(fileName, cwd, elements)
+  boundaryClassifyCacheMu.Lock()
+  if len(boundaryClassifyCache) >= boundaryClassifyCacheLimit {
+    clear(boundaryClassifyCache)
+  }
+  boundaryClassifyCache[key] = result
+  boundaryClassifyCacheMu.Unlock()
+  return result
 }
 
 func collectBoundaryDependencies(node *shimast.Node) []boundaryDependency {
@@ -365,6 +469,19 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
         nil,
       )
     }
+    if !extended {
+      // Static ImportDeclaration and ExportDeclaration nodes appear only at
+      // SourceFile or ambient ModuleDeclaration/ModuleBlock scope; skipping
+      // function/class/expression bodies avoids walking the full AST.
+      switch n.Kind {
+      case shimast.KindSourceFile, shimast.KindModuleDeclaration, shimast.KindModuleBlock:
+        n.ForEachChild(func(child *shimast.Node) bool {
+          walk(child)
+          return false
+        })
+      }
+      return
+    }
     n.ForEachChild(func(child *shimast.Node) bool {
       walk(child)
       return false
@@ -395,40 +512,58 @@ func boundaryImportedNames(names []noRestrictedImportsImportedName) []string {
 }
 
 func classifyBoundaryFile(fileName string, elements []boundaryElement) *boundaryFile {
+  cwd, _ := os.Getwd()
+  return classifyBoundaryFileWithCwd(fileName, cwd, elements)
+}
+
+func classifyBoundaryFileWithCwd(fileName, cwd string, elements []boundaryElement) *boundaryFile {
   normalized := normalizeBoundaryPath(fileName)
-  matches := []boundaryFile{}
+  candidates := boundaryPathCandidatesNormalized(fileName, normalized, cwd)
+  var best *boundaryFile
   for _, elem := range elements {
     if elem.Type == "" || elem.Pattern == "" {
       continue
     }
-    rel, ok := boundaryRelativeMatch(elem.Pattern, normalized)
-    if !ok {
+    normPattern := strings.TrimPrefix(normalizeBoundaryPath(elem.Pattern), "./")
+    if normPattern == "" {
       continue
     }
-    root := boundaryElementRoot(elem.Pattern, rel)
+    re := boundaryPatternRegexp(normPattern)
+    if re == nil {
+      continue
+    }
+    rel := ""
+    matched := false
+    for _, candidate := range candidates {
+      if candidate != "" && re.MatchString(candidate) {
+        rel = candidate
+        matched = true
+        break
+      }
+    }
+    if !matched {
+      continue
+    }
+    root := boundaryElementRootNormalized(normPattern, rel)
     local := rel
     if root != "" {
       local = strings.TrimPrefix(rel, root)
       local = strings.TrimPrefix(local, "/")
     }
-    matches = append(matches, boundaryFile{
-      Element:      elem,
-      Type:         elem.Type,
-      Path:         normalized,
-      RelativePath: rel,
-      RootPath:     root,
-      LocalPath:    local,
-      Entry:        elem.Entry,
-      Private:      elem.Private,
-    })
+    if best == nil || len(root) > len(best.RootPath) {
+      best = &boundaryFile{
+        Element:      elem,
+        Type:         elem.Type,
+        Path:         normalized,
+        RelativePath: rel,
+        RootPath:     root,
+        LocalPath:    local,
+        Entry:        elem.Entry,
+        Private:      elem.Private,
+      }
+    }
   }
-  if len(matches) == 0 {
-    return nil
-  }
-  sort.Slice(matches, func(i, j int) bool {
-    return len(matches[i].RootPath) > len(matches[j].RootPath)
-  })
-  return &matches[0]
+  return best
 }
 
 func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string) (string, *boundaryPolicyRule) {
@@ -577,15 +712,6 @@ func matchAnyBoundaryPattern(patterns boundaryStringList, candidates ...string) 
   return false
 }
 
-func boundaryRelativeMatch(pattern, fileName string) (string, bool) {
-  for _, candidate := range boundaryPathCandidates(fileName) {
-    if boundaryPatternMatch(pattern, candidate) {
-      return candidate, true
-    }
-  }
-  return "", false
-}
-
 func boundaryPatternMatch(pattern, candidate string) bool {
   pattern = strings.TrimPrefix(normalizeBoundaryPath(pattern), "./")
   candidate = strings.TrimPrefix(normalizeBoundaryPath(candidate), "./")
@@ -619,22 +745,49 @@ func boundaryPatternRegexp(pattern string) *regexp.Regexp {
 }
 
 func boundaryPathCandidates(path string) []string {
-  normalized := strings.TrimPrefix(normalizeBoundaryPath(path), "/")
-  candidates := []string{normalized}
-  if cwd, err := os.Getwd(); err == nil {
-    if rel, err := filepath.Rel(cwd, path); err == nil && !strings.HasPrefix(rel, "..") {
-      candidates = append(candidates, normalizeBoundaryPath(rel))
+  cwd, _ := os.Getwd()
+  return boundaryPathCandidatesNormalized(path, normalizeBoundaryPath(path), cwd)
+}
+
+func boundaryPathCandidatesNormalized(rawPath, normalized, cwd string) []string {
+  trimmed := strings.TrimPrefix(strings.TrimPrefix(normalized, "/"), "./")
+  slashes := strings.Count(trimmed, "/")
+  candidates := make([]string, 0, slashes+2)
+  appendUnique := func(value string) {
+    if value == "" {
+      return
+    }
+    for _, existing := range candidates {
+      if existing == value {
+        return
+      }
+    }
+    candidates = append(candidates, value)
+  }
+  appendUnique(trimmed)
+  if cwd != "" {
+    if rel, err := filepath.Rel(cwd, rawPath); err == nil && !strings.HasPrefix(rel, "..") {
+      appendUnique(strings.TrimPrefix(normalizeBoundaryPath(rel), "./"))
     }
   }
-  parts := strings.Split(normalized, "/")
-  for i := 1; i < len(parts); i++ {
-    candidates = append(candidates, strings.Join(parts[i:], "/"))
+  for offset := 0; ; {
+    idx := strings.IndexByte(trimmed[offset:], '/')
+    if idx < 0 {
+      break
+    }
+    offset += idx + 1
+    if offset < len(trimmed) {
+      appendUnique(trimmed[offset:])
+    }
   }
-  return uniqueBoundaryStrings(candidates)
+  return candidates
 }
 
 func boundaryElementRoot(pattern, matched string) string {
-  pattern = strings.TrimPrefix(normalizeBoundaryPath(pattern), "./")
+  return boundaryElementRootNormalized(strings.TrimPrefix(normalizeBoundaryPath(pattern), "./"), matched)
+}
+
+func boundaryElementRootNormalized(pattern, matched string) string {
   wildcard := len(pattern)
   for _, token := range []string{"*", "?"} {
     if idx := strings.Index(pattern, token); idx >= 0 && idx < wildcard {

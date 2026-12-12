@@ -118,6 +118,7 @@ export namespace WatchTopologyWorkerProtocol {
     | { id: number; ok: false; error: unknown }
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
     | { event: "topology"; membershipRevision: number }
+    | { event: "debug"; text: string }
     | { event: "error"; location: string; error: unknown }
     | { event: "roots" | "unavailable"; roots: readonly string[] };
 }

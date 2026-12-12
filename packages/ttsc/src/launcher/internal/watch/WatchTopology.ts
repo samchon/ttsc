@@ -484,7 +484,7 @@ export class WatchTopology {
           process.env.TTSC_WATCH_DEBUG_INPUTS &&
           (root !== undefined || !reuse)
         )
-          process.stdout.write(
+          this.writeDebug(
             root !== undefined
               ? `[ttsc:debug] compiler membership reported ${JSON.stringify({ project: project.path, files: root.length })}\n`
               : `[ttsc:debug] compiler listing ${JSON.stringify(project.path)}\n`,
@@ -575,7 +575,7 @@ export class WatchTopology {
       const removed = [...this.files.keys()].filter(
         (key) => !next.files.has(key),
       );
-      process.stdout.write(
+      this.writeDebug(
         `[ttsc:debug] compiler topology changed ${JSON.stringify({
           added: added.length,
           removed: removed.length,
@@ -805,7 +805,7 @@ export class WatchTopology {
       reloadInput,
       this.projectInputIdentities(),
     );
-    reportProjectInputDecision({
+    this.reportProjectInputDecision({
       source: "compiler-membership",
       ...reloadInput,
       reload,
@@ -1538,7 +1538,7 @@ export class WatchTopology {
     }
     if (plan.refresh || this.observeCreatedDirectories(plan.observe ?? [])) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
-        process.stdout.write(
+        this.writeDebug(
           `[ttsc:debug] compiler directory refresh ${JSON.stringify({ location, changed: changed ?? null })}\n`,
         );
       refreshes.push({ changed, location });
@@ -2675,7 +2675,7 @@ export class WatchTopology {
         (reconciledChange === undefined ||
           this.isProjectInputCompilerOutput(reconciledChange, identities) ===
             false);
-      reportProjectInputDecision({
+      this.reportProjectInputDecision({
         source: "project-input",
         location,
         namedChange: changed ?? null,
@@ -3089,6 +3089,17 @@ export class WatchTopology {
       pluginSourceCovers(input, resolved, "entry"),
     );
   }
+  private writeDebug(text: string): void {
+    if (this.callbacks.onDebug !== undefined) this.callbacks.onDebug(text);
+    else process.stdout.write(text);
+  }
+
+  private reportProjectInputDecision(decision: Record<string, unknown>): void {
+    if (!process.env.TTSC_WATCH_DEBUG_INPUTS) return;
+    this.writeDebug(
+      `[ttsc:debug] project-input decision ${JSON.stringify(decision)}\n`,
+    );
+  }
 }
 
 type WatchTopologyOptions = Pick<
@@ -3110,6 +3121,7 @@ type WatchTopologyOptions = Pick<
 };
 
 type WatchTopologyCallbacks = {
+  onDebug?(text: string): void;
   onError(location: string, error: unknown): void;
   onInputChange(change: WatchInputChange): void;
   onProjectInputWatchUnavailable?(roots: readonly string[]): void;
@@ -4445,15 +4457,4 @@ function watcherRegistrationPath(location: string): string {
     // its declared spelling than not watched at all.
     return location;
   }
-}
-
-/**
- * Report the actual decision inputs, without additional filesystem
- * observations.
- */
-function reportProjectInputDecision(decision: Record<string, unknown>): void {
-  if (!process.env.TTSC_WATCH_DEBUG_INPUTS) return;
-  process.stdout.write(
-    `[ttsc:debug] project-input decision ${JSON.stringify(decision)}\n`,
-  );
 }
