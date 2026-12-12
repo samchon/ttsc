@@ -111,6 +111,12 @@ func (g *residentProgramGraph) update(current *shimcompiler.Program, structureRe
     return affectedFileSet{}
   }
 
+  if structureReused && g.lastProgram != nil {
+    if affected, ok := g.updateReused(current); ok {
+      return affected
+    }
+  }
+
   prevFiles := g.filesByPath
   prevGlobals := g.globalFiles
   prevForward := g.forwardDeps
@@ -155,39 +161,6 @@ func (g *residentProgramGraph) update(current *shimcompiler.Program, structureRe
     }
   }
 
-  // Fast path: UpdateProgram reused the exact project structure and no file
-  // changed at all (for example a no-op save).
-  if len(changedPaths) == 0 && structureReused {
-    g.lastProgram = current
-    g.structureChanged = false
-    return affectedFileSet{}
-  }
-
-  // Update forward and reverse dependency edges.
-  if structureReused {
-    // Structure was reused: only edited files can have changed outgoing edges,
-    // and no files were added or removed. Update only changedPaths in place.
-    nextGlobals := prevGlobals
-    for path := range changedPaths {
-      file := nextFiles[path]
-      if file == nil {
-        delete(nextGlobals, path)
-        g.setForwardDeps(path, nil)
-        continue
-      }
-      nextGlobals[path] = globalinputs.AffectsProgramWideTypes(file)
-      g.setForwardDeps(path, sortedReferencedPaths(current, file))
-    }
-    g.lastProgram = current
-    g.structureChanged = false
-    g.filesByPath = nextFiles
-    g.globalFiles = nextGlobals
-    if globalImpact {
-      return allFilesAffected()
-    }
-    return g.collectReverseClosure(changedPaths, nil)
-  }
-
   // Structure may have changed: rebuild the full graph for current and detect
   // any unchanged file whose resolved references changed.
   g.rebuildFull(current, nextFiles)
@@ -208,6 +181,49 @@ func (g *residentProgramGraph) update(current *shimcompiler.Program, structureRe
     return affectedFileSet{}
   }
   return g.collectReverseClosure(changedPaths, prevReverse)
+}
+
+// UpdateProgram replaces sources in place when it reuses the structure.
+// Compare pointers across the entire batch, including supplemental files.
+// Validate all replacements before mutating the index so a changed layout
+// can still take the full comparison path with the original graph (#2118).
+func (g *residentProgramGraph) updateReused(current *shimcompiler.Program) (affectedFileSet, bool) {
+  previous, files := g.lastProgram.SourceFiles(), current.SourceFiles()
+  if len(previous) != len(files) {
+    return affectedFileSet{}, false
+  }
+  replacements := make(map[shimtspath.PathKey]*shimast.SourceFile)
+  for i, file := range files {
+    old := previous[i]
+    if old == file {
+      continue
+    }
+    if old == nil || file == nil || old.FileName() != file.FileName() {
+      return affectedFileSet{}, false
+    }
+    path := shimcompiler.ProgramPathKey(current, file.FileName())
+    if g.filesByPath[path] != old {
+      return affectedFileSet{}, false
+    }
+    replacements[path] = file
+  }
+  g.lastProgram = current
+  if len(replacements) == 0 {
+    return affectedFileSet{}, true
+  }
+  globalImpact := false
+  changed := make(map[shimtspath.PathKey]struct{}, len(replacements))
+  for path, file := range replacements {
+    changed[path] = struct{}{}
+    globalImpact = globalImpact || g.globalFiles[path]
+    g.filesByPath[path] = file
+    g.globalFiles[path] = globalinputs.AffectsProgramWideTypes(file)
+    g.setForwardDeps(path, sortedReferencedPaths(current, file))
+  }
+  if globalImpact {
+    return allFilesAffected(), true
+  }
+  return g.collectReverseClosure(changed, nil), true
 }
 
 func (g *residentProgramGraph) rebuildFull(
@@ -239,6 +255,9 @@ func (g *residentProgramGraph) rebuildFull(
 }
 
 func (g *residentProgramGraph) setForwardDeps(owner shimtspath.PathKey, next []shimtspath.PathKey) {
+  if slices.Equal(g.forwardDeps[owner], next) {
+    return
+  }
   for _, oldTarget := range g.forwardDeps[owner] {
     if importers := g.reverseDeps[oldTarget]; importers != nil {
       delete(importers, owner)
@@ -262,17 +281,15 @@ func (g *residentProgramGraph) setForwardDeps(owner shimtspath.PathKey, next []s
   }
 }
 
-// collectReverseClosure runs reverse BFS over the current reverse edges (and
+// collectReverseClosure expands the caller's seed set over current edges (and
 // optionally the previous generation's reverse edges so files whose deleted
 // dependency disappeared are still visited).
 func (g *residentProgramGraph) collectReverseClosure(
-  seeds map[shimtspath.PathKey]struct{},
+  visited map[shimtspath.PathKey]struct{},
   prevReverse map[shimtspath.PathKey]map[shimtspath.PathKey]struct{},
 ) affectedFileSet {
-  visited := make(map[shimtspath.PathKey]struct{}, len(seeds))
-  queue := make([]shimtspath.PathKey, 0, len(seeds))
-  for path := range seeds {
-    visited[path] = struct{}{}
+  queue := make([]shimtspath.PathKey, 0, len(visited))
+  for path := range visited {
     queue = append(queue, path)
   }
   for len(queue) > 0 {

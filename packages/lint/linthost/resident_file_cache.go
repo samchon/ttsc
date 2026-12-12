@@ -154,23 +154,14 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
 
 // prune drops any cached entry whose *ast.SourceFile is no longer part of the
 // active Program so edited or removed files cannot accumulate across cycles.
-func (c *residentFileLintCache) prune(live []*shimast.SourceFile) {
+func (c *residentFileLintCache) prune(live map[*shimast.SourceFile]struct{}) {
   if c == nil {
     return
   }
   c.mu.Lock()
   defer c.mu.Unlock()
-  if len(c.entries) == 0 {
-    return
-  }
-  keep := make(map[*shimast.SourceFile]struct{}, len(live))
-  for _, file := range live {
-    if file != nil {
-      keep[file] = struct{}{}
-    }
-  }
   for file := range c.entries {
-    if _, ok := keep[file]; !ok {
+    if _, ok := live[file]; !ok {
       delete(c.entries, file)
     }
   }

@@ -6432,22 +6432,26 @@ type configMatchContext struct {
 }
 
 func (c *configMatchContext) resolveFile(fileName string) string {
-  if c != nil && c.fileName == fileName {
-    if !c.fileResolved {
-      file := fileName
-      if abs, err := filepath.Abs(file); err == nil {
-        file = abs
-      }
-      c.fileReal = realProjectPath(file)
-      c.fileResolved = true
-    }
+  current := c != nil && c.fileName == fileName
+  if current && c.fileResolved {
     return c.fileReal
   }
   file := fileName
   if abs, err := filepath.Abs(file); err == nil {
     file = abs
   }
-  return realProjectPath(file)
+  var resolved string
+  if current && c.memo != nil {
+    resolved = c.memo.freshPhysicalPaths[file]
+  }
+  if resolved == "" {
+    resolved = realProjectPath(file)
+  }
+  if current {
+    c.fileReal = resolved
+    c.fileResolved = true
+  }
+  return resolved
 }
 
 func (c *configMatchContext) resolveBase(baseDir string) string {

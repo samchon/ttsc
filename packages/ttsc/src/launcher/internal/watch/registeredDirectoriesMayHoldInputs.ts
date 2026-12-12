@@ -51,7 +51,7 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names decide nothing; an untracked readable file or a link changed since the read always answers that a listing is needed.
  * @evidence contracts/common.md#meaningful-documentation The comment states the registration window, which subdirectories each backend reaches, which entries matter and which doubts answer conservatively.
  * @evidence contracts/portability.md#os-neutral-implementation Directory entries and entry times come from Node's native calls on every platform; links and unknown kinds are judged by their own time and never followed.
- * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and each subdirectory it enters once, and stats only readable files, links and, under a per-directory backend, the subdirectories it may enter; that backend enters only subdirectories changed since the read, and below unwatched subdirectories the walk stops at 1,024 entries.
+ * @evidence contracts/performance.md#efficient-algorithms The walk reads each registered directory and each subdirectory it enters once, and stats only unknown readable files, unknown links and, under a per-directory backend, the subdirectories it may enter; that backend enters only subdirectories changed since the read, and below unwatched subdirectories the walk stops at 1,024 entries.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each registration inspects the entries on disk after it, which no earlier answer describes.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The answer is a boolean; enumeration handles close inside each native call.
  */
@@ -114,7 +114,9 @@ export function registeredDirectoriesMayHoldInputs(input: {
       }
       if (entry.isFile() && !input.readable(location)) continue;
       if (current.unwatched && ++walked > MAX_UNWATCHED_ENTRIES) return true;
-      if (changedSinceRead(location) && !input.known(location)) return true;
+      // The caller already reconciled tracked files. Only an unknown entry
+      // can expose missing membership, whatever its timestamp (#2118).
+      if (!input.known(location) && changedSinceRead(location)) return true;
     }
   }
   return false;

@@ -12,7 +12,8 @@ import (
 // and resident file cache reuses pure-AST boundary dependencies cleanly.
 //
 //  1. Compare elementsKey across distinct rule option payloads with identical vs altered elements.
-//  2. Resolve a relative import across two cycles separated by file creation on disk.
+//  2. Resolve a relative import across two cycles and check that the compiler
+//     and filesystem spellings of the target share one classification.
 //  3. Verify resident file cache retains resolved config and AST cache and prunes retired files.
 //
 // @evidence contracts/testing.md#behavioral-verification Exercises compileBoundaryElements, resolveBoundaryImportCached with cycleMemo, and Engine.runFileWithCache with residentFileLintCache.
@@ -90,6 +91,11 @@ func TestBoundariesCycleMemoAndSharedElementsClassification(t *testing.T) {
   resolvedPath, ok := resolveBoundaryImportCached(ctx2, srcA, "../shared/helper")
   if !ok || filepath.Clean(resolvedPath) != filepath.Clean(target) {
     t.Fatalf("cycle 2 did not observe newly created target: ok=%v path=%q want=%q", ok, resolvedPath, target)
+  }
+  native := classifyBoundaryFileCached(ctx2, decA.compiled, resolvedPath)
+  compiler := classifyBoundaryFileCached(ctx2, decB.compiled, filepath.ToSlash(target))
+  if native == nil || native.Type != "shared" || compiler != native {
+    t.Fatal("the same target was classified separately for compiler and native separators")
   }
 
   // Verify residentFileLintCache retains resolved config and astCache and prunes cleanly.

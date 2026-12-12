@@ -14,21 +14,21 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the refresh after a build costs no work of the program's size when
- * the build reported the same membership (samchon/ttsc#1974).
+ * Verifies equal compiler reports avoid repeated directory probes without
+ * hiding changes to the caller's array (samchon/ttsc#1974).
  *
  * Each rebuild mapped every reported file to a path key again, which probed the
  * case policy of every program directory, and listed each referenced project
  * with a compiler process.
  *
- * 1. Refresh with a report equal to the last membership, and assert no listing and
- *    no case probe of a directory below the sources.
- * 2. Report a member more, and assert its edit is heard.
+ * 1. Report the same member with compiler separators. Expect no new probes or
+ *    repeated project root publication.
+ * 2. Extend the same report array and check that the new member is watched.
  * 3. Edit a source of the referenced project, and assert the next refresh lists
  *    that project alone and watches what it gained.
  * 4. Change the selection, and assert the referenced project is listed again.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects; listings and case probes counted through its supplied operations, and reported input changes, are the observed behavior.
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects; listings, root publications and case probes counted through its supplied operations, and reported input changes, are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which membership moved, so the listing counts, the absent probes and the heard edits are authored from it.
  * @evidence contracts/testing.md#distinguishing-cases An equal report, a report with one member more, an edited referenced source and a changed selection are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
@@ -61,6 +61,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
   const libraryMembers = [shared];
   const listed: string[] = [];
   let probes: string[] = [];
+  let publications = 0;
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
@@ -76,6 +77,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
         throw error;
       },
       onInputChange: (change) => changes.push(change),
+      onProjectInputWatchRoots: () => ++publications,
       onTopologyChange: () => undefined,
     },
     recorder.openDirectoryWatch,
@@ -84,7 +86,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     (project) => {
       const name = path.basename(path.dirname(project.path));
       listed.push(name);
-      return name === "lib" ? [...libraryMembers] : [main];
+      return name === "lib" ? libraryMembers : [main];
     },
     (operations) => {
       const observe = createCaseSensitivityObservations(operations);
@@ -111,9 +113,24 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
   try {
     topology.refresh(false, [main]);
     await settleWatchEvents();
+    topology.setProjectInputs({
+      root,
+      files: [write("data.txt", "data")],
+      globs: [],
+    });
+    await topology.whenIdle();
+    const registered = publications;
+    assert.ok(registered > 0);
 
-    // 1. An equal report keeps the topology.
-    await refresh([main]);
+    // 1. The compiler host uses slashes even after a native listing on Windows.
+    const report = [main.split(path.sep).join("/")];
+    await refresh(report);
+    await refresh(report);
+    assert.equal(
+      publications,
+      registered,
+      "stable project roots stay registered",
+    );
     assert.equal(listed.length, 0);
     assert.deepEqual(
       probes.filter((directory) =>
@@ -124,7 +141,12 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     );
 
     // 2. A moved report is applied.
-    await refresh([main, added]);
+    report.push(added);
+    await refresh(report);
+    assert.ok(
+      publications > registered,
+      "new membership reconciles project roots",
+    );
     assert.equal(listed.length, 0);
     assert.ok(await heard(added), "the gained member is watched");
 

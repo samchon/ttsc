@@ -13,7 +13,6 @@ import (
   "slices"
   "sort"
   "strings"
-  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -29,80 +28,6 @@ var missingOptionalWorkspaceDigest = func() string {
   sum := sha256.Sum256([]byte("missing\x00"))
   return hex.EncodeToString(sum[:])
 }()
-
-// siblingLintState holds the resident rule/engine memo, per-file lint cache,
-// and whole-sibling result cache for one reached sibling workspace package.
-type siblingLintState struct {
-  rules            residentRuleCache
-  engine           *Engine
-  engineGeneration uint64
-  engineSerial     bool
-  engineCwd        string
-  engineBuilds     int
-  fileCache        residentFileLintCache
-
-  cachedEngine   *Engine
-  cachedFiles    []*shimast.SourceFile
-  cachedFindings []*Finding
-  cachedUnknown  []string
-  cachedValid    bool
-  wholeHits      atomic.Int64
-}
-
-func (s *siblingLintState) clear() {
-  if s == nil {
-    return
-  }
-  s.resetEngine()
-}
-
-func (s *siblingLintState) resetEngine() {
-  if s == nil {
-    return
-  }
-  s.engine = nil
-  s.engineGeneration = 0
-  s.fileCache.clear()
-  s.clearWholeCache()
-}
-
-func (s *siblingLintState) clearWholeCache() {
-  s.cachedEngine = nil
-  s.cachedFiles = nil
-  s.cachedFindings = nil
-  s.cachedUnknown = nil
-  s.cachedValid = false
-}
-
-func (s *siblingLintState) invalidateTypeFindings() {
-  if s == nil {
-    return
-  }
-  s.fileCache.invalidateTypeFindings()
-  s.clearWholeCache()
-}
-
-func (s *siblingLintState) prune(live []*shimast.SourceFile) {
-  if s == nil {
-    return
-  }
-  s.fileCache.prune(live)
-  if !s.cachedValid || len(s.cachedFiles) == 0 {
-    return
-  }
-  keep := make(map[*shimast.SourceFile]struct{}, len(live))
-  for _, file := range live {
-    if file != nil {
-      keep[file] = struct{}{}
-    }
-  }
-  for _, file := range s.cachedFiles {
-    if _, ok := keep[file]; !ok {
-      s.clearWholeCache()
-      return
-    }
-  }
-}
 
 func (s *siblingLintState) canReuseWholeSibling(
   engine *Engine,
@@ -371,20 +296,26 @@ func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolv
   }
   state := ruleConfigState(resolver)
   for _, dep := range state.dependencies {
-    switch dep.Kind {
-    case configDependencyFile:
-      if len(dep.Digest) == 64 {
-        consulted.record(dep.Path, "sha256:"+dep.Digest, true)
-      }
-    case configDependencyOptionalFile:
+    if dep.Kind == configDependencyOptionalFile {
       switch {
       case dep.Digest == missingOptionalWorkspaceDigest:
         consulted.record(dep.Path, "missing", false)
+        continue
       case dep.Digest == observedDirectoryDigest:
         consulted.record(dep.Path, "directory", false)
-      case len(dep.Digest) == 64:
-        consulted.record(dep.Path, "sha256:"+dep.Digest, true)
+        continue
       }
+    } else if dep.Kind != configDependencyFile {
+      continue
+    }
+    if len(dep.Digest) == 64 {
+      // Bind the digest to the target consumed by the config loader, even
+      // if a directory link moved before the watch response was assembled.
+      physical := ""
+      if dep.IdentityStable && dep.Realpath != nil && filepath.IsAbs(*dep.Realpath) {
+        physical = filepath.Clean(*dep.Realpath)
+      }
+      consulted.recordWithPhysical(dep.Path, "sha256:"+dep.Digest, true, physical)
     }
   }
 }

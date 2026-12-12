@@ -258,6 +258,9 @@ type Context struct {
 // and discarded on return, so no cross-cycle staleness is possible.
 type cycleMemo struct {
   values sync.Map
+  // Only a physical index created in this cycle can answer config matches.
+  // Selection populates it before parallel file rules start.
+  freshPhysicalPaths map[string]string
 }
 
 func (c *Context) cycleValue(key any) (any, bool) {
