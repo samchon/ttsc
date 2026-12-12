@@ -80,7 +80,7 @@ import { watchDirectory } from "./watchDirectory";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain membership authority, plugin fingerprinting, publication races, physical registration and public lifecycle operations following the documentation skill. Parameters identify each supplied operation and native default beside the constructor. Project-input attribution: Native paragraphs explain stale attention, directory causality, accompanying resolution digests and unselected immediate entries.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
- * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
+ * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
  */
@@ -360,7 +360,7 @@ export class WatchTopology {
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
    * @evidence contracts/performance.md#reuse-equivalent-work Matching build reports retain healthy project subscriptions. Registration failures and uncovered roots keep the retry path. New compiler files share up to four concurrent readers (#2118). Initial reports classify only edits after the read and preserve independent project baselines. Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The latest listing retains native paths, fully rooted report spellings and a lazy ownership set per project. Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
   public refresh(
     notify: boolean,
@@ -452,7 +452,7 @@ export class WatchTopology {
     let reported =
       programFiles === undefined || programFiles.length === 0
         ? undefined
-        : programFiles.map((file) => path.resolve(file));
+        : programFiles;
     const built = reported !== undefined;
     let rootProject = true;
     // Whether the report answers a root project nothing listed: its first
@@ -535,21 +535,44 @@ export class WatchTopology {
             : listed
               ? Date.now()
               : last?.since;
-        const inputs =
-          root !== undefined
-            ? root
-            : reuse
-              ? last!.inputs
-              : this.getCompilerInputs(project, options);
+        // Reuse native spellings only for an identical, fully rooted report.
+        // A drive-relative or current-drive path can resolve differently on
+        // the next build. Snapshot the caller's array before retaining it.
+        let spellings: readonly string[] | undefined;
+        let inputs: string[];
+        if (root !== undefined) {
+          if (
+            last?.spellings !== undefined &&
+            arraysEqual(last.spellings, root)
+          ) {
+            inputs = last.inputs;
+          } else {
+            inputs = root.map((file) => path.resolve(file));
+            if (arraysEqual(root, inputs)) spellings = inputs;
+            else if (
+              root.every((file) =>
+                path.sep === "/"
+                  ? path.isAbsolute(file)
+                  : /^[a-z]:[\\/]/i.test(file),
+              )
+            )
+              spellings = root.slice();
+          }
+        } else if (reuse) inputs = last!.inputs;
+        else inputs = this.getCompilerInputs(project, options).slice();
+        // A native listing after registration can confirm the same membership
+        // without repeating the compiler's original slash spelling.
         if (
-          root === undefined &&
-          !reuse &&
-          !first &&
-          (last === undefined || !arraysEqual(last.inputs, inputs))
-        )
-          referencedMoved = true;
+          last !== undefined &&
+          (inputs === last.inputs || arraysEqual(last.inputs, inputs))
+        ) {
+          inputs = last.inputs;
+          spellings ??= last.spellings;
+        } else if (listed && !first) referencedMoved = true;
         listings.set(project.path, {
           inputs,
+          spellings,
+          inputSet: inputs === last?.inputs ? last.inputSet : undefined,
           question,
           selection,
           ...(since === undefined ? {} : { since }),
@@ -3456,8 +3479,9 @@ type WatchTopologyCallbacks = {
 
 type ResolvedWatchTopology = {
   analysisOnly: boolean;
-  /** Everything the maps were resolved from; `undefined` is never equal. */
-  basis: string | undefined;
+  /** Selection and options, with ordered input snapshots compared separately. */
+  basis: string;
+  inputs: readonly string[][];
   /** Suffixes the selected configs' content mappers admit, in lower case. */
   mapped: string[];
   directories: Map<string, string>;
@@ -3517,8 +3541,10 @@ function compilerEntryChangedAt(location: string): number | undefined {
 }
 
 type CompilerListing = {
-  /** The reader's own array, which the topology never mutates. */
+  /** Immutable snapshot shared across equal listings. */
   inputs: string[];
+  /** Fully rooted compiler spellings before native separator normalization. */
+  spellings?: readonly string[];
   /** Lazily built set of `inputs` for O(1) ownership checks. */
   inputSet?: Set<string>;
   question: string;
@@ -3590,28 +3616,33 @@ function resolveWatchTopology(
     pinCompilerProject: selection.projectGuard.length !== 0,
   };
   let analysisOnly = options.emit === false;
-  let basis: string | undefined;
-  let mapped: string[] = [];
+  // A positional file is emitted by building its whole project, so the
+  // project's Program and references are its inputs as in project mode, as
+  // tsc's watch of a file follows its imports.
+  const projects = readReferencedProjects(selection.project, identities);
+  const inspected = watchCompilerOptions(selection, options);
+  const inputs = projects.map((project) => {
+    const compilerInputs = getCompilerInputs(project, options);
+    CompilerProjectSelection.assertCurrent(selection);
+    return compilerInputs;
+  });
+  const mapped = contentMapperSuffixes(projects);
+  const basis = JSON.stringify([options, projects, inspected, mapped]);
+  // Equal listings share their arrays. Keep the project order without
+  // serializing every source path on every warm build (#2118).
+  if (
+    previous?.basis === basis &&
+    inputs.every((files, i) => files === previous.inputs[i])
+  )
+    return previous;
   const files = new Map<string, string>();
   const fixedOutputFiles = new Map<string, string>();
   const outputFiles = new Map<string, string>();
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
   const roots: string[] = [];
-  // A positional file is emitted by building its whole project, so the
-  // project's Program and references are its inputs as in project mode, as
-  // tsc's watch of a file follows its imports.
-  const projects = readReferencedProjects(selection.project, identities);
-  const memberships = projects.map((project) => {
-    const inspected = watchCompilerOptions(selection, options);
-    const compilerInputs = getCompilerInputs(project, options);
-    CompilerProjectSelection.assertCurrent(selection);
-    return { compilerInputs, inspected, project };
-  });
-  mapped = contentMapperSuffixes(projects);
-  basis = JSON.stringify([options, memberships, mapped]);
-  if (previous?.basis === basis) return previous;
-  for (const { compilerInputs, inspected, project } of memberships) {
+  for (const [index, project] of projects.entries()) {
+    const compilerInputs = inputs[index]!;
     if (project === projects[0]) {
       analysisOnly = watchTopologyAnalysisOnly(inspected.options, project);
     }
@@ -3670,6 +3701,7 @@ function resolveWatchTopology(
   return {
     analysisOnly,
     basis,
+    inputs,
     mapped,
     directories: collectTopologyDirectories(files.values(), roots, identities),
     files,

@@ -14,8 +14,8 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the refresh after a build costs no work of the program's size when
- * the build reported the same membership (samchon/ttsc#1974).
+ * Verifies equal compiler reports avoid repeated directory probes without
+ * hiding changes to the caller's array (samchon/ttsc#1974).
  *
  * Each rebuild mapped every reported file to a path key again, which probed the
  * case policy of every program directory, and listed each referenced project
@@ -23,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Report the same member with compiler separators. Expect no new probes or
  *    repeated project root publication.
- * 2. Report a member more, and assert its edit is heard.
+ * 2. Extend the same report array and check that the new member is watched.
  * 3. Edit a source of the referenced project, and assert the next refresh lists
  *    that project alone and watches what it gained.
  * 4. Change the selection, and assert the referenced project is listed again.
@@ -86,7 +86,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     (project) => {
       const name = path.basename(path.dirname(project.path));
       listed.push(name);
-      return name === "lib" ? [...libraryMembers] : [main];
+      return name === "lib" ? libraryMembers : [main];
     },
     (operations) => {
       const observe = createCaseSensitivityObservations(operations);
@@ -123,7 +123,9 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     assert.ok(registered > 0);
 
     // 1. The compiler host uses slashes even after a native listing on Windows.
-    await refresh([main.split(path.sep).join("/")]);
+    const report = [main.split(path.sep).join("/")];
+    await refresh(report);
+    await refresh(report);
     assert.equal(
       publications,
       registered,
@@ -139,7 +141,8 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     );
 
     // 2. A moved report is applied.
-    await refresh([main, added]);
+    report.push(added);
+    await refresh(report);
     assert.ok(
       publications > registered,
       "new membership reconciles project roots",

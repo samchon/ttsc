@@ -694,7 +694,7 @@ function runWatch(
   let closed = false;
   let active: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
-  let rerun = false;
+  let rerunRequestedAt: number | undefined;
   let timer: NodeJS.Timeout | null = null;
   const settlement = new WatchSettlement();
   let completedBuilds = 0;
@@ -882,12 +882,8 @@ function runWatch(
         running = false;
       }
     }
-    if (rerun) {
-      rerun = false;
-      // The changes that asked for it are already pending; adding an unnamed
-      // one would make a delegated-only cycle a root one.
-      if (!closed) schedule();
-    }
+    // Scheduling the pending batch preserves delegated-only changes.
+    if (!closed && rerunRequestedAt !== undefined) schedule();
     settlement.changed();
   };
   const trigger = (change?: WatchInputChange, reload = false) => {
@@ -908,10 +904,13 @@ function runWatch(
     // The first build drains notifications delivered before the refresh reply.
     if (!started) return;
     if (running) {
-      rerun = true;
+      rerunRequestedAt ??= performance.now();
       return;
     }
-    timer = scheduleWatchBuild(timer, startRun);
+    const elapsed =
+      rerunRequestedAt === undefined ? 0 : performance.now() - rerunRequestedAt;
+    rerunRequestedAt = undefined;
+    timer = scheduleWatchBuild(timer, startRun, elapsed);
   };
 
   const close = (): Promise<void> => {
@@ -1081,7 +1080,12 @@ function runWatch(
             await topology?.whenIdle();
             await workspace?.whenIdle();
             if (closed) throw new Error("ttsc: watch closed before settling");
-            return started && !running && !rerun && timer === null;
+            return (
+              started &&
+              !running &&
+              rerunRequestedAt === undefined &&
+              timer === null
+            );
           },
           async () => {
             if (process.connected && process.send !== undefined)
@@ -1106,10 +1110,7 @@ function runWatch(
   const startRun = () => {
     timer = null;
     if (closed || !started) return;
-    if (running) {
-      rerun = true;
-      return;
-    }
+    if (running) return schedule();
     running = true;
     active = runOnce();
     void active.catch((error: unknown) => {
