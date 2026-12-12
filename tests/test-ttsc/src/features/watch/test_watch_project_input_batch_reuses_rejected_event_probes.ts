@@ -16,13 +16,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies unrelated writes share project input probes only within a batch.
  *
- * 1. Deliver several unrelated edits together and count identity transactions.
- * 2. Repeat in another turn and require fresh observations.
+ * 1. Deliver unrelated edits and require no probes in a missing input's directory.
+ * 2. Repeat in another turn with fresh observations and the same declarations.
  * 3. Mix a tracked edit into the burst and check its delivery.
+ * 4. Create the missing input and deliver a content event for it.
  *
  * @evidence contracts/testing.md#behavioral-verification Recorded directory notifications reach the topology's project input filters and its supplied native observation factory.
- * @evidence contracts/testing.md#independent-expectations Unrelated names need one declaration view per poll. Only the authored data edit can change the input.
- * @evidence contracts/testing.md#distinguishing-cases Multiple names share one quiet batch. Another turn needs another observation. A tracked file must still notify.
+ * @evidence contracts/testing.md#independent-expectations Each poll needs fresh native observations but the same declaration spellings. The tracked edit and the later creation each change one named input.
+ * @evidence contracts/testing.md#distinguishing-cases An unrelated file shares its basename with a reload input. Neither it nor two other names require probing a missing input. Edits and creation still notify.
  * @evidence contracts/testing.md#execution-ownership This watch unit uses temporary files with recorded subscriptions and no compiler.
  */
 export async function test_watch_project_input_batch_reuses_rejected_event_probes(): Promise<void> {
@@ -30,6 +31,13 @@ export async function test_watch_project_input_batch_reuses_rejected_event_probe
     TestProject.tmpdir("ttsc-project-burst-"),
   );
   const data = path.join(root, "data.txt");
+  fs.writeFileSync(path.join(root, "tsconfig.json"), "{}");
+  const other = path.join(root, "other");
+  fs.mkdirSync(other);
+  const missing = path.join(other, "package.json");
+  const config = path.join(root, "config", "a.ts");
+  fs.mkdirSync(path.dirname(config));
+  fs.writeFileSync(config, "export {};");
   fs.writeFileSync(data, "before");
   const unrelated = ["a.ts", "b.ts", "c.ts"].map((name) =>
     path.join(root, name),
@@ -38,6 +46,7 @@ export async function test_watch_project_input_batch_reuses_rejected_event_probe
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const changes: WatchInputChange[] = [];
   let observations = 0;
+  const probes: string[] = [];
   const topology = new WatchTopology(
     {
       cwd: root,
@@ -58,18 +67,36 @@ export async function test_watch_project_input_batch_reuses_rejected_event_probe
     () => [],
     (operations) => {
       ++observations;
-      return createCaseSensitivityObservations(operations);
+      const observe = createCaseSensitivityObservations(operations);
+      return (directory) => {
+        probes.push(directory);
+        return observe(directory);
+      };
     },
   );
   try {
-    topology.setProjectInputs({ files: [data], globs: [], root });
+    let reads = 0;
+    const files = [data, missing];
+    topology.setProjectInputs({
+      get files() {
+        ++reads;
+        return files;
+      },
+      reloadFiles: [config],
+      globs: [],
+      root,
+    });
     await settleWatchEvents();
     observations = 0;
+    probes.length = 0;
+    const published = reads;
     for (const expected of [1, 2]) {
       for (const file of unrelated)
         deliverWatchEvent(recorder.watchers, file, "change");
       await settleWatchEvents();
       assert.equal(observations, expected);
+      assert.equal(reads, published, "reuse the published declarations");
+      assert.ok(!probes.includes(other), "no unrelated missing-file probe");
       assert.deepEqual(changes, []);
     }
     fs.writeFileSync(data, "after");
@@ -77,6 +104,11 @@ export async function test_watch_project_input_batch_reuses_rejected_event_probe
       deliverWatchEvent(recorder.watchers, file, "change");
     await settleWatchEvents();
     assert.deepEqual(changes, [{ kind: "project", path: data }]);
+    changes.length = 0;
+    fs.writeFileSync(missing, "{}");
+    deliverWatchEvent(recorder.watchers, missing, "change");
+    await topology.whenIdle();
+    assert.ok(changes.some((change) => change.path === missing));
   } finally {
     topology.close();
   }

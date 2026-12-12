@@ -236,6 +236,8 @@ export class WatchTopology {
     WatchFileSnapshot.Stamp
   >();
   private projectInputMatches = new Map<string, string>();
+  private projectInputNames: Map<string, string[]> | null | undefined;
+  private readonly declarationSpellings = new Map<string, string[]>();
   private projectInputGlobKeys = new Set<string>();
   private projectInputs: ITtscProjectInputSnapshot = {
     files: [],
@@ -252,6 +254,7 @@ export class WatchTopology {
     root: "",
   };
   private projectInputRecoveryScheduled = false;
+  private projectInputWatchersReady = false;
   private projectInputPostRegistrationReconciliationScheduled = false;
   private projectInputRejectedWatchRoots = new Set<string>();
   private projectInputRequiredWatchRoots = new Map<string, string>();
@@ -354,7 +357,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
-   * @evidence contracts/performance.md#reuse-equivalent-work New compiler files share up to four concurrent readers (#2118). Initial reports classify only edits after the read and preserve independent project baselines. Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work Matching build reports retain healthy project subscriptions. Registration failures and uncovered roots keep the retry path. New compiler files share up to four concurrent readers (#2118). Initial reports classify only edits after the read and preserve independent project baselines. Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
   public refresh(
@@ -558,6 +561,7 @@ export class WatchTopology {
       // same membership under the same selection resolves to the same keys.
       built ? this.resolved : undefined,
     );
+    const sameTopology = this.resolved === next;
     this.resolved = next;
     this.compilerListings = listings;
     // Every project was just listed or answered by a report read after the
@@ -665,7 +669,11 @@ export class WatchTopology {
     const fileWatcherRegistered = this.syncFileWatchers();
     const directoryWatcherRegistered = this.syncDirectoryWatchers();
     this.syncExtraWatchers();
-    this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
+    // Only a matching Program report can reuse the resolved topology.
+    // Publications and admitted project events reconcile their own roots.
+    // A failed registration or backend error still needs the next retry.
+    if (!sameTopology || !this.projectInputWatchersReady)
+      this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
     // The report that re-resolves membership inspects what the registration
     // it answers covered; a listing in its place read those directories.
     const inspectAwaited =
@@ -1018,8 +1026,8 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose and helper paragraphs explain absent populations, aliases, handoff reconciliation and root ceilings following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Transaction-owned native case observations and physical identities distinguish resolved aliases; unknown case routes both glob interpretations without merging keys, while canonical registration and separate link-entry observation preserve retargets.
    * @evidence contracts/performance.md#efficient-algorithms Publication normalizes native identities and sorts distinct path lists, then compares snapshots and reconciles alias/watch roots. Changed publications enumerate deduplicated physical glob roots, test applicable patterns with pattern/path/native identity costs and fingerprint selected file bytes or sorted immediate directory entries. Parent/case probes, repeated declaration/root admission and backend work add costs beyond file-pattern visits; payloads and traversal depth are uncapped.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal normalized publications reuse content baselines but still reconcile lexical aliases; registration microtasks coalesce equivalent handoff work, and transaction indexes reuse identity and output-overlap decisions within one scan.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Publication prunes retired declaration-owner choices and replaces uncapped match/fingerprint populations. Watcher retirement invokes close without awaiting backend completion, and supplied errors can interrupt cleanup. Weak output-overlap keys do not retain old identity transactions; the current declaration snapshot can borrow caller arrays until replaced or the facade is released.
+   * @evidence contracts/performance.md#reuse-equivalent-work The watch merges declaration spellings once per kind and indexes their components on the first eligible content event. Only matching candidates and reload directories need fresh resolution to reject an unrelated name. Publication and registration handoff discard both caches when they replace declarations. Equal normalized publications reuse content baselines but still reconcile lexical aliases; registration microtasks coalesce equivalent handoff work, and transaction indexes reuse identity and output-overlap decisions within one scan.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The index stores one reference per exact declaration component until the next publication. Publication prunes retired declaration-owner choices and replaces uncapped match/fingerprint populations. Watcher retirement invokes close without awaiting backend completion, and supplied errors can interrupt cleanup. Weak output-overlap keys do not retain old identity transactions; the current declaration snapshot can borrow caller arrays until replaced or the facade is released.
    */
   public setProjectInputs(inputs: ITtscProjectInputSnapshot): void {
     this.beginLexicalTransaction();
@@ -1035,6 +1043,7 @@ export class WatchTopology {
       inputs.declared === undefined
         ? inputs
         : { ...inputs.declared, root: inputs.root };
+    this.resetProjectInputDeclarations();
     if (
       projectInputSnapshotsEqual(
         this.projectInputs,
@@ -1460,6 +1469,7 @@ export class WatchTopology {
           notification.changed,
           false,
           batch,
+          !notification.rename && !notification.gap,
         );
         continue;
       }
@@ -2165,6 +2175,9 @@ export class WatchTopology {
     skipUnobservedProjectInputWatchRoots = false,
   ): void {
     if (this.closed) return;
+    const retryPending =
+      skipUnobservedProjectInputWatchRoots && !this.projectInputWatchersReady;
+    this.projectInputWatchersReady = false;
     const identities = this.projectInputIdentities();
     const desired = new Map<string, string>();
     const required = new Map<string, string>();
@@ -2255,29 +2268,30 @@ export class WatchTopology {
     this.projectInputRequiredWatchRoots = required;
     this.projectInputEntryCoverage = entries.coverage;
     const createdRoots: string[] = [];
-    syncWatchers(
+    const rootsReady = syncWatchers(
       this.projectInputWatchers,
       active,
       (location, key) => {
         const watcher = this.openDirectoryWatch(
           watcherRegistrationPath(location),
           true,
-          (_event, filename) =>
+          (event, filename, gap) =>
             this.deferNotification({
-              gap: false,
+              gap: gap === true,
               lane: "project-input",
               location,
               changed:
                 filename === null
                   ? undefined
                   : path.resolve(location, filename),
-              rename: false,
+              rename: event === "rename",
             }),
         );
         createdRoots.push(key);
         return watcher;
       },
       (location, error) => {
+        this.projectInputWatchersReady = false;
         const key = identities.resolve(location).key;
         const firstFailure = !this.projectInputRejectedWatchRoots.has(key);
         this.projectInputRejectedWatchRoots.add(key);
@@ -2289,6 +2303,8 @@ export class WatchTopology {
       () => this.closed === false,
     );
     if (this.closed) return;
+    this.projectInputWatchersReady =
+      rootsReady && !this.projectInputRecoveryScheduled && !retryPending;
     const entryRegistered = this.syncProjectInputEntryWatchers(
       entries.directories,
     );
@@ -2297,6 +2313,8 @@ export class WatchTopology {
       this.reportUnobservedProjectInputWatchRoots(required);
     }
     const linkRegistered = this.syncProjectInputLinkWatchers(identities);
+    if (this.projectInputUnobservedWatchRoots.size !== 0)
+      this.projectInputWatchersReady = false;
     const watcherRegistered =
       createdRoots.some((key) => this.projectInputWatchers.has(key)) ||
       entryRegistered ||
@@ -2333,22 +2351,23 @@ export class WatchTopology {
         const watcher = this.openDirectoryWatch(
           watcherRegistrationPath(location),
           false,
-          (_event, filename) =>
+          (event, filename, gap) =>
             this.deferNotification({
-              gap: false,
+              gap: gap === true,
               lane: "project-input",
               location,
               changed:
                 filename === null
                   ? undefined
                   : path.resolve(location, filename),
-              rename: false,
+              rename: event === "rename",
             }),
         );
         created.push(key);
         return watcher;
       },
       (location, error) => {
+        this.projectInputWatchersReady = false;
         this.callbacks.onError(location, error);
         if (!this.closed && !this.projectInputRecoveryScheduled)
           this.reportUnobservedProjectInputWatchRoots(
@@ -2401,22 +2420,25 @@ export class WatchTopology {
         const watcher = this.openDirectoryWatch(
           watcherRegistrationPath(location),
           false,
-          (_event, filename) =>
+          (event, filename, gap) =>
             this.deferNotification({
-              gap: false,
+              gap: gap === true,
               lane: "project-input",
               location,
               changed:
                 filename === null
                   ? undefined
                   : path.resolve(location, filename),
-              rename: false,
+              rename: event === "rename",
             }),
         );
         created.push(key);
         return watcher;
       },
-      (location, error) => this.callbacks.onError(location, error),
+      (location, error) => {
+        this.projectInputWatchersReady = false;
+        this.callbacks.onError(location, error);
+      },
       () => this.closed === false,
     );
     return created.some((key) => this.projectInputLinkWatchers.has(key));
@@ -2581,6 +2603,7 @@ export class WatchTopology {
     if (projectInputSnapshotsEqual(this.projectInputs, next, identities))
       return;
     this.projectInputs = next;
+    this.resetProjectInputDeclarations();
     this.pruneProjectInputWatchRoots([next, this.declaredProjectInputs]);
   }
 
@@ -2634,6 +2657,12 @@ export class WatchTopology {
     }
   }
 
+  /** Only publication and registration handoff replace declaration spellings. */
+  private resetProjectInputDeclarations(): void {
+    this.declarationSpellings.clear();
+    this.projectInputNames = undefined;
+  }
+
   /**
    * One snapshot holding every spelling of every declaration.
    *
@@ -2668,6 +2697,8 @@ export class WatchTopology {
   private projectInputDeclarations(
     kind: "file" | "glob" | "reload" | "reload-directory",
   ): string[] {
+    const known = this.declarationSpellings.get(kind);
+    if (known !== undefined) return known;
     const select = (snapshot: ITtscProjectInputSnapshot): readonly string[] =>
       kind === "file"
         ? snapshot.files
@@ -2687,6 +2718,7 @@ export class WatchTopology {
       seen.add(key);
       declarations.push(entry);
     }
+    this.declarationSpellings.set(kind, declarations);
     return declarations;
   }
 
@@ -2708,11 +2740,68 @@ export class WatchTopology {
     return resolved;
   }
 
+  /**
+   * A regular file edited in place must name a component of an exact
+   * declaration to affect it. Include ancestors for missing descendants and
+   * both spellings for aliases. Only the spellings survive a poll. Physical
+   * matches, directory digests and replacements still use fresh observations.
+   */
+  private unrelatedProjectFile(
+    changed: string,
+    population: ITtscProjectInputSnapshot,
+    identities: ProjectInputPathIdentityContext,
+  ): boolean {
+    if (
+      population.globs.length !== 0 ||
+      !this.projectInputWatchersReady ||
+      this.projectInputLinkWatchers.size !== 0 ||
+      !CompilerTrackedFilesIndex.isAscii(changed) ||
+      !isExistingRegularFile(changed)
+    )
+      return false;
+    if (this.projectInputNames === undefined) {
+      const names = new Map<string, string[]>();
+      for (const file of [
+        ...population.files,
+        ...(population.reloadFiles ?? []),
+      ]) {
+        const resolved = path.resolve(file);
+        if (
+          !CompilerTrackedFilesIndex.isAscii(resolved) ||
+          (process.platform === "win32" && resolved.includes("~"))
+        ) {
+          this.projectInputNames = null;
+          return false;
+        }
+        for (const part of resolved.toLowerCase().split(path.sep)) {
+          if (!part) continue;
+          const candidates = names.get(part);
+          if (candidates === undefined) names.set(part, [file]);
+          else candidates.push(file);
+        }
+      }
+      this.projectInputNames = names;
+    }
+    if (this.projectInputNames === null) return false;
+    const candidates = this.projectInputNames.get(
+      path.basename(changed).toLowerCase(),
+    );
+    // Containment includes equality. A possible match goes through the full
+    // decision below, which distinguishes reload files from ordinary inputs.
+    return !projectInputTopologyMayAffect(
+      { ...population, files: candidates ?? [], reloadFiles: [] },
+      changed,
+      this.projectInputMatches,
+      identities,
+    );
+  }
+
   private refreshProjectInputs(
     location: string,
     changed?: string,
     skipUnobservedProjectInputWatchRoots = false,
     batch?: ProjectInputBatch,
+    contentEvent = false,
   ): boolean {
     // Only consecutive rejected notifications from the same poll can share
     // observations. Drop the view before any scan, rebind or callback (#2118).
@@ -2728,12 +2817,22 @@ export class WatchTopology {
         admission?.matches ?? createProjectInputMatcher(population, identities);
       const changedKey =
         changed === undefined ? undefined : identities.resolve(changed).key;
-      const directlyMatched =
+      const tracked =
         changed !== undefined &&
         (previous.has(changedKey!) ||
           // A removed child can no longer be statted, but changes its parent.
-          previous.has(identities.resolve(path.dirname(changed)).key) ||
-          matches(changed));
+          previous.has(identities.resolve(path.dirname(changed)).key));
+      if (
+        contentEvent &&
+        changed !== undefined &&
+        !tracked &&
+        this.unrelatedProjectFile(changed, population, identities)
+      ) {
+        if (batch) batch.admission = admission ?? { population, matches };
+        return false;
+      }
+      const directlyMatched =
+        tracked || (changed !== undefined && matches(changed));
       const topologyMatched =
         changed !== undefined &&
         (!directlyMatched || !!process.env.TTSC_WATCH_DEBUG_INPUTS) &&
