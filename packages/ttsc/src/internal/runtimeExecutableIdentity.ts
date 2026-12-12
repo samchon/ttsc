@@ -43,7 +43,7 @@ import { E2ETrace } from "./E2ETrace";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Metadata alone never stands for bytes: reuse needs a record written under unchanged separable metadata around an actual read, which a same-tick rewrite or restored timestamps cannot satisfy because change time and the minted reference move.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains absolute-path scope, failure meaning, the record proof and the remaining concurrent-mutation limitation, with separate prose and tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node native realpath and bigint stat preserve link/target identity on supported hosts; absolute paths use native platform semantics, and unreadable or non-regular targets cannot be reused.
- * @evidence contracts/performance.md#efficient-algorithms A proven record costs three stats and one small file read; otherwise a sequential read hashes B bytes with one 64 KiB buffer instead of a complete executable allocation. Native path/realpath/stat observations and serialized metadata add text/lookup costs.
+ * @evidence contracts/performance.md#efficient-algorithms A proven record costs one or two stats (reusing lexical bigint metadata when the spelling is not a link and matches its realpath) and one small file read; otherwise a sequential read hashes B bytes with one 64 KiB buffer instead of a complete executable allocation. Native path/realpath/stat observations and serialized metadata add text/lookup costs.
  * @evidence contracts/performance.md#reuse-equivalent-work Processes share an executable digest only through the record store's separable-signature proof; without a store every call streams the file.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One descriptor and one fixed buffer belong to a streamed read; finally attempts closure after read/observation failures as well as success. A close failure returns no identity but cannot confirm native release. Opt-in opened/closed/close-failed observations carry one trace-only call id and actual descriptor, PID/thread and already observed physical identity. Records belong to the single-file collector.
  */
@@ -53,7 +53,7 @@ export function runtimeExecutableIdentity(
   includeMetadata = true,
 ): string | undefined {
   if (!path.isAbsolute(runtime)) return undefined;
-  const startedAt = new Date().toISOString();
+  const startedAt = process.env.TTSC_E2E_TRACE ? new Date().toISOString() : "";
   let stage = "lexical-stat";
   let refused: IUnavailable | undefined;
   try {
@@ -61,7 +61,10 @@ export function runtimeExecutableIdentity(
     stage = "physical-realpath";
     const physicalPath = fs.realpathSync.native(runtime);
     stage = "physical-stat";
-    const physical = fs.statSync(physicalPath, { bigint: true });
+    const physical =
+      !lexical.isSymbolicLink() && physicalPath === runtime
+        ? lexical
+        : fs.statSync(physicalPath, { bigint: true });
     if (!physical.isFile())
       return unavailable(runtime, {
         stage,
@@ -76,6 +79,7 @@ export function runtimeExecutableIdentity(
       refused = streamed;
       throw new Error(streamed.reason);
     };
+    let reusedPreReadStat = false;
     const digest =
       identities === undefined
         ? read()
@@ -83,8 +87,19 @@ export function runtimeExecutableIdentity(
             identities,
             "executable",
             physicalPath,
-            (references) =>
-              PluginContentIdentities.fileObservation(references, physicalPath),
+            (references) => {
+              if (!reusedPreReadStat) {
+                reusedPreReadStat = true;
+                return PluginContentIdentities.statObservation(
+                  references,
+                  physical,
+                );
+              }
+              return PluginContentIdentities.fileObservation(
+                references,
+                physicalPath,
+              );
+            },
             read,
           );
     return includeMetadata
@@ -280,19 +295,20 @@ function streamDigest(
           observed: fileIdentity(afterPhysical),
         };
       const digest = hash.digest("hex");
-      E2ETrace.capabilityResolution("runtime-executable-identity-observed", {
-        runtime,
-        physicalPath,
-        startedAt: timing.startedAt,
-        finishedAt: new Date().toISOString(),
-        lexical: fileIdentity(lexical),
-        physical: fileIdentity(physical),
-        digest,
-        openedAtimeNs: String(opened.atimeNs),
-        afterOpenedAtimeNs: String(afterOpened.atimeNs),
-        openedBirthtimeNs: String(opened.birthtimeNs),
-        afterOpenedBirthtimeNs: String(afterOpened.birthtimeNs),
-      });
+      if (process.env.TTSC_E2E_TRACE)
+        E2ETrace.capabilityResolution("runtime-executable-identity-observed", {
+          runtime,
+          physicalPath,
+          startedAt: timing.startedAt,
+          finishedAt: new Date().toISOString(),
+          lexical: fileIdentity(lexical),
+          physical: fileIdentity(physical),
+          digest,
+          openedAtimeNs: String(opened.atimeNs),
+          afterOpenedAtimeNs: String(afterOpened.atimeNs),
+          openedBirthtimeNs: String(opened.birthtimeNs),
+          afterOpenedBirthtimeNs: String(afterOpened.birthtimeNs),
+        });
       return digest;
     } catch (error) {
       return {

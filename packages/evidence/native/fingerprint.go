@@ -292,6 +292,15 @@ func typeScriptUnitDigest(
   file *shimast.SourceFile,
   nodes []*shimast.Node,
 ) string {
+  return typeScriptUnitDigestWithDocs(file, nodes, nil, false)
+}
+
+func typeScriptUnitDigestWithDocs(
+  file *shimast.SourceFile,
+  nodes []*shimast.Node,
+  fileDocSpans []sourceSpan,
+  hasFileDocSpans bool,
+) string {
   if file == nil || len(nodes) == 0 {
     return ""
   }
@@ -306,17 +315,42 @@ func typeScriptUnitDigest(
   if len(ordered) == 0 {
     return ""
   }
-  sort.SliceStable(ordered, func(left int, right int) bool {
-    return ordered[left].Pos() < ordered[right].Pos()
-  })
+  if len(ordered) > 1 {
+    sort.SliceStable(ordered, func(left int, right int) bool {
+      return ordered[left].Pos() < ordered[right].Pos()
+    })
+  }
   builder := strings.Builder{}
   for _, node := range ordered {
-    builder.WriteString(
-      withoutLeadingTrivia(withoutDocumentationSpans(content, node, file)),
-    )
+    var text string
+    if hasFileDocSpans && !hasDocSpanWithin(fileDocSpans, node.Pos(), node.End()) {
+      text = content[node.Pos():node.End()]
+    } else {
+      text = withoutDocumentationSpans(content, node, file)
+    }
+    builder.WriteString(withoutLeadingTrivia(text))
     builder.WriteByte(0)
   }
   return contentDigest(builder.String())
+}
+
+// hasDocSpanWithin reports whether sorted fileDocSpans contains any span
+// [pos, end] contained within [nodePos, nodeEnd]. Because fileDocSpans is a
+// superset of every JSDoc span in node's subtree, a false answer guarantees
+// withoutDocumentationSpans finds no spans to remove without walking node.
+func hasDocSpanWithin(spans []sourceSpan, nodePos int, nodeEnd int) bool {
+  if len(spans) == 0 {
+    return false
+  }
+  idx := sort.Search(len(spans), func(i int) bool {
+    return spans[i].pos >= nodePos
+  })
+  for i := idx; i < len(spans) && spans[i].pos < nodeEnd; i++ {
+    if spans[i].end <= nodeEnd {
+      return true
+    }
+  }
+  return false
 }
 
 // withoutDocumentationSpans renders one declaration's text with its subtree's

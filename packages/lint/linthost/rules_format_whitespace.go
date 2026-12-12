@@ -44,6 +44,8 @@ type formatWhitespaceOptions struct {
   EndOfLine *string `json:"endOfLine"`
 }
 
+var formatWhitespaceOptionsCache = newJSONOptionsCache[formatWhitespaceOptions](nil)
+
 func (formatWhitespace) Name() string   { return "format/whitespace" }
 func (formatWhitespace) IsFormat() bool { return true }
 func (formatWhitespace) Visits() []shimast.Kind {
@@ -54,8 +56,7 @@ func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil {
     return
   }
-  var opts formatWhitespaceOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatWhitespaceOptionsCache.getForContext(ctx)
   eol := "\n"
   if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
     eol = "\r\n"

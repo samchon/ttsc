@@ -765,31 +765,36 @@ func noReturnAssignFlags(expr *shimast.Node, always bool) bool {
   return isAssignmentExpression(expr)
 }
 
-// noReturnAssignAlways reports whether the rule runs in `always` mode, where a
-// parenthesized assignment is flagged as well. The single positional string
-// option arrives either bare (`"always"`) or as the first slot of an array,
-// mirroring the transport `resolveNoInnerDeclarationsOptions` documents.
-func noReturnAssignAlways(ctx *Context) bool {
-  if ctx == nil || len(ctx.Options) == 0 {
-    return false
+var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
+  if len(rawPayload) == 0 {
+    return false, nil
   }
-  raw := strings.TrimSpace(string(ctx.Options))
+  raw := strings.TrimSpace(string(rawPayload))
   if raw == "" {
-    return false
+    return false, nil
   }
   var slots []json.RawMessage
   if raw[0] == '[' {
     if err := json.Unmarshal([]byte(raw), &slots); err != nil {
-      return false
+      return false, nil
     }
   } else {
     slots = []json.RawMessage{json.RawMessage(raw)}
   }
   if len(slots) == 0 {
-    return false
+    return false, nil
   }
   var mode string
-  return json.Unmarshal(slots[0], &mode) == nil && mode == "always"
+  return json.Unmarshal(slots[0], &mode) == nil && mode == "always", nil
+})
+
+// noReturnAssignAlways reports whether the rule runs in `always` mode, where a
+// parenthesized assignment is flagged as well. The single positional string
+// option arrives either bare (`"always"`) or as the first slot of an array,
+// mirroring the transport `resolveNoInnerDeclarationsOptions` documents.
+func noReturnAssignAlways(ctx *Context) bool {
+  always, _ := noReturnAssignAlwaysCache.getForContext(ctx)
+  return always
 }
 
 // noSequences: `(a, b)` — comma operator. Almost always a confusing
@@ -1002,6 +1007,8 @@ type noUnusedExpressionsOptions struct {
   IgnoreDirectives     bool `json:"ignoreDirectives"`
 }
 
+var noUnusedExpressionsOptionsCache = newJSONOptionsCache[noUnusedExpressionsOptions](nil)
+
 func (noUnusedExpressions) Name() string { return "no-unused-expressions" }
 func (noUnusedExpressions) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindExpressionStatement}
@@ -1011,8 +1018,7 @@ func (noUnusedExpressions) Check(ctx *Context, node *shimast.Node) {
   if stmt == nil || stmt.Expression == nil {
     return
   }
-  var opts noUnusedExpressionsOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := noUnusedExpressionsOptionsCache.getForContext(ctx)
   if !noUnusedExpressionsDisallows(stmt.Expression, opts) {
     return
   }

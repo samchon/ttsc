@@ -7,6 +7,37 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
+// fileASTCache holds pure-AST derived data (such as extracted boundary
+// dependencies) tied to one immutable *ast.SourceFile pointer. Owned by
+// cachedFileLint so it shares the exact per-cycle pruning lifetime of active
+// SourceFiles and never retains retired AST nodes.
+type fileASTCache struct {
+  mu     sync.RWMutex
+  values map[any]any
+}
+
+func (c *fileASTCache) load(key any) (any, bool) {
+  if c == nil {
+    return nil, false
+  }
+  c.mu.RLock()
+  value, ok := c.values[key]
+  c.mu.RUnlock()
+  return value, ok
+}
+
+func (c *fileASTCache) store(key, value any) {
+  if c == nil {
+    return
+  }
+  c.mu.Lock()
+  if c.values == nil {
+    c.values = make(map[any]any, 2)
+  }
+  c.values[key] = value
+  c.mu.Unlock()
+}
+
 // cachedFileLint retains the pure-AST and type-scoped portions of one source
 // file's lint pass for one immutable (Engine, cwd) generation. Pure AST rules
 // and parsed inline directives depend solely on the exact *ast.SourceFile
@@ -15,6 +46,8 @@ import (
 // reused whenever the file is outside the current generation's affected set.
 // External-state and uncacheable contributor rules always re-run.
 type cachedFileLint struct {
+  resolved            ResolvedRuleConfig
+  astCache            *fileASTCache
   directives          *lintInlineDirectives
   astFindings         []*Finding
   typeFindings        []*Finding

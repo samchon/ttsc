@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "regexp"
   "sort"
   "strings"
@@ -173,9 +174,11 @@ type sortImportsGroup struct {
   sepBefore  bool // a "" preceded this group in the `order` array
 }
 
-func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
+var formatSortImportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortImportsOptions, error) {
   var raw formatSortImportsOptions
-  _ = ctx.DecodeOptions(&raw)
+  if len(rawPayload) > 0 {
+    _ = json.Unmarshal(rawPayload, &raw)
+  }
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
@@ -191,7 +194,12 @@ func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
     combineTypeAndValue:      raw.CombineTypeAndValue,
     unsafeSortRuntimeImports: raw.UnsafeSortRuntimeImports,
     eol:                      eol,
-  }
+  }, nil
+})
+
+func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
+  opts, _ := formatSortImportsOptionsCache.getForContext(ctx)
+  return opts
 }
 
 // parseImportOrder turns the raw `order` array into resolved groups. "" entries

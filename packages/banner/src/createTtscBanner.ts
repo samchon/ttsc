@@ -176,6 +176,11 @@ const BANNER_CONFIG_FILENAMES = [
   "banner.config.mts",
 ];
 
+const DIRECTORY_INPUT_HASH = crypto
+  .createHash("sha256")
+  .update("ttsc:host-input:directory\0")
+  .digest("hex");
+
 /**
  * Mirror native config resolution for a nonblank string `configFile` or for
  * upward discovery, retaining the absent candidates that could supersede or
@@ -196,10 +201,11 @@ function bannerConfigInputs(
     const file = path.isAbsolute(configFile)
       ? path.resolve(configFile)
       : path.resolve(base, configFile);
+    const observed = observeConfigCandidate(file);
     return {
-      hashes: { [file]: hostInputHash(file) },
+      hashes: { [file]: observed.hash },
       inputs: [file],
-      realpaths: { [file]: hostInputRealpath(file) },
+      realpaths: { [file]: observed.realpath },
     };
   }
   return configDiscoveryInputs(base, BANNER_CONFIG_FILENAMES);
@@ -217,13 +223,16 @@ function configDiscoveryInputs(
   const hashes: Record<string, string | null> = {};
   const realpaths: Record<string, string | null> = {};
   for (let directory = base; ; directory = path.dirname(directory)) {
-    const candidates = names.map((name) => path.join(directory, name));
-    inputs.push(...candidates);
-    for (const candidate of candidates) {
-      hashes[candidate] = hostInputHash(candidate);
-      realpaths[candidate] = hostInputRealpath(candidate);
+    let foundFile = false;
+    for (const name of names) {
+      const candidate = path.join(directory, name);
+      const observed = observeConfigCandidate(candidate);
+      inputs.push(candidate);
+      hashes[candidate] = observed.hash;
+      realpaths[candidate] = observed.realpath;
+      if (observed.existsAsFile) foundFile = true;
     }
-    if (candidates.some(configCandidateExists)) break;
+    if (foundFile) break;
     const parent = path.dirname(directory);
     if (parent === directory) break;
   }
@@ -238,29 +247,32 @@ function hostInputRealpath(file: string): string | null {
   }
 }
 
-/** Hash the exact candidate state observed before discovery selects a file. */
-function hostInputHash(file: string): string | null {
+/**
+ * Observe one candidate's existence, content digest and physical target with a
+ * single stat for absent paths. A directory is never a config file.
+ */
+function observeConfigCandidate(file: string): {
+  existsAsFile: boolean;
+  hash: string | null;
+  realpath: string | null;
+} {
+  let stat: fs.Stats;
   try {
-    if (fs.statSync(file).isDirectory()) {
-      return crypto
-        .createHash("sha256")
-        .update("ttsc:host-input:directory\0")
-        .digest("hex");
-    }
-    return crypto
+    stat = fs.statSync(file);
+  } catch {
+    return { existsAsFile: false, hash: null, realpath: null };
+  }
+  const realpath = hostInputRealpath(file);
+  if (stat.isDirectory()) {
+    return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
+  }
+  try {
+    const hash = crypto
       .createHash("sha256")
       .update(fs.readFileSync(file))
       .digest("hex");
+    return { existsAsFile: true, hash, realpath };
   } catch {
-    return null;
-  }
-}
-
-/** Match the native discovery rule: a directory is never a config file. */
-function configCandidateExists(file: string): boolean {
-  try {
-    return !fs.statSync(file).isDirectory();
-  } catch {
-    return false;
+    return { existsAsFile: true, hash: null, realpath };
   }
 }

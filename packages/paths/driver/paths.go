@@ -83,19 +83,23 @@ type plugin struct{}
 // Efficient algorithms:
 //
 //  Construction indexes S source paths and orders P patterns once. Traversal
-//  visits N AST nodes once, with one recursive closure per file. Each eligible
-//  literal scans at most P patterns, then the selected pattern's T targets;
+//  skips files without a mapped output path and otherwise visits N AST nodes
+//  once, with one recursive closure per file. Each distinct specifier scans at
+//  most P patterns once per Program, then the selected pattern's T targets;
 //  each target performs a fixed number of hash lookups for recognized source
 //  extensions and index names. Pattern precedence requires finding the best
 //  match; sorted first-match resolution avoids sorting at every literal.
-//  Source indexing avoids scanning S files for each candidate.
+//  Source indexing avoids scanning S files for each candidate, and per-Program
+//  specifier and output-path caches avoid repeating resolution for shared
+//  imports.
 //
 // Reuse equivalent work:
 //
-//  All file walks share the source index, ordered paths and Checker of the
-//  same Program. Their validity is restricted to that invocation's source
-//  membership, options and semantic snapshot. A later Program constructs a
-//  new rewriter; the plugin does not reuse results across changed snapshots.
+//  All file walks share the source index, ordered paths, specifier/output-path
+//  caches and Checker of the same Program. Their validity is restricted to
+//  that invocation's source membership, options and semantic snapshot. A later
+//  Program constructs a new rewriter; the plugin does not reuse results across
+//  changed snapshots.
 //
 // Bound retention and release resources:
 //
@@ -178,6 +182,17 @@ type rewriter struct {
 
   // sourceFiles maps canonical source identities to original normalized names.
   sourceFiles map[string]string
+
+  // resolvedSpecs caches specifier -> source lookup results for this Program.
+  resolvedSpecs map[string]resolvedSpec
+
+  // resolvedOutputs caches source -> emitted output path mappings for this Program.
+  resolvedOutputs map[string]string
+}
+
+type resolvedSpec struct {
+  source string
+  ok     bool
 }
 
 // pathPattern is a single tsconfig paths entry with its wildcard pattern and
@@ -190,10 +205,21 @@ type pathPattern struct {
   targets []string
 }
 
-var sourceLookupExtensions = []string{
-  ".ts", ".tsx", ".mts", ".cts",
-  ".js", ".jsx", ".mjs", ".cjs",
-}
+var (
+  sourceLookupExtensions = []string{
+    ".ts", ".tsx", ".mts", ".cts",
+    ".js", ".jsx", ".mjs", ".cjs",
+  }
+  mjsLookupExtensions   = []string{".mts", ".mjs"}
+  cjsLookupExtensions   = []string{".cts", ".cjs"}
+  jsxLookupExtensions   = []string{".tsx", ".ts", ".jsx", ".js"}
+  jsLookupExtensions    = []string{".ts", ".tsx", ".js", ".jsx"}
+  knownSourceExtensions = []string{
+    ".d.ts", ".d.mts", ".d.cts",
+    ".ts", ".tsx", ".mts", ".cts",
+    ".js", ".jsx", ".mjs", ".cjs",
+  }
+)
 
 // newRewriter builds a rewriter from the program's compiler options.
 // Patterns are sorted by decreasing specificity (longer literal prefix first)
@@ -203,6 +229,8 @@ func newRewriter(prog *driver.Program) *rewriter {
   out := &rewriter{
     canonicalFileName: func(text string) string { return shimtspath.Canonicalize(caseSensitivity, text) },
     sourceFiles:       map[string]string{},
+    resolvedSpecs:     map[string]resolvedSpec{},
+    resolvedOutputs:   map[string]string{},
   }
   if prog == nil || prog.ParsedConfig == nil || prog.ParsedConfig.ParsedConfig == nil || prog.ParsedConfig.ParsedConfig.CompilerOptions == nil {
     return out
@@ -249,15 +277,20 @@ func fileSystemCaseSensitivity(prog *driver.Program) shimtspath.CaseSensitivity 
 
 // apply rewrites all module specifiers in file that match a tsconfig paths pattern.
 func (r *rewriter) apply(file *shimast.SourceFile) {
-  if r == nil || file == nil || len(r.patterns) == 0 {
+  if r == nil || file == nil || len(r.patterns) == 0 || r.outDir == "" || r.rootDir == "" {
     return
   }
+  fromOut := r.outputPathForSource(string(file.FileName()))
+  if fromOut == "" {
+    return
+  }
+  fromDir := filepath.Dir(fromOut)
   visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
     if lit == nil || lit.Kind != shimast.KindStringLiteral {
       return
     }
     spec := lit.Text()
-    rewritten, ok := r.rewrite(string(file.FileName()), spec)
+    rewritten, ok := r.rewriteFromDir(fromDir, spec)
     if ok && rewritten != spec {
       lit.AsStringLiteral().Text = rewritten
       lit.Flags |= shimast.NodeFlagsSynthesized
@@ -351,19 +384,29 @@ func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool
 // returns the relative output path. Returns (specifier, false) when the specifier
 // is already relative, absolute, or does not match any paths pattern.
 func (r *rewriter) rewrite(fromSource string, specifier string) (string, bool) {
-  if specifier == "" || strings.HasPrefix(specifier, ".") || strings.HasPrefix(specifier, "/") {
+  if specifier == "" || specifier[0] == '.' || specifier[0] == '/' {
+    return specifier, false
+  }
+  fromOut := r.outputPathForSource(fromSource)
+  if fromOut == "" {
+    return specifier, false
+  }
+  return r.rewriteFromDir(filepath.Dir(fromOut), specifier)
+}
+
+func (r *rewriter) rewriteFromDir(fromDir string, specifier string) (string, bool) {
+  if specifier == "" || specifier[0] == '.' || specifier[0] == '/' {
     return specifier, false
   }
   targetSource, ok := r.resolveSource(specifier)
   if !ok {
     return specifier, false
   }
-  fromOut := r.outputPathForSource(fromSource)
   targetOut := r.outputPathForSource(targetSource)
-  if fromOut == "" || targetOut == "" {
+  if targetOut == "" {
     return specifier, false
   }
-  rel, _ := filepath.Rel(filepath.Dir(fromOut), targetOut)
+  rel, _ := filepath.Rel(fromDir, targetOut)
   rel = filepath.ToSlash(rel)
   if !strings.HasPrefix(rel, ".") {
     rel = "./" + rel
@@ -382,14 +425,31 @@ func (r *rewriter) rewrite(fromSource string, specifier string) (string, bool) {
 // it, so a rooted target, such as one a `${configDir}` template expanded to,
 // replaces the base instead of being appended to it.
 func (r *rewriter) resolveSource(specifier string) (string, bool) {
+  if r.resolvedSpecs != nil {
+    if cached, ok := r.resolvedSpecs[specifier]; ok {
+      return cached.source, cached.ok
+    }
+  }
+  source, ok := r.resolveSourceUncached(specifier)
+  if r.resolvedSpecs != nil {
+    r.resolvedSpecs[specifier] = resolvedSpec{source: source, ok: ok}
+  }
+  return source, ok
+}
+
+func (r *rewriter) resolveSourceUncached(specifier string) (string, bool) {
+  var basePath string
   for _, pattern := range r.patterns {
     star, ok := matchPattern(pattern.pattern, specifier)
     if !ok {
       continue
     }
+    if basePath == "" && r.basePath != "" {
+      basePath = normalizePath(r.basePath)
+    }
     for _, target := range pattern.targets {
       candidate := strings.Replace(target, "*", star, 1)
-      resolved := normalizePath(shimtspath.CombinePaths(normalizePath(r.basePath), candidate))
+      resolved := normalizePath(shimtspath.CombinePaths(basePath, candidate))
       if source, ok := r.lookupSource(resolved); ok {
         return source, true
       }
@@ -408,7 +468,7 @@ func (r *rewriter) resolveSource(specifier string) (string, bool) {
 // different directory.
 func (r *rewriter) lookupSource(candidate string) (string, bool) {
   normalized := normalizePath(candidate)
-  if source, ok := r.sourceFiles[r.sourceKey(normalized)]; ok {
+  if source, ok := r.sourceFiles[r.canonicalKey(normalized)]; ok {
     if isDeclarationSource(source) {
       return "", false
     }
@@ -418,13 +478,13 @@ func (r *rewriter) lookupSource(candidate string) (string, bool) {
   extensions := sourceLookupExtensions
   switch strings.ToLower(filepath.Ext(normalized)) {
   case ".mjs", ".mts":
-    extensions = []string{".mts", ".mjs"}
+    extensions = mjsLookupExtensions
   case ".cjs", ".cts":
-    extensions = []string{".cts", ".cjs"}
+    extensions = cjsLookupExtensions
   case ".jsx", ".tsx":
-    extensions = []string{".tsx", ".ts", ".jsx", ".js"}
+    extensions = jsxLookupExtensions
   case ".js", ".ts":
-    extensions = []string{".ts", ".tsx", ".js", ".jsx"}
+    extensions = jsLookupExtensions
   case "":
   default:
     // An unrecognized suffix belongs to the file name, as in `./user.service`:
@@ -433,12 +493,16 @@ func (r *rewriter) lookupSource(candidate string) (string, bool) {
     stem = normalized
   }
   for _, ext := range extensions {
-    if source, ok := r.sourceFiles[r.sourceKey(stem+ext)]; ok {
+    if source, ok := r.sourceFiles[r.canonicalKey(stem+ext)]; ok {
       return source, true
     }
   }
+  indexPrefix := normalized + "/index"
+  if strings.HasSuffix(normalized, "/") {
+    indexPrefix = normalized + "index"
+  }
   for _, ext := range sourceLookupExtensions {
-    if source, ok := r.sourceFiles[r.sourceKey(filepath.Join(normalized, "index"+ext))]; ok {
+    if source, ok := r.sourceFiles[r.canonicalKey(indexPrefix+ext)]; ok {
       return source, true
     }
   }
@@ -457,7 +521,10 @@ func isDeclarationSource(source string) bool {
 // Synthetic test rewriters leave canonicalFileName nil and retain the previous
 // exact-key behavior.
 func (r *rewriter) sourceKey(value string) string {
-  normalized := normalizePath(value)
+  return r.canonicalKey(normalizePath(value))
+}
+
+func (r *rewriter) canonicalKey(normalized string) string {
   if r.canonicalFileName == nil {
     return normalized
   }
@@ -471,11 +538,23 @@ func (r *rewriter) outputPathForSource(source string) string {
   if r.outDir == "" || r.rootDir == "" {
     return ""
   }
+  if r.resolvedOutputs != nil {
+    if cached, ok := r.resolvedOutputs[source]; ok {
+      return cached
+    }
+  }
   rel, ok := r.pathBelowRootDir(source)
   if !ok {
+    if r.resolvedOutputs != nil {
+      r.resolvedOutputs[source] = ""
+    }
     return ""
   }
-  return normalizePath(filepath.Join(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
+  out := normalizePath(filepath.Join(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
+  if r.resolvedOutputs != nil {
+    r.resolvedOutputs[source] = out
+  }
+  return out
 }
 
 // pathBelowRootDir returns source's path below rootDir, decided the way
@@ -533,21 +612,23 @@ func emittedExtension(source string, jsxPreserve bool) string {
 // the prefix and suffix probes ("@lib/x" against "@lib/x*x"), and slicing the
 // star capture out of it would panic on inverted bounds.
 func matchPattern(pattern string, specifier string) (string, bool) {
-  if !strings.Contains(pattern, "*") {
+  star := strings.IndexByte(pattern, '*')
+  if star < 0 {
     return "", pattern == specifier
   }
-  parts := strings.SplitN(pattern, "*", 2)
-  if strings.Contains(parts[1], "*") {
+  prefix := pattern[:star]
+  suffix := pattern[star+1:]
+  if strings.IndexByte(suffix, '*') >= 0 {
     // More than one wildcard is not a pattern at all in tsc
     // (TryParsePattern discards it), so it must never match here either.
     return "", false
   }
-  if len(specifier) < len(parts[0])+len(parts[1]) ||
-    !strings.HasPrefix(specifier, parts[0]) ||
-    !strings.HasSuffix(specifier, parts[1]) {
+  if len(specifier) < len(prefix)+len(suffix) ||
+    !strings.HasPrefix(specifier, prefix) ||
+    !strings.HasSuffix(specifier, suffix) {
     return "", false
   }
-  return specifier[len(parts[0]) : len(specifier)-len(parts[1])], true
+  return specifier[len(prefix) : len(specifier)-len(suffix)], true
 }
 
 // orderPatterns sorts patterns in place into tsc's matchPatternOrExact
@@ -658,7 +739,7 @@ func normalizePath(value string) string {
 // tried first. Falls back to stripping any extension via filepath.Ext.
 func stripKnownSourceExtension(value string) string {
   lower := strings.ToLower(value)
-  for _, ext := range []string{".d.ts", ".d.mts", ".d.cts", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"} {
+  for _, ext := range knownSourceExtensions {
     if strings.HasSuffix(lower, ext) {
       return value[:len(value)-len(ext)]
     }

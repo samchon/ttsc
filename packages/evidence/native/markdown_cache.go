@@ -1,10 +1,6 @@
 package evidence
 
-import (
-  "container/list"
-  "crypto/sha256"
-  "sync"
-)
+import "crypto/sha256"
 
 // markdownCacheLimit bounds the parsed Markdown inventory cache so a resident
 // host serving multiple projects cannot grow without end. Entries are evicted
@@ -35,10 +31,7 @@ type markdownCacheEntry struct {
 }
 
 type markdownInventoryCache struct {
-  mutex   sync.Mutex
-  limit   int
-  entries map[markdownInventoryKey]*list.Element
-  order   *list.List
+  lruCache[markdownInventoryKey, *markdownCacheEntry]
 }
 
 func newMarkdownInventoryCache() *markdownInventoryCache {
@@ -46,13 +39,10 @@ func newMarkdownInventoryCache() *markdownInventoryCache {
 }
 
 func newMarkdownInventoryCacheWithLimit(limit int) *markdownInventoryCache {
-  if limit <= 0 {
-    limit = markdownCacheLimit
-  }
   return &markdownInventoryCache{
-    limit:   limit,
-    entries: map[markdownInventoryKey]*list.Element{},
-    order:   list.New(),
+    lruCache: newLRUCache(limit, markdownCacheLimit, func(entry *markdownCacheEntry) markdownInventoryKey {
+      return entry.key
+    }),
   }
 }
 
@@ -72,35 +62,15 @@ func (cache *markdownInventoryCache) scan(
     display:  address.Display,
     digest:   sha256.Sum256(content),
   }
-  cache.mutex.Lock()
-  if element, hit := cache.entries[key]; hit {
-    cache.order.MoveToBack(element)
-    inventory := element.Value.(*markdownCacheEntry).inventory
-    cache.mutex.Unlock()
-    return inventory
+  if entry, hit := cache.get(key); hit {
+    return entry.inventory
   }
-  cache.mutex.Unlock()
 
   // Parsing runs outside the lock so concurrent checks of unrelated projects do
   // not block behind Goldmark work.
   inventory, _ := scanMarkdownInventory(address, string(content))
-
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  if element, hit := cache.entries[key]; hit {
-    cache.order.MoveToBack(element)
-    return element.Value.(*markdownCacheEntry).inventory
-  }
-  if cache.order.Len() >= cache.limit {
-    if oldest := cache.order.Front(); oldest != nil {
-      cache.order.Remove(oldest)
-      delete(cache.entries, oldest.Value.(*markdownCacheEntry).key)
-    }
-  }
-  element := cache.order.PushBack(&markdownCacheEntry{
+  return cache.putIfAbsent(key, &markdownCacheEntry{
     key:       key,
     inventory: inventory,
-  })
-  cache.entries[key] = element
-  return inventory
+  }).inventory
 }

@@ -82,7 +82,7 @@ export namespace WatchPaths {
    *
    * @evidenceExclude contracts/portability.md#os-neutral-implementation This comparison borrows already keyed maps and performs no native path operation.
    *
-   * @evidence contracts/performance.md#efficient-algorithms A size mismatch returns immediately; otherwise at most N borrowed entries require indexed key lookup and string-value equality. Work includes key/value spelling comparisons as well as map indexing; auxiliary iteration state is constant without an intermediate population array, and N/text lengths are not capped here.
+   * @evidence contracts/performance.md#efficient-algorithms Equal map references or a size mismatch return immediately; otherwise at most N borrowed entries require indexed key lookup and string-value equality. Work includes key/value spelling comparisons as well as map indexing; auxiliary iteration state is constant without an intermediate population array, and N/text lengths are not capped here.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Map comparison owns no completed/in-flight computation sharing.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Both maps are borrowed and no entries survive the call in helper-owned state.
@@ -91,6 +91,7 @@ export namespace WatchPaths {
     left: ReadonlyMap<string, string>,
     right: ReadonlyMap<string, string>,
   ): boolean {
+    if (left === right) return true;
     if (left.size !== right.size) return false;
     for (const [key, value] of left) {
       if (right.get(key) !== value) return false;
@@ -160,10 +161,10 @@ export namespace WatchPaths {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A sibling whose name begins with the root is not accepted by a prefix shortcut.
    * @evidence contracts/common.md#meaningful-documentation Native prose limits this predicate to lexical containment following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Native lexical keys fold only proved insensitive components, preserve unknown spelling and retain drive/UNC/POSIX grammar without Windows relative-path case folding.
-   * @evidence contracts/performance.md#efficient-algorithms Two delegated component-key constructions precede one separator-prefix comparison. Work includes spelling/ancestor/entry observations and possible synchronous case-query processes, plus key text comparison; no descendant corpus is enumerated and those populations are not capped here.
-   * @evidence contracts/performance.md#reuse-equivalent-work The supplied transaction shares parent-directory capability observations with sibling key and containment requests; standalone calls create fresh observations.
+   * @evidence contracts/performance.md#efficient-algorithms Two delegated component-key constructions precede one separator-prefix comparison. Parent-directory keys and case answers memoize per supplied identity transaction, so sibling paths walk shared prefixes once; work still includes spelling/ancestor/entry observations and possible synchronous case-query processes, plus key text comparison, with no descendant corpus enumerated and no population cap here.
+   * @evidence contracts/performance.md#reuse-equivalent-work The supplied transaction shares parent-directory capability observations and lexical key prefixes with sibling key and containment requests; standalone calls create fresh observations.
    *
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows the transaction or creates invocation-local caches and acquires no watcher or persistent history.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows the transaction or creates a standalone one that becomes unreachable on return, and acquires no watcher or persistent history.
    */
   export function isPathWithin(
     root: string,
@@ -186,16 +187,16 @@ export namespace WatchPaths {
    * the shared resolver's separate rule.
    *
    * @evidence contracts/common.md#principled-implementation The shared component key folds only native evidence of insensitive parents, so sensitive and unknown names remain distinct while lexical symlink ownership is preserved.
-   * @evidence contracts/common.md#clear-and-simple-design One delegation uses the transaction's lexical policy without duplicating physical resolution or native probing.
+   * @evidence contracts/common.md#clear-and-simple-design One delegation uses the transaction's lexical policy without duplicating physical resolution, parent-prefix memoization or native probing.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An OS name never supplies case evidence, and physical realpath keys do not replace declarations merely to normalize aliases.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes lexical ownership, proved folding and unknown spelling following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation The shared resolver applies native root grammar and actual parent-directory capability; Windows sensitive directories and POSIX insensitive volumes follow their measured policy.
    *
-   * @evidence contracts/performance.md#efficient-algorithms The delegated lexical resolver walks path components and observes parent identities/case authority, potentially including native ancestor/entry work and synchronous Windows queries. Path/name/output text and visited populations are uncapped here; returning one key does not make delegation constant-cost.
+   * @evidence contracts/performance.md#efficient-algorithms Delegates to `identities.lexicalKey`, which memoizes parent-directory prefixes and case policies per supplied identity transaction so subsequent siblings fold only their basename. Path/name/output text and visited populations remain uncapped here.
    *
-   * @evidence contracts/performance.md#reuse-equivalent-work Callers share one transaction across reconciliation keys; omitted contexts start fresh capability observations rather than reuse historical generations.
+   * @evidence contracts/performance.md#reuse-equivalent-work Callers share one transaction across reconciliation keys, reusing parent-directory keys and case answers inside that transaction; omitted contexts start fresh capability observations rather than reuse historical generations.
    *
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Borrowed transaction ownership stays with the caller; a standalone context becomes unreachable on return and no watcher is acquired.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Delegates to the caller's identity transaction; a standalone context becomes unreachable on return and no watcher is acquired.
    */
   export function pathKey(
     location: string,

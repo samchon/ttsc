@@ -7,6 +7,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
 // affectedFileSet describes which SourceFiles in the current Program generation
@@ -57,7 +58,7 @@ func (a affectedFileSet) intersects(files []*shimast.SourceFile) bool {
 //   - shimcompiler.GetReferencedFilePaths (imports, re-exports, path/type/lib
 //     directives, ambient module references);
 //   - shimcompiler.FileAffectsGlobalScope plus module augmentations and
-//     ambient string-literal module declarations for program-wide invalidation.
+//     ambient modules and UMD exports, including their transitive inputs.
 //
 // The graph holds only *ast.SourceFile pointers belonging to the active
 // generation (replaced on every update and cleared on reset/close), never
@@ -151,9 +152,6 @@ func (g *residentProgramGraph) update(current *shimcompiler.Program, structureRe
       if existed && prevGlobals[path] {
         globalImpact = true
       }
-      if fileAffectsProgramWideTypes(file) {
-        globalImpact = true
-      }
     }
   }
 
@@ -177,7 +175,7 @@ func (g *residentProgramGraph) update(current *shimcompiler.Program, structureRe
         g.setForwardDeps(path, nil)
         continue
       }
-      nextGlobals[path] = fileAffectsProgramWideTypes(file)
+      nextGlobals[path] = globalinputs.AffectsProgramWideTypes(file)
       g.setForwardDeps(path, sortedReferencedPaths(current, file))
     }
     g.lastProgram = current
@@ -220,7 +218,7 @@ func (g *residentProgramGraph) rebuildFull(
   forward := make(map[shimtspath.PathKey][]shimtspath.PathKey, len(files))
   reverse := make(map[shimtspath.PathKey]map[shimtspath.PathKey]struct{}, len(files))
   for path, file := range files {
-    globals[path] = fileAffectsProgramWideTypes(file)
+    globals[path] = globalinputs.AffectsProgramWideTypes(file)
     refs := sortedReferencedPaths(current, file)
     forward[path] = refs
     for _, target := range refs {
@@ -280,6 +278,11 @@ func (g *residentProgramGraph) collectReverseClosure(
   for len(queue) > 0 {
     current := queue[0]
     queue = queue[1:]
+    // Consumers of a global need no import edge. Stop at the first global
+    // provider, even when only one of its dependencies was edited.
+    if g.globalFiles[current] {
+      return allFilesAffected()
+    }
     for importer := range g.reverseDeps[current] {
       if _, seen := visited[importer]; !seen {
         visited[importer] = struct{}{}
@@ -324,30 +327,4 @@ func sortedReferencedPaths(program *shimcompiler.Program, file *shimast.SourceFi
   }
   slices.Sort(refs)
   return slices.Compact(refs)
-}
-
-// fileAffectsProgramWideTypes reports whether an edit to file can alter types
-// observed by files that do not transitively reference it: global scripts,
-// global augmentations, module augmentations, and ambient string-literal
-// module declarations.
-func fileAffectsProgramWideTypes(file *shimast.SourceFile) bool {
-  if file == nil {
-    return false
-  }
-  if shimcompiler.FileAffectsGlobalScope(file) {
-    return true
-  }
-  if len(file.ModuleAugmentations) > 0 {
-    return true
-  }
-  if file.Statements != nil {
-    for _, stmt := range file.Statements.Nodes {
-      if stmt != nil && stmt.Kind == shimast.KindModuleDeclaration {
-        if name := stmt.Name(); name != nil && name.Kind == shimast.KindStringLiteral {
-          return true
-        }
-      }
-    }
-  }
-  return false
 }

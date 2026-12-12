@@ -149,24 +149,25 @@ export namespace PluginPackageResolution {
   export function resolveDependencyPackageJson(
     name: string,
     projectRoot: string,
+    projectRequire?: NodeRequire,
   ): string | undefined {
     const direct = path.join(projectRoot, "node_modules", ...name.split("/"));
     const directManifest = path.join(direct, "package.json");
     if (existingFile(directManifest)) {
       return resolveRealPath(directManifest);
     }
-    const projectPackage = path.join(projectRoot, "package.json");
-    const projectRequire = createRequire(projectPackage);
+    const resolver =
+      projectRequire ?? createRequire(path.join(projectRoot, "package.json"));
     try {
-      return resolveRealPath(projectRequire.resolve(`${name}/package.json`));
+      return resolveRealPath(resolver.resolve(`${name}/package.json`));
     } catch {
       let entry: string;
       try {
-        entry = projectRequire.resolve(name);
+        entry = resolver.resolve(name);
       } catch {
         return undefined;
       }
-      for (const searchPath of projectRequire.resolve.paths(name) ?? []) {
+      for (const searchPath of resolver.resolve.paths(name) ?? []) {
         const directory = path.join(searchPath, ...name.split("/"));
         if (!moduleResolutionBaseSelects(directory, entry, [])) continue;
         const manifest = path.join(directory, "package.json");

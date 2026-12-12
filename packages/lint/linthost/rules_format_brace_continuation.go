@@ -47,6 +47,8 @@ type formatBraceContinuationOptions struct {
   EndOfLine *string `json:"endOfLine"`
 }
 
+var formatBraceContinuationOptionsCache = newJSONOptionsCache[formatBraceContinuationOptions](nil)
+
 func (formatBraceContinuation) Name() string   { return "format/brace-continuation" }
 func (formatBraceContinuation) IsFormat() bool { return true }
 
@@ -77,8 +79,7 @@ func (formatBraceContinuation) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatBraceContinuationOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatBraceContinuationOptionsCache.getForContext(ctx)
   eol := "\n"
   if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
     eol = "\r\n"

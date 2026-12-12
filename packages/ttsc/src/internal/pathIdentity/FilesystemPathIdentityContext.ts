@@ -37,6 +37,9 @@ import type { FilesystemPathIdentity } from "./FilesystemPathIdentity";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export type FilesystemPathIdentityContext = {
+  /** Path grammar used by this transaction, independent of watch backend policy. */
+  readonly platform: NodeJS.Platform;
+
   /**
    * Whether ASCII names directly inside `directory` are compared
    * case-sensitively, judged at its resolved ancestor where one is available.

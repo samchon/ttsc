@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "sort"
   "strings"
 
@@ -66,9 +67,11 @@ type resolvedSortExportsOptions struct {
   eol           string
 }
 
-func loadSortExportsOptions(ctx *Context) resolvedSortExportsOptions {
+var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortExportsOptions, error) {
   var raw formatSortExportsOptions
-  _ = ctx.DecodeOptions(&raw)
+  if len(rawPayload) > 0 {
+    _ = json.Unmarshal(rawPayload, &raw)
+  }
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
@@ -82,7 +85,12 @@ func loadSortExportsOptions(ctx *Context) resolvedSortExportsOptions {
     caseSensitive: raw.CaseSensitive,
     exportedFirst: raw.ExportedFirst == nil || *raw.ExportedFirst,
     eol:           eol,
-  }
+  }, nil
+})
+
+func loadSortExportsOptions(ctx *Context) resolvedSortExportsOptions {
+  opts, _ := formatSortExportsOptionsCache.getForContext(ctx)
+  return opts
 }
 
 // exportSorter carries one Check's file state through the recursive walk.

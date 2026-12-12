@@ -24,10 +24,11 @@ import (
 // the owning JS coordinator runs stages sequentially, never concurrent writers.
 type compilationSnapshotFS struct {
   vfs.FS
-  mu    sync.Mutex
-  path  string
-  data  compilationSnapshotData
-  dirty bool
+  caseSensitivity shimtspath.CaseSensitivity
+  mu              sync.Mutex
+  path            string
+  data            compilationSnapshotData
+  dirty           bool
 }
 
 type compilationSnapshotData struct {
@@ -113,11 +114,16 @@ func openCompilationSnapshot(inner vfs.FS, path string) (*compilationSnapshotFS,
   if data.Version != 1 || data.ID == "" || data.Reads == nil || data.Files == nil || data.Directories == nil || data.Entries == nil || data.Realpaths == nil || data.Stats == nil {
     return nil, fmt.Errorf("invalid compilation snapshot %q", path)
   }
-  return &compilationSnapshotFS{FS: inner, path: path, data: data}, nil
+  return &compilationSnapshotFS{
+    FS:              inner,
+    caseSensitivity: vfs.CaseSensitivityOf(inner),
+    path:            path,
+    data:            data,
+  }, nil
 }
 
 func (s *compilationSnapshotFS) key(path string) string {
-  return shimtspath.Canonicalize(vfs.CaseSensitivityOf(s.FS), shimtspath.NormalizePath(path))
+  return shimtspath.Canonicalize(s.caseSensitivity, shimtspath.NormalizePath(path))
 }
 
 func (s *compilationSnapshotFS) realpath(path shimtspath.RootedPath) shimtspath.RootedPath {

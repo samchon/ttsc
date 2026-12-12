@@ -3,7 +3,6 @@ package linthost
 import (
   "encoding/json"
   "path/filepath"
-  "regexp"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -728,17 +727,41 @@ func (s *testingLibraryState) reportRenderResultNames(ctx *Context) {
   }
 }
 
-func (s *testingLibraryState) reportInconsistentDataTestIDs(ctx *Context) {
+type decodedTestingLibraryConsistentDataTestIDOptions struct {
+  testIDPattern string
+  attrs         map[string]bool
+}
+
+var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedTestingLibraryConsistentDataTestIDOptions, error) {
   var opts testingLibraryConsistentDataTestIDOptions
-  if err := ctx.DecodeOptions(&opts); err != nil || opts.TestIDPattern == "" {
+  if len(raw) > 0 {
+    if err := json.Unmarshal(raw, &opts); err != nil {
+      return decodedTestingLibraryConsistentDataTestIDOptions{}, err
+    }
+  }
+  if opts.TestIDPattern == "" {
+    return decodedTestingLibraryConsistentDataTestIDOptions{}, nil
+  }
+  return decodedTestingLibraryConsistentDataTestIDOptions{
+    testIDPattern: opts.TestIDPattern,
+    attrs:         opts.testIDAttributes(),
+  }, nil
+})
+
+func (s *testingLibraryState) reportInconsistentDataTestIDs(ctx *Context) {
+  if len(s.jsxAttributes) == 0 {
     return
   }
-  pattern := strings.ReplaceAll(opts.TestIDPattern, "{fileName}", testingLibraryFileName(string(ctx.File.FileName())))
-  re, err := regexp.Compile(pattern)
+  decoded, err := testingLibraryConsistentDataTestIDOptionsCache.getForContext(ctx)
+  if err != nil || decoded.testIDPattern == "" {
+    return
+  }
+  pattern := strings.ReplaceAll(decoded.testIDPattern, "{fileName}", testingLibraryFileName(string(ctx.File.FileName())))
+  re, err := ctx.compileUserPattern(pattern)
   if err != nil {
     return
   }
-  attrs := opts.testIDAttributes()
+  attrs := decoded.attrs
   for _, node := range s.jsxAttributes {
     attr := node.AsJsxAttribute()
     if attr == nil || !attrs[identifierText(attr.Name())] || attr.Initializer == nil {

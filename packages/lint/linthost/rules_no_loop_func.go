@@ -35,6 +35,7 @@ type noLoopFuncBinding struct {
 
 type noLoopFuncAnalysis struct {
   ctx                    *Context
+  hasLoop                bool
   declarationIdentifiers map[*shimast.Node]struct{}
   writeIdentifiers       map[*shimast.Node]struct{}
   functionReferences     map[*shimast.Node][]noLoopFuncReference
@@ -61,12 +62,23 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
     skippedIIFEs:           make(map[*shimast.Node]struct{}),
   }
   analysis.collectSyntax(node)
+  if !analysis.hasLoop {
+    return
+  }
   analysis.collectReferences(node)
   analysis.checkFunctions(node)
 }
 
 func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
   walkDescendants(source, func(node *shimast.Node) {
+    switch node.Kind {
+    case shimast.KindForStatement,
+      shimast.KindForInStatement,
+      shimast.KindForOfStatement,
+      shimast.KindWhileStatement,
+      shimast.KindDoStatement:
+      a.hasLoop = true
+    }
     if node.Kind != shimast.KindShorthandPropertyAssignment {
       for _, identifier := range noLoopFuncNamedIdentifiers(node.Name()) {
         a.declarationIdentifiers[identifier] = struct{}{}

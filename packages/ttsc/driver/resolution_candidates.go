@@ -84,7 +84,7 @@ type ProgramResolutionObservation struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Cached module/type-reference results are compared by native compiler replay; path references use explicit supported-extension/redirect predicates rather than claiming to be that same module resolver. Successful targets outside the resident graph remain inputs because only loaded source targets qualify for graph-content ownership.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains transaction scope, compiler ownership, and change detection following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler path/case operations and the actual FS case capability govern alias equality, supported extensions, and envelope keys.
-// @evidence contracts/performance.md#efficient-algorithms Task extraction/sorting and adjacent-owner grouping avoid one replay per individual task. Native module/type discovery, path-reference candidate probes and predicate bytes remain delegated costs; each observed path scans its group's selected targets for canonical/physical alias comparison before final map/set compaction and path sorting. Costs include task/reference/candidate/selected-target populations, path comparisons and filesystem reads/enumeration; no work or byte ceiling is supplied.
+// @evidence contracts/performance.md#efficient-algorithms Task extraction/sorting and adjacent-owner grouping avoid one replay per individual task. Native module/type discovery, path-reference candidate probes and predicate bytes remain delegated costs; each group indexes its selected targets once in a canonical set so candidate membership and physical-alias checks run in O(1) lookup per observed path with a single observer snapshot before final map/set compaction and path sorting. Costs include task/reference/candidate/selected-target populations, path comparisons and filesystem reads/enumeration; no work or byte ceiling is supplied.
 // @evidence contracts/performance.md#reuse-equivalent-work One observation transaction serves each resolution-owner group; selected graph targets retain content ownership while alias identity is kept without duplicating content responsibility.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary tasks, per-group observers and final input maps/slices grow with resolutions, native predicates, names and path bytes. Replay observations merge into the caller-owned current Program observer and the output transfers to its caller. No previous-generation observation cache is owned here, but neither merged/current data nor returned bytes have a population cap or disposal policy imposed by this function.
 func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObservation {
@@ -303,22 +303,33 @@ func appendResolutionPaths(
   caseSensitivity shimtspath.CaseSensitivity,
   flat *[]ProgramResolutionInput,
 ) []string {
+  var selectedSet map[string]struct{}
+  if len(selected) != 0 {
+    selectedSet = make(map[string]struct{}, len(selected))
+    for _, path := range selected {
+      if canonical := canonicalResolutionPath(path, caseSensitivity); canonical != "" {
+        selectedSet[canonical] = struct{}{}
+      }
+    }
+  }
   for _, candidate := range observer.observedPaths() {
-    selectedPath := slicesContainResolutionPath(selected, candidate, caseSensitivity)
-    identityOnly := selectedPath && observedResolutionPathHasDistinctIdentity(observer, candidate, caseSensitivity)
+    canonicalCandidate := canonicalResolutionPath(candidate, caseSensitivity)
+    _, selectedPath := selectedSet[canonicalCandidate]
+    observation, failure, hasAccessibleEntries := observer.observationSnapshot(candidate)
+    hasRealpath := failure == "" && observation.Realpath != nil && observation.Realpath.OK
+    canonicalRealpath := ""
+    if hasRealpath {
+      canonicalRealpath = canonicalResolutionPath(observation.Realpath.Path, caseSensitivity)
+    }
+    identityOnly := selectedPath && hasRealpath && canonicalRealpath != "" && canonicalRealpath != canonicalCandidate
     if selectedPath && !identityOnly {
       continue
     }
-    if !identityOnly {
-      for _, target := range selected {
-        if observedResolutionAlias(observer, candidate, target, caseSensitivity) {
-          identityOnly = true
-          break
-        }
-      }
+    if !identityOnly && hasRealpath && canonicalRealpath != "" {
+      _, identityOnly = selectedSet[canonicalRealpath]
     }
     *flat = append(*flat, ProgramResolutionInput{
-      DirectoryEntries: observer.observedAccessibleEntries(candidate),
+      DirectoryEntries: hasAccessibleEntries,
       IdentityOnly:     identityOnly,
       Path:             candidate,
     })
@@ -327,36 +338,11 @@ func appendResolutionPaths(
   return target
 }
 
-func observedResolutionPathHasDistinctIdentity(observer *inputObservationFS, candidate string, caseSensitivity shimtspath.CaseSensitivity) bool {
-  if observer == nil || candidate == "" {
-    return false
+func canonicalResolutionPath(path string, caseSensitivity shimtspath.CaseSensitivity) string {
+  if path == "" {
+    return ""
   }
-  observation, failure := observer.predicateProof(candidate)
-  return failure == "" && observation.Realpath != nil && observation.Realpath.OK && !sameResolutionPath(observation.Realpath.Path, candidate, caseSensitivity)
-}
-
-func slicesContainResolutionPath(paths []string, candidate string, caseSensitivity shimtspath.CaseSensitivity) bool {
-  for _, path := range paths {
-    if sameResolutionPath(candidate, path, caseSensitivity) {
-      return true
-    }
-  }
-  return false
-}
-
-func sameResolutionPath(left, right string, caseSensitivity shimtspath.CaseSensitivity) bool {
-  if left == "" || right == "" {
-    return false
-  }
-  return shimtspath.Canonicalize(caseSensitivity, shimtspath.NormalizePath(left)) == shimtspath.Canonicalize(caseSensitivity, shimtspath.NormalizePath(right))
-}
-
-func observedResolutionAlias(observer *inputObservationFS, candidate, target string, caseSensitivity shimtspath.CaseSensitivity) bool {
-  if observer == nil || candidate == "" || target == "" {
-    return false
-  }
-  observation, failure := observer.predicateProof(candidate)
-  return failure == "" && observation.Realpath != nil && observation.Realpath.OK && sameResolutionPath(observation.Realpath.Path, target, caseSensitivity)
+  return shimtspath.Canonicalize(caseSensitivity, shimtspath.NormalizePath(path))
 }
 
 func compactResolutionInputs(inputs []ProgramResolutionInput) []ProgramResolutionInput {

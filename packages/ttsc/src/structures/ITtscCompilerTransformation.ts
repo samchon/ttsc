@@ -84,8 +84,8 @@ export namespace ITtscCompilerTransformation {
 
     /**
      * Files contributing to the global scope (ambient declaration files, script
-     * files, global augmentations, `typeRoots` entries). A change to any of
-     * them can affect every file in the program.
+     * files, global augmentations, UMD exports and `typeRoots` entries) and
+     * their transitive references. Any of them can affect every file.
      */
     globals: string[];
 

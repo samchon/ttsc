@@ -69,6 +69,8 @@ type formatPrintWidthOptions struct {
   TrailingComma *string `json:"trailingComma"`
 }
 
+var formatPrintWidthOptionsCache = newJSONOptionsCache[formatPrintWidthOptions](nil)
+
 func (formatPrintWidth) Name() string   { return "format/print-width" }
 func (formatPrintWidth) IsFormat() bool { return true }
 
@@ -109,8 +111,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatPrintWidthOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatPrintWidthOptionsCache.getForContext(ctx)
   printOpts := DefaultPrintOptions()
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
     printOpts.PrintWidth = *opts.PrintWidth

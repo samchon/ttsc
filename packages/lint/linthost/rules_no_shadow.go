@@ -66,6 +66,10 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
   }
 
   var walk func(n *shimast.Node)
+  childCB := func(child *shimast.Node) bool {
+    walk(child)
+    return false
+  }
   walk = func(n *shimast.Node) {
     if n == nil {
       return
@@ -87,10 +91,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
       for _, name := range parameterBindingNames(n) {
         declare(name, n, false)
       }
-      n.ForEachChild(func(child *shimast.Node) bool {
-        walk(child)
-        return false
-      })
+      n.ForEachChild(childCB)
       stack = stack[:len(stack)-1]
       return
     }
@@ -101,10 +102,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
       // extra frame so a parameter and a body-level `let` of the
       // same name still register as a redeclare, not a shadow.
       if n.Kind == shimast.KindBlock && n.Parent != nil && isFunctionLikeKind(n.Parent) {
-        n.ForEachChild(func(child *shimast.Node) bool {
-          walk(child)
-          return false
-        })
+        n.ForEachChild(childCB)
         return
       }
       stack = append(stack, &frame{names: map[string]bool{}})
@@ -113,10 +111,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
           declare(name, catch.VariableDeclaration, false)
         }
       }
-      n.ForEachChild(func(child *shimast.Node) bool {
-        walk(child)
-        return false
-      })
+      n.ForEachChild(childCB)
       stack = stack[:len(stack)-1]
       return
     case shimast.KindVariableStatement:
@@ -134,10 +129,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
         }
       }
     }
-    n.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
+    n.ForEachChild(childCB)
   }
   walk(node)
 }

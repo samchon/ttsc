@@ -61,8 +61,10 @@ type unicornNoUnnecessaryPolyfillsOptions struct {
   Targets json.RawMessage `json:"targets"`
 }
 
+var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(unicornNoUnnecessaryPolyfillsDecodeOptions)
+
 func (unicornNoUnnecessaryPolyfills) ValidateOptions(raw json.RawMessage) error {
-  _, err := unicornNoUnnecessaryPolyfillsDecodeOptions(raw)
+  _, err := unicornNoUnnecessaryPolyfillsOptionsCache.get(raw)
   return err
 }
 
@@ -104,7 +106,7 @@ func (unicornNoUnnecessaryPolyfills) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  options, err := unicornNoUnnecessaryPolyfillsDecodeOptions(ctx.Options)
+  options, err := unicornNoUnnecessaryPolyfillsOptionsCache.getForContext(ctx)
   if err != nil {
     // Engine construction already reported malformed options as a
     // configuration error; stay side-effect-free here.

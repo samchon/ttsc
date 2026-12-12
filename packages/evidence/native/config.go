@@ -12,7 +12,50 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+const graphConfigCacheLimit = 64
+
+type graphConfigCacheEntry struct {
+  raw      string
+  config   graphConfig
+  problems []string
+}
+
+var graphConfigCache = newLRUCache(graphConfigCacheLimit, graphConfigCacheLimit, func(entry *graphConfigCacheEntry) string {
+  return entry.raw
+})
+
+// cloneDecodedGraphConfig copies the outer claim and reference slices so
+// per-cycle severity and base resolution can mutate them without touching the
+// cached template.
+func cloneDecodedGraphConfig(config graphConfig) graphConfig {
+  if len(config.Claims) == 0 {
+    return graphConfig{}
+  }
+  claims := make([]claimSpec, len(config.Claims))
+  for i, claim := range config.Claims {
+    if len(claim.References) != 0 {
+      claim.References = append([]referenceSpec(nil), claim.References...)
+    }
+    claims[i] = claim
+  }
+  return graphConfig{Claims: claims}
+}
+
 func decodeGraphConfig(raw json.RawMessage) (graphConfig, []string) {
+  key := string(raw)
+  if cached, hit := graphConfigCache.get(key); hit {
+    return cloneDecodedGraphConfig(cached.config), append([]string(nil), cached.problems...)
+  }
+  config, problems := decodeGraphConfigUncached(raw)
+  stored := graphConfigCache.putIfAbsent(key, &graphConfigCacheEntry{
+    raw:      key,
+    config:   config,
+    problems: problems,
+  })
+  return cloneDecodedGraphConfig(stored.config), append([]string(nil), stored.problems...)
+}
+
+func decodeGraphConfigUncached(raw json.RawMessage) (graphConfig, []string) {
   var config graphConfig
   if len(bytes.TrimSpace(raw)) == 0 {
     return config, []string{

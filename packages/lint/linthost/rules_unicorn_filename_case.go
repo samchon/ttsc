@@ -86,8 +86,10 @@ type unicornFilenameCaseOptions struct {
   checkDirectories       bool
 }
 
+var unicornFilenameCaseOptionsCache = newRuleOptionsCache(decodeUnicornFilenameCaseOptions)
+
 func (unicornFilenameCase) ValidateOptions(raw json.RawMessage) error {
-  _, err := decodeUnicornFilenameCaseOptions(raw)
+  _, err := unicornFilenameCaseOptionsCache.get(raw)
   return err
 }
 
@@ -233,7 +235,7 @@ func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {
   if fileName == "" || fileName == "<input>" || fileName == "<text>" {
     return
   }
-  options, err := decodeUnicornFilenameCaseOptions(ctx.Options)
+  options, err := unicornFilenameCaseOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }

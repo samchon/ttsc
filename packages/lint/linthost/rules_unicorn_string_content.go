@@ -72,8 +72,10 @@ func (unicornStringContent) Visits() []shimast.Kind { return []shimast.Kind{shim
 // ValidateOptions is consumed by the engine's optional rule-options
 // validation interface so malformed patterns and selectors become a project
 // configuration error before any file is linted.
+var unicornStringContentOptionsCache = newRuleOptionsCache(parseUnicornStringContentOptions)
+
 func (unicornStringContent) ValidateOptions(raw json.RawMessage) error {
-  _, err := parseUnicornStringContentOptions(raw)
+  _, err := unicornStringContentOptionsCache.get(raw)
   return err
 }
 
@@ -81,7 +83,7 @@ func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
   if ctx == nil || ctx.File == nil || root == nil {
     return
   }
-  options, err := parseUnicornStringContentOptions(ctx.Options)
+  options, err := unicornStringContentOptionsCache.getForContext(ctx)
   if err != nil || len(options.patterns) == 0 {
     // Engine construction already records malformed options as a
     // ConfigError; Check stays side-effect-free for direct calls.

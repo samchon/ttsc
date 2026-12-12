@@ -100,13 +100,16 @@ func (p *Program) TransformDependenciesFor(cwd string) TransformDependencies {
   }
   out := p.plugins.transformDependencies(keys)
   if len(p.mapperDependencies) != 0 {
+    mapperKeys := make([]string, len(p.mapperDependencies))
+    for i, input := range p.mapperDependencies {
+      mapperKeys[i] = TransformOutputKey(cwd, input)
+    }
     for _, key := range keys {
-      inputs := map[string]struct{}{}
+      inputs := make(map[string]struct{}, len(out.Dependencies[key])+len(mapperKeys))
       for _, input := range out.Dependencies[key] {
         inputs[input] = struct{}{}
       }
-      for _, input := range p.mapperDependencies {
-        name := TransformOutputKey(cwd, input)
+      for _, name := range mapperKeys {
         if name != key {
           inputs[name] = struct{}{}
         }

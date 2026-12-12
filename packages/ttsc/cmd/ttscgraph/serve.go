@@ -862,21 +862,35 @@ func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string]
         continue
       }
     }
-    info, err := os.Stat(string(source.FileName()))
-    if err != nil {
-      if errors.Is(err, os.ErrNotExist) {
-        // The file vanished while the compiler session was loading. Hash the
-        // resident text so the next snapshot revisits the path, observes the
-        // deletion, and reloads instead of serving the vanished file forever.
-        hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
+    switch metadata.status {
+    case diskMissing:
+      // The file vanished while the compiler session was loading. Hash the
+      // resident text so the next snapshot revisits the path, observes the
+      // deletion, and reloads instead of serving the vanished file forever.
+      hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
+      continue
+    case diskDirectory:
+      continue
+    case diskFile:
+      // Parallel disk.observe already observed an existing regular file.
+    default:
+      info, err := os.Stat(string(source.FileName()))
+      if err != nil {
+        if errors.Is(err, os.ErrNotExist) {
+          hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
+        }
+        continue
       }
-      continue
-    }
-    if info.IsDir() {
-      continue
+      if info.IsDir() {
+        continue
+      }
     }
     content, rawHash, err := disk.content(string(source.FileName()), metadata)
     if err != nil {
+      if metadata.status == diskFile && errors.Is(err, os.ErrNotExist) {
+        hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
+        continue
+      }
       return nil, nil, fmt.Errorf("ttscgraph: read %s: %w", source.FileName(), err)
     }
     // The bytes were read, so their digest is a fact regardless of whether they

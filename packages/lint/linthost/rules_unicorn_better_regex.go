@@ -55,14 +55,17 @@ func (unicornBetterRegex) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
+var unicornBetterRegexOptionsCache = newJSONOptionsCache[unicornBetterRegexOptions](nil)
+
+var unicornBetterRegexNoSortBlacklist = map[string]bool{"charClassClassrangesMerge": true}
+
 // unicornBetterRegexBlacklist decodes the `sortCharacterClasses` option and
 // returns the regexp-tree transform blacklist it implies. Only an explicit
 // `false` disables the class range merge/sort transform.
 func unicornBetterRegexBlacklist(ctx *Context) map[string]bool {
-  var options unicornBetterRegexOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := unicornBetterRegexOptionsCache.getForContext(ctx)
   if options.SortCharacterClasses != nil && !*options.SortCharacterClasses {
-    return map[string]bool{"charClassClassrangesMerge": true}
+    return unicornBetterRegexNoSortBlacklist
   }
   return nil
 }

@@ -9,7 +9,6 @@ import { pluginInputAliasEntries } from "../../../plugin/internal/load/pluginInp
 import { realpathHostInputPaths } from "../../../plugin/internal/load/realpathHostInputPaths";
 import { GoSourceInputs } from "../../../plugin/internal/source/GoSourceInputs";
 import { PluginBuildEnvironmentWitness } from "../../../plugin/internal/source/PluginBuildEnvironmentWitness";
-import { collectPluginSourceDirectories } from "../../../plugin/internal/source/collectPluginSourceDirectories";
 import { collectPluginSourceFiles } from "../../../plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
 import { RuntimeFilesystem } from "../runtime/RuntimeFilesystem";
@@ -130,10 +129,19 @@ export function captureLSPPluginSelectionInputs(loaded: {
   }
   const sourceFiles: Record<string, Record<string, string>> = {};
   for (const source of Object.keys(loaded.pluginSources)) {
-    for (const directory of collectPluginSourceDirectories(source))
-      sourceFiles[path.resolve(directory)] ??= Object.create(null);
-    for (const file of collectPluginSourceFiles(source))
-      record(sourceFiles, path.resolve(file));
+    const resolvedSource = path.resolve(source);
+    let isDirectory = false;
+    try {
+      isDirectory = fs.statSync(resolvedSource).isDirectory();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+    }
+    if (!isDirectory) continue;
+    for (const file of collectPluginSourceFiles(resolvedSource, (directory) => {
+      sourceFiles[directory] ??= Object.create(null);
+    }))
+      record(sourceFiles, file);
   }
   const observationPhase = HostInputObservationPhase.create();
   const current = hashHostInputPaths(

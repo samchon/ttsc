@@ -32,6 +32,8 @@ type formatArrowParensOptions struct {
   Prefer string `json:"prefer"`
 }
 
+var formatArrowParensOptionsCache = newJSONOptionsCache[formatArrowParensOptions](nil)
+
 func (formatArrowParens) Name() string   { return "format/arrow-parens" }
 func (formatArrowParens) IsFormat() bool { return true }
 
@@ -66,8 +68,7 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  var opts formatArrowParensOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatArrowParensOptionsCache.getForContext(ctx)
   prefer := opts.Prefer
   if prefer != "avoid" {
     prefer = "always"

@@ -2,7 +2,10 @@ import path from "node:path";
 
 import type { ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
+import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
 import type { CompilerDirectoryWatchEventPlan } from "./CompilerDirectoryWatchEventPlan";
+import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
+import { WatchPaths } from "./WatchPaths";
 import { compilerMayReadName } from "./compilerMayReadName";
 
 /**
@@ -51,11 +54,11 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
- * @evidence contracts/portability.md#os-neutral-implementation Platform selects backend handle rearming only; lexical key and conservative fallback matching use native parent-directory case observations, retaining sensitive and unknown names as distinct stored inputs.
- * @evidence contracts/performance.md#efficient-algorithms An indexed surviving hit avoids F-member traversal after delegated lexical key work. Other cases snapshot F borrowed values before filtering, so callbacks cannot change that traversal population; snapshot plus admitted arrays require O(F) references. Routing includes path/component/ancestor/case observations, key text and supplied existence callbacks; dimensions and native-query costs are uncapped. One transaction shares repeated case observations within the decision.
- * @evidence contracts/performance.md#reuse-equivalent-work The supplied reconciliation context shares equivalent parent-directory capability observations across key construction and candidate classification; standalone decisions start fresh observations rather than historical case assumptions.
+ * @evidence contracts/portability.md#os-neutral-implementation The identity context selects path grammar and compatible indexes. The event platform selects backend policy; lexical key and conservative fallback matching use native parent-directory case observations, retaining sensitive and unknown names as distinct stored inputs.
+ * @evidence contracts/performance.md#efficient-algorithms An indexed surviving hit avoids F-member traversal after delegated lexical key work. With an optional caller-owned `trackedIndex`, untracked ASCII events avoid scanning F tracked members for alias matching, ancestor containment, member-free output checks and extension lookup, checking only indexed ASCII buckets plus non-ASCII entries; without it, non-hit branches fall back to scanning F borrowed values. `namedEventMayMoveMembership` runs at most once per event, and `createdDirectory` tests directory kind before membership rules. One transaction shares repeated case observations and lexical key prefixes within the decision.
+ * @evidence contracts/performance.md#reuse-equivalent-work The supplied reconciliation context shares equivalent parent-directory capability observations across key construction and candidate classification, and an optional caller-owned `trackedIndex` reuses pre-indexed tracked-file lookup tables across events for one immutable membership; standalone decisions start fresh observations rather than historical case assumptions.
  *
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The planner borrows tracked membership and returns invocation-local candidates, retaining no watcher, historical event population or independent resident cache.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The planner borrows tracked membership and any optional caller-owned index, returning invocation-local candidates without retaining a watcher, historical event population or independent resident cache.
  */
 export function planCompilerDirectoryWatchEvent(input: {
   changed?: string;
@@ -102,28 +105,28 @@ export function planCompilerDirectoryWatchEvent(input: {
    */
   readSince?: number;
   trackedFiles: ReadonlyMap<string, string>;
+  /** Optional caller-owned index of `trackedFiles` for O(1) untracked rejection. */
+  trackedIndex?: CompilerTrackedFilesIndex.Index;
 }): CompilerDirectoryWatchEventPlan {
   const identities =
     input.identities ??
     createProjectInputPathIdentityContext({ throwOnRealpathError: false });
+  if (input.trackedIndex && input.trackedIndex.platform !== identities.platform)
+    input = { ...input, trackedIndex: undefined };
   const tracked =
     input.changed === undefined
       ? undefined
-      : input.trackedFiles.get(identities.lexicalKey(input.changed));
+      : input.trackedFiles.get(WatchPaths.pathKey(input.changed, identities));
   const candidates =
     input.changed === undefined
       ? [...input.trackedFiles.values()].filter(
           (file) =>
             input.exists(file) &&
-            identities.lexicalIsWithin(input.location, path.resolve(file)),
+            identities.lexicalIsWithin(input.location, file),
         )
       : tracked !== undefined && input.exists(tracked)
         ? [tracked]
-        : [...input.trackedFiles.values()].filter(
-            (file) =>
-              identities.lexicalMatches(file, input.changed!) &&
-              input.exists(file),
-          );
+        : matchingTrackedCandidates(input, identities);
   if (input.changed === undefined) {
     return {
       changes: candidates,
@@ -132,7 +135,16 @@ export function planCompilerDirectoryWatchEvent(input: {
     };
   }
   if (candidates.length === 0) {
-    const directory = createdDirectory(input, identities);
+    const changed = resolveFilesystemPath(input.changed, identities.platform);
+    const pathApi = identities.platform === "win32" ? path.win32 : path.posix;
+    const mayMove = namedEventMayMoveMembership(
+      input,
+      identities,
+      changed,
+      pathApi,
+    );
+    if (!mayMove) return { changes: [], rearm: [], refresh: false };
+    const directory = createdDirectory(input, identities, changed, pathApi);
     if (directory !== undefined)
       return {
         changes: [],
@@ -143,7 +155,7 @@ export function planCompilerDirectoryWatchEvent(input: {
     return {
       changes: [],
       rearm: [],
-      refresh: namedEventMayMoveMembership(input, identities),
+      refresh: true,
     };
   }
   if (input.platform === "win32") {
@@ -156,6 +168,63 @@ export function planCompilerDirectoryWatchEvent(input: {
 }
 
 /**
+ * Find tracked files that lexically match `input.changed` when the exact
+ * `trackedFiles` key missed (e.g. unknown case policy or non-ASCII alias).
+ */
+function matchingTrackedCandidates(
+  input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
+  identities: ProjectInputPathIdentityContext,
+): string[] {
+  const changed = input.changed!;
+  const index = input.trackedIndex;
+  if (index !== undefined) {
+    const normalized = resolveFilesystemPath(changed, identities.platform);
+    if (CompilerTrackedFilesIndex.isAscii(normalized)) {
+      const candidates: string[] = [];
+      const exact = index.byLower.get(normalized.toLowerCase());
+      if (exact !== undefined) {
+        for (const file of exact) {
+          if (identities.lexicalMatches(file, changed) && input.exists(file))
+            candidates.push(file);
+        }
+      }
+      for (const file of index.nonAscii) {
+        if (identities.lexicalMatches(file, changed) && input.exists(file))
+          candidates.push(file);
+      }
+      return candidates;
+    }
+  }
+  return [...input.trackedFiles.values()].filter(
+    (file) => identities.lexicalMatches(file, changed) && input.exists(file),
+  );
+}
+
+/** Whether any tracked file lies at or beneath `directory`, compared lexically. */
+function holdsTrackedMember(
+  input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
+  identities: ProjectInputPathIdentityContext,
+  directory: string,
+): boolean {
+  const index = input.trackedIndex;
+  if (index !== undefined) {
+    const normalized = resolveFilesystemPath(directory, identities.platform);
+    if (CompilerTrackedFilesIndex.isAscii(normalized)) {
+      const lower = normalized.toLowerCase();
+      if (!index.ancestorLowers.has(lower)) {
+        for (const file of index.nonAscii) {
+          if (identities.lexicalIsWithin(directory, file)) return true;
+        }
+        return false;
+      }
+    }
+  }
+  for (const file of input.trackedFiles.values())
+    if (identities.lexicalIsWithin(directory, file)) return true;
+  return false;
+}
+
+/**
  * What a directory the event named holds, when it holds no tracked member and
  * its backend may hear its entries no other way. A created directory listed the
  * whole Program even when the compiler could read nothing in it, and tools
@@ -165,27 +234,24 @@ export function planCompilerDirectoryWatchEvent(input: {
 function createdDirectory(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
   identities: ProjectInputPathIdentityContext,
+  changed: string,
+  pathApi: typeof path,
 ): { directories: string[]; holds: boolean } | undefined {
-  const changed = path.resolve(input.changed!);
   if (
     input.inspectDirectory === undefined ||
-    path.basename(path.dirname(changed)) === "@types" ||
-    !namedEventMayMoveMembership(input, identities) ||
+    pathApi.basename(pathApi.dirname(changed)) === "@types" ||
     input.isDirectory?.(changed) !== true
   )
     return undefined;
-  for (const file of input.trackedFiles.values())
-    if (identities.lexicalIsWithin(changed, path.resolve(file)))
-      return undefined;
-  return input.inspectDirectory(
-    changed,
+  if (holdsTrackedMember(input, identities, changed)) return undefined;
+  const extensions =
+    input.trackedIndex?.extensions ??
     new Set(
       [...input.trackedFiles.values()].map((file) =>
-        path.extname(file).toLowerCase(),
+        pathApi.extname(file).toLowerCase(),
       ),
-    ),
-    input.mapped,
-  );
+    );
+  return input.inspectDirectory(changed, extensions, input.mapped);
 }
 
 /**
@@ -215,17 +281,18 @@ function createdDirectory(
 function namedEventMayMoveMembership(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
   identities: ProjectInputPathIdentityContext,
+  changed: string,
+  pathApi: typeof path,
 ): boolean {
-  const changed = path.resolve(input.changed!);
   const content =
     input.event === "change" &&
     (input.platform === "win32" || input.platform === "linux") &&
     input.isDirectory !== undefined &&
     input.exists(changed);
   if (content && input.isDirectory!(changed)) return input.platform === "linux";
-  for (const file of input.trackedFiles.values())
-    if (identities.lexicalIsWithin(changed, path.resolve(file))) return true;
-  if (input.outputFiles?.has(identities.lexicalKey(changed))) return false;
+  if (holdsTrackedMember(input, identities, changed)) return true;
+  if (input.outputFiles?.has(WatchPaths.pathKey(changed, identities)))
+    return false;
   if (belowMemberFreeOutput(input, identities, changed)) return false;
   // A content event of a file unchanged since the listing behind membership
   // started was a read: the listing saw it as it is.
@@ -239,13 +306,16 @@ function namedEventMayMoveMembership(
         (input.platform !== "win32" && input.platform !== "darwin")
       );
   }
+  const index = input.trackedIndex;
   return compilerMayReadName(
-    changed,
-    (extension) => {
-      for (const file of input.trackedFiles.values())
-        if (path.extname(file).toLowerCase() === extension) return true;
-      return false;
-    },
+    pathApi.basename(changed),
+    index !== undefined
+      ? (extension) => index.extensions.has(extension)
+      : (extension) => {
+          for (const file of input.trackedFiles.values())
+            if (pathApi.extname(file).toLowerCase() === extension) return true;
+          return false;
+        },
     input.mapped,
   );
 }
@@ -263,13 +333,7 @@ function belowMemberFreeOutput(
   if (input.outputs === undefined) return false;
   for (const output of input.outputs) {
     if (!identities.lexicalIsWithin(output, changed)) continue;
-    let holdsMember = false;
-    for (const file of input.trackedFiles.values())
-      if (identities.lexicalIsWithin(output, path.resolve(file))) {
-        holdsMember = true;
-        break;
-      }
-    if (!holdsMember) return true;
+    if (!holdsTrackedMember(input, identities, output)) return true;
   }
   return false;
 }

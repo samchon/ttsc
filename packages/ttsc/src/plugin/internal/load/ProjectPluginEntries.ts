@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
@@ -186,9 +187,17 @@ export namespace ProjectPluginEntries {
       return [];
     }
 
+    let projectRequire: NodeRequire | undefined;
     const resolveDependency =
       discovery?.resolveDependencyPackageJson ??
-      PluginPackageResolution.resolveDependencyPackageJson;
+      ((name: string, projectRoot: string) =>
+        PluginPackageResolution.resolveDependencyPackageJson(
+          name,
+          projectRoot,
+          (projectRequire ??= createRequire(
+            path.join(projectRoot, "package.json"),
+          )),
+        ));
     const configuredTransforms = createConfiguredTransformSet(configured);
     const out: ProjectPluginEntry[] = [];
     for (const name of PluginPackageResolution.directDependencyNames(

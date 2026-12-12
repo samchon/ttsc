@@ -32,6 +32,9 @@ var templateRawNewlinePattern = regexp.MustCompile(`\r\n?`)
 // a CRLF source file must be normalized before it is compared with, or
 // substituted back into, a cooked value.
 func normalizeTemplateRaw(raw string) string {
+  if strings.IndexByte(raw, '\r') < 0 {
+    return raw
+  }
   return templateRawNewlinePattern.ReplaceAllString(raw, "\n")
 }
 

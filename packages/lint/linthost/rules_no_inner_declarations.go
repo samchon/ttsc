@@ -64,19 +64,26 @@ func (noInnerDeclarations) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
+var noInnerDeclarationsOptionsCache = newRuleOptionsCache(parseNoInnerDeclarationsOptions)
+
 // resolveNoInnerDeclarationsOptions reads the canonical ESLint positional
 // options. The config transport preserves one positional value directly and
 // two or more values as an array, so both [severity, mode] and
 // [severity, mode, object] arrive without rule-specific parser behavior.
 func resolveNoInnerDeclarationsOptions(ctx *Context) noInnerDeclarationsOptions {
+  resolved, _ := noInnerDeclarationsOptionsCache.getForContext(ctx)
+  return resolved
+}
+
+func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclarationsOptions, error) {
   resolved := noInnerDeclarationsOptions{allowBlockScopedFunc: true}
-  if ctx == nil || len(ctx.Options) == 0 {
-    return resolved
+  if len(rawPayload) == 0 {
+    return resolved, nil
   }
 
-  raw := bytes.TrimSpace(ctx.Options)
+  raw := bytes.TrimSpace(rawPayload)
   if len(raw) == 0 {
-    return resolved
+    return resolved, nil
   }
   var slots []json.RawMessage
   if raw[0] == '[' {
@@ -84,7 +91,7 @@ func resolveNoInnerDeclarationsOptions(ctx *Context) noInnerDeclarationsOptions 
     // RawMessage reuse and overwrite Context.Options' backing bytes, changing
     // the option seen by every later declaration in the same file.
     if err := json.Unmarshal(raw, &slots); err != nil {
-      return resolved
+      return resolved, nil
     }
   } else {
     slots = []json.RawMessage{raw}
@@ -102,7 +109,7 @@ func resolveNoInnerDeclarationsOptions(ctx *Context) noInnerDeclarationsOptions 
       resolved.allowBlockScopedFunc = false
     }
   }
-  return resolved
+  return resolved, nil
 }
 
 func noInnerDeclarationsSupportsBlockFunctions(file *shimast.SourceFile) bool {

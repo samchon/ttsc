@@ -1,8 +1,6 @@
 package evidence
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
   "github.com/samchon/ttsc/packages/lint/rule"
@@ -65,7 +63,7 @@ func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   content := ctx.File.Text()
-  if !strings.Contains(content, "@evidence") && !strings.Contains(content, "@link") {
+  if !mayContainEvidenceTag(content) {
     fileRuleCache.markReviewClean(ctx.File)
     return
   }

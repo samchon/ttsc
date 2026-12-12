@@ -676,6 +676,8 @@ type floatingPromiseResult struct {
   promiseArray       bool
 }
 
+var noFloatingPromisesOptionsCache = newJSONOptionsCache[noFloatingPromisesOptions](nil)
+
 func (noFloatingPromises) Name() string { return "typescript/no-floating-promises" }
 func (noFloatingPromises) NeedsTypeChecker() bool {
   return true
@@ -695,8 +697,7 @@ func (noFloatingPromises) Check(ctx *Context, node *shimast.Node) {
   if expr == nil {
     return
   }
-  var options noFloatingPromisesOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := noFloatingPromisesOptionsCache.getForContext(ctx)
   if options.IgnoreIIFE && isImmediatelyInvokedFunctionExpression(expr) {
     return
   }

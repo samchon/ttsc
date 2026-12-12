@@ -122,9 +122,10 @@ func groupedAccessorMembers(node *shimast.Node) []*shimast.Node {
 // positional slot is transported as a bare JSON string (see
 // RuleOptionsMap); any unknown or absent value falls back to `anyOrder`,
 // which disables the ordering check.
+var groupedAccessorOrderCache = newJSONOptionsCache[string](nil)
+
 func groupedAccessorOrder(ctx *Context) string {
-  var order string
-  _ = ctx.DecodeOptions(&order)
+  order, _ := groupedAccessorOrderCache.getForContext(ctx)
   switch order {
   case "getBeforeSet", "setBeforeGet":
     return order

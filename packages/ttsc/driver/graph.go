@@ -9,6 +9,7 @@ import (
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
 // bundledScheme prefixes the virtual paths of the TypeScript-Go standard
@@ -31,7 +32,7 @@ const bundledScheme = "bundled:///"
 //     reachability closure themselves.
 //   - Globals lists the files that contribute to the global scope (ambient
 //     declaration files, script files, global augmentations, `typeRoots`
-//     entries). A change to any of them can affect every file.
+//     entries and UMD exports) and their transitive references.
 //   - Configs lists the project tsconfig followed by its `extends` ancestry.
 //   - Candidates maps each importing file to the resolution probes that precede
 //     or otherwise participate in its selected module and type-reference
@@ -152,7 +153,7 @@ func (proof *LinkedCheckInputProof) fail(name, reason string) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Unobserved or contradictory inputs remain failures rather than later filesystem snapshots substituted for compiler reads.
 // @evidence contracts/common.md#meaningful-documentation Native prose specifies envelope integration and unloaded-program behavior following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Keys use native filepath conversion and compiler case policy; identity metadata comes from reported adapter realpaths, whose native VFS error fallback can retain lexical spelling rather than certifying physical resolution.
-// @evidence contracts/performance.md#efficient-algorithms Direct adjacency avoids computing every transitive closure. Construction scans resident sources/references, converts path text and sorts per-source targets, globals and resolver inputs; a distinct-input set selects proof attachment, whose rich and legacy projections can perform two observer lookups. Resolver task sorting, native replay reads/metadata/enumeration and observation merging remain part of this call's delegated cost; dirty snapshot publication additionally encodes and writes the complete captured text, paths and predicate population. No work or byte ceiling is imposed here.
+// @evidence contracts/performance.md#efficient-algorithms Direct adjacency avoids computing every transitive closure. Construction scans resident sources/references, converts path text and sorts per-source targets, globals and resolver inputs; a distinct-input set selects proof attachment, deriving both rich and legacy projections from one observer lookup per input. Resolver task sorting, native replay reads/metadata/enumeration and observation merging remain part of this call's delegated cost; dirty snapshot publication additionally encodes and writes the complete captured text, paths and predicate population. No work or byte ceiling is imposed here.
 // @evidence contracts/performance.md#reuse-equivalent-work Final proof projection reuses the current Program observer, including its exact physical-target read for a lexical alias; it does not replace missing compiler evidence with a new read. Resolver replay separately performs native queries and merges contradictions into that generation. No prior graph or later filesystem generation is reused by this constructor.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary adjacency/input/proof maps grow with resident references, distinct paths and reported predicate bytes. Graph arrays/maps transfer to the caller, while replay observations merge into the caller-owned current Program observer. Snapshot encoding adds a temporary complete document buffer, and a failed rename can leave invocation-owned staging for coordinator cleanup. This call owns no resident historical graph cache or persistent native handle, and supplies no population/byte ceiling or caller-lifetime disposal policy.
 func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
@@ -182,7 +183,7 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
       continue
     }
     key := TransformOutputKey(cwd, string(fileName))
-    if shimcompiler.FileAffectsGlobalScope(file) {
+    if globalinputs.Provides(file) {
       graph.Globals = append(graph.Globals, key)
     }
     // Keep leaf modules as empty adjacency-list entries. Besides making the
@@ -192,7 +193,14 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
     // pre/post project snapshots for A.
     graph.Edges[key] = referenceTargets(prog, cwd, file)
   }
-  sort.Strings(graph.Globals)
+  graph.Globals = globalinputs.Closure(graph.Globals, graph.Edges)
+  // A new resolution winner can change a global without changing its owner.
+  for _, owner := range graph.Globals {
+    graph.ResolutionInputs = append(graph.ResolutionInputs, graph.Candidates[owner]...)
+    if _, failed := resolution.Failures[owner]; failed {
+      resolution.universalFailure = true
+    }
+  }
   graph.Configs = configChain(prog, cwd)
   resolution.ApplyUniversalResolutionFailure(graph.Edges)
   if len(resolution.Failures) != 0 {
@@ -294,7 +302,7 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
     var hash, realpath *string
     legacyFailure := predicateFailure
     if predicateFailure == "" {
-      hash, realpath, legacyFailure = observer.proof(file)
+      hash, realpath, legacyFailure = legacyProofFromObservation(observation)
     }
     if legacyFailure != "" {
       // A resolver input can have a complete predicate proof that the legacy

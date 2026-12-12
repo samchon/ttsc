@@ -62,8 +62,16 @@ export function readCapabilityResolution(options: {
    * the plugin sources and SDK from metadata instead of their bytes (#1725).
    */
   identities?: PluginContentIdentities.Store;
+
+  /**
+   * Precomputed resolution-file path from
+   * `CapabilityResolutionFormat.resolutionFile`, avoiding duplicate authority
+   * key computation when the caller already computed it for the same inputs.
+   */
+  file?: string;
 }): ITtscCapabilityResolutionEntry | null {
-  const file = CapabilityResolutionFormat.resolutionFile(options);
+  const file =
+    options.file ?? CapabilityResolutionFormat.resolutionFile(options);
   if (file === null) return null;
   let entry: ITtscCapabilityResolutionEntry;
   try {
@@ -83,6 +91,11 @@ export function readCapabilityResolution(options: {
   // rather than a project with no inputs.
   if (entry.hostInputs.length === 0) return null;
   const observationPhase = HostInputObservationPhase.create();
+  HostInputObservationPhase.observeRecordedFiles(
+    entry.hostInputRealpaths,
+    entry.hostInputHashes,
+    observationPhase,
+  );
   if (
     !sameHostInputHashes(
       entry.hostInputHashes,

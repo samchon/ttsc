@@ -93,22 +93,20 @@ func forEachComment(file *shimast.SourceFile, visit func(kind shimast.Kind, pos,
 // scanner reset for every ordinary token.
 func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
   spans := make([]sourceSpan, 0)
-  var walk func(*shimast.Node)
-  walk = func(node *shimast.Node) {
+  var walk func(*shimast.Node) bool
+  walk = func(node *shimast.Node) bool {
     if node == nil {
-      return
+      return false
     }
     if parserOpaqueTokenKind(node.Kind) {
       pos := shimscanner.GetTokenPosOfNode(node, file, false /*includeJSDoc*/)
       if pos >= 0 && node.End() > pos && node.End() <= len(file.Text()) {
         spans = append(spans, sourceSpan{pos: pos, end: node.End()})
       }
-      return
-    }
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
       return false
-    })
+    }
+    node.ForEachChild(walk)
+    return false
   }
   walk(file.AsNode())
   sort.Slice(spans, func(i, j int) bool {

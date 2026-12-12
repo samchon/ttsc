@@ -172,19 +172,25 @@ func filterStatements(list *shimast.NodeList, strip *stripRewriter) {
 }
 
 // filterChildStatements recurses into node's children, filtering embedded
-// single-statement bodies (if, while, for, etc.) and nested statement lists.
+// single-statement bodies (if, while, for, etc.) and nested statement lists
+// through one closure per walk rather than allocating per AST node.
 func filterChildStatements(node *shimast.Node, strip *stripRewriter) {
   if node == nil {
     return
   }
-  filterEmbeddedStatements(node, strip)
-  if node.CanHaveStatements() {
-    filterStatements(node.StatementList(), strip)
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    filterChildStatements(child, strip)
+  var walk func(*shimast.Node) bool
+  walk = func(current *shimast.Node) bool {
+    if current == nil {
+      return false
+    }
+    filterEmbeddedStatements(current, strip)
+    if current.CanHaveStatements() {
+      filterStatements(current.StatementList(), strip)
+    }
+    current.ForEachChild(walk)
     return false
-  })
+  }
+  walk(node)
 }
 
 // filterEmbeddedStatements handles statement nodes that embed a single child
@@ -253,12 +259,45 @@ func shouldStripStatement(node *shimast.Node, strip *stripRewriter) bool {
   case shimast.KindDebuggerStatement:
     return strip.stripDebugger
   case shimast.KindExpressionStatement:
-    expr := node.AsExpressionStatement().Expression
-    name, ok := callExpressionName(expr)
-    return ok && strip.matchesCall(name)
+    if len(strip.calls) == 0 {
+      return false
+    }
+    return strip.matchesCallExpression(node.AsExpressionStatement().Expression)
   default:
     return false
   }
+}
+
+// matchesCallExpression matches a call expression's dotted callee chain directly
+// against configured call patterns without joining and re-splitting strings.
+func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
+  if expr == nil || expr.Kind != shimast.KindCallExpression {
+    return false
+  }
+  callee := expr.AsCallExpression().Expression
+  var buf [8]string
+  parts := buf[:0]
+  for callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+    prop := callee.AsPropertyAccessExpression()
+    if prop.Name() == nil {
+      return false
+    }
+    parts = append(parts, prop.Name().Text())
+    callee = prop.Expression
+  }
+  if callee == nil || callee.Kind != shimast.KindIdentifier {
+    return false
+  }
+  parts = append(parts, callee.Text())
+  for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+    parts[i], parts[j] = parts[j], parts[i]
+  }
+  for _, pattern := range s.calls {
+    if pattern.matchesParts(parts) {
+      return true
+    }
+  }
+  return false
 }
 
 // matchesCall reports whether name matches any configured call pattern.

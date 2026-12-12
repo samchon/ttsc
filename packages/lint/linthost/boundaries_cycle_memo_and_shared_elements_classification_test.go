@@ -1,0 +1,133 @@
+package linthost
+
+import (
+  "encoding/json"
+  "path/filepath"
+  "testing"
+)
+
+// TestBoundariesCycleMemoAndSharedElementsClassification verifies that boundary
+// element classification shares one canonical elementsKey across distinct rules,
+// per-cycle import resolution reflects on-disk file changes on the next cycle,
+// and resident file cache reuses pure-AST boundary dependencies cleanly.
+//
+//  1. Compare elementsKey across distinct rule option payloads with identical vs altered elements.
+//  2. Resolve a relative import across two cycles separated by file creation on disk.
+//  3. Verify resident file cache retains resolved config and AST cache and prunes retired files.
+//
+// @evidence contracts/testing.md#behavioral-verification Exercises compileBoundaryElements, resolveBoundaryImportCached with cycleMemo, and Engine.runFileWithCache with residentFileLintCache.
+// @evidence contracts/testing.md#independent-expectations SHA-256 element identity depends solely on element declarations; filesystem creation between cycles must become visible immediately when cycleMemo resets.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes identical elements under different policies, altered elements, absent vs newly created target files across cycles, and warm reuse vs pruning.
+// @evidence contracts/testing.md#execution-ownership In-process Go unit test over a temporary directory without launching any external host or subprocess.
+func TestBoundariesCycleMemoAndSharedElementsClassification(t *testing.T) {
+  rawElements := []any{
+    map[string]any{"type": "app", "pattern": "src/app/**"},
+    map[string]any{"type": "shared", "pattern": "src/shared/**", "entry": []any{"index.ts"}, "private": []any{"internal/**"}},
+  }
+  rawElementTypes, err := json.Marshal(map[string]any{
+    "elements": rawElements,
+    "default":  "disallow",
+    "rules":    []any{map[string]any{"from": "app", "allow": []any{"shared"}}},
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  rawNoPrivate, err := json.Marshal(map[string]any{
+    "elements": rawElements,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  rawDeps, err := json.Marshal(map[string]any{
+    "elements": rawElements,
+    "default":  "disallow",
+    "policies": []any{map[string]any{"from": "app", "allow": "shared"}},
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+
+  decA, err := boundariesOptionsCache.get(rawElementTypes)
+  if err != nil {
+    t.Fatal(err)
+  }
+  decB, err := boundariesOptionsCache.get(rawNoPrivate)
+  if err != nil {
+    t.Fatal(err)
+  }
+  decDeps, err := boundaryDependenciesOptionsCache.get(rawDeps)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if decA.compiled.key == "" || decA.compiled.key != decB.compiled.key || decA.compiled.key != decDeps.compiled.key {
+    t.Fatalf("expected identical elementsKey across boundary rules, got %q / %q / %q", decA.compiled.key, decB.compiled.key, decDeps.compiled.key)
+  }
+
+  altered := compileBoundaryElements([]boundaryElement{
+    {Type: "app", Pattern: "src/app/**"},
+    {Type: "shared", Pattern: "src/shared/**", Entry: boundaryStringList{"public.ts"}},
+  })
+  if altered.key == decA.compiled.key {
+    t.Fatal("distinct element declarations collided on elementsKey")
+  }
+
+  // Per-cycle resolution memo must NOT leak stale negative results across cycles.
+  root := t.TempDir()
+  srcA := filepath.Join(root, "src", "app", "a.ts")
+  target := filepath.Join(root, "src", "shared", "helper.ts")
+  writeFile(t, srcA, "import '../shared/helper';\n")
+
+  cycle1 := &cycleMemo{}
+  ctx1 := &Context{CurrentDirectory: root, fileMemo: &fileMemo{}, cycleMemo: cycle1}
+  if _, ok := resolveBoundaryImportCached(ctx1, srcA, "../shared/helper"); ok {
+    t.Fatal("expected missing target to fail in cycle 1")
+  }
+
+  // Create target on disk before cycle 2.
+  writeFile(t, target, "export const x = 1;\n")
+  cycle2 := &cycleMemo{}
+  ctx2 := &Context{CurrentDirectory: root, fileMemo: &fileMemo{}, cycleMemo: cycle2}
+  resolvedPath, ok := resolveBoundaryImportCached(ctx2, srcA, "../shared/helper")
+  if !ok || filepath.Clean(resolvedPath) != filepath.Clean(target) {
+    t.Fatalf("cycle 2 did not observe newly created target: ok=%v path=%q want=%q", ok, resolvedPath, target)
+  }
+
+  // Verify residentFileLintCache retains resolved config and astCache and prunes cleanly.
+  store, err := parseExternalConfigStore(map[string]any{
+    "rules": map[string]any{
+      "boundaries/element-types": []any{"error", map[string]any{
+        "elements": rawElements,
+        "default":  "disallow",
+        "rules":    []any{map[string]any{"from": "app", "allow": []any{}}},
+      }},
+    },
+  }, root)
+  if err != nil {
+    t.Fatal(err)
+  }
+  engine := NewEngineWithResolver(store)
+  engine.SetCurrentDirectory(root)
+  sf := parseTSFile(t, srcA, "import '../shared/helper';\n")
+  cache := &residentFileLintCache{}
+  cache.prepare(engine, root)
+
+  firstFindings := engine.runFileWithCache(sf, nil, nil, nil, root, cache, true, &cycleMemo{})
+  if len(firstFindings) != 1 {
+    t.Fatalf("cold run expected 1 boundary finding, got %d", len(firstFindings))
+  }
+  entry, ok := cache.lookup(sf)
+  if !ok || !entry.hasUncacheableRules || entry.astCache == nil {
+    t.Fatalf("expected cached entry with astCache and uncacheable flag, got ok=%v entry=%+v", ok, entry)
+  }
+  if _, cachedDeps := entry.astCache.load(boundaryDepsMemoKey{}); !cachedDeps {
+    t.Fatal("expected pure-AST boundary dependencies to be stored on cachedFileLint.astCache")
+  }
+  secondFindings := engine.runFileWithCache(sf, nil, nil, nil, root, cache, false, &cycleMemo{})
+  if len(secondFindings) != 1 {
+    t.Fatalf("warm run expected 1 boundary finding, got %d", len(secondFindings))
+  }
+  cache.prune(nil)
+  if cache.size() != 0 {
+    t.Fatalf("expected prune(nil) to drop all entries, size=%d", cache.size())
+  }
+}

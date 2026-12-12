@@ -430,13 +430,33 @@ func (storybookNoUninstalledAddons) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
+var storybookNoUninstalledAddonsOptionsCache = newJSONOptionsCache[storybookNoUninstalledAddonsOptions](nil)
+
+type storybookInstalledPackagesCycleKey struct {
+  dir      string
+  explicit string
+}
+
 // ReadsExternalState marks this rule dynamic for per-file AST caching because
 // it reads package.json from disk to determine installed Storybook addons.
 func (storybookNoUninstalledAddons) ReadsExternalState() bool { return true }
 func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
-  opts := storybookNoUninstalledAddonsOptions{}
-  _ = ctx.DecodeOptions(&opts)
-  installed := storybookInstalledPackages(ctx.File, opts.PackageJSONLocation)
+  addons := storybookAddonEntries(ctx.File)
+  if len(addons) == 0 {
+    return
+  }
+  opts, _ := storybookNoUninstalledAddonsOptionsCache.getForContext(ctx)
+  key := storybookInstalledPackagesCycleKey{
+    dir:      filepath.Dir(string(ctx.File.FileName())),
+    explicit: opts.PackageJSONLocation,
+  }
+  var installed map[string]struct{}
+  if cached, ok := ctx.cycleValue(key); ok {
+    installed = cached.(map[string]struct{})
+  } else {
+    installed = storybookInstalledPackages(ctx.File, opts.PackageJSONLocation)
+    ctx.setCycleValue(key, installed)
+  }
   if len(installed) == 0 {
     return
   }
@@ -444,7 +464,7 @@ func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
   for _, item := range opts.Ignore {
     ignore[item] = struct{}{}
   }
-  for _, addon := range storybookAddonEntries(ctx.File) {
+  for _, addon := range addons {
     normalized := storybookNormalizeAddonName(addon.Name)
     if normalized == "" || storybookIsLocalAddon(addon.Name) {
       continue
@@ -1390,10 +1410,10 @@ func storybookNormalizeAddonName(name string) string {
 }
 
 func storybookIsLocalAddon(name string) bool {
-  return strings.HasPrefix(name, ".") ||
-    strings.HasPrefix(name, "/") ||
-    strings.HasPrefix(name, "\\") ||
-    regexp.MustCompile(`^[A-Za-z]:`).MatchString(name)
+  if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") {
+    return true
+  }
+  return len(name) >= 2 && name[1] == ':' && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z'))
 }
 
 func init() {

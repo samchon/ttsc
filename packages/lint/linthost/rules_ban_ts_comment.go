@@ -214,6 +214,16 @@ type banTsComment struct{ optionsRule }
 func (banTsComment) Name() string           { return "typescript/ban-ts-comment" }
 func (banTsComment) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
+var banTsCommentOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedBanTsCommentOptions, error) {
+  var raw banTsCommentOptions
+  if len(rawPayload) > 0 {
+    if err := json.Unmarshal(rawPayload, &raw); err != nil {
+      return resolvedBanTsCommentOptions{}, err
+    }
+  }
+  return resolveBanTsCommentOptions(raw), nil
+})
+
 func (banTsComment) Check(ctx *Context, node *shimast.Node) {
   if ctx.File == nil {
     return
@@ -226,11 +236,10 @@ func (banTsComment) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  var raw banTsCommentOptions
-  if err := ctx.DecodeOptions(&raw); err != nil {
+  options, err := banTsCommentOptionsCache.getForContext(ctx)
+  if err != nil {
     return
   }
-  options := resolveBanTsCommentOptions(raw)
 
   // The compiler only honors `@ts-nocheck` before the first statement;
   // upstream compares source lines, so a directive on the same line as

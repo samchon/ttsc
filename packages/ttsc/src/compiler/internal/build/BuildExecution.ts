@@ -1799,7 +1799,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No producer status or diagnostic is replaced, and option presence is not substituted for the effective config and ordered assignment value.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains original option ownership, internally added reporting and retained producer facts.
    * @evidence contracts/portability.md#os-neutral-implementation Reported paths are interpreted with native path.resolve, not URL or inode identity. The supported tsgo TSFILE producer supplies normalized absolute paths from its Program cwd; relative malformed reports would instead use this process cwd and are not certified by that protocol. No filesystem capability or existence is queried here.
-   * @evidence contracts/performance.md#efficient-algorithms Parsing and optional stripping each scan complete captured output, with native path normalization for matched records, result property copying and intermediate line/path arrays. Processing and transient text/path storage follow output and reported path bytes; there is no output-size ceiling here.
+   * @evidence contracts/performance.md#efficient-algorithms Absent TSFILE markers return immediately without splitting output; otherwise one line pass extracts absolute emitted paths and optionally builds the stripped output text, with native path normalization for matched records and result property copying. Processing and transient text/path storage follow output and reported path bytes; there is no output-size ceiling here.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each completed producer result has its own bytes and requested display value; no history or shared computation is retained.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The copied result and emitted-file array transfer to the caller without retaining a process or handle.
    */
@@ -1807,14 +1807,21 @@ export namespace BuildExecution {
     result: TtscBuildResult,
     displayListing: boolean,
   ): TtscBuildResult {
-    const emittedFiles = parseEmittedFiles(result.stdout);
+    if (!result.stdout.includes("TSFILE:")) {
+      return {
+        ...result,
+        emittedFiles: [],
+      };
+    }
+    const { emittedFiles, stripped } = splitEmittedFileListing(
+      result.stdout,
+      !displayListing,
+    );
     return {
       ...result,
       emittedFiles,
       stdout:
-        displayListing || emittedFiles.length === 0
-          ? result.stdout
-          : stripEmittedFileLines(result.stdout),
+        displayListing || emittedFiles.length === 0 ? result.stdout : stripped,
     };
   }
 
@@ -2385,30 +2392,30 @@ export namespace BuildExecution {
   }
 
   /**
-   * Extract `TSFILE: <path>` lines from tsgo stdout and return the absolute
-   * paths. tsgo emits these when `--listEmittedFiles` is passed.
+   * Extract `TSFILE: <path>` lines from tsgo stdout in a single pass and
+   * optionally collect the remaining lines without `TSFILE:` markers.
    */
-  function parseEmittedFiles(stdout: string): string[] {
-    const out: string[] = [];
+  function splitEmittedFileListing(
+    stdout: string,
+    strip: boolean,
+  ): { emittedFiles: string[]; stripped: string } {
+    const emittedFiles: string[] = [];
+    const remaining: string[] | undefined = strip ? [] : undefined;
     for (const line of stdout.split(/\r?\n/)) {
-      const match = line.match(/^TSFILE:\s*(.+)$/);
-      if (match?.[1]) {
-        out.push(path.resolve(match[1].trim()));
+      if (line.startsWith("TSFILE:")) {
+        const file = line.slice(7).trim();
+        if (file.length !== 0) emittedFiles.push(path.resolve(file));
+        continue;
       }
+      remaining?.push(line);
     }
-    return out;
-  }
-
-  /**
-   * Remove `TSFILE:` lines from tsgo stdout so they do not appear in the
-   * user-facing output after they have been parsed into `emittedFiles`.
-   */
-  function stripEmittedFileLines(stdout: string): string {
-    return stdout
-      .split(/\r?\n/)
-      .filter((line) => !/^TSFILE:\s*/.test(line))
-      .join("\n")
-      .replace(/\n+$/, "");
+    return {
+      emittedFiles,
+      stripped:
+        remaining === undefined
+          ? stdout
+          : remaining.join("\n").replace(/\n+$/, ""),
+    };
   }
 }
 

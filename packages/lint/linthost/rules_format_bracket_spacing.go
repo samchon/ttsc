@@ -32,6 +32,8 @@ type formatBracketSpacingOptions struct {
   Spacing *bool `json:"spacing"`
 }
 
+var formatBracketSpacingOptionsCache = newJSONOptionsCache[formatBracketSpacingOptions](nil)
+
 func (formatBracketSpacing) Name() string   { return "format/bracket-spacing" }
 func (formatBracketSpacing) IsFormat() bool { return true }
 
@@ -51,8 +53,7 @@ func (formatBracketSpacing) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatBracketSpacingOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatBracketSpacingOptionsCache.getForContext(ctx)
   spacing := true
   if opts.Spacing != nil {
     spacing = *opts.Spacing

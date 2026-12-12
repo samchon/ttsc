@@ -46,9 +46,10 @@ func extendTypeScriptInventoriesMatched(
   sources []*shimast.SourceFile,
   config graphConfig,
   inventories map[string]*artifactInventory,
+  governed map[string]bool,
   paths *typeScriptSourcePaths,
 ) {
-  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, nil, paths, true)
+  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, governed, paths, true)
 }
 
 func extendTypeScriptInventoriesWithPaths(
@@ -191,10 +192,11 @@ func newTypeScriptSourcePaths(root string, inputs evidenceInputReader) *typeScri
     project:     root,
     inputs:      inputs,
     directories: map[string]string{},
+    settledDirs: map[string]bool{},
     files:       map[string]string{},
   }
   if root != "" {
-    paths.directories[filepath.Clean(root)] = canonicalTypeScriptDirectory(root, inputs)
+    paths.resolveDirectory(root)
   }
   return paths
 }
@@ -229,7 +231,7 @@ func typeScriptMatchBasesWithPaths(
     }
     entries = append(entries, typeScriptMatchBase{
       base:     base,
-      resolved: canonicalTypeScriptDirectory(resolved, config.inputs),
+      resolved: paths.resolveDirectory(resolved),
       paths:    paths,
     })
   }
@@ -251,6 +253,7 @@ type typeScriptSourcePaths struct {
   project     string
   inputs      evidenceInputReader
   directories map[string]string
+  settledDirs map[string]bool
   files       map[string]string
 }
 
@@ -265,17 +268,62 @@ func (paths *typeScriptSourcePaths) resolveFile(file *shimast.SourceFile) string
   return paths.resolveWithFile(string(file.FileName()), file)
 }
 
+// resolveDirectory memoizes canonicalized directories recursively by parent so
+// deep trees resolve each shared ancestor once instead of re-walking every
+// ancestor component via resolveLinkedPath for every leaf directory.
+func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
+  cleaned := filepath.Clean(filepath.FromSlash(directory))
+  if resolved, ok := paths.directories[cleaned]; ok {
+    return resolved
+  }
+  if paths.directories == nil {
+    paths.directories = map[string]string{}
+  }
+  if paths.settledDirs == nil {
+    paths.settledDirs = map[string]bool{}
+  }
+  parent := filepath.Dir(cleaned)
+  if parent != cleaned {
+    parentResolved := paths.resolveDirectory(parent)
+    if paths.settledDirs[parent] {
+      candidate := filepath.Join(filepath.FromSlash(parentResolved), filepath.Base(cleaned))
+      // Go's Lstat reports IsDir()==false for both POSIX symlinks (ModeSymlink)
+      // and Windows directory junctions (ModeIrregular), so a true answer
+      // proves the leaf itself is a real directory with no link to follow.
+      info, err := paths.inputs.Lstat(candidate)
+      if err == nil && info.IsDir() {
+        if evaluated, evalErr := paths.inputs.EvalSymlinks(candidate); evalErr == nil {
+          resolved := filepath.ToSlash(evaluated)
+          paths.directories[cleaned] = resolved
+          paths.settledDirs[cleaned] = true
+          return resolved
+        }
+      } else if err != nil && os.IsNotExist(err) {
+        // The leaf itself is absent (not a broken link, which Lstat returns with
+        // err == nil). Because parentResolved is already settled and canonical,
+        // joining the missing leaf matches canonicalTypeScriptDirectory without
+        // re-walking settled ancestors.
+        resolved := filepath.ToSlash(candidate)
+        paths.directories[cleaned] = resolved
+        return resolved
+      }
+    }
+  }
+  resolved, settled := canonicalTypeScriptDirectoryWithSettled(cleaned, paths.inputs)
+  paths.directories[cleaned] = resolved
+  if settled {
+    paths.settledDirs[cleaned] = true
+  }
+  return resolved
+}
+
 func (paths *typeScriptSourcePaths) resolveWithFile(name string, file *shimast.SourceFile) string {
   cleaned := filepath.Clean(filepath.FromSlash(name))
   if resolved, ok := paths.files[cleaned]; ok {
     return resolved
   }
   directory := filepath.Dir(cleaned)
-  physical, ok := paths.directories[directory]
-  if !ok {
-    physical = canonicalTypeScriptDirectory(directory, paths.inputs)
-    paths.directories[directory] = physical
-  }
+  physical := paths.resolveDirectory(directory)
   if paths.inputs.host == nil && file != nil {
     if cached, hit := typeScriptInventories.lookupSourcePath(paths.project, file, directory, physical); hit {
       paths.files[cleaned] = cached
@@ -303,6 +351,11 @@ func (paths *typeScriptSourcePaths) resolveWithFile(name string, file *shimast.S
 // A missing directory likewise keeps its existing prefix and missing suffix,
 // which lets an unsaved Program source still match its base.
 func canonicalTypeScriptDirectory(directory string, readers ...evidenceInputReader) string {
+  resolved, _ := canonicalTypeScriptDirectoryWithSettled(directory, readers...)
+  return resolved
+}
+
+func canonicalTypeScriptDirectoryWithSettled(directory string, readers ...evidenceInputReader) (string, bool) {
   inputs := inputReader(readers)
   current := filepath.Clean(filepath.FromSlash(directory))
   missing := []string{}
@@ -310,7 +363,7 @@ func canonicalTypeScriptDirectory(directory string, readers ...evidenceInputRead
     info, err := inputs.Stat(current)
     if err == nil {
       if !info.IsDir() {
-        return filepath.ToSlash(directory)
+        return filepath.ToSlash(directory), false
       }
       resolved, settled := resolveLinkedPath(current, inputs)
       if !settled {
@@ -320,8 +373,10 @@ func canonicalTypeScriptDirectory(directory string, readers ...evidenceInputRead
         // declared spelling.
         resolved = current
       }
+      evalOK := false
       if evaluated, err := inputs.EvalSymlinks(filepath.FromSlash(resolved)); err == nil {
         resolved = evaluated
+        evalOK = true
       } else if !settled {
         // Native expansion may succeed for the base but fail below the same
         // chain. Normalize the prefix through that successful observation so
@@ -335,26 +390,26 @@ func canonicalTypeScriptDirectory(directory string, readers ...evidenceInputRead
           }
           parent := filepath.Dir(prefix)
           if parent == prefix {
-            return filepath.ToSlash(directory)
+            return filepath.ToSlash(directory), false
           }
           suffix = append([]string{filepath.Base(prefix)}, suffix...)
           prefix = parent
         }
       }
       parts := append([]string{filepath.FromSlash(resolved)}, missing...)
-      return filepath.ToSlash(filepath.Join(parts...))
+      return filepath.ToSlash(filepath.Join(parts...)), settled && evalOK && len(missing) == 0
     }
     if !os.IsNotExist(err) {
-      return filepath.ToSlash(directory)
+      return filepath.ToSlash(directory), false
     }
     // A broken link is present but does not name a directory. Do not treat it
     // as a missing segment that can be placed below another physical parent.
     if _, linkErr := inputs.Lstat(current); linkErr == nil || !os.IsNotExist(linkErr) {
-      return filepath.ToSlash(directory)
+      return filepath.ToSlash(directory), false
     }
     parent := filepath.Dir(current)
     if parent == current {
-      return filepath.ToSlash(directory)
+      return filepath.ToSlash(directory), false
     }
     missing = append([]string{filepath.Base(current)}, missing...)
     current = parent
@@ -1748,13 +1803,13 @@ func collectTypeScriptDeclarations(
       semanticHostsByNode[node][unitID] = true
     }
   }
-  docs := map[string]docHost{}
+  docs := map[sourceSpan]docHost{}
   walkTypeScriptNode(file.AsNode(), func(node *shimast.Node) {
     for _, doc := range node.JSDoc(file) {
       if doc == nil {
         continue
       }
-      key := decimal(doc.Pos()) + ":" + decimal(doc.End())
+      key := sourceSpan{pos: doc.Pos(), end: doc.End()}
       candidate := docHost{
         node:            doc,
         hosts:           supportedHosts[node],
@@ -1792,7 +1847,7 @@ func collectTypeScriptDeclarations(
     }
   })
   attached := make(attachedCommentEnds, len(docs))
-  keys := make([]string, 0, len(docs))
+  keys := make([]sourceSpan, 0, len(docs))
   for key, entry := range docs {
     keys = append(keys, key)
     if start, taken := attached[entry.node.End()]; !taken || entry.node.Pos() < start {
@@ -1801,21 +1856,27 @@ func collectTypeScriptDeclarations(
   }
   reportUnreadableTypeScriptTags(file, location, attached, inventory)
   sort.Slice(keys, func(left int, right int) bool {
-    leftNode := docs[keys[left]].node
-    rightNode := docs[keys[right]].node
-    if leftNode.Pos() != rightNode.Pos() {
-      return leftNode.Pos() < rightNode.Pos()
+    if keys[left].pos != keys[right].pos {
+      return keys[left].pos < keys[right].pos
     }
-    return leftNode.End() < rightNode.End()
+    return keys[left].end < keys[right].end
   })
   content := file.Text()
+  var lines lineIndex
+  if len(keys) != 0 || len(inventory.Units) != 0 {
+    lines = newLineIndex(content)
+  }
   sequence := 0
   for _, key := range keys {
     entry := docs[key]
     if entry.node.Pos() < 0 || entry.node.End() > len(content) || entry.node.Pos() >= entry.node.End() {
       continue
     }
-    baseLine := lineAt(content, entry.node.Pos())
+    comment := content[entry.node.Pos():entry.node.End()]
+    if !mayContainEvidenceTag(comment) {
+      continue
+    }
+    baseLine := lines.lineAt(entry.node.Pos())
     hostIDs := make([]string, 0, len(entry.hostIDs))
     for hostID := range entry.hostIDs {
       hostIDs = append(hostIDs, hostID)
@@ -1827,7 +1888,7 @@ func collectTypeScriptDeclarations(
       semanticHostIDs = append(semanticHostIDs, semanticHostID)
     }
     sort.Strings(semanticHostIDs)
-    for _, parsed := range parseDeclarations(content[entry.node.Pos():entry.node.End()]) {
+    for _, parsed := range parseDeclarations(comment) {
       sequence++
       inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{
         ID:               "typescript:" + address + ":" + decimal(baseLine+parsed.LineOffset) + ":" + decimal(sequence),
@@ -1847,7 +1908,7 @@ func collectTypeScriptDeclarations(
     // Reviews are read from the same block by a separate pass into a separate
     // slice. Sharing the declaration loop would put a review one field away
     // from every acknowledgement map in evaluation.
-    for _, review := range parseReviews(content[entry.node.Pos():entry.node.End()]) {
+    for _, review := range parseReviews(comment) {
       inventory.Reviews = append(inventory.Reviews, &evidenceReview{
         SemanticHostIDs: semanticHostIDs,
         Reviews:         review.Reviews,
@@ -1863,11 +1924,11 @@ func collectTypeScriptDeclarations(
   for _, unit := range inventory.Units {
     // TypeScript AST positions are byte offsets; translate them only after
     // the complete source text is available.
-    unit.Line = lineAt(content, unit.Line)
+    unit.Line = lines.lineAt(unit.Line)
     // The digest is deferred to the same pass for the same reason: the nodes
     // are recorded while walking, and their text needs the source file that
     // only the caller holds.
-    unit.Digest = typeScriptUnitDigest(file, inventory.UnitContent[unit.ID])
+    unit.Digest = typeScriptUnitDigestWithDocs(file, inventory.UnitContent[unit.ID], keys, true)
   }
 }
 
@@ -1875,11 +1936,15 @@ func walkTypeScriptNode(node *shimast.Node, visit func(*shimast.Node)) {
   if node == nil {
     return
   }
-  visit(node)
-  node.ForEachChild(func(child *shimast.Node) bool {
-    walkTypeScriptNode(child, visit)
+  var walk func(*shimast.Node) bool
+  walk = func(current *shimast.Node) bool {
+    if current != nil {
+      visit(current)
+      current.ForEachChild(walk)
+    }
     return false
-  })
+  }
+  walk(node)
 }
 
 type exportedName struct {
@@ -2111,52 +2176,4 @@ func matchesConfiguredTypeScriptFile(
     }
   }
   return false
-}
-
-// recordGovernedTypeScriptFiles marks every address a declared population
-// selects.
-//
-// Separate from the scan because the two answer different questions. Scanning
-// is driven by the active configuration, since an inactive claim must make no
-// loader do work; governance is a property of what an author wrote, and a claim
-// that deactivated still declared its population. Reading them from one pass
-// silenced a file whose declarations were all commented out, which is exactly
-// the shape the diagnostic's second repair clause exists for.
-func recordGovernedTypeScriptFiles(
-  root string,
-  sources []*shimast.SourceFile,
-  declared graphConfig,
-  governed map[string]bool,
-) {
-  recordGovernedTypeScriptFilesWithPaths(root, sources, declared, governed, nil)
-}
-
-func recordGovernedTypeScriptFilesWithPaths(
-  root string,
-  sources []*shimast.SourceFile,
-  declared graphConfig,
-  governed map[string]bool,
-  paths *typeScriptSourcePaths,
-) {
-  if governed == nil {
-    return
-  }
-  bases := typeScriptMatchBasesWithPaths(declared, root, paths)
-  if len(bases) == 0 {
-    return
-  }
-  for _, file := range sources {
-    if file == nil || !isTypeScriptPath(string(file.FileName())) {
-      continue
-    }
-    for _, entry := range bases {
-      relative, ok := entry.relativeOfFile(file)
-      if !ok || !isTypeScriptPath(relative) {
-        continue
-      }
-      if matchesConfiguredTypeScriptFile(declared, entry.base, relative) {
-        governed[entry.base.addressOf(relative).Key] = true
-      }
-    }
-  }
 }

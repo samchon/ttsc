@@ -13,36 +13,7 @@ func (noFuncAssign) Name() string           { return "no-func-assign" }
 func (noFuncAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noFuncAssign) NeedsTypeChecker() bool { return true }
 func (noFuncAssign) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.Checker == nil || node == nil {
-    return
-  }
-
-  functionSymbols := make(map[*shimast.Symbol]struct{})
-  walkDescendants(node, func(child *shimast.Node) {
-    name := noFuncAssignDeclarationName(child)
-    symbol := canonicalValueSymbol(ctx, name)
-    if symbol != nil {
-      functionSymbols[symbol] = struct{}{}
-    }
-  })
-  if len(functionSymbols) == 0 {
-    return
-  }
-
-  reported := make(map[*shimast.Node]struct{})
-  walkDescendants(node, func(child *shimast.Node) {
-    for _, target := range writeTargetIdentifiers(child) {
-      if _, duplicate := reported[target]; duplicate {
-        continue
-      }
-      symbol := canonicalValueSymbol(ctx, target)
-      if _, isFunction := functionSymbols[symbol]; !isFunction {
-        continue
-      }
-      reported[target] = struct{}{}
-      ctx.Report(target, "'"+identifierText(target)+"' is a function.")
-    }
-  })
+  checkImmutableBindingAssign(ctx, node, noFuncAssignDeclarationName, "function")
 }
 
 // noFuncAssignDeclarationName returns the value-binding name introduced by a

@@ -59,6 +59,8 @@ type formatTrailingCommaOptions struct {
   Mode string `json:"mode"`
 }
 
+var formatTrailingCommaOptionsCache = newJSONOptionsCache[formatTrailingCommaOptions](nil)
+
 func (formatTrailingComma) Name() string   { return "format/trailing-comma" }
 func (formatTrailingComma) IsFormat() bool { return true }
 
@@ -92,8 +94,7 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatTrailingCommaOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatTrailingCommaOptionsCache.getForContext(ctx)
   mode := opts.Mode
   if mode == "" {
     mode = "all"

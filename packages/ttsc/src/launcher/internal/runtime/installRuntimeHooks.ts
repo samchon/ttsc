@@ -14,6 +14,7 @@ import type { RuntimeBuildCache } from "../../../compiler/internal/build/Runtime
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import { moduleResolutionBaseSelects } from "../../../plugin/internal/load/moduleResolutionBaseSelects";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
@@ -95,7 +96,7 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Public registerHooks handles resolution and loading; installation adds missing public extension entries with Node's own JavaScript handler while preserving every existing handler and resolver method. Source-extension recovery implements emitted-to-source spelling under the runtime contract, and module-local require adaptation addresses the probed public-hook difference without replacing Node methods.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe the three serving lanes, compile gates, source identity, capability-based local adaptation and extension-registry ownership; helper comments state ownership and failure effects with descriptive prose separated from tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
- * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
+ * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
  * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor candidate observation shares ancestor lstat queries and symlink-ancestor observations only within one synchronous resolution window and discards them on return; subsequent resolutions observe every candidate afresh. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
  * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
@@ -554,8 +555,8 @@ function observePluginDescriptorResolutionCandidates(
       directory = path.dirname(directory)
     ) {
       const manifest = path.join(directory, "package.json");
-      record(manifest);
-      if (RuntimeFilesystem.isFile(manifest)) return;
+      const missing = record(manifest);
+      if (missing !== true && RuntimeFilesystem.isFile(manifest)) return;
       const parentDirectory = path.dirname(directory);
       if (parentDirectory === directory) return;
     }
@@ -664,28 +665,39 @@ function recordPluginDescriptorResolution(
   const resolved = runtimeFilePath(resolvedURL);
   if (resolved === undefined) return;
   const parent = runtimeFilePath(parentURL);
-  recordPluginDescriptorInput(
-    {
-      ...(parent === undefined ? {} : { parent }),
-      resolved,
-      specifier,
-    },
-    true,
-  );
+  const window = PluginDescriptorInputObserver.createWindow();
+  const invalidate = () => PluginDescriptorInputObservation.invalidate();
+  const lines = [
+    ...window.observe(
+      {
+        ...(parent === undefined ? {} : { parent }),
+        resolved,
+        specifier,
+      },
+      true,
+      invalidate,
+    ).lines,
+  ];
   for (
     let directory = path.dirname(resolved);
     ;
     directory = path.dirname(directory)
   ) {
     const manifest = path.join(directory, "package.json");
-    recordPluginDescriptorInput({
-      ...(parent === undefined ? {} : { parent }),
-      resolved: manifest,
-    });
-    if (RuntimeFilesystem.isFile(manifest)) break;
+    const observed = window.observe(
+      {
+        ...(parent === undefined ? {} : { parent }),
+        resolved: manifest,
+      },
+      false,
+      invalidate,
+    );
+    lines.push(...observed.lines);
+    if (!observed.missing && RuntimeFilesystem.isFile(manifest)) break;
     const parentDirectory = path.dirname(directory);
     if (parentDirectory === directory) break;
   }
+  PluginDescriptorInputReport.append(lines);
 }
 
 function recordPluginDescriptorInput(
@@ -717,54 +729,11 @@ function pluginDescriptorInputRealpath(file: string): string | null {
   }
 }
 
-/** Metadata identity that exposes content-preserving A-B-A replacement. */
-function pluginDescriptorInputMetadataSignature(
-  file: string,
-): string | undefined {
-  const requested = path.resolve(file);
-  let current = requested;
-  for (;;) {
-    try {
-      const link = fs.lstatSync(current, { bigint: true });
-      let target = link;
-      if (link.isSymbolicLink()) {
-        try {
-          target = fs.statSync(current, { bigint: true });
-        } catch {
-          // A broken link's own metadata cannot expose its target appearing
-          // and disappearing during evaluation. Decline cache proof instead.
-          return undefined;
-        }
-      }
-      return [
-        path.relative(current, requested),
-        link.dev,
-        link.ino,
-        link.mode,
-        link.size,
-        link.mtimeNs,
-        link.ctimeNs,
-        target.dev,
-        target.ino,
-        target.mode,
-        target.size,
-        target.mtimeNs,
-        target.ctimeNs,
-      ].join(":");
-    } catch (error) {
-      if (!RuntimeFilesystem.isMissingPathError(error)) return undefined;
-      const parent = path.dirname(current);
-      if (parent === current) return undefined;
-      current = parent;
-    }
-  }
-}
-
 function pluginDescriptorInputHash(file: string): string | null {
   try {
     const info = fs.statSync(file);
     if (info.isDirectory()) {
-      return pluginDescriptorDirectoryHash();
+      return PLUGIN_DESCRIPTOR_DIRECTORY_HASH;
     }
     const content = info.isFile()
       ? RuntimeFilesystem.readObservedRegularFile(file)
@@ -778,12 +747,10 @@ function pluginDescriptorInputHash(file: string): string | null {
 }
 
 /** Stable public fingerprint for an existing directory candidate's kind. */
-function pluginDescriptorDirectoryHash(): string {
-  return crypto
-    .createHash("sha256")
-    .update("ttsc:host-input:directory\0")
-    .digest("hex");
-}
+const PLUGIN_DESCRIPTOR_DIRECTORY_HASH = crypto
+  .createHash("sha256")
+  .update("ttsc:host-input:directory\0")
+  .digest("hex");
 
 function runtimeFilePath(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -879,28 +846,32 @@ function load(
   // (`commonJsImportFacade`); entry predicates can instead admit served source.
   if (format === "commonjs" && !hasCondition(context, "require")) {
     if (servesCommonJsFromSource(url)) {
-      E2ETrace.runtimePreparation(
-        served.source,
-        filename,
-        format,
-        "ttsx-commonjs-source-import",
-        {
-          emittedFile: served.emittedFile,
-          moduleOptions: served.moduleOptions,
-          sourceFile: served.sourceFile,
-          selectedTsconfig: served.selectedTsconfig,
-          buildScope: served.buildScope,
-        },
-      );
+      if (process.env.TTSC_E2E_TRACE)
+        E2ETrace.runtimePreparation(
+          served.source,
+          filename,
+          format,
+          "ttsx-commonjs-source-import",
+          {
+            emittedFile: served.emittedFile,
+            moduleOptions: served.moduleOptions,
+            sourceFile: served.sourceFile,
+            selectedTsconfig: served.selectedTsconfig,
+            buildScope: served.buildScope,
+          },
+        );
       return {
         format,
         shortCircuit: true,
-        source: CommonJsRuntimeSource.prepare(
-          served.source,
-          filename,
-          // Owned emits are compiler-printed; an orphan can be stripped text.
-          served.emittedFile !== undefined,
-        ),
+        source:
+          !nativeRequireResolveHooks || narrowRequireUrls.has(url)
+            ? CommonJsRuntimeSource.prepare(
+                served.source,
+                filename,
+                // Owned emits are compiler-printed; an orphan can be stripped text.
+                served.emittedFile !== undefined,
+              )
+            : served.source,
       };
     }
     return {
@@ -917,26 +888,14 @@ function load(
       ),
     };
   }
-  if (format === "commonjs")
+  if (process.env.TTSC_E2E_TRACE)
     E2ETrace.runtimePreparation(
       served.source,
       filename,
       format,
-      "ttsx-commonjs-source-load",
-      {
-        emittedFile: served.emittedFile,
-        moduleOptions: served.moduleOptions,
-        sourceFile: served.sourceFile,
-        selectedTsconfig: served.selectedTsconfig,
-        buildScope: served.buildScope,
-      },
-    );
-  else if (process.env.TTSC_E2E_TRACE)
-    E2ETrace.runtimePreparation(
-      served.source,
-      filename,
-      format,
-      "ttsx-esm-source-load",
+      format === "commonjs"
+        ? "ttsx-commonjs-source-load"
+        : "ttsx-esm-source-load",
       {
         emittedFile: served.emittedFile,
         moduleOptions: served.moduleOptions,
@@ -949,7 +908,7 @@ function load(
     format,
     shortCircuit: true,
     source:
-      format === "commonjs"
+      format === "commonjs" && !nativeRequireResolveHooks
         ? CommonJsRuntimeSource.prepare(
             served.source,
             filename,
@@ -977,6 +936,15 @@ function loadJavaScript(
 ): LoadResult {
   const loaded = nextLoad(url, context);
   if (loaded.format !== "commonjs") return loaded;
+  const keepsRequire =
+    hasCondition(context, "require") ||
+    RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire();
+  // When Node already keeps full native require and require.resolve consults
+  // public hooks, CommonJsRuntimeSource adaptation is a no-op; pass through
+  // without reading, parsing or rewriting every loaded CommonJS module (except
+  // reading source to emit the opt-in E2E trace when TTSC_E2E_TRACE is set).
+  if (keepsRequire && nativeRequireResolveHooks && !process.env.TTSC_E2E_TRACE)
+    return loaded;
   const source =
     typeof loaded.source === "string"
       ? loaded.source
@@ -984,18 +952,24 @@ function loadJavaScript(
         ? Buffer.from(loaded.source as Uint8Array).toString("utf8")
         : readFileOrNull(filename);
   if (source === null) return loaded;
-  if (
-    hasCondition(context, "require") ||
-    RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire() ||
-    servesCommonJsFromSource(url)
-  ) {
-    const preparedSource = inlineServedSourceMap(source, filename, filename);
+  if (keepsRequire && nativeRequireResolveHooks) {
     E2ETrace.runtimePreparation(
-      preparedSource,
+      source,
       filename,
       loaded.format,
       "ttsx-commonjs-javascript-load",
     );
+    return loaded;
+  }
+  if (keepsRequire || servesCommonJsFromSource(url)) {
+    const preparedSource = inlineServedSourceMap(source, filename, filename);
+    if (process.env.TTSC_E2E_TRACE)
+      E2ETrace.runtimePreparation(
+        preparedSource,
+        filename,
+        loaded.format,
+        "ttsx-commonjs-javascript-load",
+      );
     return {
       ...loaded,
       shortCircuit: true,
@@ -1078,9 +1052,9 @@ function hasCondition(
  * comparison performs no filesystem read and retains no additional state.
  */
 function isDescriptorEvaluatorBootstrap(value: string): boolean {
+  if (process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1") return false;
   const out = process.env.TTSC_PLUGIN_DESCRIPTOR_OUT;
   return (
-    process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1" &&
     out !== undefined &&
     path.isAbsolute(out) &&
     runtimeFilePath(value) === path.resolve(`${out}.cjs`)
@@ -1133,7 +1107,7 @@ function readPluginDescriptorProjectConfig(
     for (const input of inputs) observed.add(input);
     const before = pluginDescriptorInputHashes(inputs);
     const beforeRealpaths = pluginDescriptorInputRealpaths(inputs);
-    const beforeSignatures = pluginDescriptorInputMetadataSignatures(inputs);
+    const beforeSignatures = HostInputMetadataSignatures.observeAll(inputs);
     let candidate: ReturnType<typeof readProjectConfig>;
     try {
       candidate = read();
@@ -1148,7 +1122,7 @@ function readPluginDescriptorProjectConfig(
     const after = pluginDescriptorInputHashes(candidateInputs);
     const afterRealpaths = pluginDescriptorInputRealpaths(candidateInputs);
     const afterSignatures =
-      pluginDescriptorInputMetadataSignatures(candidateInputs);
+      HostInputMetadataSignatures.observeAll(candidateInputs);
     if (
       equalPluginDescriptorInputLists(inputs, candidateInputs) &&
       equalPluginDescriptorInputHashes(before, after) &&
@@ -1203,18 +1177,6 @@ function pluginDescriptorInputRealpaths(
   return Object.fromEntries(
     inputs.map((input) => [input, pluginDescriptorInputRealpath(input)]),
   );
-}
-
-function pluginDescriptorInputMetadataSignatures(
-  inputs: readonly string[],
-): Record<string, string> | undefined {
-  const output: Record<string, string> = {};
-  for (const input of inputs) {
-    const signature = pluginDescriptorInputMetadataSignature(input);
-    if (signature === undefined) return undefined;
-    output[path.resolve(input)] = signature;
-  }
-  return output;
 }
 
 function equalPluginDescriptorInputLists(

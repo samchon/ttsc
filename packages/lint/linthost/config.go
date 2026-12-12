@@ -224,6 +224,11 @@ type ResolvedRuleConfig struct {
 
   // OutOfScope reports that rule-bearing entries exist but none selects this file.
   OutOfScope bool
+
+  // canonicalKeys marks that every key in Rules and Options was already
+  // canonicalized via normalizeBuiltinRuleName by its supplying resolver, so
+  // misses can return immediately without linearly scanning stored keys.
+  canonicalKeys bool
 }
 
 // RuleOptions returns the file-resolved option payload for name. Built-in
@@ -237,7 +242,7 @@ type ResolvedRuleConfig struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Namespace normalization follows the rule naming contract and does not select a payload by consumer identity.
 // @evidence contracts/common.md#meaningful-documentation Native prose states normalization, absence and borrowed slice ownership with tags in a separate comment paragraph.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation RuleOptions looks up option bytes by rule name and touches no filesystem path or process.
-// @evidence contracts/performance.md#efficient-algorithms Exact and canonical keys use an expected constant number of map probes, with hashing and normalization proportional to query-name bytes. Only a miss scans n stored names, paying their normalization/comparison byte costs; option bytes are returned without decoding or copying.
+// @evidence contracts/performance.md#efficient-algorithms Exact and canonical keys use an expected constant number of map probes, with hashing and normalization proportional to query-name bytes. Resolver-produced canonical maps return nil on miss in constant time; only legacy or directly constructed non-canonical maps scan n stored names on a miss. Option bytes are returned without decoding or copying.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work RuleOptions keeps no cache and shares no computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources RuleOptions returns the stored message without copying; the resolved configuration owns it.
 func (r ResolvedRuleConfig) RuleOptions(name string) json.RawMessage {
@@ -245,8 +250,13 @@ func (r ResolvedRuleConfig) RuleOptions(name string) json.RawMessage {
     return raw
   }
   canonical := normalizeBuiltinRuleName(name)
-  if raw := r.Options[canonical]; len(raw) > 0 {
-    return raw
+  if canonical != name {
+    if raw := r.Options[canonical]; len(raw) > 0 {
+      return raw
+    }
+  }
+  if r.canonicalKeys {
+    return nil
   }
   for storedName, raw := range r.Options {
     if normalizeBuiltinRuleName(storedName) == canonical {
@@ -254,6 +264,33 @@ func (r ResolvedRuleConfig) RuleOptions(name string) json.RawMessage {
     }
   }
   return nil
+}
+
+// ruleSeverity returns the configured severity for name using O(1) lookup on
+// resolver-canonicalized maps while preserving fallback alias scanning for
+// directly constructed ResolvedRuleConfig values.
+func (r ResolvedRuleConfig) ruleSeverity(name string) Severity {
+  if r.Rules == nil {
+    return SeverityOff
+  }
+  if sev, ok := r.Rules[name]; ok {
+    return sev
+  }
+  canonical := normalizeBuiltinRuleName(name)
+  if canonical != name {
+    if sev, ok := r.Rules[canonical]; ok {
+      return sev
+    }
+  }
+  if r.canonicalKeys {
+    return SeverityOff
+  }
+  for storedName, sev := range r.Rules {
+    if normalizeBuiltinRuleName(storedName) == canonical {
+      return sev
+    }
+  }
+  return SeverityOff
 }
 
 // RuleResolver is the engine-facing view of a resolved lint configuration.
@@ -447,6 +484,10 @@ func (r boundProjectRuleResolver) declaredPluginMetadata() (map[string]struct{},
   return declaredPluginMetadataOf(r.RuleResolver)
 }
 
+func (r boundProjectRuleResolver) resolveRulesShared(fileName string, memo *cycleMemo) (ResolvedRuleConfig, bool) {
+  return resolveRulesSharedOf(r.RuleResolver, fileName, memo)
+}
+
 // ResolveRules implements RuleResolver. A flat RuleConfig has no glob scoping,
 // so every file receives the full map with canonical built-in names.
 // Call ResolveProjectRules first to reject colliding canonical identities.
@@ -463,6 +504,7 @@ func (c RuleConfig) ResolveRules(string) ResolvedRuleConfig {
   return ResolvedRuleConfig{
     Rules:           normalizeRuleConfigKeys(c),
     OptionsResolved: true,
+    canonicalKeys:   true,
   }
 }
 
@@ -610,6 +652,7 @@ func (r InlineRuleResolver) ResolveRules(string) ResolvedRuleConfig {
     Rules:           normalizeRuleConfigKeys(r.Rules),
     Options:         normalizeRuleOptionsKeys(r.Options),
     OptionsResolved: true,
+    canonicalKeys:   true,
   }
 }
 
@@ -739,6 +782,7 @@ func (r InlineRuleResolver) ResolveProjectRules(names []string) (map[string]Proj
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ConfigStore is a declaration of data shape; the code that holds its values owns their lifetime.
 type ConfigStore struct {
   patterns         *userPatternCache
+  folded           *boundedMap[configFoldKey, foldedRuleConfig]
   cache            residentRuleConfigState
   directories      []string
   entries          []ConfigEntry
@@ -746,6 +790,33 @@ type ConfigStore struct {
   resolutionRoot   string
   pluginNamespaces map[string]struct{}
   pluginRules      map[string]struct{}
+}
+
+type configFoldKey struct {
+  mask  uint64
+  extra string
+}
+
+type foldedRuleConfig struct {
+  resolved   ResolvedRuleConfig
+  hasEnabled bool
+}
+
+const configFoldCacheLimit = 1024
+
+type sharedRuleResolver interface {
+  resolveRulesShared(fileName string, memo *cycleMemo) (ResolvedRuleConfig, bool)
+}
+
+func resolveRulesSharedOf(resolver RuleResolver, fileName string, memo *cycleMemo) (ResolvedRuleConfig, bool) {
+  if resolver == nil {
+    return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true, canonicalKeys: true}, false
+  }
+  if shared, ok := resolver.(sharedRuleResolver); ok {
+    return shared.resolveRulesShared(fileName, memo)
+  }
+  resolved := resolver.ResolveRules(fileName)
+  return resolved, !resolved.Ignored && hasEnabledFileRules(resolved.Rules)
 }
 
 // ConfigPaths returns the config, extends and evaluated public dependency files
@@ -944,44 +1015,130 @@ type ConfigEntry struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No options are borrowed from nonmatching entries and no consumer name bypasses selection.
 // @evidence contracts/common.md#meaningful-documentation Native prose documents global-ignore ordering, precedence and severity-only inheritance before a separate tag paragraph.
 // @evidence contracts/portability.md#os-neutral-implementation Selector helpers use native filepath identities and symlink/junction ancestor resolution, then slash-normalized glob spelling. Stored-case fallback requires the actual path to exist and a unique on-disk case-fold match; it does not infer case policy from the OS name. Relative paths escaping the resolved base are rejected; resolution failures preserve lexical spelling, and a failed relative-path calculation disables stored-case fallback.
-// @evidence contracts/performance.md#efficient-algorithms Up to two passes inspect e entries and merge q matching rule declarations, with name hashing/normalization and b copied payload bytes. Selector work includes pattern matching, native ancestor resolution and eligible stored-case directory scans; output holds u distinct rules and their final payload bytes. Global ignores return early.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work This call projects current entries and filesystem identities; it has no cross-call invalidation proof for memoizing matching after native topology changes.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned maps are new and owned by the caller and option bytes are copied; no handle or task is acquired.
+// @evidence contracts/performance.md#efficient-algorithms Up to two passes inspect e entries with per-call deduplication of native ancestor resolution for the target file and entry base directories, then fold or look up the pure result for the matched entry set and return a fresh caller-owned copy (O(u) rules plus final payload bytes). Global ignores return early.
+// @evidence contracts/performance.md#reuse-equivalent-work File/glob matching and native path resolution remain uncached across calls because native topology can change between invocations. Only the pure fold of immutable store entries for a matched entry index set is shared via a store-owned bounded fold cache before copying for external callers, while internal Engine execution reads the immutable folded maps directly.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The returned maps are new and owned by the caller and option bytes are copied. The store's pure fold cache is bounded to 1024 matched-entry combinations and released when the store is collected; no handle or task is acquired.
 func (s *ConfigStore) ResolveRules(fileName string) ResolvedRuleConfig {
+  shared, _ := s.resolveRulesShared(fileName, nil)
+  if shared.Ignored {
+    return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true, Ignored: true, canonicalKeys: true}
+  }
+  return cloneResolvedRuleConfig(shared)
+}
+
+// resolveRulesShared resolves rules for fileName and returns an immutable
+// shared ResolvedRuleConfig (along with whether any non-off rule applies) so
+// Engine avoids allocating duplicate severity/option maps and copying identical
+// JSON slices across files matching the same entry subset. File/glob matching
+// is always evaluated freshly; memo optionally deduplicates native baseDir
+// realpath resolution within one read-only lint cycle only.
+func (s *ConfigStore) resolveRulesShared(fileName string, memo *cycleMemo) (ResolvedRuleConfig, bool) {
   if s == nil {
-    return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true}
+    return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true, canonicalKeys: true}, false
+  }
+  matchCtx := configMatchContext{
+    fileName: fileName,
+    memo:     memo,
   }
   for _, entry := range s.entries {
-    if entry.IgnoreOnly && entry.matchesIgnores(fileName) {
-      return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true, Ignored: true}
+    if entry.IgnoreOnly && entry.matchesIgnoresWith(fileName, &matchCtx) {
+      return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true, Ignored: true, canonicalKeys: true}, false
     }
   }
-  out := RuleConfig{}
-  options := RuleOptionsMap{}
+  var matchedBuf [16]int
+  matched := matchedBuf[:0]
   hasEntries := false
-  matchedEntry := false
-  for _, entry := range s.entries {
+  for index, entry := range s.entries {
     if entry.IgnoreOnly {
       continue
     }
     hasEntries = true
-    if !entry.matchesFile(fileName) {
+    if !entry.matchesFileWith(fileName, &matchCtx) {
       continue
     }
-    matchedEntry = true
-    for name, sev := range entry.Rules {
-      canonical := normalizeBuiltinRuleName(name)
-      out[canonical] = sev
-      if raw := entry.Options[canonical]; len(raw) > 0 {
-        options[canonical] = append(json.RawMessage(nil), raw...)
+    matched = append(matched, index)
+  }
+  folded := s.foldMatchedEntries(matched, hasEntries)
+  return folded.resolved, folded.hasEnabled
+}
+
+func (s *ConfigStore) foldMatchedEntries(matched []int, hasEntries bool) foldedRuleConfig {
+  if len(matched) == 0 {
+    return foldedRuleConfig{
+      resolved: ResolvedRuleConfig{
+        Rules:           RuleConfig{},
+        Options:         RuleOptionsMap{},
+        OptionsResolved: true,
+        OutOfScope:      hasEntries,
+        canonicalKeys:   true,
+      },
+      hasEnabled: false,
+    }
+  }
+  compute := func() foldedRuleConfig {
+    out := make(RuleConfig)
+    options := make(RuleOptionsMap)
+    for _, index := range matched {
+      entry := s.entries[index]
+      for name, sev := range entry.Rules {
+        canonical := normalizeBuiltinRuleName(name)
+        out[canonical] = sev
+        if raw := entry.Options[canonical]; len(raw) > 0 {
+          options[canonical] = append(json.RawMessage(nil), raw...)
+        }
       }
     }
+    return foldedRuleConfig{
+      resolved: ResolvedRuleConfig{
+        Rules:           out,
+        Options:         options,
+        OptionsResolved: true,
+        OutOfScope:      false,
+        canonicalKeys:   true,
+      },
+      hasEnabled: hasEnabledFileRules(out),
+    }
+  }
+  if s.folded == nil {
+    return compute()
+  }
+  key := makeConfigFoldKey(matched)
+  return s.folded.getOrCompute(key, compute)
+}
+
+func makeConfigFoldKey(matched []int) configFoldKey {
+  var key configFoldKey
+  var extra []byte
+  for _, index := range matched {
+    if index >= 0 && index < 64 {
+      key.mask |= uint64(1) << uint(index)
+      continue
+    }
+    extra = strconv.AppendInt(extra, int64(index), 10)
+    extra = append(extra, ',')
+  }
+  if len(extra) > 0 {
+    key.extra = string(extra)
+  }
+  return key
+}
+
+func cloneResolvedRuleConfig(src ResolvedRuleConfig) ResolvedRuleConfig {
+  out := make(RuleConfig, len(src.Rules))
+  for name, sev := range src.Rules {
+    out[name] = sev
+  }
+  options := make(RuleOptionsMap, len(src.Options))
+  for name, raw := range src.Options {
+    options[name] = append(json.RawMessage(nil), raw...)
   }
   return ResolvedRuleConfig{
     Rules:           out,
     Options:         options,
-    OptionsResolved: true,
-    OutOfScope:      hasEntries && !matchedEntry,
+    OptionsResolved: src.OptionsResolved,
+    Ignored:         src.Ignored,
+    OutOfScope:      src.OutOfScope,
+    canonicalKeys:   src.canonicalKeys,
   }
 }
 
@@ -1138,17 +1295,25 @@ func (s *ConfigStore) Flatten() RuleConfig {
 }
 
 func (e ConfigEntry) matchesFile(fileName string) bool {
-  if len(e.Files) > 0 && !matchAnyPattern(e.BaseDir, e.Files, fileName) {
+  return e.matchesFileWith(fileName, nil)
+}
+
+func (e ConfigEntry) matchesFileWith(fileName string, matchCtx *configMatchContext) bool {
+  if len(e.Files) > 0 && !matchAnyPatternWith(e.BaseDir, e.Files, fileName, matchCtx) {
     return false
   }
-  if e.matchesIgnores(fileName) {
+  if e.matchesIgnoresWith(fileName, matchCtx) {
     return false
   }
   return true
 }
 
 func (e ConfigEntry) matchesIgnores(fileName string) bool {
-  return len(e.Ignores) > 0 && matchAnyPattern(e.BaseDir, e.Ignores, fileName)
+  return e.matchesIgnoresWith(fileName, nil)
+}
+
+func (e ConfigEntry) matchesIgnoresWith(fileName string, matchCtx *configMatchContext) bool {
+  return len(e.Ignores) > 0 && matchAnyPatternWith(e.BaseDir, e.Ignores, fileName, matchCtx)
 }
 
 // ParseRules projects a decoded rule object to a severity map, preserving
@@ -1285,6 +1450,7 @@ func collectConfigStoreWithin(
 ) (*ConfigStore, error) {
   store := &ConfigStore{
     patterns:       &userPatternCache{},
+    folded:         newBoundedMap[configFoldKey, foldedRuleConfig](configFoldCacheLimit),
     resolutionRoot: filepath.Clean(resolutionRoot),
   }
   var chain []string
@@ -6248,6 +6414,83 @@ func sortedRuleNames(config RuleConfig, include func(Severity) bool) []string {
   return names
 }
 
+type configBaseRealPathKey struct {
+  baseDir string
+}
+
+// configMatchContext deduplicates native ancestor realpath resolution for the
+// target file and entry base directories within one ResolveRules call (and
+// optionally across files in one read-only Engine lint cycle via memo).
+type configMatchContext struct {
+  fileName     string
+  fileResolved bool
+  fileReal     string
+  lastBaseDir  string
+  lastBaseReal string
+  baseReal     map[string]string
+  memo         *cycleMemo
+}
+
+func (c *configMatchContext) resolveFile(fileName string) string {
+  if c != nil && c.fileName == fileName {
+    if !c.fileResolved {
+      file := fileName
+      if abs, err := filepath.Abs(file); err == nil {
+        file = abs
+      }
+      c.fileReal = realProjectPath(file)
+      c.fileResolved = true
+    }
+    return c.fileReal
+  }
+  file := fileName
+  if abs, err := filepath.Abs(file); err == nil {
+    file = abs
+  }
+  return realProjectPath(file)
+}
+
+func (c *configMatchContext) resolveBase(baseDir string) string {
+  if c != nil {
+    if c.lastBaseDir == baseDir && c.lastBaseReal != "" {
+      return c.lastBaseReal
+    }
+    if c.baseReal != nil {
+      if resolved, ok := c.baseReal[baseDir]; ok {
+        c.lastBaseDir = baseDir
+        c.lastBaseReal = resolved
+        return resolved
+      }
+    }
+    if c.memo != nil {
+      if cached, ok := c.memo.values.Load(configBaseRealPathKey{baseDir: baseDir}); ok {
+        resolved := cached.(string)
+        c.lastBaseDir = baseDir
+        c.lastBaseReal = resolved
+        return resolved
+      }
+    }
+  }
+  base := baseDir
+  if abs, err := filepath.Abs(base); err == nil {
+    base = abs
+  }
+  resolved := realProjectPath(base)
+  if c != nil {
+    c.lastBaseDir = baseDir
+    c.lastBaseReal = resolved
+    if c.memo != nil {
+      c.memo.values.Store(configBaseRealPathKey{baseDir: baseDir}, resolved)
+    } else {
+      if c.baseReal == nil {
+        c.baseReal = make(map[string]string, 2)
+      }
+      c.baseReal[baseDir] = resolved
+    }
+  }
+  return resolved
+}
+
 // matchAnyPattern reports whether `fileName` matches at least one of the
 // provided glob patterns. If baseDir is non-empty, both paths are made
 // absolute before computing a relative path so that glob patterns rooted at
@@ -6255,19 +6498,15 @@ func sortedRuleNames(config RuleConfig, include func(Severity) bool) []string {
 // Files outside the base directory never match (the relative path would start
 // with "..").
 func matchAnyPattern(baseDir string, patterns []string, fileName string) bool {
+  return matchAnyPatternWith(baseDir, patterns, fileName, nil)
+}
+
+func matchAnyPatternWith(baseDir string, patterns []string, fileName string, matchCtx *configMatchContext) bool {
   rel := filepath.ToSlash(fileName)
   base := ""
   if baseDir != "" {
-    base = baseDir
-    if abs, err := filepath.Abs(base); err == nil {
-      base = abs
-    }
-    base = realProjectPath(base)
-    file := fileName
-    if abs, err := filepath.Abs(file); err == nil {
-      file = abs
-    }
-    file = realProjectPath(file)
+    base = matchCtx.resolveBase(baseDir)
+    file := matchCtx.resolveFile(fileName)
     if candidate, err := filepath.Rel(base, file); err == nil {
       if candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
         return false

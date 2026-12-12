@@ -12,6 +12,7 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
 // nativeInputPredicate retains the actual config loader's fingerprint semantics.
@@ -118,11 +119,11 @@ func (p *program) checkGraph() *lintCheckGraph {
     }
     sort.Strings(targets)
     graph.Edges[key] = targets
-    if shimcompiler.FileAffectsGlobalScope(file) {
+    if globalinputs.Provides(file) {
       graph.Globals = append(graph.Globals, key)
     }
   }
-  sort.Strings(graph.Globals)
+  graph.Globals = globalinputs.Closure(graph.Globals, graph.Edges)
   if p.parsed != nil && p.parsed.ConfigFile != nil {
     if file := p.parsed.ConfigFile.SourceFile; file != nil {
       realized[string(file.FileName())] = true

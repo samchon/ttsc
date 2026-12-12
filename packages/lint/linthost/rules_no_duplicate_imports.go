@@ -65,13 +65,14 @@ type importExportEntry struct {
 
 type noDuplicateImports struct{ optionsRule }
 
+var noDuplicateImportsOptionsCache = newJSONOptionsCache[noDuplicateImportsOptions](nil)
+
 func (noDuplicateImports) Name() string { return "no-duplicate-imports" }
 func (noDuplicateImports) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (noDuplicateImports) Check(ctx *Context, node *shimast.Node) {
-  var opts noDuplicateImportsOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := noDuplicateImportsOptionsCache.getForContext(ctx)
   modules := map[string][]importExportEntry{}
   node.ForEachChild(func(child *shimast.Node) bool {
     if child == nil {

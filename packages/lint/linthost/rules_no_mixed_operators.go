@@ -23,6 +23,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "fmt"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -45,9 +46,27 @@ var noMixedOperatorsDefaultGroups = [][]string{
 // ConditionalExpression parent. No default group contains it.
 const noMixedOperatorsTernarySymbol = "?:"
 
-// noMixedOperatorsMemoKey caches the file-resolved options so the JSON option
-// blob is decoded once per file instead of once per visited binary node.
-type noMixedOperatorsMemoKey struct{}
+var noMixedOperatorsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (noMixedOperatorsResolved, error) {
+  resolved := noMixedOperatorsResolved{
+    groups:              noMixedOperatorsDefaultGroups,
+    allowSamePrecedence: true,
+  }
+  if len(raw) == 0 {
+    return resolved, nil
+  }
+  var opts noMixedOperatorsOptions
+  if err := json.Unmarshal(raw, &opts); err == nil {
+    // ESLint's normalizeOptions treats a missing OR empty groups array as "use
+    // the defaults"; a non-empty array replaces them wholesale.
+    if len(opts.Groups) > 0 {
+      resolved.groups = opts.Groups
+    }
+    if opts.AllowSamePrecedence != nil {
+      resolved.allowSamePrecedence = *opts.AllowSamePrecedence
+    }
+  }
+  return resolved, nil
+})
 
 // noMixedOperatorsResolved is the normalized option set for one file.
 type noMixedOperatorsResolved struct {
@@ -129,30 +148,10 @@ func noMixedOperatorsReportPair(ctx *Context, child, parent *shimast.Node, child
   }
 }
 
-// noMixedOperatorsResolveOptions decodes and caches the file's options. The
-// engine reuses one Context per (file, rule), so the memo is keyed on the
-// shared per-file table; a Context built outside the engine (focused unit
-// tests) has no memo and transparently re-decodes.
+// noMixedOperatorsResolveOptions decodes and caches the rule's options by raw
+// JSON payload across files via the shared bounded ruleOptionsCache.
 func noMixedOperatorsResolveOptions(ctx *Context) noMixedOperatorsResolved {
-  if cached, ok := ctx.fileValue(noMixedOperatorsMemoKey{}); ok {
-    return cached.(noMixedOperatorsResolved)
-  }
-  resolved := noMixedOperatorsResolved{
-    groups:              noMixedOperatorsDefaultGroups,
-    allowSamePrecedence: true,
-  }
-  var opts noMixedOperatorsOptions
-  if err := ctx.DecodeOptions(&opts); err == nil {
-    // ESLint's normalizeOptions treats a missing OR empty groups array as "use
-    // the defaults"; a non-empty array replaces them wholesale.
-    if len(opts.Groups) > 0 {
-      resolved.groups = opts.Groups
-    }
-    if opts.AllowSamePrecedence != nil {
-      resolved.allowSamePrecedence = *opts.AllowSamePrecedence
-    }
-  }
-  ctx.setFileValue(noMixedOperatorsMemoKey{}, resolved)
+  resolved, _ := noMixedOperatorsOptionsCache.getForContext(ctx)
   return resolved
 }
 

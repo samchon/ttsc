@@ -88,24 +88,33 @@ func reactPerfNativeAllowed(ctx *Context, attrNode *shimast.Node, attrName strin
   return ok
 }
 
+var reactPerfNativeAllowListCache = newRuleOptionsCache(parseReactPerfNativeAllowList)
+
 func reactPerfLoadNativeAllowList(ctx *Context) reactPerfNativeAllowList {
+  allow, _ := reactPerfNativeAllowListCache.getForContext(ctx)
+  return allow
+}
+
+func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeAllowList, error) {
+  if len(rawPayload) == 0 {
+    return reactPerfNativeAllowList{}, nil
+  }
   var raw reactPerfRuleOptions
-  _ = ctx.DecodeOptions(&raw)
-  if len(raw.NativeAllowList) == 0 {
-    return reactPerfNativeAllowList{}
+  if json.Unmarshal(rawPayload, &raw) != nil || len(raw.NativeAllowList) == 0 {
+    return reactPerfNativeAllowList{}, nil
   }
 
   var mode string
   if err := json.Unmarshal(raw.NativeAllowList, &mode); err == nil {
     if mode == "all" {
-      return reactPerfNativeAllowList{all: true}
+      return reactPerfNativeAllowList{all: true}, nil
     }
-    return reactPerfNativeAllowList{}
+    return reactPerfNativeAllowList{}, nil
   }
 
   var names []string
   if err := json.Unmarshal(raw.NativeAllowList, &names); err != nil {
-    return reactPerfNativeAllowList{}
+    return reactPerfNativeAllowList{}, nil
   }
   out := reactPerfNativeAllowList{names: make(map[string]struct{}, len(names))}
   for _, name := range names {
@@ -113,7 +122,7 @@ func reactPerfLoadNativeAllowList(ctx *Context) reactPerfNativeAllowList {
       out.names[name] = struct{}{}
     }
   }
-  return out
+  return out, nil
 }
 
 func reactPerfIsIntrinsicAttribute(attrNode *shimast.Node) bool {

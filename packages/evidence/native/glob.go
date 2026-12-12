@@ -4,6 +4,7 @@ import (
   "errors"
   "path/filepath"
   "strings"
+  "unicode/utf8"
 )
 
 type globSet struct {
@@ -109,38 +110,26 @@ func (set globSet) couldMatchDescendant(directory string) bool {
 }
 
 func couldMatchGlobBelow(pattern []string, prefix []string) bool {
-  type state struct{ pattern, prefix int }
-  memo := map[state]bool{}
-  known := map[state]bool{}
-  var match func(int, int) bool
-  match = func(patternIndex int, prefixIndex int) bool {
-    key := state{pattern: patternIndex, prefix: prefixIndex}
-    if known[key] {
-      return memo[key]
+  for index := 0; index < len(prefix); index++ {
+    if index >= len(pattern) {
+      return false
     }
-    known[key] = true
-    result := false
-    switch {
-    case prefixIndex == len(prefix):
-      result = patternIndex < len(pattern)
-    case patternIndex == len(pattern):
-      result = false
-    case pattern[patternIndex] == "**":
-      result = match(patternIndex+1, prefixIndex) ||
-        match(patternIndex, prefixIndex+1)
-    case matchGlobSegment(pattern[patternIndex], prefix[prefixIndex]):
-      result = match(patternIndex+1, prefixIndex+1)
+    if pattern[index] == "**" {
+      return true
     }
-    memo[key] = result
-    return result
+    if !matchGlobSegment(pattern[index], prefix[index]) {
+      return false
+    }
   }
-  return match(0, 0)
+  return len(prefix) < len(pattern)
 }
 
 func splitProjectPath(value string) []string {
-  value = strings.ReplaceAll(value, "\\", "/")
+  if strings.IndexByte(value, '\\') >= 0 {
+    value = strings.ReplaceAll(value, "\\", "/")
+  }
   for strings.HasPrefix(value, "./") {
-    value = strings.TrimPrefix(value, "./")
+    value = value[2:]
   }
   value = strings.Trim(value, "/")
   if value == "" {
@@ -150,61 +139,86 @@ func splitProjectPath(value string) []string {
 }
 
 func matchGlobSegments(pattern []string, path []string) bool {
-  type state struct{ pattern, path int }
-  memo := map[state]bool{}
-  known := map[state]bool{}
-  var match func(int, int) bool
-  match = func(patternIndex int, pathIndex int) bool {
-    key := state{pattern: patternIndex, path: pathIndex}
-    if known[key] {
-      return memo[key]
-    }
-    known[key] = true
-    result := false
-    switch {
-    case patternIndex == len(pattern):
-      result = pathIndex == len(path)
-    case pattern[patternIndex] == "**":
-      result = match(patternIndex+1, pathIndex)
-      if !result && pathIndex < len(path) {
-        result = match(patternIndex, pathIndex+1)
-      }
-    case pathIndex < len(path) && matchGlobSegment(pattern[patternIndex], path[pathIndex]):
-      result = match(patternIndex+1, pathIndex+1)
-    }
-    memo[key] = result
-    return result
-  }
-  return match(0, 0)
-}
-
-func matchGlobSegment(pattern string, value string) bool {
-  patternRunes := []rune(pattern)
-  valueRunes := []rune(value)
   patternIndex := 0
-  valueIndex := 0
+  pathIndex := 0
   starPattern := -1
-  starValue := 0
-  for valueIndex < len(valueRunes) {
+  starPath := 0
+  for pathIndex < len(path) {
     switch {
-    case patternIndex < len(patternRunes) && patternRunes[patternIndex] == '*':
+    case patternIndex < len(pattern) && pattern[patternIndex] == "**":
       starPattern = patternIndex
-      starValue = valueIndex
+      starPath = pathIndex
       patternIndex++
-    case patternIndex < len(patternRunes) &&
-      (patternRunes[patternIndex] == '?' || patternRunes[patternIndex] == valueRunes[valueIndex]):
+    case patternIndex < len(pattern) && matchGlobSegment(pattern[patternIndex], path[pathIndex]):
       patternIndex++
-      valueIndex++
+      pathIndex++
     case starPattern >= 0:
       patternIndex = starPattern + 1
-      starValue++
-      valueIndex = starValue
+      starPath++
+      pathIndex = starPath
     default:
       return false
     }
   }
-  for patternIndex < len(patternRunes) && patternRunes[patternIndex] == '*' {
+  for patternIndex < len(pattern) && pattern[patternIndex] == "**" {
     patternIndex++
   }
-  return patternIndex == len(patternRunes)
+  return patternIndex == len(pattern)
+}
+
+func matchGlobSegment(pattern string, value string) bool {
+  if pattern == "*" {
+    return true
+  }
+  if !strings.ContainsAny(pattern, "*?") {
+    return pattern == value
+  }
+  patternIndex := 0
+  valueIndex := 0
+  starPattern := -1
+  starValue := 0
+  for valueIndex < len(value) {
+    if patternIndex < len(pattern) {
+      pb := pattern[patternIndex]
+      if pb == '*' {
+        starPattern = patternIndex
+        starValue = valueIndex
+        patternIndex++
+        continue
+      }
+      if pb == '?' {
+        _, valueSize := utf8.DecodeRuneInString(value[valueIndex:])
+        patternIndex++
+        valueIndex += valueSize
+        continue
+      }
+      if pb < utf8.RuneSelf && value[valueIndex] < utf8.RuneSelf {
+        if pb == value[valueIndex] {
+          patternIndex++
+          valueIndex++
+          continue
+        }
+      } else {
+        pr, patternSize := utf8.DecodeRuneInString(pattern[patternIndex:])
+        vr, valueSize := utf8.DecodeRuneInString(value[valueIndex:])
+        if pr == vr {
+          patternIndex += patternSize
+          valueIndex += valueSize
+          continue
+        }
+      }
+    }
+    if starPattern >= 0 {
+      _, valueSize := utf8.DecodeRuneInString(value[starValue:])
+      starValue += valueSize
+      valueIndex = starValue
+      patternIndex = starPattern + 1
+      continue
+    }
+    return false
+  }
+  for patternIndex < len(pattern) && pattern[patternIndex] == '*' {
+    patternIndex++
+  }
+  return patternIndex == len(pattern)
 }

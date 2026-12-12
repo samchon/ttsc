@@ -14,6 +14,8 @@ type noEmptyOptions struct {
   AllowEmptyCatch bool `json:"allowEmptyCatch"`
 }
 
+var noEmptyOptionsCache = newJSONOptionsCache[noEmptyOptions](nil)
+
 func (noEmpty) Name() string { return "no-empty" }
 func (noEmpty) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBlock, shimast.KindSwitchStatement}
@@ -45,8 +47,7 @@ func (noEmpty) Check(ctx *Context, node *shimast.Node) {
   if parent != nil && parent.Kind == shimast.KindClassStaticBlockDeclaration {
     return // static blocks have their own rule and are not BlockStatement in ESTree
   }
-  var options noEmptyOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := noEmptyOptionsCache.getForContext(ctx)
   if options.AllowEmptyCatch && parent != nil && parent.Kind == shimast.KindCatchClause {
     return
   }
@@ -62,6 +63,8 @@ type noEmptyFunction struct{ optionsRule }
 type noEmptyFunctionOptions struct {
   Allow []string `json:"allow"`
 }
+
+var noEmptyFunctionOptionsCache = newJSONOptionsCache[noEmptyFunctionOptions](nil)
 
 func (noEmptyFunction) Name() string { return "no-empty-function" }
 func (noEmptyFunction) Visits() []shimast.Kind {
@@ -84,8 +87,7 @@ func (noEmptyFunction) Check(ctx *Context, node *shimast.Node) {
   if block == nil || block.Statements != nil && len(block.Statements.Nodes) != 0 {
     return
   }
-  var options noEmptyFunctionOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := noEmptyFunctionOptionsCache.getForContext(ctx)
   kind := noEmptyFunctionKind(node)
   if kind == "" || noEmptyFunctionAllowed(node, kind, options.Allow) || emptyBracedBodyHasComment(ctx.File, body) {
     return

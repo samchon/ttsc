@@ -58,8 +58,10 @@ func (unicornConsistentFunctionScoping) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
+var unicornConsistentFunctionScopingOptionsCache = newRuleOptionsCache(decodeUnicornConsistentFunctionScopingOptions)
+
 func (unicornConsistentFunctionScoping) ValidateOptions(raw json.RawMessage) error {
-  _, err := decodeUnicornConsistentFunctionScopingOptions(raw)
+  _, err := unicornConsistentFunctionScopingOptionsCache.get(raw)
   return err
 }
 
@@ -67,7 +69,7 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
   if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
     return
   }
-  options, err := decodeUnicornConsistentFunctionScopingOptions(ctx.Options)
+  options, err := unicornConsistentFunctionScopingOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }

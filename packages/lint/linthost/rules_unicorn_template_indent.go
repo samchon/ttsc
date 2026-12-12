@@ -77,8 +77,10 @@ func (unicornTemplateIndent) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
+var unicornTemplateIndentOptionsCache = newRuleOptionsCache(compileUnicornTemplateIndentOptions)
+
 func (unicornTemplateIndent) ValidateOptions(raw json.RawMessage) error {
-  _, err := compileUnicornTemplateIndentOptions(raw)
+  _, err := unicornTemplateIndentOptionsCache.get(raw)
   return err
 }
 
@@ -86,7 +88,7 @@ func (unicornTemplateIndent) Check(ctx *Context, root *shimast.Node) {
   if ctx == nil || ctx.File == nil || root == nil {
     return
   }
-  options, err := compileUnicornTemplateIndentOptions(ctx.Options)
+  options, err := unicornTemplateIndentOptionsCache.getForContext(ctx)
   if err != nil {
     // Engine construction reports malformed options as a configuration error.
     // Direct contributor calls that bypass construction remain side-effect-free.

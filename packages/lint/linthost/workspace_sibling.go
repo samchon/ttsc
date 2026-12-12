@@ -199,12 +199,13 @@ func runSiblingWorkspaceLint(
   }
 
   serial := consumerEngine != nil && consumerEngine.serial
+  tsconfigCache := make(map[string]tsconfigPluginsResult, len(configs))
   for _, siblingConfig := range configs {
     siblingFiles := siblings[siblingConfig]
     if len(siblingFiles) == 0 {
       continue
     }
-    entry, enabled, err := resolveSiblingLintPlugin(siblingConfig, consulted)
+    entry, enabled, err := resolveSiblingLintPluginWithCache(siblingConfig, consulted, tsconfigCache)
     if err != nil {
       return nil, nil, err
     }
@@ -282,7 +283,7 @@ func runSiblingWorkspaceLint(
       continue
     }
 
-    physicalConfig := realProjectPath(siblingConfig)
+    physicalConfig := prog.resolvePhysicalPath(siblingConfig)
     physicalDir := filepath.Dir(physicalConfig)
     siblingIdentity := normalizeProjectIdentity(publicrule.ProjectIdentity{
       InvocationCwd:       siblingDir,
@@ -399,11 +400,19 @@ func resolveSiblingLintPlugin(
   siblingConfig string,
   consulted *consultedWorkspaceInputs,
 ) (*PluginEntry, bool, error) {
+  return resolveSiblingLintPluginWithCache(siblingConfig, consulted, make(map[string]tsconfigPluginsResult))
+}
+
+func resolveSiblingLintPluginWithCache(
+  siblingConfig string,
+  consulted *consultedWorkspaceInputs,
+  completed map[string]tsconfigPluginsResult,
+) (*PluginEntry, bool, error) {
   resolved, err := readTsconfigPlugins(
     siblingConfig,
     consulted,
     make(map[string]struct{}),
-    make(map[string]tsconfigPluginsResult),
+    completed,
   )
   if err != nil {
     return nil, false, err

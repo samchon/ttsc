@@ -13,19 +13,39 @@ func (noClassAssign) Name() string           { return "no-class-assign" }
 func (noClassAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noClassAssign) NeedsTypeChecker() bool { return true }
 func (noClassAssign) Check(ctx *Context, node *shimast.Node) {
+  checkImmutableBindingAssign(ctx, node, noClassAssignDeclarationName, "class")
+}
+
+// checkImmutableBindingAssign rejects writes to bindings introduced by
+// declarations whose name is extracted by declarationName (used by both
+// no-class-assign and no-func-assign). Tracking declared names lets the write
+// pass skip checker symbol lookups on identifiers that cannot match any target.
+func checkImmutableBindingAssign(
+  ctx *Context,
+  node *shimast.Node,
+  declarationName func(*shimast.Node) *shimast.Node,
+  kindLabel string,
+) {
   if ctx == nil || ctx.Checker == nil || node == nil {
     return
   }
 
-  classSymbols := make(map[*shimast.Symbol]struct{})
+  symbols := make(map[*shimast.Symbol]struct{})
+  names := make(map[string]struct{})
   walkDescendants(node, func(child *shimast.Node) {
-    name := noClassAssignDeclarationName(child)
+    name := declarationName(child)
+    if name == nil {
+      return
+    }
     symbol := canonicalValueSymbol(ctx, name)
     if symbol != nil {
-      classSymbols[symbol] = struct{}{}
+      symbols[symbol] = struct{}{}
+      if text := identifierText(name); text != "" {
+        names[text] = struct{}{}
+      }
     }
   })
-  if len(classSymbols) == 0 {
+  if len(symbols) == 0 {
     return
   }
 
@@ -35,12 +55,16 @@ func (noClassAssign) Check(ctx *Context, node *shimast.Node) {
       if _, duplicate := reported[target]; duplicate {
         continue
       }
+      text := identifierText(target)
+      if _, possible := names[text]; !possible {
+        continue
+      }
       symbol := canonicalValueSymbol(ctx, target)
-      if _, isClass := classSymbols[symbol]; !isClass {
+      if _, match := symbols[symbol]; !match {
         continue
       }
       reported[target] = struct{}{}
-      ctx.Report(target, "'"+identifierText(target)+"' is a class.")
+      ctx.Report(target, "'"+text+"' is a "+kindLabel+".")
     }
   })
 }

@@ -45,6 +45,8 @@ type defaultCaseOptions struct {
   CommentPattern string `json:"commentPattern"`
 }
 
+var defaultCaseOptionsCache = newJSONOptionsCache[defaultCaseOptions](nil)
+
 type defaultCase struct{ optionsRule }
 
 func (defaultCase) Name() string           { return "default-case" }
@@ -70,8 +72,7 @@ func (defaultCase) Check(ctx *Context, node *shimast.Node) {
     }
   }
 
-  var opts defaultCaseOptions
-  ctx.DecodeOptions(&opts)
+  opts, _ := defaultCaseOptionsCache.getForContext(ctx)
   pattern := defaultCaseDefaultCommentPattern
   if opts.CommentPattern != "" {
     if custom, err := ctx.compileUserPattern(opts.CommentPattern); err == nil {

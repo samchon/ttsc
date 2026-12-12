@@ -19,8 +19,22 @@ func matchGlob(pattern, name string) bool {
   if !strings.Contains(pattern, "{") {
     return matchConfigGlobNative(pattern, name)
   }
-  graph := compileConfigGlob(pattern, filepath.Separator)
+  graph := cachedConfigGlob(pattern, filepath.Separator)
   return graph.matches(name)
+}
+
+type configGlobCacheKey struct {
+  pattern   string
+  separator byte
+}
+
+var configGlobCache = newBoundedMap[configGlobCacheKey, *configGlob](512)
+
+func cachedConfigGlob(pattern string, separator byte) *configGlob {
+  key := configGlobCacheKey{pattern: pattern, separator: separator}
+  return configGlobCache.getOrCompute(key, func() *configGlob {
+    return compileConfigGlob(pattern, separator)
+  })
 }
 
 // matchConfigGlobNative leaves ordinary components with filepath.Match. Only
@@ -89,14 +103,15 @@ func (m *configGlobNativeMatcher) matches(pattern, name int) bool {
   return matched
 }
 
-// configGlob is an acyclic representation of the concrete strings a selector
-// denotes. Node zero accepts; byte nodes consume one pattern byte, and forks
-// consume none. Brace alternatives point at the same suffix.
+// configGlob is an immutable acyclic representation of the concrete strings a
+// selector denotes. Node zero accepts; byte nodes consume one pattern byte, and
+// forks consume none. Brace alternatives point at the same suffix. Heads are
+// precomputed at compilation time so a compiled graph can be safely shared
+// across concurrent matches without locking.
 type configGlob struct {
   nodes     []configGlobNode
   start     int
-  heads     map[int]configGlobHead
-  runes     map[configGlobEdge][]configGlobRune
+  heads     []configGlobHead
   separator byte
 }
 
@@ -118,7 +133,7 @@ type configGlobHead struct {
 }
 
 func compileConfigGlob(pattern string, separator byte) *configGlob {
-  graph := &configGlob{nodes: []configGlobNode{{}}, heads: make(map[int]configGlobHead), runes: make(map[configGlobEdge][]configGlobRune), separator: separator}
+  graph := &configGlob{nodes: []configGlobNode{{}}, separator: separator}
   closes := make([]int, len(pattern))
   opens := []int{}
   for index := range closes {
@@ -170,36 +185,45 @@ func compileConfigGlob(pattern string, separator byte) *configGlob {
     return literal(start, open, len(graph.nodes)-1)
   }
   graph.start = build(0, len(pattern), 0)
-  return graph
-}
-
-// head skips only epsilon forks. Memoization and duplicate elimination keep
-// repeated empty alternatives from multiplying the following transitions.
-func (g *configGlob) head(node int) configGlobHead {
-  if cached, ok := g.heads[node]; ok {
-    return cached
-  }
-  result := configGlobHead{end: node == 0}
-  if node != 0 {
-    current := g.nodes[node]
-    if current.branches == nil {
-      result.edges = []configGlobEdge{{node, current.value, current.next}}
-    } else {
-      seen := make(map[configGlobEdge]bool)
-      for _, branch := range current.branches {
-        head := g.head(branch)
-        result.end = result.end || head.end
-        for _, edge := range head.edges {
-          if !seen[edge] {
-            seen[edge] = true
-            result.edges = append(result.edges, edge)
+  graph.heads = make([]configGlobHead, len(graph.nodes))
+  computed := make([]bool, len(graph.nodes))
+  var computeHead func(int) configGlobHead
+  computeHead = func(node int) configGlobHead {
+    if computed[node] {
+      return graph.heads[node]
+    }
+    result := configGlobHead{end: node == 0}
+    if node != 0 {
+      current := graph.nodes[node]
+      if current.branches == nil {
+        result.edges = []configGlobEdge{{node, current.value, current.next}}
+      } else {
+        seen := make(map[configGlobEdge]bool)
+        for _, branch := range current.branches {
+          head := computeHead(branch)
+          result.end = result.end || head.end
+          for _, edge := range head.edges {
+            if !seen[edge] {
+              seen[edge] = true
+              result.edges = append(result.edges, edge)
+            }
           }
         }
       }
     }
+    graph.heads[node] = result
+    computed[node] = true
+    return result
   }
-  g.heads[node] = result
-  return result
+  for node := range graph.nodes {
+    computeHead(node)
+  }
+  return graph
+}
+
+// head returns the precomputed epsilon-closed transitions for node.
+func (g *configGlob) head(node int) configGlobHead {
+  return g.heads[node]
 }
 
 type configGlobPosition struct {
@@ -219,10 +243,11 @@ type configGlobMatcher struct {
   pending []configGlobPosition
   seen    map[configGlobPosition]bool
   classes map[configGlobClassKey][]int
+  runes   map[configGlobEdge][]configGlobRune
 }
 
 func newConfigGlobMatcher(graph *configGlob, name string) *configGlobMatcher {
-  matcher := &configGlobMatcher{graph: graph, seen: make(map[configGlobPosition]bool), classes: make(map[configGlobClassKey][]int)}
+  matcher := &configGlobMatcher{graph: graph, seen: make(map[configGlobPosition]bool)}
   if name != "" {
     matcher.parts = strings.Split(name, "/")
   }
@@ -319,9 +344,12 @@ func (m *configGlobMatcher) matches() bool {
         if position.offset < len(part) {
           value, width := utf8.DecodeRuneInString(part[position.offset:])
           key := configGlobClassKey{node: edge.next, value: value}
+          if m.classes == nil {
+            m.classes = make(map[configGlobClassKey][]int)
+          }
           ends, ok := m.classes[key]
           if !ok {
-            ends = g.classEnds(edge.next, value)
+            ends = m.classEnds(edge.next, value)
             m.classes[key] = ends
           }
           for _, end := range ends {
@@ -382,7 +410,8 @@ const (
 // retains only parser flags and the pending endpoint's comparison with value;
 // complete class spellings are never enumerated. Invalid paths have no accepting
 // transition and cannot suppress a valid sibling alternative.
-func (g *configGlob) classEnds(start int, value rune) []int {
+func (m *configGlobMatcher) classEnds(start int, value rune) []int {
+  g := m.graph
   pending := []configGlobClassPosition{{node: start}}
   seen := make(map[configGlobClassPosition]bool)
   ends := make(map[int]bool)
@@ -429,7 +458,7 @@ func (g *configGlob) classEnds(start int, value rune) []int {
         }
         continue
       }
-      for _, parsed := range g.classRune(edge) {
+      for _, parsed := range m.classRune(edge) {
         next := position
         next.node = parsed.node
         if position.stage == configGlobClassUpper {
@@ -458,12 +487,16 @@ type configGlobRune struct {
 
 // classRune follows filepath.Match's getEsc grammar. UTF-8 decoding consumes at
 // most four pattern bytes, even when brace boundaries split their spelling.
-func (g *configGlob) classRune(edge configGlobEdge) []configGlobRune {
-  if cached, ok := g.runes[edge]; ok {
+func (m *configGlobMatcher) classRune(edge configGlobEdge) []configGlobRune {
+  g := m.graph
+  if cached, ok := m.runes[edge]; ok {
     return cached
   }
+  if m.runes == nil {
+    m.runes = make(map[configGlobEdge][]configGlobRune)
+  }
   if edge.value == '-' || edge.value == ']' {
-    g.runes[edge] = nil
+    m.runes[edge] = nil
     return nil
   }
   edges := []configGlobEdge{edge}
@@ -512,6 +545,6 @@ func (g *configGlob) classRune(edge configGlobEdge) []configGlobRune {
       pending = append(pending, extended)
     }
   }
-  g.runes[edge] = result
+  m.runes[edge] = result
   return result
 }

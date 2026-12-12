@@ -299,69 +299,70 @@ export namespace RuntimeInputProof {
       ordered[rank(...entry)]!.push(entry);
     let visited = 0;
     try {
-      for (const [file, observed] of ordered.flat()) {
-        if (++visited % 256 === 0) yield;
-        const relative = path.relative(excluded, file);
-        if (
-          relative === "" ||
-          (!path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(".." + path.sep))
-        )
-          continue;
-        if (observed.nativePredicates !== undefined) return file;
-        let kind: "file" | "directory" | "missing" = "missing";
-        // The session's witness of a file the compiler read is itself one
-        // metadata request that refuses anything but a regular file, so a read
-        // observation needs no stat of its own; every other one asks once,
-        // without building an error for a path that is absent, most of the
-        // candidates a resolution tried (samchon/ttsc#1859).
-        let row: RuntimeInputContents.Row | undefined;
-        if (observed.readFile?.ok === true) {
-          row = contents.observe([file])[0]!;
-          if (row[1] !== null) kind = "file";
-        } else {
-          const stat = fs.statSync(file, { throwIfNoEntry: false });
-          if (stat !== undefined)
-            kind = stat.isDirectory() ? "directory" : "file";
-        }
-        if (
-          (observed.fileExists !== undefined &&
-            observed.fileExists !== (kind === "file")) ||
-          (observed.directoryExists !== undefined &&
-            observed.directoryExists !== (kind === "directory")) ||
-          (observed.stat !== undefined && observed.stat !== kind)
-        )
-          return file;
-        // The session's row carries the file's physical path with its hash.
-        if (observed.readFile !== undefined) {
-          if (observed.readFile.ok) {
-            if (
-              kind !== "file" ||
-              (row![2] !== observed.readFile.hash &&
-                !manifestHolds(file, manifests?.[file]))
+      for (const bucket of ordered)
+        for (const [file, observed] of bucket) {
+          if (++visited % 256 === 0) yield;
+          const relative = path.relative(excluded, file);
+          if (
+            relative === "" ||
+            (!path.isAbsolute(relative) &&
+              relative !== ".." &&
+              !relative.startsWith(".." + path.sep))
+          )
+            continue;
+          if (observed.nativePredicates !== undefined) return file;
+          let kind: "file" | "directory" | "missing" = "missing";
+          // The session's witness of a file the compiler read is itself one
+          // metadata request that refuses anything but a regular file, so a read
+          // observation needs no stat of its own; every other one asks once,
+          // without building an error for a path that is absent, most of the
+          // candidates a resolution tried (samchon/ttsc#1859).
+          let row: RuntimeInputContents.Row | undefined;
+          if (observed.readFile?.ok === true) {
+            row = contents.observe([file])[0]!;
+            if (row[1] !== null) kind = "file";
+          } else {
+            const stat = fs.statSync(file, { throwIfNoEntry: false });
+            if (stat !== undefined)
+              kind = stat.isDirectory() ? "directory" : "file";
+          }
+          if (
+            (observed.fileExists !== undefined &&
+              observed.fileExists !== (kind === "file")) ||
+            (observed.directoryExists !== undefined &&
+              observed.directoryExists !== (kind === "directory")) ||
+            (observed.stat !== undefined && observed.stat !== kind)
+          )
+            return file;
+          // The session's row carries the file's physical path with its hash.
+          if (observed.readFile !== undefined) {
+            if (observed.readFile.ok) {
+              if (
+                kind !== "file" ||
+                (row![2] !== observed.readFile.hash &&
+                  !manifestHolds(file, manifests?.[file]))
+              )
+                return file;
+            } else if (kind === "file") return file;
+          }
+          if (observed.realpath !== undefined) {
+            if (!observed.realpath.ok) {
+              if (kind !== "missing") return file;
+            } else if (
+              kind === "missing" ||
+              (((row?.[1] ?? null) !== observed.realpath.path ||
+                (process.platform !== "win32" &&
+                  observed.realpath.path.includes("\ufffd"))) &&
+                physical(file) !== observed.realpath.path)
             )
               return file;
-          } else if (kind === "file") return file;
-        }
-        if (observed.realpath !== undefined) {
-          if (!observed.realpath.ok) {
-            if (kind !== "missing") return file;
-          } else if (
-            kind === "missing" ||
-            (((row?.[1] ?? null) !== observed.realpath.path ||
-              (process.platform !== "win32" &&
-                observed.realpath.path.includes("\ufffd"))) &&
-              physical(file) !== observed.realpath.path)
+          }
+          if (
+            observed.accessibleEntries !== undefined &&
+            !entriesHold(file, observed.accessibleEntries)
           )
             return file;
         }
-        if (
-          observed.accessibleEntries !== undefined &&
-          !entriesHold(file, observed.accessibleEntries)
-        )
-          return file;
-      }
       return undefined;
     } catch {
       return "";
@@ -402,7 +403,21 @@ export namespace RuntimeInputProof {
     recorded: { directories: string[]; files: string[] },
   ): boolean {
     const current = listCompilerEntries(file) ?? { directories: [], files: [] };
-    return JSON.stringify(current) === JSON.stringify(recorded);
+    return (
+      stringListsEqual(current.directories, recorded.directories) &&
+      stringListsEqual(current.files, recorded.files)
+    );
+  }
+
+  function stringListsEqual(
+    left: readonly string[],
+    right: readonly string[],
+  ): boolean {
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+      if (left[index] !== right[index]) return false;
+    }
+    return true;
   }
 
   /** Compare recorded predicates with the current compiler and native views. */

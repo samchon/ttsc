@@ -27,14 +27,14 @@ import (
 //
 //  1. Load a project whose index.ts reaches mytype.ts only through
 //     `import type` and ref.d.ts only through `/// <reference path>`,
-//     alongside an ambient declaration file and an extended tsconfig.
+//     alongside ambient and UMD globals, an indirect global type and an extended tsconfig.
 //  2. Compute the transform graph.
 //  3. Assert both edges, the ambient global, the config chain, and the
-//     negative twins: no self edges, no module files in globals, an explicit
+//     negative twins: no self edges, no unrelated modules in globals, an explicit
 //     empty node and compiler-time proof for a file without references, and no
 //     bundled library anywhere.
 //
-// @evidence contracts/testing.md#behavioral-verification NewTransformGraph reports reference edges, leaf proofs, globals and config chain while excluding modules and bundled libraries.
+// @evidence contracts/testing.md#behavioral-verification NewTransformGraph reports direct edges, leaf proofs, transitive global inputs and the config chain while excluding unrelated modules and bundled libraries.
 // @evidence contracts/testing.md#independent-expectations Authored imports/config inheritance and independent standard SHA-256 ground graph and hash expectations.
 // @evidence contracts/testing.md#distinguishing-cases Type-only, triple-slash, ambient/module, empty leaf and bundled exclusion differ; realpath is only checked as absolute.
 // @evidence contracts/testing.md#execution-ownership Go unit TestTransformGraphReportsTypeOnlyEdgesGlobalsAndConfigs is discovered by go test in test/driver and invokes source/shim operations directly. Temporary filesystem inputs do not install a consumer or build a host artifact.
@@ -47,7 +47,7 @@ func TestTransformGraphReportsTypeOnlyEdgesGlobalsAndConfigs(t *testing.T) {
   writeProjectFile(t, root, "tsconfig.json", `{
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "module": "commonjs", "target": "es2020" },
-  "files": ["index.ts", "mytype.ts", "ambient.d.ts", "ref.d.ts"]
+  "files": ["index.ts", "mytype.ts", "ambient.d.ts", "ref.d.ts", "umd.d.ts", "augment.d.ts"]
 }
 `)
   writeProjectFile(t, root, "index.ts", `/// <reference path="./ref.d.ts" />
@@ -58,6 +58,10 @@ export const value: MyType = { id: "x" };
   writeProjectFile(t, root, "mytype.ts", mytypeText)
   writeProjectFile(t, root, "ambient.d.ts", "declare const GLOBAL_FLAG: number;\n")
   writeProjectFile(t, root, "ref.d.ts", "declare interface Referenced { flag: boolean }\n")
+  writeProjectFile(t, root, "umd.d.ts", "export as namespace Toolkit; export const version: string;\n")
+  writeProjectFile(t, root, "augment.d.ts", "import type { Value } from './bridge'; declare global { const shared: Value; }\n")
+  writeProjectFile(t, root, "bridge.ts", "export type { Value } from './value';\n")
+  writeProjectFile(t, root, "value.d.ts", "export type Value = number;\n")
 
   prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{
     ForceNoEmit: true,
@@ -101,10 +105,15 @@ export const value: MyType = { id: "x" };
     t.Fatalf("mytype.ts compiler-time realpath = %#v, want absolute", realpath)
   }
 
-  if !slices.Contains(graph.Globals, "ambient.d.ts") {
-    t.Fatalf("ambient declaration file missing from globals: %v", graph.Globals)
+  for _, global := range []string{"ambient.d.ts", "ref.d.ts", "umd.d.ts", "augment.d.ts", "bridge.ts", "value.d.ts"} {
+    if !slices.Contains(graph.Globals, global) {
+      t.Errorf("missing global input %q in %v", global, graph.Globals)
+    }
   }
-  // ref.d.ts is ambient too; both module files must stay out of globals.
+  if !slices.Contains(graph.ResolutionInputs, "value.ts") {
+    t.Errorf("a new value.ts can replace the global type's value.d.ts: %v", graph.ResolutionInputs)
+  }
+  // Neither module contributes to any global.
   for _, module := range []string{"index.ts", "mytype.ts"} {
     if slices.Contains(graph.Globals, module) {
       t.Fatalf("module file %q must not contribute to the global scope: %v", module, graph.Globals)
