@@ -15,7 +15,7 @@ func loadTypeScriptInventories(
   config graphConfig,
 ) map[string]*artifactInventory {
   inventories := map[string]*artifactInventory{}
-  extendTypeScriptInventories(root, sources, config, inventories, nil)
+  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, nil, nil, false)
   return inventories
 }
 
@@ -33,25 +33,62 @@ func extendTypeScriptInventories(
   inventories map[string]*artifactInventory,
   governed map[string]bool,
 ) {
-  bases := typeScriptMatchBases(config, root)
+  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, governed, nil, false)
+}
+
+// extendTypeScriptInventoriesMatched scans only Program files matched by at
+// least one configured TypeScript glob while sharing the caller's path resolver.
+// Unmatched Program files (such as sibling workspace packages or node_modules
+// declarations in a single-Program workspace) stay unscanned unless a loader
+// traversal reaches them lazily.
+func extendTypeScriptInventoriesMatched(
+  root string,
+  sources []*shimast.SourceFile,
+  config graphConfig,
+  inventories map[string]*artifactInventory,
+  paths *typeScriptSourcePaths,
+) {
+  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, nil, paths, true)
+}
+
+func extendTypeScriptInventoriesWithPaths(
+  root string,
+  sources []*shimast.SourceFile,
+  config graphConfig,
+  inventories map[string]*artifactInventory,
+  governed map[string]bool,
+  paths *typeScriptSourcePaths,
+  filterByGlobs bool,
+) {
+  bases := typeScriptMatchBasesWithPaths(config, root, paths)
+  if len(bases) == 0 {
+    return
+  }
   for _, file := range sources {
     if file == nil || !isTypeScriptPath(string(file.FileName())) {
       continue
     }
     for _, entry := range bases {
       base := entry.base
-      relative, ok := entry.relativeOf(string(file.FileName()))
+      relative, ok := entry.relativeOfFile(file)
       if !ok || !isTypeScriptPath(relative) {
         continue
       }
+      matched := false
+      if filterByGlobs || governed != nil {
+        matched = matchesConfiguredTypeScriptFile(config, base, relative)
+      }
+      if filterByGlobs && !matched {
+        continue
+      }
       address := base.addressOf(relative)
-      if governed != nil && matchesConfiguredTypeScriptFile(config, base, relative) {
+      if governed != nil && matched {
         governed[address.Key] = true
       }
       if inventories[address.Key] != nil {
         continue
       }
-      inventories[address.Key] = typeScriptInventories.scan(address, file)
+      inventories[address.Key] = typeScriptInventories.scanForProject(root, address, file)
     }
   }
 }
@@ -149,20 +186,39 @@ type typeScriptMatchBase struct {
   paths    *typeScriptSourcePaths
 }
 
-func typeScriptMatchBases(
-  config graphConfig,
-  root string,
-) []typeScriptMatchBase {
-  bases := configuredBases(config, artifactTypeScript)
-  entries := make([]typeScriptMatchBase, 0, len(bases))
+func newTypeScriptSourcePaths(root string, inputs evidenceInputReader) *typeScriptSourcePaths {
   paths := &typeScriptSourcePaths{
-    inputs:      config.inputs,
+    project:     root,
+    inputs:      inputs,
     directories: map[string]string{},
     files:       map[string]string{},
   }
   if root != "" {
-    paths.directories[filepath.Clean(root)] = canonicalTypeScriptDirectory(root, config.inputs)
+    paths.directories[filepath.Clean(root)] = canonicalTypeScriptDirectory(root, inputs)
   }
+  return paths
+}
+
+func typeScriptMatchBases(
+  config graphConfig,
+  root string,
+) []typeScriptMatchBase {
+  return typeScriptMatchBasesWithPaths(config, root, nil)
+}
+
+func typeScriptMatchBasesWithPaths(
+  config graphConfig,
+  root string,
+  paths *typeScriptSourcePaths,
+) []typeScriptMatchBase {
+  bases := configuredBases(config, artifactTypeScript)
+  if len(bases) == 0 {
+    return nil
+  }
+  if paths == nil {
+    paths = newTypeScriptSourcePaths(root, config.inputs)
+  }
+  entries := make([]typeScriptMatchBase, 0, len(bases))
   for _, base := range bases {
     // The declared-root gate reports a chain it cannot finish. A partial
     // resolution is not a comparison base, so keep the declared spelling when
@@ -184,16 +240,32 @@ func (entry typeScriptMatchBase) relativeOf(name string) (string, bool) {
   return relativeProjectPath(entry.resolved, entry.paths.resolve(name))
 }
 
+func (entry typeScriptMatchBase) relativeOfFile(file *shimast.SourceFile) (string, bool) {
+  return relativeProjectPath(entry.resolved, entry.paths.resolveFile(file))
+}
+
 // typeScriptSourcePaths resolves each Program path once and each parent
 // directory once per population pass. The Program may spell the same file
 // through another link, while a base has already resolved to its target.
 type typeScriptSourcePaths struct {
+  project     string
   inputs      evidenceInputReader
   directories map[string]string
   files       map[string]string
 }
 
 func (paths *typeScriptSourcePaths) resolve(name string) string {
+  return paths.resolveWithFile(name, nil)
+}
+
+func (paths *typeScriptSourcePaths) resolveFile(file *shimast.SourceFile) string {
+  if file == nil {
+    return ""
+  }
+  return paths.resolveWithFile(string(file.FileName()), file)
+}
+
+func (paths *typeScriptSourcePaths) resolveWithFile(name string, file *shimast.SourceFile) string {
   cleaned := filepath.Clean(filepath.FromSlash(name))
   if resolved, ok := paths.files[cleaned]; ok {
     return resolved
@@ -204,12 +276,21 @@ func (paths *typeScriptSourcePaths) resolve(name string) string {
     physical = canonicalTypeScriptDirectory(directory, paths.inputs)
     paths.directories[directory] = physical
   }
+  if paths.inputs.host == nil && file != nil {
+    if cached, hit := typeScriptInventories.lookupSourcePath(paths.project, file, directory, physical); hit {
+      paths.files[cleaned] = cached
+      return cached
+    }
+  }
   candidate := filepath.Join(filepath.FromSlash(physical), filepath.Base(cleaned))
   if evaluated, err := paths.inputs.EvalSymlinks(candidate); err == nil {
     candidate = evaluated
   }
   resolved := filepath.ToSlash(candidate)
   paths.files[cleaned] = resolved
+  if paths.inputs.host == nil && file != nil {
+    typeScriptInventories.storeSourcePath(paths.project, file, directory, physical, resolved)
+  }
   return resolved
 }
 
@@ -389,6 +470,8 @@ func scanTypeScriptInventoryAt(
     }
     return inventory.Units[left].Line < inventory.Units[right].Line
   })
+  inventory.SemanticHash = computeInventorySemanticHash(inventory)
+  inventory.HasSemanticHash = true
   return inventory
 }
 
@@ -2045,16 +2128,29 @@ func recordGovernedTypeScriptFiles(
   declared graphConfig,
   governed map[string]bool,
 ) {
+  recordGovernedTypeScriptFilesWithPaths(root, sources, declared, governed, nil)
+}
+
+func recordGovernedTypeScriptFilesWithPaths(
+  root string,
+  sources []*shimast.SourceFile,
+  declared graphConfig,
+  governed map[string]bool,
+  paths *typeScriptSourcePaths,
+) {
   if governed == nil {
     return
   }
-  bases := typeScriptMatchBases(declared, root)
+  bases := typeScriptMatchBasesWithPaths(declared, root, paths)
+  if len(bases) == 0 {
+    return
+  }
   for _, file := range sources {
     if file == nil || !isTypeScriptPath(string(file.FileName())) {
       continue
     }
     for _, entry := range bases {
-      relative, ok := entry.relativeOf(string(file.FileName()))
+      relative, ok := entry.relativeOfFile(file)
       if !ok || !isTypeScriptPath(relative) {
         continue
       }

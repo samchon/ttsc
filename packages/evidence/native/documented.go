@@ -2,6 +2,7 @@ package evidence
 
 import (
   "encoding/json"
+  "errors"
   "sort"
   "strings"
 
@@ -35,6 +36,16 @@ func (documentedRule) NeedsTypeChecker() bool { return false }
 
 func (documentedRule) VisitsDeclarationFiles() bool { return false }
 
+func (documentedRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
+
+func (documentedRule) ValidateOptions(raw json.RawMessage) error {
+  _, problems := documentedOptionsMemo.decode(raw)
+  if len(problems) == 0 {
+    return nil
+  }
+  return errors.New(strings.Join(problems, "; "))
+}
+
 func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
@@ -42,7 +53,7 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
   if node.Kind != shimast.KindSourceFile {
     return
   }
-  selected, problems := decodeDocumentedOptions(ctx.Options)
+  selected, problems := documentedOptionsMemo.decode(ctx.Options)
   if len(problems) != 0 {
     for _, problem := range problems {
       if !firstDocumentedCycleDiagnostic(ctx, problem) {
@@ -52,32 +63,39 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
     }
     return
   }
+  selectedMask := documentedSelectionMask(selected)
+  if missingMask, checked := fileRuleCache.documentedMissingMask(ctx.File); checked && missingMask&selectedMask == 0 {
+    return
+  }
+  var missingMask uint8
   for _, host := range documentedHosts(ctx.File) {
+    blocks := host.documentation(ctx.File)
+    if len(blocks.Content) != 0 {
+      continue
+    }
+    missingMask |= documentedSymbolBit(host.Symbol)
     if !selected.contains(host.Symbol) {
       continue
     }
-    blocks := host.documentation(ctx.File)
     // Every finding anchors on the declaration rather than on a block.
     // `Report` skips a node's leading trivia, and a JSDoc node is entirely
     // trivia to the declaration it precedes, so anchoring there asks the
     // host to underline the range it is built to skip past.
-    switch {
-    case len(blocks.Content) != 0:
-      continue
-    case len(blocks.Empty) != 0:
+    if len(blocks.Empty) != 0 {
       ctx.Report(
         host.Node,
         "Empty JSDoc on "+host.describe()+
           ". The block states nothing and carries no tag, so it documents nothing and cites nothing. Describe what this declaration is for, or cite its evidence with '@evidence <target> <reason>'.",
       )
-    default:
-      ctx.Report(
-        host.Node,
-        "Missing JSDoc on "+host.describe()+
-          ". An '@evidence' tag is only ever read from a JSDoc block, so without one this declaration can never cite anything. Add a '/** ... */' block above it.",
-      )
+      continue
     }
+    ctx.Report(
+      host.Node,
+      "Missing JSDoc on "+host.describe()+
+        ". An '@evidence' tag is only ever read from a JSDoc block, so without one this declaration can never cite anything. Add a '/** ... */' block above it.",
+    )
   }
+  fileRuleCache.recordDocumentedMissingMask(ctx.File, missingMask)
 }
 
 // firstDocumentedCycleDiagnostic deduplicates configuration failures through

@@ -175,7 +175,7 @@ async function runLane(root, lane, compatible, env, prime) {
       if (runtime) assert.deepEqual(result.lines, [phase === "edit" ? "message" : "info", "42"]);
       else {
         const engine = read(path.join(app, "lib/engine/main.js"));
-        const expected = !compatible ? "app" : phase === "edit" ? "edited" : "engine";
+        const expected = phase === "edit" ? "edited" : "engine";
         assert.ok(engine.includes('exports.n = "' + expected + '";'), engine);
         assert.match(read(path.join(app, "lib/app/main.js")), /exports\.app = "app";/);
       }
@@ -195,9 +195,11 @@ async function run(fixture, logs, scratch) {
   const summary = path.join(logs, candidate, "summary.json");
   const { measures } = JSON.parse(read(summary));
   const configs = ["packages/human/tsconfig.json", ...measures.delegated].map((name) => path.resolve(fixture, name));
-  assert.equal(configs.length, 5);
-  assert.equal(new Set(configs).size, 5);
-  assert.equal(measures.startupPrograms["@ttsc/lint"], 5);
+  assert.equal(measures.delegated.length, 0);
+  assert.equal(configs.length, 1);
+  const totalPrograms = Object.values(measures.startupPrograms).reduce((sum, count) => sum + count, 0);
+  assert.ok(totalPrograms >= 1 && totalPrograms <= 2, JSON.stringify(measures.startupPrograms));
+  assert.ok((measures.startupPrograms["@ttsc/lint"] ?? 0) <= 1, JSON.stringify(measures.startupPrograms));
   const output = path.join(logs, "isolation");
   fs.mkdirSync(output, { recursive: true });
   const env = {
@@ -210,7 +212,7 @@ async function run(fixture, logs, scratch) {
     "",
     "Each table compares two fresh processes per variant, in forward then reverse order. Values are medians [range].",
     "Project inputs are fresh. Native executable and Go object caches are primed. Peak RSS samples the process tree every 50 ms.",
-    "The five-project probe uses one checker per Program and shares parsed files. Only human receives the error and revert.",
+    "The single-Program probe uses one checker on the root Program. Only human receives the error and revert.",
     "Compiler time includes load or update and diagnostics. Lint time includes rule loading, workspace selection and execution.",
     "The disabled resolver has no rules. The normal resolver evaluates each project's config. Neither replay includes typia or watch transport.",
     "Heap profiles come from separate processes after ten idle seconds and between applying the edit and checking diagnostics.",
@@ -252,7 +254,7 @@ async function run(fixture, logs, scratch) {
     const check = async (mode, profiles = "") => {
       const { peak, idle, lines } = await measure(command, [mode, profiles, ...configs], fixture, probeEnv);
       const result = JSON.parse(lines.at(-1));
-      assert.equal(result.programs, 5);
+      assert.equal(result.programs, configs.length);
       files ??= result.cold.Files;
       assert.deepEqual(result.cold.Files, files);
       assert.deepEqual(result.edit.Files, [files[0]]);
@@ -287,7 +289,7 @@ async function run(fixture, logs, scratch) {
 
   lines.push(
     "The check fallback requests diagnostic timing. Its cost includes the extra reporting.",
-    "The other fallback changes the second target from ES2022 to ES2020. Runtime always selects each package independently.",
+    "The other variant changes the second target from ES2022 to ES2020. CLI emit still runs each workspace package's plugin chain on the consumer's single Program; runtime selects each package independently.",
     "CLI emit and ttsx time one launch per phase. Each bundler worker times two sequential transforms per phase.",
     "Edits change only the second transform config. Driver Program constructions and separate native check starts are recorded in samples.json.",
     "",

@@ -16,6 +16,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "fmt"
   "os"
   "sort"
@@ -94,6 +95,8 @@ type contributorMetadata struct {
   visits                 []shimast.Kind
   visitsDeclarationFiles bool
   needsTypeChecker       bool
+  cacheScope             rule.FileCacheScope
+  optionsValidator       rule.OptionsValidator
   diagnosticTags         []rule.DiagnosticTag
 }
 
@@ -131,6 +134,20 @@ func inspectContributor(contributor rule.Rule) (metadata contributorMetadata, er
   if optionsRule, ok := contributor.(rule.OptionsRule); ok {
     metadata.acceptsOptions = optionsRule.AcceptsTtscLintOptions()
   }
+  if cacheable, ok := contributor.(rule.CacheableFileRule); ok {
+    scope := cacheable.FileCacheScope()
+    switch scope {
+    case rule.FileCacheAST:
+      if !metadata.needsTypeChecker {
+        metadata.cacheScope = rule.FileCacheAST
+      }
+    case rule.FileCacheTypes:
+      metadata.cacheScope = rule.FileCacheTypes
+    }
+  }
+  if validator, ok := contributor.(rule.OptionsValidator); ok {
+    metadata.optionsValidator = validator
+  }
   return metadata, nil
 }
 
@@ -146,6 +163,8 @@ func newContributorAdapter(metadata contributorMetadata) contributorAdapter {
     visits:                 metadata.visits,
     visitsDeclarationFiles: metadata.visitsDeclarationFiles,
     needsTypeChecker:       metadata.needsTypeChecker,
+    cacheScope:             metadata.cacheScope,
+    optionsValidator:       metadata.optionsValidator,
     diagnosticTags:         metadata.diagnosticTags,
   }
 }
@@ -164,6 +183,8 @@ type contributorAdapter struct {
   visits                 []shimast.Kind
   visitsDeclarationFiles bool
   needsTypeChecker       bool
+  cacheScope             rule.FileCacheScope
+  optionsValidator       rule.OptionsValidator
   diagnosticTags         []rule.DiagnosticTag
 }
 
@@ -184,6 +205,22 @@ func (a contributorAdapter) AcceptsTtscLintOptions() bool {
 // once in inspectContributor.
 func (a contributorAdapter) NeedsTypeChecker() bool {
   return a.needsTypeChecker
+}
+
+func (a contributorAdapter) fileCacheScope() rule.FileCacheScope {
+  return a.cacheScope
+}
+
+func (a contributorAdapter) ValidateOptions(options json.RawMessage) (err error) {
+  if a.optionsValidator == nil {
+    return nil
+  }
+  defer func() {
+    if recovered := recover(); recovered != nil {
+      err = fmt.Errorf("contributor option validation panicked: %v", recovered)
+    }
+  }()
+  return a.optionsValidator.ValidateOptions(options)
 }
 
 // VisitsDeclarationFiles keeps contributor rules running on declaration

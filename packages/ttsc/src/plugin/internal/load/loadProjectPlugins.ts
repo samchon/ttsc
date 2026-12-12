@@ -872,12 +872,14 @@ export namespace loadProjectPlugins {
       (record) => record.stage === "transform" && record.kind === "executable",
     );
     const checks = records.filter((record) => record.stage === "check");
+    const hasTransform =
+      transformHosts.length === 1 ||
+      (transformHosts.length === 0 && linkedContributors.length !== 0);
     const sharedCheck =
       !options.workspaceOwner &&
-      transformHosts.length === 0 &&
-      linkedContributors.length !== 0 &&
+      hasTransform &&
       checks.length === 1 &&
-      !checks[0]!.contributors?.length &&
+      checks[0]!.linkedCheckSource !== undefined &&
       records.every(
         (record) =>
           record.stage !== "transform" ||
@@ -892,18 +894,43 @@ export namespace loadProjectPlugins {
             sharedCheck.linkedCheckSource,
             context.projectRoot,
           );
-    const fallbackContributors =
+    // Keep linked transform registrations ahead of zz_linked_check and its own
+    // rule contributors so Go init order matches manifest order without name
+    // collisions against transform or host contributors.
+    const linkedCheckContributors: ITtscPluginContributor[] =
       adapter === undefined
-        ? linkedContributors
-        : [...linkedContributors, { name: "zz_linked_check", source: adapter }];
+        ? []
+        : [
+            { name: "zz_linked_check", source: adapter },
+            ...(sharedCheck!.contributors ?? []).map((contributor, index) => ({
+              name: `zz_linked_check_contrib_${String(index).padStart(6, "0")}_${contributor.name}`,
+              source: contributor.source,
+            })),
+          ];
+    const sharedLinkedContributors = [
+      ...linkedContributors,
+      ...linkedCheckContributors,
+    ];
     const adapterModule =
       adapter === undefined
         ? undefined
         : resolvePluginGoModule(adapter, sharedCheck!.label);
-    const fallbackOverlays =
+    const effectiveSourceIdentities =
       adapterModule === undefined
-        ? overlayDirs
-        : [...overlayDirs, adapterModule.moduleRoot];
+        ? sourceIdentities
+        : PluginContentIdentities.outside(sourceIdentities, [
+            adapterModule.moduleRoot,
+          ]);
+    const hostOverlays = (hostModuleRoot: string): readonly string[] => {
+      if (adapterModule === undefined) return overlayDirs;
+      const adapterRoot = path.resolve(adapterModule.moduleRoot);
+      if (
+        adapterRoot === path.resolve(hostModuleRoot) ||
+        overlayDirs.some((dir) => path.resolve(dir) === adapterRoot)
+      )
+        return overlayDirs;
+      return [...overlayDirs, adapterModule.moduleRoot];
+    };
     const buildDirectories = pluginBuildDirectories(
       adapterModule === undefined
         ? records
@@ -912,7 +939,7 @@ export namespace loadProjectPlugins {
       project.root,
       watchReplacements,
       packageReaders,
-      sourceIdentities,
+      effectiveSourceIdentities,
     );
     // Admission can now narrow the provisional interests without restamping the
     // retained package/module baselines. Final host errors still keep these roots.
@@ -921,10 +948,11 @@ export namespace loadProjectPlugins {
         ? undefined
         : sourceWatchInputs(buildDirectories);
     if (selectedWatchInputs !== undefined)
-      yield options.onWatchInputs?.(selectedWatchInputs, sourceIdentities);
+      yield options.onWatchInputs?.(
+        selectedWatchInputs,
+        effectiveSourceIdentities,
+      );
     const keyedDirectories = new Set(buildDirectories);
-    const hostContributors =
-      linkedContributors.length === 0 ? undefined : linkedContributors;
     // Every host compiles the linked sources under its own module/tool context.
     // Equivalent entries in one module share this metadata command and reader;
     // a second executable host can select a genuinely different Go context.
@@ -936,11 +964,20 @@ export namespace loadProjectPlugins {
             label: "linked-plugin-host",
           }
         : undefined;
-    if (!options.workspaceOwner && linkedContributors.length !== 0) {
+    const sharedTransformHost =
+      sharedCheck !== undefined && transformHosts.length === 1
+        ? transformHosts[0]
+        : undefined;
+    if (!options.workspaceOwner && sharedLinkedContributors.length !== 0) {
       const hosts = utility ? [utility] : transformHosts;
       const contexts = new Map<
         string,
-        { source: string; label: string; records: typeof transformHosts }
+        {
+          moduleRoot: string;
+          source: string;
+          label: string;
+          records: typeof transformHosts;
+        }
       >();
       for (const host of hosts) {
         const moduleRoot = resolvePluginGoModule(
@@ -949,7 +986,12 @@ export namespace loadProjectPlugins {
         ).moduleRoot;
         let context = contexts.get(moduleRoot);
         if (context === undefined) {
-          context = { source: host.source, label: host.label, records: [] };
+          context = {
+            moduleRoot,
+            source: host.source,
+            label: host.label,
+            records: [],
+          };
           contexts.set(moduleRoot, context);
         }
       }
@@ -961,25 +1003,31 @@ export namespace loadProjectPlugins {
         const hostEntries = moduleHosts.map((record) => ({
           entry: resolvePluginGoModule(record.source, record.label).entry,
         }));
+        const includesSharedCheck =
+          sharedCheck !== undefined &&
+          (utility !== undefined ||
+            (sharedTransformHost !== undefined &&
+              moduleHosts.includes(sharedTransformHost)));
+        const hostLinked = includesSharedCheck
+          ? sharedLinkedContributors
+          : linkedContributors;
         const observations = NativeSourcePackages.inspect({
           source: host.source,
           pluginName: host.label,
           projectRoot: project.root,
           env: effectiveEnv,
           readers: packageReaders,
-          identities: sourceIdentities,
+          identities: effectiveSourceIdentities,
           readings: {
             ...readings,
-            overlays:
-              transformHosts.length === 0 ? fallbackOverlays : overlayDirs,
+            overlays: includesSharedCheck
+              ? hostOverlays(host.moduleRoot)
+              : overlayDirs,
             currentWitnessReadings: hostWitnessReadings,
           },
           packages: [
             ...hostEntries,
-            ...(transformHosts.length === 0
-              ? fallbackContributors
-              : linkedContributors
-            ).map((input) => ({
+            ...hostLinked.map((input) => ({
               ...input,
               entry: `./contrib/${input.name}`,
             })),
@@ -993,10 +1041,7 @@ export namespace loadProjectPlugins {
           );
           admittedExecutables.add(record.source);
         });
-        (transformHosts.length === 0
-          ? fallbackContributors
-          : linkedContributors
-        ).forEach((input, index) => {
+        hostLinked.forEach((input, index) => {
           NativeSourcePackages.kind(
             observations[hostEntries.length + index]!,
             `${input.name} inside host ${host.label}`,
@@ -1017,7 +1062,7 @@ export namespace loadProjectPlugins {
       standaloneCandidates,
       effectiveEnv,
       packageReaders,
-      sourceIdentities,
+      effectiveSourceIdentities,
       readings,
       project.root,
     );
@@ -1042,14 +1087,18 @@ export namespace loadProjectPlugins {
         kind: "linked" as const,
       })),
     ];
-    const link = (contributors: readonly ITtscPluginContributor[]) =>
-      buildSourcePlugin({
+    const link = (contributors: readonly ITtscPluginContributor[]) => {
+      const utilityModule = resolvePluginGoModule(
+        utility!.source,
+        utility!.label,
+      );
+      return buildSourcePlugin({
         baseDir: context.projectRoot,
         cacheDir: options.cacheDir,
         contributors,
         env: effectiveEnv,
         goModReaders: packageReaders,
-        identities: sourceIdentities,
+        identities: effectiveSourceIdentities,
         label: "linked plugin host",
         pluginName: utility!.label,
         source: utility!.source,
@@ -1062,11 +1111,12 @@ export namespace loadProjectPlugins {
         environmentWitnesses,
         onWorkspaceEnvironment,
         onWorkspaceFailure,
-        overlayDirs: fallbackOverlays,
+        overlayDirs: hostOverlays(utilityModule.moduleRoot),
         sourceDigests,
         ttscVersion,
         tsgoVersion,
       });
+    };
     const describe = (
       record: (typeof records)[number],
       utility: boolean,
@@ -1106,6 +1156,10 @@ export namespace loadProjectPlugins {
       if (options.workspaceOwner) return [];
       const builtTransformHosts = new Map<object, string>();
       for (const record of transformHosts) {
+        const extraContributors =
+          record === sharedTransformHost
+            ? sharedLinkedContributors
+            : linkedContributors;
         builtTransformHosts.set(
           record,
           buildSourcePlugin({
@@ -1113,23 +1167,26 @@ export namespace loadProjectPlugins {
             cacheDir: options.cacheDir,
             contributors: mergeContributors(
               record.contributors,
-              hostContributors,
+              extraContributors.length === 0 ? undefined : extraContributors,
             ),
             env: effectiveEnv,
             goModReaders: packageReaders,
-            identities: sourceIdentities,
+            identities: effectiveSourceIdentities,
             pluginName: record.label,
             packageOwnership: packageOwnership(
               record.source,
               record.label,
-              linkedContributors,
+              extraContributors,
             ),
             source: record.source,
             environmentDigests,
             environmentWitnesses,
             onWorkspaceEnvironment,
             onWorkspaceFailure,
-            overlayDirs,
+            overlayDirs:
+              record === sharedTransformHost
+                ? hostOverlays(record.moduleRoot)
+                : overlayDirs,
             sourceDigests,
             ttscVersion,
             tsgoVersion,
@@ -1138,7 +1195,7 @@ export namespace loadProjectPlugins {
       }
       const fallbackDriverHost =
         transformHosts.length === 0 && linkedContributors.length !== 0
-          ? link(fallbackContributors)
+          ? link(sharedLinkedContributors)
           : undefined;
       const selectedTransformHost =
         transformHosts.length === 0
@@ -1162,7 +1219,7 @@ export namespace loadProjectPlugins {
                     contributors: record.contributors,
                     env: effectiveEnv,
                     goModReaders: packageReaders,
-                    identities: sourceIdentities,
+                    identities: effectiveSourceIdentities,
                     pluginName: record.label,
                     packageOwnership: packageOwnership(
                       record.source,
@@ -1189,13 +1246,13 @@ export namespace loadProjectPlugins {
         if (
           record === sharedCheck &&
           adapter !== undefined &&
-          fallbackDriverHost !== undefined
+          selectedTransformHost !== undefined
         ) {
           standalone = executable;
           return {
             ...describeRecord,
             linkedCheck: true as const,
-            binary: fallbackDriverHost,
+            binary: selectedTransformHost,
           };
         }
         return {
@@ -1223,7 +1280,7 @@ export namespace loadProjectPlugins {
     if (selectedWatchInputs !== undefined)
       yield options.onWatchInputs?.(
         selectedWatchInputs,
-        sourceIdentities,
+        effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
     const finalPhase = HostInputObservationPhase.create();
@@ -1314,7 +1371,7 @@ export namespace loadProjectPlugins {
                     directory,
                     effectiveEnv,
                     undefined,
-                    sourceIdentities,
+                    effectiveSourceIdentities,
                     currentWitnessReadings,
                   ),
               }),

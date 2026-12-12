@@ -900,11 +900,29 @@ func ruleReadsExternalState(r Rule) bool {
   return false
 }
 
-// isDynamicFileRule reports whether a file rule's findings can change without
-// the SourceFile AST changing (type-aware rules, third-party contributor rules,
-// or built-in rules that inspect external filesystem/clock state).
-func isDynamicFileRule(name string, rule Rule) bool {
-  return ruleNeedsTypeChecker(rule) || !isBuiltInFileRule(name, rule) || ruleReadsExternalState(rule)
+// ruleFileCacheScope classifies a file rule's resident cache scope:
+//   - FileCacheAST: findings depend only on the visited *ast.SourceFile,
+//     Severity and Options.
+//   - FileCacheTypes: findings depend additionally on the file's transitive
+//     TypeScript type environment via Checker, with no external state.
+//   - FileCacheNone: findings may depend on external filesystem/clock state or
+//     project-rule results and must re-run on every cycle.
+func ruleFileCacheScope(name string, rule Rule) publicrule.FileCacheScope {
+  if isBuiltInFileRule(name, rule) {
+    if ruleReadsExternalState(rule) {
+      return publicrule.FileCacheNone
+    }
+    if ruleNeedsTypeChecker(rule) {
+      return publicrule.FileCacheTypes
+    }
+    return publicrule.FileCacheAST
+  }
+  if scoped, ok := rule.(interface {
+    fileCacheScope() publicrule.FileCacheScope
+  }); ok {
+    return scoped.fileCacheScope()
+  }
+  return publicrule.FileCacheNone
 }
 
 // Engine binds a rule configuration to a Program and walks the AST once
@@ -931,7 +949,7 @@ type Engine struct {
   config                     RuleResolver
   rules                      [][]Rule
   enabled                    map[string]Severity
-  dynamicRules               map[string]bool
+  ruleScopes                 map[string]publicrule.FileCacheScope
   checkerRules               map[string]bool
   unknown                    []string
   unknownDirectives          map[string]struct{}
@@ -941,6 +959,9 @@ type Engine struct {
   needsStandalone            bool
   needsStandaloneFileChecker bool
   hasContributorFileRules    bool
+  hasActiveProjectRules      bool
+  hasTypeScopedRules         bool
+  hasUncacheableRules        bool
   serial                     bool
   projectSettings            map[string]ProjectRuleSetting
   configError                error
@@ -1054,7 +1075,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     patterns:          patternCacheForResolver(config),
     rules:             make([][]Rule, int(shimast.KindCount)),
     enabled:           make(map[string]Severity),
-    dynamicRules:      make(map[string]bool),
+    ruleScopes:        make(map[string]publicrule.FileCacheScope),
     checkerRules:      make(map[string]bool),
     unknownDirectives: make(map[string]struct{}),
   }
@@ -1064,6 +1085,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     return eng
   }
   projectNeedsChecker := false
+  hasActiveProject := false
   for _, name := range projectRuleNames {
     setting := eng.projectSettings[name]
     if setting.Declared && len(setting.Options) > 0 && !registeredProjectRules[name].acceptsOptions {
@@ -1072,11 +1094,13 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
         fmt.Errorf("@ttsc/lint: invalid options for rule %q: rule does not accept options", name),
       )
     }
-    // A project rule can query any source through one checker, so it needs
-    // a standalone checker. An unmarked rule keeps the conservative default.
-    if setting.Declared && setting.Severity != SeverityOff &&
-      projectRuleNeedsTypeChecker(name) {
-      projectNeedsChecker = true
+    if setting.Declared && setting.Severity != SeverityOff {
+      hasActiveProject = true
+      // A project rule can query any source through one checker, so it needs
+      // a standalone checker. An unmarked rule keeps the conservative default.
+      if projectRuleNeedsTypeChecker(name) {
+        projectNeedsChecker = true
+      }
     }
   }
   displaySeverities := config.EnabledRuleConfig()
@@ -1111,9 +1135,12 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
   }
   if formatOnly {
     eng.projectSettings = nil
-  } else if projectNeedsChecker {
-    eng.needsTypeChecker = true
-    eng.needsStandalone = true
+  } else {
+    eng.hasActiveProjectRules = hasActiveProject
+    if projectNeedsChecker {
+      eng.needsTypeChecker = true
+      eng.needsStandalone = true
+    }
   }
   for _, name := range activeNames {
     rule, ok := registered.rules[name]
@@ -1143,8 +1170,13 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
       }
     }
     eng.enabled[name] = displaySeverities.Severity(name)
-    if isDynamicFileRule(name, rule) {
-      eng.dynamicRules[name] = true
+    scope := ruleFileCacheScope(name, rule)
+    eng.ruleScopes[name] = scope
+    switch scope {
+    case publicrule.FileCacheTypes:
+      eng.hasTypeScopedRules = true
+    case publicrule.FileCacheNone:
+      eng.hasUncacheableRules = true
     }
     // Dedup kinds per rule so a contributor that accidentally lists the
     // same Kind twice in `Visits()` doesn't end up firing twice per node.
@@ -1482,18 +1514,30 @@ func walkBoundFileRules(file *shimast.SourceFile, byKind [][]boundRule) {
   }
 }
 
-// bindFileRules builds one Context per active rule for `file` and populates the
-// kind-indexed dispatch table. When dynamicOnly is true, pure-AST built-in
-// rules are skipped because their findings are already served from cache.
+// fileRuleBinding summarizes the kind-indexed dispatch bindings built for one
+// file walk across selected cache scopes.
+type fileRuleBinding struct {
+  byKind              [][]boundRule
+  checkerContexts     []*Context
+  bound               int
+  hasTypeRules        bool
+  hasUncacheableRules bool
+}
+
+// bindFileRules builds one Context per active rule for `file` matching the
+// requested scope flags and populates the kind-indexed dispatch table.
 func (e *Engine) bindFileRules(
   file *shimast.SourceFile,
   resolved ResolvedRuleConfig,
   results publicrule.ProjectResultReader,
   currentDirectory string,
-  dynamicOnly bool,
+  includeAST bool,
+  includeTypes bool,
+  includeUncacheable bool,
   collectAST func(*Finding),
-  collectDynamic func(*Finding),
-) (byKind [][]boundRule, dynamicContexts []*Context, bound int, hasDynamicRules bool, needsChecker bool) {
+  collectType func(*Finding),
+  collectUncacheable func(*Finding),
+) fileRuleBinding {
   // Bind each active rule to one Context per file. Its source, checker,
   // resolved policy, options and metadata remain invariant during that walk,
   // so each kind bucket can reuse the binding. Quarantine is the shared
@@ -1504,7 +1548,9 @@ func (e *Engine) bindFileRules(
   // so dispatching to them is pure overhead on declaration-heavy trees.
   declarationFile := file.IsDeclarationFile
   fileRules := resolved.Rules
-  byKind = make([][]boundRule, len(e.rules))
+  binding := fileRuleBinding{
+    byKind: make([][]boundRule, len(e.rules)),
+  }
   ctxByRule := make(map[string]*Context, len(e.enabled))
   // One memo per file, shared by every rule's Context below, so
   // file-invariant tables (security bindings, declared JSX names) are
@@ -1519,9 +1565,20 @@ func (e *Engine) bindFileRules(
         continue
       }
       name := rule.Name()
-      dynamic := e.dynamicRules[name]
-      if dynamicOnly && !dynamic {
-        continue
+      scope := e.ruleScopes[name]
+      switch scope {
+      case publicrule.FileCacheAST:
+        if !includeAST {
+          continue
+        }
+      case publicrule.FileCacheTypes:
+        if !includeTypes {
+          continue
+        }
+      default:
+        if !includeUncacheable {
+          continue
+        }
       }
       ctx, built := ctxByRule[name]
       if !built {
@@ -1533,10 +1590,16 @@ func (e *Engine) bindFileRules(
             // options, their file-agnostic RuleOptions method remains active.
             options = e.config.RuleOptions(name)
           }
-          collect := collectAST
-          if dynamic {
-            hasDynamicRules = true
-            collect = collectDynamic
+          var collect func(*Finding)
+          switch scope {
+          case publicrule.FileCacheAST:
+            collect = collectAST
+          case publicrule.FileCacheTypes:
+            binding.hasTypeRules = true
+            collect = collectType
+          default:
+            binding.hasUncacheableRules = true
+            collect = collectUncacheable
           }
           ctx = &Context{
             File:             file,
@@ -1551,11 +1614,8 @@ func (e *Engine) bindFileRules(
             fileMemo:         memo,
             patterns:         e.patterns,
           }
-          if dynamic {
-            dynamicContexts = append(dynamicContexts, ctx)
-            if e.checkerRules[name] {
-              needsChecker = true
-            }
+          if e.checkerRules[name] {
+            binding.checkerContexts = append(binding.checkerContexts, ctx)
           }
         }
         // A nil entry memoizes "off for this file" so a rule registered
@@ -1565,31 +1625,30 @@ func (e *Engine) bindFileRules(
       if ctx == nil {
         continue
       }
-      byKind[kind] = append(byKind[kind], boundRule{rule: rule, ctx: ctx})
-      bound++
+      binding.byKind[kind] = append(binding.byKind[kind], boundRule{rule: rule, ctx: ctx})
+      binding.bound++
     }
   }
-  return byKind, dynamicContexts, bound, hasDynamicRules, needsChecker
+  return binding
 }
 
-// attachFileChecker assigns the checker to dynamic rule contexts, borrowing
-// an exclusive per-file checker lease only when a bound rule actually needs a
-// type checker.
+// attachFileChecker assigns the checker to bound type-aware rule contexts,
+// borrowing an exclusive per-file checker lease only when at least one bound
+// rule actually needs a type checker.
 func attachFileChecker(
   file *shimast.SourceFile,
   checker *shimchecker.Checker,
   borrow borrowFileChecker,
-  dynamicContexts []*Context,
-  needsChecker bool,
+  checkerContexts []*Context,
 ) func() {
-  if len(dynamicContexts) == 0 {
+  if len(checkerContexts) == 0 {
     return nil
   }
   var release func()
-  if borrow != nil && needsChecker {
+  if borrow != nil {
     checker, release = borrow(file)
   }
-  for _, ctx := range dynamicContexts {
+  for _, ctx := range checkerContexts {
     ctx.Checker = checker
   }
   return release
@@ -1604,12 +1663,13 @@ func (e *Engine) runFile(
   results publicrule.ProjectResultReader,
   currentDirectory string,
 ) []*Finding {
-  return e.runFileWithCache(file, checker, borrow, results, currentDirectory, nil)
+  return e.runFileWithCache(file, checker, borrow, results, currentDirectory, nil, true)
 }
 
-// runFileWithCache runs per-file lint rules, reusing cached pure-AST findings
-// and parsed inline directives from cache when the exact *ast.SourceFile was
-// already checked under this (Engine, currentDirectory) generation.
+// runFileWithCache runs per-file lint rules, reusing cached pure-AST findings,
+// parsed inline directives, and (when !fileAffected) type-scoped findings from
+// cache when the exact *ast.SourceFile was already checked under this
+// (Engine, currentDirectory) generation.
 func (e *Engine) runFileWithCache(
   file *shimast.SourceFile,
   checker *shimchecker.Checker,
@@ -1617,6 +1677,7 @@ func (e *Engine) runFileWithCache(
   results publicrule.ProjectResultReader,
   currentDirectory string,
   cache *residentFileLintCache,
+  fileAffected bool,
 ) []*Finding {
   if cache != nil {
     if entry, ok := cache.lookup(file); ok {
@@ -1625,24 +1686,35 @@ func (e *Engine) runFileWithCache(
         return nil
       }
       e.collectUnknownDirectiveRules(entry.directives)
-      if !entry.hasDynamicRules {
-        if len(entry.astFindings) == 0 {
-          return nil
+      needTypes := entry.hasTypeRules && (fileAffected || !entry.typeFindingsValid)
+      needUncacheable := entry.hasUncacheableRules
+      var typeFindings []*Finding
+      if entry.hasTypeRules && !needTypes {
+        cache.typeHits.Add(1)
+        typeFindings = entry.typeFindings
+      }
+      var uncacheableFindings []*Finding
+      if needTypes || needUncacheable {
+        runTypes, runUncacheable, hadFailure := e.runSelectedFileRules(
+          file,
+          checker,
+          borrow,
+          results,
+          currentDirectory,
+          needTypes,
+          needUncacheable,
+        )
+        if needTypes {
+          typeFindings = filterInlineDisabledFindingsWithDirectives(file, runTypes, entry.directives)
+          if !hadFailure {
+            cache.updateTypeFindings(file, typeFindings)
+          }
         }
-        return append([]*Finding(nil), entry.astFindings...)
+        if needUncacheable {
+          uncacheableFindings = filterInlineDisabledFindingsWithDirectives(file, runUncacheable, entry.directives)
+        }
       }
-      dynamicFindings := e.runDynamicRulesOnly(file, checker, borrow, results, currentDirectory)
-      filteredDynamic := filterInlineDisabledFindingsWithDirectives(file, dynamicFindings, entry.directives)
-      if len(entry.astFindings) == 0 {
-        return filteredDynamic
-      }
-      if len(filteredDynamic) == 0 {
-        return append([]*Finding(nil), entry.astFindings...)
-      }
-      merged := make([]*Finding, 0, len(entry.astFindings)+len(filteredDynamic))
-      merged = append(merged, entry.astFindings...)
-      merged = append(merged, filteredDynamic...)
-      return merged
+      return mergeFindingBuckets(entry.astFindings, typeFindings, uncacheableFindings)
     }
     cache.misses.Add(1)
   }
@@ -1657,47 +1729,60 @@ func (e *Engine) runFileWithCache(
 
   var collected []*Finding
   var astCollected []*Finding
-  var dynamicCollected []*Finding
+  var typeCollected []*Finding
+  var uncacheableCollected []*Finding
   hadEngineFailure := false
-  collectAST := func(f *Finding) {
+  recordFailure := func(f *Finding) {
     if f != nil && f.engineFailure {
       hadEngineFailure = true
     }
+  }
+  collectAST := func(f *Finding) {
+    recordFailure(f)
     if cache != nil {
       astCollected = append(astCollected, f)
     } else {
       collected = append(collected, f)
     }
   }
-  collectDynamic := func(f *Finding) {
-    if f != nil && f.engineFailure {
-      hadEngineFailure = true
-    }
+  collectType := func(f *Finding) {
+    recordFailure(f)
     if cache != nil {
-      dynamicCollected = append(dynamicCollected, f)
+      typeCollected = append(typeCollected, f)
+    } else {
+      collected = append(collected, f)
+    }
+  }
+  collectUncacheable := func(f *Finding) {
+    recordFailure(f)
+    if cache != nil {
+      uncacheableCollected = append(uncacheableCollected, f)
     } else {
       collected = append(collected, f)
     }
   }
 
-  byKind, dynamicContexts, bound, hasDynamicRules, needsChecker := e.bindFileRules(
+  binding := e.bindFileRules(
     file,
     resolved,
     results,
     currentDirectory,
-    false,
+    true,
+    true,
+    true,
     collectAST,
-    collectDynamic,
+    collectType,
+    collectUncacheable,
   )
   // With no bound rules at all (every active rule was filtered out, e.g.
   // a declaration file where nothing opted in) the walk cannot produce a
   // finding, so it is skipped entirely; inline directives are still
   // parsed below so unknown-directive warnings stay file-complete.
-  if bound != 0 {
-    if release := attachFileChecker(file, checker, borrow, dynamicContexts, needsChecker); release != nil {
+  if binding.bound != 0 {
+    if release := attachFileChecker(file, checker, borrow, binding.checkerContexts); release != nil {
       defer release()
     }
-    walkBoundFileRules(file, byKind)
+    walkBoundFileRules(file, binding.byKind)
   }
   directives := parseLintInlineDirectives(file)
   e.collectUnknownDirectiveRules(directives)
@@ -1710,61 +1795,82 @@ func (e *Engine) runFileWithCache(
     return filterInlineDisabledFindingsWithDirectives(file, collected, directives)
   }
   filteredAST := filterInlineDisabledFindingsWithDirectives(file, astCollected, directives)
+  filteredType := filterInlineDisabledFindingsWithDirectives(file, typeCollected, directives)
+  filteredUncacheable := filterInlineDisabledFindingsWithDirectives(file, uncacheableCollected, directives)
   if !hadEngineFailure {
     cache.store(file, cachedFileLint{
-      directives:      directives,
-      astFindings:     append([]*Finding(nil), filteredAST...),
-      hasDynamicRules: hasDynamicRules,
+      directives:          directives,
+      astFindings:         append([]*Finding(nil), filteredAST...),
+      typeFindings:        append([]*Finding(nil), filteredType...),
+      typeFindingsValid:   true,
+      hasTypeRules:        binding.hasTypeRules,
+      hasUncacheableRules: binding.hasUncacheableRules,
     })
   }
-  if !hasDynamicRules {
-    return filteredAST
-  }
-  filteredDynamic := filterInlineDisabledFindingsWithDirectives(file, dynamicCollected, directives)
-  if len(filteredAST) == 0 {
-    return filteredDynamic
-  }
-  if len(filteredDynamic) == 0 {
-    return filteredAST
-  }
-  merged := make([]*Finding, 0, len(filteredAST)+len(filteredDynamic))
-  merged = append(merged, filteredAST...)
-  merged = append(merged, filteredDynamic...)
-  return merged
+  return mergeFindingBuckets(filteredAST, filteredType, filteredUncacheable)
 }
 
-// runDynamicRulesOnly executes only type-aware, external-state and contributor
-// file rules for a file whose pure-AST findings and directives were served from
-// cache.
-func (e *Engine) runDynamicRulesOnly(
+// runSelectedFileRules executes only the requested dynamic scopes (type-scoped
+// and/or uncacheable) in one single AST walk for a file whose pure-AST findings
+// and directives were served from cache.
+func (e *Engine) runSelectedFileRules(
   file *shimast.SourceFile,
   checker *shimchecker.Checker,
   borrow borrowFileChecker,
   results publicrule.ProjectResultReader,
   currentDirectory string,
-) []*Finding {
+  includeTypes bool,
+  includeUncacheable bool,
+) (typeFindings []*Finding, uncacheableFindings []*Finding, hadFailure bool) {
   resolved := e.config.ResolveRules(string(file.FileName()))
   if resolved.Ignored || !hasEnabledFileRules(resolved.Rules) {
-    return nil
+    return nil, nil, false
   }
-  var collected []*Finding
-  collect := func(f *Finding) { collected = append(collected, f) }
-  byKind, dynamicContexts, bound, _, needsChecker := e.bindFileRules(
+  collectType := func(f *Finding) {
+    if f != nil && f.engineFailure {
+      hadFailure = true
+    }
+    typeFindings = append(typeFindings, f)
+  }
+  collectUncacheable := func(f *Finding) {
+    if f != nil && f.engineFailure {
+      hadFailure = true
+    }
+    uncacheableFindings = append(uncacheableFindings, f)
+  }
+  binding := e.bindFileRules(
     file,
     resolved,
     results,
     currentDirectory,
-    true,
+    false,
+    includeTypes,
+    includeUncacheable,
     nil,
-    collect,
+    collectType,
+    collectUncacheable,
   )
-  if bound != 0 {
-    if release := attachFileChecker(file, checker, borrow, dynamicContexts, needsChecker); release != nil {
+  if binding.bound != 0 {
+    if release := attachFileChecker(file, checker, borrow, binding.checkerContexts); release != nil {
       defer release()
     }
-    walkBoundFileRules(file, byKind)
+    walkBoundFileRules(file, binding.byKind)
   }
-  return collected
+  return typeFindings, uncacheableFindings, hadFailure
+}
+
+// mergeFindingBuckets combines cached/fresh buckets into a caller-owned slice
+// without aliasing any cached slice backing array.
+func mergeFindingBuckets(astFindings, typeFindings, uncacheableFindings []*Finding) []*Finding {
+  total := len(astFindings) + len(typeFindings) + len(uncacheableFindings)
+  if total == 0 {
+    return nil
+  }
+  merged := make([]*Finding, 0, total)
+  merged = append(merged, astFindings...)
+  merged = append(merged, typeFindings...)
+  merged = append(merged, uncacheableFindings...)
+  return merged
 }
 
 func hasEnabledFileRules(rules RuleConfig) bool {

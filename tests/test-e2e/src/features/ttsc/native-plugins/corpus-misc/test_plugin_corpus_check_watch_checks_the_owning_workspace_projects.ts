@@ -9,25 +9,30 @@ import {
 import { WatchSession } from "../../../../internal/ttsc/internal/watch";
 
 /**
- * Verifies check watch delegates linked workspace projects as a one-shot check
- * does, serves them from one resident process, and follows edits only those
- * projects and the workspace manifest see.
+ * Verifies check watch lints imported pnpm workspace packages on the consumer's
+ * single Program using each sibling's own `@ttsc/lint` config (never the
+ * sibling's compilerOptions), and follows edits to sibling configs and the
+ * workspace manifest.
  *
- * 1. Watch a consumer importing two pnpm workspace packages, each with its own
- *    lint config, a debugger statement and, in one, two type errors. Report the
- *    error shared with the consumer once from the same resident process.
- * 2. Fix the shared error, then fix one package through its own config and source.
- *    The package-only edit reuses the consumer's check.
- * 3. Remove the packages from the workspace manifest, then restore them.
+ * 1. Watch a consumer (`strict: false`, `no-var: error`) importing two pnpm
+ *    workspace packages (`strict: true`, `no-debugger: error`), each with a
+ *    debugger statement, a `var` declaration, and an unimported `own.ts` with
+ *    an implicit-any parameter (`TS7006` only under `strict: true`). Verify one
+ *    resident reply on one Program reports each sibling's `[no-debugger]` and
+ *    the imported `TS2322` once without `[no-var]` or `TS7006`.
+ * 2. Fix the imported `TS2322`, then disable each sibling's `no-debugger` via its
+ *    own `lint.config.ts`, reusing the single resident Program throughout.
+ * 3. Remove the packages from the workspace manifest (falling back to the
+ *    consumer's `no-var`), then restore them.
  *
- * @evidence contracts/testing.md#behavioral-verification The real watch prints the shared error once and each package's own findings under its config header. One resident process answers both packages and the consumer. Package-only edits reuse the consumer's result, and manifest edits change which rules reach the siblings.
- * @evidence contracts/testing.md#independent-expectations An imported bad assignment, an untyped parameter in a package-only file, debugger statements and var declarations each determine their expected findings independently of the launcher.
- * @evidence contracts/testing.md#distinguishing-cases The imported error belongs to two Programs, and the strict-only error belongs to one. Edits to an imported file, package-only files and configs, and the manifest exercise their respective input owners.
+ * @evidence contracts/testing.md#behavioral-verification The real watch evaluates both siblings' lint rules on the consumer's single resident Program, applies external invalidation on sibling config edits, and switches ownership when the workspace manifest changes.
+ * @evidence contracts/testing.md#independent-expectations An imported bad assignment, an unimported strict-only file, debugger statements and var declarations each determine their expected findings independently of the launcher.
+ * @evidence contracts/testing.md#distinguishing-cases The consumer's tsconfig governs compiler options (excluding unimported sibling files and sibling strictness), while each sibling's lint config governs its own imported sources and manifest removal returns them to the consumer's lint scope.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner invokes this named export against the checkout CLI and the workspace-linked native lint package.
- * @evidence contracts/e2e.md#necessary-boundary Delegation crosses the resident check host's ownership report, the launcher's delegated one-shot checks, the shared resident process and per-project watch topologies over real filesystem events; units supply each of those separately.
- * @evidence contracts/e2e.md#shared-execution One watcher serves every phase, including the repair of the shared error. The source-plugin cache is shared with the other lint corpus cases.
+ * @evidence contracts/e2e.md#necessary-boundary Single-Program workspace linting crosses the resident check host's in-process sibling evaluation, `workspaceInputs` observation publication, and watch-topology external invalidation over real filesystem events; units supply each of those separately.
+ * @evidence contracts/e2e.md#shared-execution One watcher and one resident lint Program serve every phase, including imported-source repair, sibling config edits, and manifest detach/restore. The source-plugin cache is shared with the other lint corpus cases.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The tracked lint fixture owns the packages, junctions and edits; each phase waits for a new build and the launcher's idle receipt before reading that cycle's output.
- * @evidence contracts/e2e.md#preserved-coverage The one-shot owning-workspace case keeps injected, declaration-only and emit coverage; this case adds the watch lane of the same delegation.
+ * @evidence contracts/e2e.md#preserved-coverage The one-shot owning-workspace case keeps injected, declaration-only and emit coverage; this case verifies the watch lane of single-Program workspace linting.
  */
 export async function test_plugin_corpus_check_watch_checks_the_owning_workspace_projects(): Promise<void> {
   const root = setupLintProject("lint-violations");
@@ -124,7 +129,13 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
   };
   const replies = (
     text: string,
-  ): { pid: number; plugin: string; tsconfig: string }[] =>
+  ): {
+    pid: number;
+    plugin: string;
+    programLoads: number;
+    reused: boolean;
+    tsconfig: string;
+  }[] =>
     [...text.matchAll(/\[ttsc:debug\] resident reply (\{.*\})/g)].map((match) =>
       JSON.parse(match[1]!),
     );
@@ -135,16 +146,14 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.match(first, /\[ttsc\] watch build failed/, first);
     assert.equal(first.match(/\[no-debugger\]/g)?.length, 2, first);
     assert.equal(first.match(/TS2322/g)?.length, 1, first);
-    assert.equal(first.match(/TS7006/g)?.length, 1, first);
-    assert.match(first, /fixture-source[/\\]tsconfig\.json/, first);
-    assert.match(first, /fixture-link[/\\]tsconfig\.json/, first);
+    assert.doesNotMatch(first, /TS7006/, first);
     assert.doesNotMatch(first, /\[no-var\]/, first);
-    // One resident process serves the consumer and both delegated projects,
-    // each under its own project state (samchon/ttsc#2087).
+    // Single Program: one resident reply for the consumer, zero delegated
+    // sibling checks (#2109).
     const answers = replies(raw);
-    assert.equal(answers.filter(delegated).length, 2, raw);
-    assert.equal(new Set(answers.map((reply) => reply.pid)).size, 1, raw);
-    // Registering and verifying the delegated watches starts no cycle.
+    assert.equal(answers.length, 1, raw);
+    assert.equal(answers.filter(delegated).length, 0, raw);
+    const residentPid = answers[0]!.pid;
     await session.waitForQuiet();
 
     const corrected = await cycle(() =>
@@ -153,39 +162,42 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
         "debugger;\nexport var value = 1;\n",
       ),
     );
-    assert.doesNotMatch(corrected, /TS2322/, corrected);
-    assert.match(corrected, /TS7006/, corrected);
+    assert.match(corrected, /\[ttsc\] watch build failed/, corrected);
+    assert.equal(corrected.match(/\[no-debugger\]/g)?.length, 2, corrected);
+    assert.doesNotMatch(corrected, /TS2322|TS7006|\[no-var\]/, corrected);
+    const correctedReplies = replies(raw);
+    assert.equal(correctedReplies.length, 1, raw);
+    assert.equal(correctedReplies[0]!.pid, residentPid, raw);
+    assert.equal(correctedReplies[0]!.reused, true, raw);
 
     const source = await cycle(() => {
       write("packages/fixture-source/lint.config.ts", lintConfig("off"));
-      write(
-        "packages/fixture-source/src/own.ts",
-        "export function checked(input: number) { return input; }\n",
-      );
     });
     assert.match(source, /\[ttsc\] watch build failed/, source);
     assert.equal(source.match(/\[no-debugger\]/g)?.length, 1, source);
-    // A delegated project with no findings prints no header.
-    assert.match(source, /fixture-link[/\\]tsconfig\.json/, source);
-    assert.doesNotMatch(source, /fixture-source[/\\]tsconfig\.json/, source);
+    assert.match(source, /fixture-link[/\\]src[/\\]index\.ts/, source);
     assert.doesNotMatch(source, /TS7006|\[no-var\]/, source);
-    // Nothing the consumer reads changed, so its own result stands and its
-    // host is not asked again.
-    assert.match(raw, /\[ttsc:debug\] cycle \{"delegated":true\}/, raw);
-    assert.ok(replies(raw).every(delegated), raw);
+    const sourceReplies = replies(raw);
+    assert.equal(sourceReplies.length, 1, raw);
+    assert.equal(sourceReplies[0]!.pid, residentPid, raw);
+    assert.equal(sourceReplies[0]!.reused, true, raw);
 
     const linked = await cycle(() =>
       write("packages/fixture-link/lint.config.ts", lintConfig("off")),
     );
     assert.match(linked, /\[ttsc\] watch build complete/, linked);
     assert.doesNotMatch(linked, /\[no-debugger\]|\[no-var\]/, linked);
+    const linkedReplies = replies(raw);
+    assert.equal(linkedReplies.length, 1, raw);
+    assert.equal(linkedReplies[0]!.pid, residentPid, raw);
+    assert.equal(linkedReplies[0]!.reused, true, raw);
 
     const detached = await cycle(() =>
       write("pnpm-workspace.yaml", "packages: []\n"),
     );
     assert.match(detached, /\[ttsc\] watch build failed/, detached);
     assert.equal(detached.match(/\[no-var\]/g)?.length, 2, detached);
-    assert.doesNotMatch(detached, /tsconfig\.json/, detached);
+    assert.doesNotMatch(detached, /\[no-debugger\]/, detached);
 
     const restored = await cycle(() =>
       write("pnpm-workspace.yaml", 'packages: ["packages/*"]\n'),

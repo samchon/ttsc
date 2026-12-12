@@ -157,7 +157,7 @@ func (capture *markdownCapture) read(address artifactAddress, current string) (*
   content, err := address.Base.inputs.ReadFile(current)
   var inventory *artifactInventory
   if err == nil {
-    inventory, _ = scanMarkdownInventory(address, string(content))
+    inventory = markdownInventories.scan(address, content)
   } else {
     inventory = &artifactInventory{Path: address.Display, Type: artifactMarkdown, LoadFailed: true}
   }

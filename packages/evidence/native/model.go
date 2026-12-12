@@ -409,6 +409,12 @@ type artifactInventory struct {
   // declarator's fingerprint. Each declaration site states which of its nodes
   // is which; nothing here is derived from spans.
   UnitContent map[string][]*shimast.Node
+  // SemanticHash is the precomputed SHA-256 digest of this inventory's
+  // evaluation-relevant surface (units, declarations, reviews, problems,
+  // unreadable tags, and health). Set once before publishing into any cache so
+  // cached inventories stay strictly immutable.
+  SemanticHash    [32]byte
+  HasSemanticHash bool
 }
 
 func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node) {

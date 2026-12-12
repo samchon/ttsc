@@ -506,7 +506,7 @@ func runProject(opts *subcommandOpts) (code int) {
     return 2
   }
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
-  warnUnknownRules(opts.stderr, engine.UnknownRules())
+  warnUnknownRules(opts.stderr, prog.unknownRules(engine))
   var errCount int
   opts.diagnosticReport.Report(opts.stderr, func(w io.Writer) {
     errCount = shimdw.FormatMixedDiagnostics(w, astDiags, lintDiags, opts.cwd)
@@ -620,24 +620,69 @@ func acquireRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
 // and records fresh proof otherwise. A generation of 0 means the resolver was
 // not cached (no proof).
 func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, uint64, error) {
-  key := strings.Join([]string{pluginsJSON, cwd, tsconfigPath, explicitPluginConfigDir(cwd)}, "\x00")
+  entries, err := ParsePlugins(pluginsJSON)
+  if err != nil {
+    cache.clear()
+    return nil, 0, err
+  }
+  entry, err := FindLintEntry(entries)
+  if err != nil {
+    cache.clear()
+    return nil, 0, err
+  }
+  return cache.acquireEntry(entry, cwd, tsconfigPath, true, os.Stat)
+}
+
+func (cache *residentRuleCache) clear() {
+  cache.mu.Lock()
+  defer cache.mu.Unlock()
+  cache.key = ""
+  cache.resolver = nil
+  cache.configs = nil
+  cache.generation = 0
+}
+
+// acquireEntry is the shared resident rule-config memo for both the consumer
+// project (useExplicitConfigDir=true) and in-process sibling workspace packages
+// (useExplicitConfigDir=false, anchored at each sibling's own directory).
+func (cache *residentRuleCache) acquireEntry(
+  entry *PluginEntry,
+  cwd string,
+  tsconfigPath string,
+  useExplicitConfigDir bool,
+  stat func(string) (os.FileInfo, error),
+) (RuleResolver, uint64, error) {
+  if stat == nil {
+    stat = os.Stat
+  }
+  explicitDir := ""
+  if useExplicitConfigDir {
+    explicitDir = explicitPluginConfigDir(cwd)
+  }
+  key := strings.Join([]string{entryCacheKey(entry, cwd, tsconfigPath), explicitDir}, "\x00")
   cache.mu.Lock()
   defer cache.mu.Unlock()
   if cache.resolver != nil &&
     cache.key == key &&
     ruleConfigsUnchanged(cache.configs) &&
-    ruleConfigDiscoveryUnchanged(cache.configs, cwd, tsconfigPath) {
+    ruleConfigDiscoveryUnchangedForProject(cache.configs, cwd, tsconfigPath, useExplicitConfigDir, stat) {
     return cache.resolver, cache.generation, nil
   }
   cache.loads++
-  autoDiscovered, beforeDiscovered, discoveryOK := inspectAutoDiscoveredConfig(pluginsJSON, cwd, tsconfigPath)
+  autoDiscovered, beforeDiscovered, discoveryOK := inspectAutoDiscoveredConfigForEntry(
+    entry,
+    cwd,
+    tsconfigPath,
+    useExplicitConfigDir,
+    stat,
+  )
   // Noted before the load, because the load is what the recorded state has to
   // describe. Evaluating a configuration stands up a JavaScript runtime and
   // takes seconds, which is ample room for an author's next save to land, and
   // a state read afterwards would describe that save rather than the resolver
   // built from what came before it.
   started := time.Now()
-  resolver, err := loadRules(pluginsJSON, cwd, tsconfigPath)
+  resolver, err := loadRulesForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat)
   if err != nil {
     // A failed load clears the memo rather than leaving the previous answer
     // reachable: the next request has to see the same failure, not a rule set
@@ -650,7 +695,7 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
   }
   snapshot := hashRuleConfigs(resolver, started)
   if snapshot != nil && autoDiscovered {
-    afterDiscovered, discoverErr := findLintConfigFile(cwd, tsconfigPath)
+    afterDiscovered, discoverErr := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
     if !discoveryOK || discoverErr != nil || afterDiscovered == "" || afterDiscovered != beforeDiscovered {
       snapshot = nil
     } else {
@@ -673,16 +718,18 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
   return resolver, cache.generation, nil
 }
 
-// inspectAutoDiscoveredConfig checks whether loadRules will use upward
-// config-file discovery (as opposed to an explicit configFile path or an absent
-// lint plugin entry) and captures the discovered path before evaluation.
-func inspectAutoDiscoveredConfig(pluginsJSON, cwd, tsconfigPath string) (autoDiscovered bool, discovered string, ok bool) {
-  entries, err := ParsePlugins(pluginsJSON)
-  if err != nil {
-    return false, "", false
-  }
-  entry, err := FindLintEntry(entries)
-  if err != nil || entry == nil {
+// inspectAutoDiscoveredConfigForEntry checks whether loading entry will use
+// upward config-file discovery (as opposed to an explicit configFile path or
+// an absent lint plugin entry) and captures the discovered path before
+// evaluation.
+func inspectAutoDiscoveredConfigForEntry(
+  entry *PluginEntry,
+  cwd string,
+  tsconfigPath string,
+  useExplicitConfigDir bool,
+  stat func(string) (os.FileInfo, error),
+) (autoDiscovered bool, discovered string, ok bool) {
+  if entry == nil {
     return false, "", true
   }
   if entry.Config != nil {
@@ -690,25 +737,37 @@ func inspectAutoDiscoveredConfig(pluginsJSON, cwd, tsconfigPath string) (autoDis
       return false, "", true
     }
   }
-  path, err := findLintConfigFile(cwd, tsconfigPath)
+  path, err := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
   if err != nil || path == "" {
     return true, "", false
   }
   return true, path, true
 }
 
-// ruleConfigDiscoveryUnchanged verifies that an auto-discovered config still
-// resolves to the same path: creating a nearer package lint.config.* or an
-// ambiguous sibling config must invalidate the resident memo.
-func ruleConfigDiscoveryUnchanged(configs *residentRuleConfigSnapshot, cwd, tsconfigPath string) bool {
+// ruleConfigDiscoveryUnchangedForProject verifies that an auto-discovered
+// config still resolves to the same path: creating a nearer package
+// lint.config.* or an ambiguous sibling config must invalidate the resident
+// memo.
+func ruleConfigDiscoveryUnchangedForProject(
+  configs *residentRuleConfigSnapshot,
+  cwd string,
+  tsconfigPath string,
+  useExplicitConfigDir bool,
+  stat func(string) (os.FileInfo, error),
+) bool {
   if configs == nil {
     return false
   }
   if !configs.autoDiscovered {
     return true
   }
-  discovered, err := findLintConfigFile(cwd, tsconfigPath)
+  discovered, err := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
   return err == nil && discovered == configs.discoveredPath
+}
+
+func entryCacheKey(entry *PluginEntry, cwd, tsconfigPath string) string {
+  configBytes, _ := json.Marshal(entry)
+  return strings.Join([]string{string(configBytes), cwd, tsconfigPath}, "\x00")
 }
 
 // hashRuleConfigs records the complete state the resolver was built from. JSON
@@ -799,10 +858,20 @@ func loadRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   if err != nil {
     return nil, err
   }
+  return loadRulesForEntry(entry, cwd, tsconfigPath, true, os.Stat)
+}
+
+func loadRulesForEntry(
+  entry *PluginEntry,
+  cwd string,
+  tsconfigPath string,
+  useExplicitConfigDir bool,
+  stat func(string) (os.FileInfo, error),
+) (RuleResolver, error) {
   if entry == nil {
     return bindProjectRuleResolver(RuleConfig{})
   }
-  resolver, err := LoadConfigResolver(entry, cwd, tsconfigPath)
+  resolver, err := loadConfigResolverForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat)
   if err != nil {
     return nil, err
   }
@@ -898,6 +967,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
 }
 
 func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
+  prog.workspaceUnknownRules = nil
   if !delegateWorkspace {
     return prog.runLintCycle(engine), nil
   }
@@ -906,19 +976,44 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   var consulted *consultedWorkspaceInputs
   var workspace *workspaceProjects
   var err error
-  sources := prog.workspaceLintSourceFiles(func(physical string, caseSensitive bool) bool {
+  partition := prog.partitionWorkspaceLintSources(func(physical string, caseSensitive bool) (string, bool) {
     if consulted == nil {
       consulted = newConsultedWorkspaceInputs(reader)
       workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted, prog.discovery)
     }
-    return workspace.skipConsumerLint(physical, caseSensitive)
+    return workspace.assignImplicitSource(physical, caseSensitive)
   })
-  prog.workspaceInputs = consulted.snapshot()
   if err != nil {
+    prog.workspaceInputs = consulted.snapshot()
     return nil, err
   }
+  if len(partition.siblings) > 0 {
+    prog.reachedSiblings = make(map[string]struct{}, len(partition.siblings))
+    for config := range partition.siblings {
+      prog.reachedSiblings[config] = struct{}{}
+    }
+  }
+  findings := prog.runCycleOver(engine, partition.consumer)
+  if len(partition.siblings) > 0 {
+    sibFindings, sibUnknown, sibErr := runSiblingWorkspaceLint(
+      prog,
+      engine,
+      workspace,
+      consulted,
+      partition.siblings,
+    )
+    prog.workspaceInputs = consulted.snapshot()
+    if sibErr != nil {
+      return nil, sibErr
+    }
+    prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+    prog.workspaceUnknownRules = sibUnknown
+    findings = append(findings, sibFindings...)
+    return findings, nil
+  }
+  prog.workspaceInputs = consulted.snapshot()
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
-  return prog.runCycleOver(engine, sources), nil
+  return findings, nil
 }
 
 func findingsToLintDiagnostics(findings []*Finding) []*shimdw.LintDiagnostic {

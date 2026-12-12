@@ -83,6 +83,7 @@ import { runExternalEmitProvenance } from "./runExternalEmitProvenance";
 export namespace BuildExecution {
   interface SharedCheck {
     manifest: string;
+    linked: string;
     host: ITtscLoadedNativePlugin;
     args: string[];
     tsgoArgs: string | undefined;
@@ -636,20 +637,35 @@ export namespace BuildExecution {
     )
       return undefined;
     const host = selectSharedHostPlugin(transforms);
-    const env = linkedNativeCheck.environment(options.env, lintArgs.slice(1));
-    const manifest = NativePluginArguments.serializeNativePlugins([
-      ...transforms,
+    const workspaceProjects = lintArgs.includes("--workspace-projects");
+    if (
+      workspaceProjects &&
+      (host.capabilities?.workspaceProjectChecks !== true ||
+        host.capabilities?.checkObservations !== true)
+    )
+      return undefined;
+    const allLinked = host.kind === "linked";
+    const manifest = NativePluginArguments.transformManifest(
+      transforms,
+      allLinked,
       check,
-    ]);
+      allLinked ? "both" : "environment",
+    );
+    const linked =
+      typeof manifest.linked === "string"
+        ? manifest.linked
+        : NativePluginArguments.serializeNativePlugins(manifest.linked);
+    const env = linkedNativeCheck.environment(options.env, lintArgs.slice(1));
     return {
       host,
-      manifest,
+      manifest: manifest.argv,
+      linked,
       args: NativePluginArguments.createNativeBuildArgs(
         execution,
         options,
         transforms,
         undefined,
-        manifest,
+        manifest.argv,
         host,
       ),
       tsgoArgs: TsgoArguments.createNativeCheckTsgoArgs(execution, options),
@@ -657,7 +673,7 @@ export namespace BuildExecution {
         ...options,
         env,
       },
-      workspaceProjects: lintArgs.includes("--workspace-projects"),
+      workspaceProjects,
       timingLabel: NativePluginArguments.transformHostTimingLabel(transforms),
     };
   }
@@ -691,7 +707,7 @@ export namespace BuildExecution {
         timing,
         plan.timingLabel,
         plan.tsgoArgs,
-        plan.manifest,
+        plan.linked,
       );
     if (!plan.workspaceProjects) return run([]);
     const result = runNativeCheckWithObservations(

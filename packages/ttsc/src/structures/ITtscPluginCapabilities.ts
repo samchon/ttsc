@@ -24,8 +24,9 @@
  */
 export interface ITtscPluginCapabilities {
   /**
-   * A linked transform uses the same authored source text as a standalone
-   * check. It adds no source preamble before the compiler loads its Program.
+   * A transform uses the same authored source text as a standalone check. It
+   * adds no source preamble before the compiler loads its Program, so a check
+   * plugin with `linkedCheckSource` may share this transform host's Program.
    */
   preservesCheckSources?: true;
 

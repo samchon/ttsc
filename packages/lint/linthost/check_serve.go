@@ -93,6 +93,7 @@ func (s *residentCheckState) close() {
   }
   s.closeRetired()
   s.fileCache.clear()
+  s.clearResidentLintState()
 }
 
 // retire drops the resident Program for a fresh load that may still take its
@@ -200,6 +201,9 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   // A full reconstruction is a real parse boundary: count it as a load and do
   // not advertise the cycle as reused.
   s.programLoads += loads
+  if loads > 0 && s.graph != nil {
+    s.graph.markStructureChanged()
+  }
   return loads == 0
 }
 
@@ -235,9 +239,9 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source. Shared files are proven by their text, not by the project that parsed them.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the project selection, shared parsing, per-project working directory, serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure built-in AST walks and directive parsing via exact SourceFile pointer caching while type-aware, external-state, contributor and project rules still evaluate current state. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure built-in AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated rule/engine memo and a per-file AST cache pruned to the live Program's SourceFiles after each cycle, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Invalidation, incompatible transition, recovered request panic and loop exit close a Program's standalone checker and clear the file cache, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced, since the parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Invalidation, incompatible transition, recovered request panic and loop exit close a Program's standalone checker and clear the caches, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced, since the parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return runCheckServeWithIO(in, out, os.Stderr, args)
 }
@@ -470,6 +474,7 @@ func (s *residentCheckState) run(
   // request's delegation says nothing about this one, failed or not.
   if s.program != nil {
     s.program.workspaceOwner, s.program.workspaceConfigs, s.program.workspaceInputs = "", nil, nil
+    s.program.workspaceUnknownRules = nil
   }
 
   engine, err := s.acquireEngine(&opts)
@@ -508,6 +513,12 @@ func (s *residentCheckState) run(
     if err != nil || len(parseDiags) > 0 || prog == nil {
       // The cached findings name files no Program holds any more.
       s.fileCache.clear()
+      s.clearResidentLintState()
+    } else {
+      // A freshly loaded Program can have different compiler options or
+      // ambient topology even when ParsedFileCache lent unchanged AST files:
+      // keep pure-AST entries warm while invalidating cached type findings.
+      s.invalidateTypeState()
     }
     if err != nil {
       fmt.Fprintf(&stderr, "@ttsc/lint: %v\n", err)
@@ -536,13 +547,14 @@ func (s *residentCheckState) run(
     s.program.projectCycle = nil
   }
 
-  s.prepareLintCycle(s.program, engine)
+  s.prepareLintCycle(s.program, engine, reused)
   astDiags, lintDiags, timing, err := collectScopedDiagnostics(
     s.program,
     engine,
     opts.workspaceProjects,
     nil,
   )
+  unknown := s.program.unknownRules(engine)
   s.finishLintCycle(s.program)
   if err != nil {
     fmt.Fprintln(&stderr, err)
@@ -559,7 +571,7 @@ func (s *residentCheckState) run(
       reused,
     )
   }
-  warnUnknownRules(&stderr, engine.UnknownRules())
+  warnUnknownRules(&stderr, unknown)
   status := 0
   if count := shimdw.FormatMixedDiagnostics(
     &stderr,

@@ -7,31 +7,38 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// cachedFileLint retains the AST-only portion of one source file's lint pass
-// for one immutable (Engine, cwd) generation. Type-aware and contributor file
-// rules depend on cross-file types or project-rule state and always re-run on
-// each cycle, while pure built-in AST rules and parsed inline directives depend
-// solely on the exact *ast.SourceFile reused across UpdateProgram generations.
+// cachedFileLint retains the pure-AST and type-scoped portions of one source
+// file's lint pass for one immutable (Engine, cwd) generation. Pure AST rules
+// and parsed inline directives depend solely on the exact *ast.SourceFile
+// pointer reused across UpdateProgram generations; type-scoped rules depend
+// additionally on the file's transitive TypeScript dependency closure and are
+// reused whenever the file is outside the current generation's affected set.
+// External-state and uncacheable contributor rules always re-run.
 type cachedFileLint struct {
-  directives      *lintInlineDirectives
-  astFindings     []*Finding
-  hasDynamicRules bool
-  ignored         bool
+  directives          *lintInlineDirectives
+  astFindings         []*Finding
+  typeFindings        []*Finding
+  typeFindingsValid   bool
+  hasTypeRules        bool
+  hasUncacheableRules bool
+  ignored             bool
 }
 
-// residentFileLintCache caches per-file pure-AST lint results and parsed inline
-// directives across resident check-serve cycles. Entries are keyed by exact
-// *ast.SourceFile pointer identity (which TypeScript-Go's UpdateProgram reuses
-// only for unchanged sources), invalidated whenever the Engine or cwd changes
-// or the resident session closes, and pruned to the live Program's files after
-// every cycle so retained memory stays bounded by the active Program.
+// residentFileLintCache caches per-file pure-AST and type-scoped lint results
+// and parsed inline directives across resident check cycles. Entries are keyed
+// by exact *ast.SourceFile pointer identity (which TypeScript-Go's
+// UpdateProgram reuses only for unchanged sources), invalidated whenever the
+// Engine or cwd changes or the resident session closes, and pruned to the live
+// Program's files after every cycle so retained memory stays bounded by the
+// active Program.
 type residentFileLintCache struct {
-  mu      sync.RWMutex
-  engine  *Engine
-  cwd     string
-  entries map[*shimast.SourceFile]cachedFileLint
-  hits    atomic.Int64
-  misses  atomic.Int64
+  mu       sync.RWMutex
+  engine   *Engine
+  cwd      string
+  entries  map[*shimast.SourceFile]cachedFileLint
+  hits     atomic.Int64
+  typeHits atomic.Int64
+  misses   atomic.Int64
 }
 
 func (c *residentFileLintCache) prepare(engine *Engine, cwd string) {
@@ -44,6 +51,25 @@ func (c *residentFileLintCache) prepare(engine *Engine, cwd string) {
     c.engine = engine
     c.cwd = cwd
     clear(c.entries)
+  }
+}
+
+// invalidateTypeFindings marks cached type-scoped findings invalid across all
+// entries while keeping pure-AST findings and parsed inline directives warm.
+// Called on a full Program reload where compiler options or ambient topology
+// may have changed even when ParsedFileCache reused unchanged *ast.SourceFiles.
+func (c *residentFileLintCache) invalidateTypeFindings() {
+  if c == nil {
+    return
+  }
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  for file, entry := range c.entries {
+    if entry.typeFindingsValid {
+      entry.typeFindings = nil
+      entry.typeFindingsValid = false
+      c.entries[file] = entry
+    }
   }
 }
 
@@ -77,6 +103,19 @@ func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFile
     c.entries = make(map[*shimast.SourceFile]cachedFileLint)
   }
   c.entries[file] = entry
+  c.mu.Unlock()
+}
+
+func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding) {
+  if c == nil || file == nil {
+    return
+  }
+  c.mu.Lock()
+  if entry, ok := c.entries[file]; ok {
+    entry.typeFindings = append([]*Finding(nil), findings...)
+    entry.typeFindingsValid = true
+    c.entries[file] = entry
+  }
   c.mu.Unlock()
 }
 

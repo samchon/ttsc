@@ -35,7 +35,6 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   if ctx == nil {
     return
   }
-  typeScriptInventories.beginCycle()
   cycle := &graphCycleState{}
   // SetState survives a later project finding and belongs only to this
   // Program cycle. File rules can therefore coordinate diagnostics even when
@@ -64,6 +63,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     ctx.Report("Evidence graph project root '" + root + "' is not a readable directory. Fix the ttsc project identity before evaluating evidence globs.")
     return
   }
+  typeScriptInventories.beginProjectCycle(root)
   diagnostics := graphDiagnostics{}
   // Every population is anchored before anything is read, so a loader, a
   // diagnostic, and the corpus the editor receives all speak of one resolved
@@ -74,10 +74,14 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   // acknowledgement. Materialize only claim-side populations first, so an
   // inactive claim cannot make its reference loaders perform work or report
   // diagnostics.
-  typescript := loadTypeScriptInventories(
+  sourcePaths := newTypeScriptSourcePaths(root, config.inputs)
+  typescript := map[string]*artifactInventory{}
+  extendTypeScriptInventoriesMatched(
     root,
     ctx.Sources,
     claimPopulationConfig(config, artifactTypeScript),
+    typescript,
+    sourcePaths,
   )
   markdownSnapshot := &markdownCapture{}
   markdownClaims, markdownClaimProblems := loadMarkdownInventories(
@@ -107,8 +111,8 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   declared := config
   config = activeGraphConfig(config, markdownClaims, prismaClaims, typescript)
   governed := map[string]bool{}
-  extendTypeScriptInventories(root, ctx.Sources, config, typescript, nil)
-  recordGovernedTypeScriptFiles(root, ctx.Sources, declared, governed)
+  extendTypeScriptInventoriesMatched(root, ctx.Sources, config, typescript, sourcePaths)
+  recordGovernedTypeScriptFilesWithPaths(root, ctx.Sources, declared, governed, sourcePaths)
   markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
   prisma, prismaProblems := loadPrismaInventories(root, config)
   swagger, swaggerProblems := loadSwaggerInventories(root, config)
@@ -116,17 +120,50 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   diagnostics = append(diagnostics, prismaProblems...)
   diagnostics = append(diagnostics, swaggerProblems...)
   diagnostics = append(diagnostics, unreadableTypeScriptTags(typescript, governed, declared)...)
-  loader := newTypeScriptLoader(root, typescript, config.inputs)
-  states, stateProblems := materializeClaimStates(
-    config,
-    markdown,
-    prisma,
-    swagger,
-    typescript,
-    loader,
-  )
-  diagnostics = append(diagnostics, stateProblems...)
-  diagnostics = append(diagnostics, evaluateEvidenceGraph(states, loader)...)
+  var evalDiagnostics graphDiagnostics
+  cacheable := canCacheGraphEvaluation(config, typescript, markdown, prisma)
+  var evalDigest [32]byte
+  if cacheable {
+    evalDigest = graphEvaluationDigest(
+      root,
+      ctx.Severity,
+      ctx.Options,
+      diagnostics,
+      typescript,
+      markdown,
+      prisma,
+      swagger,
+    )
+    if cached, hit := graphEvaluations.lookup(root, evalDigest); hit {
+      evalDiagnostics = cached
+    } else {
+      loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
+      states, stateProblems := materializeClaimStates(
+        config,
+        markdown,
+        prisma,
+        swagger,
+        typescript,
+        loader,
+      )
+      evalDiagnostics = append(evalDiagnostics, stateProblems...)
+      evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
+      graphEvaluations.store(root, evalDigest, evalDiagnostics)
+    }
+  } else {
+    loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
+    states, stateProblems := materializeClaimStates(
+      config,
+      markdown,
+      prisma,
+      swagger,
+      typescript,
+      loader,
+    )
+    evalDiagnostics = append(evalDiagnostics, stateProblems...)
+    evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
+  }
+  diagnostics = append(diagnostics, evalDiagnostics...)
   diagnostics.report(ctx)
   if len(diagnostics) == 0 {
     // Published only on a clean evaluation, because the host reads state

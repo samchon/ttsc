@@ -23,12 +23,14 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
 /**
  * Select workspace transform chains before invoking the emitter. A checked
  * Program already supplies its source list. Otherwise, only a project whose
- * source root can reach another package needs a compiler listing. One native
- * host validates each candidate's effective options and actual roots before
- * running the selected emit hooks. Unsupported owners keep the entry chain.
+ * source root can reach another package needs a compiler listing. The invoking
+ * project's tsconfig governs compiler options and Program membership; each
+ * sibling workspace package contributes only its file-scoped emit hooks on that
+ * one Program. Unsupported owners (such as whole-Program or preamble hooks)
+ * keep the entry chain.
  *
- * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner. TypeScript-Go validates native options, root membership and hooks.
- * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project in its own context and links the union once.
+ * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner's plugin chain while the invoking project owns compiler options and Program membership. The driver validates hook kinds and source coverage before any write.
+ * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project's plugins in its own context and links the union once.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler membership and registered hook kinds govern eligibility independently of plugin names.
  * @evidence contracts/common.md#meaningful-documentation The prose identifies discovery, admission and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Absolute native paths preserve the compiler spelling alongside physical package identity.

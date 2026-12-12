@@ -36,6 +36,8 @@ func (todoRule) VisitsDeclarationFiles() bool { return false }
 
 func (todoRule) AcceptsTtscLintOptions() bool { return false }
 
+func (todoRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
+
 func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
@@ -43,7 +45,14 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
   if node.Kind != shimast.KindSourceFile {
     return
   }
+  if fileRuleCache.isTodoClean(ctx.File) {
+    return
+  }
   content := ctx.File.Text()
+  if !containsFoldASCII(content, "@todo") {
+    fileRuleCache.markTodoClean(ctx.File)
+    return
+  }
   // One physical block is one ledger entry. TypeScript cascades a leading
   // block onto nested nodes — a variable statement and each of its
   // declarations all answer for one comment — so blocks are deduplicated by
@@ -52,6 +61,7 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
   // leading trivia the block actually is, and the one `Report` underlines
   // correctly because it skips that trivia.
   seen := map[int]bool{}
+  reported := false
   walkTypeScriptNode(node, func(current *shimast.Node) {
     for _, doc := range current.JSDoc(ctx.File) {
       if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
@@ -62,10 +72,14 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
       }
       seen[doc.Pos()] = true
       for _, entry := range todoEntries(content[doc.Pos():doc.End()]) {
+        reported = true
         ctx.Report(current, todoMessage(entry))
       }
     }
   })
+  if !reported {
+    fileRuleCache.markTodoClean(ctx.File)
+  }
 }
 
 func init() { rule.Register(todoRule{}) }

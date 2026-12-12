@@ -6,12 +6,9 @@ import (
   "fmt"
   "os"
   "path/filepath"
-  "reflect"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  "github.com/microsoft/typescript-go/shim/vfs"
 )
 
 const linkedTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
@@ -45,11 +42,12 @@ type linkedTransformProjects struct {
 
 // linkedTransformProject gives one project its own config, output sources and
 // configuration base. Each registration serving it uses that same selection.
+// Only the invoking project's tsconfig governs compiler options and Program
+// membership; sibling projects contribute only their plugin chains.
 type linkedTransformProject struct {
-  Cwd        string   `json:"cwd"`
-  Tsconfig   string   `json:"tsconfig"`
-  Sources    []string `json:"sources"`
-  otherRoots []string
+  Cwd      string   `json:"cwd"`
+  Tsconfig string   `json:"tsconfig"`
+  Sources  []string `json:"sources"`
 }
 
 // loadLinkedTransformProjects reads the plan the launcher selected for
@@ -113,67 +111,6 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
   return &plan, nil
 }
 
-// Validate the actual TypeScript options after extends and path resolution.
-// #2104 allows the entry to place outputs. Project references and sources
-// outside an owner's explicit root set need independent resolution.
-func (plan *linkedTransformProjects) validateProjects(entry *tsoptions.ParsedCommandLine, fs vfs.FS, command *tsoptions.ParsedCommandLine) {
-  for index, project := range plan.Projects {
-    if plan.isDefault(index) || !plan.admitted[index] {
-      continue
-    }
-    plan.admitted[index] = false
-    if len(entry.ProjectReferences()) != 0 {
-      continue
-    }
-    overrides := command.CompilerOptions()
-    if overrides != nil {
-      overrides = overrides.Clone()
-    }
-    owner, diagnostics, err := parseTSConfig(fs, project.Cwd, project.Tsconfig, DefaultHost(project.Cwd, fs), overrides, command)
-    if err != nil || len(diagnostics) != 0 || owner == nil || len(owner.ProjectReferences()) != 0 {
-      continue
-    }
-    // Only the layout differs. No nested option is modified.
-    a, b := entry.CompilerOptions(), *owner.CompilerOptions()
-    b.ConfigFilePath, b.RootDir, b.OutDir = a.ConfigFilePath, a.RootDir, a.OutDir
-    b.DeclarationDir, b.TsBuildInfoFile = a.DeclarationDir, a.TsBuildInfoFile
-    if !reflect.DeepEqual(a, &b) {
-      continue
-    }
-    // A root outside the owning project's explicit input list could be a
-    // stale assignment. Additional owner roots, including ambient declarations,
-    // must also belong to this Program before a hook can observe its checker.
-    roots := make(map[string]bool, len(owner.FileNames()))
-    for _, name := range owner.FileNames() {
-      roots[filepath.Clean(string(name))] = false
-    }
-    plan.admitted[index] = true
-    for _, name := range project.Sources {
-      key := filepath.Clean(name)
-      if _, ok := roots[key]; !ok {
-        key = physicalSource(name)
-        if _, ok := roots[key]; !ok {
-          plan.admitted[index] = false
-          break
-        }
-      }
-      roots[key] = true
-    }
-    if plan.admitted[index] {
-      for root, covered := range roots {
-        if !covered {
-          plan.Projects[index].otherRoots = append(plan.Projects[index].otherRoots, root)
-        }
-      }
-    }
-  }
-}
-
-func physicalSource(name string) string {
-  real, _ := filepath.EvalSymlinks(name)
-  return real
-}
-
 func (plan *linkedTransformProjects) isDefault(project int) bool {
   return plan.Default != nil && *plan.Default == project
 }
@@ -225,12 +162,6 @@ func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[*shim
   for index, project := range plan.Projects {
     if plan.isDefault(index) {
       continue
-    }
-    for _, root := range project.otherRoots {
-      if program.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(root, cwd)) == nil {
-        plan.admitted[index] = false
-        break
-      }
     }
     for _, source := range project.Sources {
       if !filepath.IsAbs(source) {

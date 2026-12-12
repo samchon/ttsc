@@ -5,7 +5,6 @@ package linthost
 import (
   "os"
   "path/filepath"
-  "slices"
   "strings"
   "testing"
 )
@@ -58,9 +57,10 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
   state := &residentCheckState{}
   defer state.close()
   delegated := state.run(base, false)
-  if delegated.Status != 0 || !slices.Equal(delegated.WorkspaceConfigs, []string{aliasConfig}) ||
+  if delegated.Status != 0 || len(delegated.WorkspaceConfigs) != 0 ||
+    !strings.HasPrefix(delegated.WorkspaceInputs[aliasConfig], "sha256:") ||
     delegated.WorkspaceInputs[alias] != "realpath:"+first {
-    t.Fatalf("original alias: status=%d configs=%v target=%q\n%s", delegated.Status, delegated.WorkspaceConfigs, delegated.WorkspaceInputs[alias], delegated.Stderr)
+    t.Fatalf("original alias: status=%d configs=%v configObs=%q target=%q\n%s", delegated.Status, delegated.WorkspaceConfigs, delegated.WorkspaceInputs[aliasConfig], delegated.WorkspaceInputs[alias], delegated.Stderr)
   }
   warm := state.program
   retarget := func(target string) serveCheckResponse {
@@ -79,7 +79,8 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
     t.Fatalf("retargeted alias: status=%d configs=%v target=%q reused=%t\n%s", reclaimed.Status, reclaimed.WorkspaceConfigs, reclaimed.WorkspaceInputs[alias], reclaimed.Telemetry.Reused, reclaimed.Stderr)
   }
   restored := retarget(first)
-  if restored.Status != 0 || !slices.Equal(restored.WorkspaceConfigs, []string{aliasConfig}) ||
+  if restored.Status != 0 || len(restored.WorkspaceConfigs) != 0 ||
+    !strings.HasPrefix(restored.WorkspaceInputs[aliasConfig], "sha256:") ||
     restored.WorkspaceInputs[alias] != "realpath:"+first || state.program != warm {
     t.Fatalf("restored alias: status=%d configs=%v target=%q reused=%t\n%s", restored.Status, restored.WorkspaceConfigs, restored.WorkspaceInputs[alias], restored.Telemetry.Reused, restored.Stderr)
   }

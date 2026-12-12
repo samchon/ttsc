@@ -6,7 +6,6 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
-  "slices"
   "strings"
   "testing"
 
@@ -79,26 +78,27 @@ export { web } from "../../packages/web/src/index";
   }
   state := &residentCheckState{}
   defer state.close()
-  check := func(step string, runs int, configs []string) {
+  check := func(step string, runs int, owned int) {
     t.Helper()
     reply := state.run(base, state.apply(serveCheckRequest{}))
     if !strings.HasPrefix(reply.WorkspaceInputs[filepath.Join(root, "packages")], "entries:") {
       t.Fatalf("%s: missing workspace directory witness: %v", step, reply.WorkspaceInputs)
     }
-    if reply.Status != 0 && !strings.Contains(reply.Stderr, "[no-var]") || (reply.Status == 0) != (len(configs) == 2) {
-      t.Fatalf("%s: unexpected lint status %d: %s", step, reply.Status, reply.Stderr)
+    wantConsumerFindings := 2 - owned
+    if gotFindings := strings.Count(reply.Stderr, "[no-var]"); gotFindings != wantConsumerFindings || (reply.Status == 0) != (wantConsumerFindings == 0) {
+      t.Fatalf("%s: unexpected lint status %d findings=%d want=%d: %s", step, reply.Status, gotFindings, wantConsumerFindings, reply.Stderr)
     }
-    if got := helperRuns(); got != runs || !slices.Equal(reply.WorkspaceConfigs, configs) {
-      t.Fatalf("%s: helper runs=%d, want %d; configs=%v, want %v\n%s", step, got, runs, reply.WorkspaceConfigs, configs, reply.Stderr)
+    if got := helperRuns(); got != runs || len(reply.WorkspaceConfigs) != 0 {
+      t.Fatalf("%s: helper runs=%d, want %d; configs=%v, want empty\n%s", step, got, runs, reply.WorkspaceConfigs, reply.Stderr)
     }
   }
 
-  check("first discovery", 1, nil)
-  check("reuse", 1, nil)
+  check("first discovery", 1, 0)
+  check("reuse", 1, 0)
   writeFile(t, filepath.Join(web, "package.json"), `{"name":"web"}`)
   writeFile(t, filepath.Join(web, "tsconfig.json"), `{"files":["src/index.ts"]}`)
-  check("created package", 2, []string{filepath.Join(web, "tsconfig.json")})
-  check("reuse the created package", 2, []string{filepath.Join(web, "tsconfig.json")})
+  check("created package", 2, 1)
+  check("reuse the created package", 2, 1)
   alias := filepath.Join(root, "packages", "included")
   linkWorkspaceDirectory(t, alias, legacy)
   t.Cleanup(func() {
@@ -106,22 +106,22 @@ export { web } from "../../packages/web/src/index";
       t.Error(err)
     }
   })
-  check("new alias", 3, []string{filepath.Join(legacy, "tsconfig.json"), filepath.Join(web, "tsconfig.json")})
+  check("new alias", 3, 2)
   if err := os.Remove(alias); err != nil {
     t.Fatal(err)
   }
-  check("removed alias", 4, []string{filepath.Join(web, "tsconfig.json")})
+  check("removed alias", 4, 1)
   state.close()
-  check("closed state", 5, []string{filepath.Join(web, "tsconfig.json")})
+  check("closed state", 5, 1)
   var linked LoadedProgramCheckState
-  borrowed := func(want int) string {
+  borrowed := func(owned int) string {
     t.Helper()
     program := state.program
     report, err := linked.CheckLoadedProgram(program.tsProgram, program.parsed, nil, osvfs.FS(), []string{
       "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
     })
-    if err != nil || len(report.WorkspaceConfigs) != want {
-      t.Fatalf("borrowed check: configs=%v complete=%t err=%v", report.WorkspaceConfigs, report.Observations.Complete, err)
+    if err != nil || len(report.WorkspaceConfigs) != 0 || len(report.Diagnostics) != 2-owned {
+      t.Fatalf("borrowed check: diagnostics=%d want=%d configs=%v complete=%t err=%v", len(report.Diagnostics), 2-owned, report.WorkspaceConfigs, report.Observations.Complete, err)
     }
     parent := filepath.Dir(alias)
     entries, err := os.ReadDir(parent)
@@ -132,7 +132,7 @@ export { web } from "../../packages/web/src/index";
       t.Errorf("watch and native directory witnesses disagree: %s != %s (%v)", expected, actual, entries)
     }
     if !report.Observations.Complete {
-      t.Errorf("incomplete borrowed check with %d delegated projects", want)
+      t.Errorf("incomplete borrowed check with %d owned siblings", owned)
     }
     for _, predicate := range report.Observations.InputObservations[filepath.Dir(alias)].NativePredicates {
       if predicate.Kind == "directory" {

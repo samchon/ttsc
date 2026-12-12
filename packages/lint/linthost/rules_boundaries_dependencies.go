@@ -92,7 +92,8 @@ type boundaryDependenciesEvaluation struct {
   policy      *boundaryDependenciesPolicy
 }
 
-func (boundariesDependencies) NeedsTypeChecker() bool { return true }
+func (boundariesDependencies) NeedsTypeChecker() bool   { return true }
+func (boundariesDependencies) ReadsExternalState() bool { return true }
 
 func (boundariesDependencies) ValidateOptions(raw json.RawMessage) error {
   _, err := parseBoundaryDependenciesOptions(raw)

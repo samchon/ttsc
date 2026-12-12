@@ -932,7 +932,7 @@ export class ResidentCheckWatchSession {
     if (plan.host.capabilities?.residentCheck !== true)
       return BuildExecution.runSharedNativeCheck(plan, execution, timing);
 
-    const key = `shared-check\0${plan.host.binary}\0${JSON.stringify(plan.args)}\0${plan.tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`;
+    const key = `shared-check\0${plan.host.binary}\0${JSON.stringify(plan.args)}\0${plan.linked}\0${plan.tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`;
     const checked = await this.requestResident({
       args: plan.args,
       entryIndex: TRANSFORM_HOST_ENTRY,
@@ -943,7 +943,7 @@ export class ResidentCheckWatchSession {
           plan.host,
           plan.tsgoArgs,
           false,
-          plan.manifest,
+          plan.linked,
         ),
       execution,
       fallback: () =>

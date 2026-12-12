@@ -76,6 +76,14 @@ func (c *consultedWorkspaceInputs) record(name string, observation string, read 
     return
   }
   c.observed[key] = observation
+  if read && strings.HasPrefix(observation, "sha256:") {
+    if physical := realProjectPath(key); physical != key {
+      existing := c.observed[physical]
+      if !strings.HasPrefix(existing, "entries:") && !strings.HasPrefix(existing, "realpath:") {
+        c.observed[physical] = observation
+      }
+    }
+  }
 }
 
 // recordAlias gives the watch and the native input proof the same realpath

@@ -18,9 +18,11 @@ import (
   "go.yaml.in/yaml/v3"
 )
 
-// workspaceProjects maps imported physical source directories to project
-// configs. The native check reports these configs to the launcher, which
-// owns compilation and contributor selection for each project.
+// workspaceProjects maps imported physical source directories to owning
+// workspace project configs. Sibling workspace packages run in-process on the
+// consumer's single Program using each sibling's own @ttsc/lint plugin config;
+// only a sibling requiring a Go contributor not compiled into this binary is
+// recorded in delegated for launcher-level fallback.
 type workspaceProjects struct {
   root           string
   configDir      string
@@ -28,7 +30,7 @@ type workspaceProjects struct {
   consumerConfig string
   *pnpmMembership
   byDirectory map[string]string
-  reached     map[string]struct{}
+  delegated   map[string]struct{}
   modules     map[string]*workspaceModules
 }
 
@@ -96,7 +98,7 @@ func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inpu
     configDir:   configDir,
     inputs:      inputs,
     byDirectory: make(map[string]string),
-    reached:     make(map[string]struct{}),
+    delegated:   make(map[string]struct{}),
     modules:     make(map[string]*workspaceModules),
   }
   projects.pnpmMembership = result
@@ -312,37 +314,49 @@ func runPnpmWorkspaceHelper(helper, root string, manifest []byte) (*pnpmPackageD
   return result, nil
 }
 
-// skipConsumerLint assigns an implicit implementation source. A source in a
-// pnpm virtual store can be authored workspace code linked into that store.
-// Only pnpm's installation map can delegate it or confirm that it is external.
-func (p *workspaceProjects) skipConsumerLint(physical string, caseSensitive bool) bool {
+// assignImplicitSource classifies an implicit implementation source.
+//   - ownerConfig != "", skip = true: owned by sibling workspace package ownerConfig
+//   - ownerConfig == "", skip = true: third-party installed source in node_modules
+//   - ownerConfig == "", skip = false: remains in the consumer's lint scope
+//
+// A source in a pnpm virtual store can be authored workspace code linked into
+// that store. Only pnpm's installation map can assign it to its owning
+// workspace package or confirm that it is external.
+func (p *workspaceProjects) assignImplicitSource(physical string, caseSensitive bool) (ownerConfig string, skip bool) {
   if p == nil {
-    return false
+    return "", false
   }
   if hasNodeModulesDirectory(physical, caseSensitive) {
     if p.root == "" {
-      return true
+      return "", true
     }
     if authored, known := p.installedSource(physical); authored != "" {
-      return p.delegate(p.owner(filepath.Dir(authored)))
+      config := p.owner(filepath.Dir(authored))
+      if config == "" || config == p.consumerConfig {
+        return "", false
+      }
+      return config, true
     } else {
-      return known
+      return "", known
     }
   }
   if p.root == "" {
-    return false
+    return "", false
   }
   config := p.owner(filepath.Dir(physical))
-  return p.delegate(config)
+  if config == "" || config == p.consumerConfig {
+    return "", false
+  }
+  return config, true
 }
 
-// delegate records an independent config for the launcher exactly once.
-func (p *workspaceProjects) delegate(config string) bool {
-  if config == "" || config == p.consumerConfig {
-    return false
+// recordDelegated records a sibling config for launcher-level fallback when
+// that sibling requires a Go contributor not compiled into this binary.
+func (p *workspaceProjects) recordDelegated(config string) {
+  if p == nil || config == "" || config == p.consumerConfig {
+    return
   }
-  p.reached[config] = struct{}{}
-  return true
+  p.delegated[config] = struct{}{}
 }
 
 // workspaceModules indexes the mapping pnpm wrote for one install. Keys in
@@ -522,14 +536,15 @@ func (p *workspaceProjects) hasPackageManifest(dir string) bool {
   return false
 }
 
-// configs returns the invoking package's default config and each reached
-// config once. Supplying the owner closes cycles back to alternate configs.
+// configs returns the invoking package's default config and each fallback
+// delegated config once. Supplying the owner closes cycles back to alternate
+// configs when launcher delegation is needed.
 func (p *workspaceProjects) configs() (string, []string) {
-  if p == nil || len(p.reached) == 0 {
+  if p == nil || len(p.delegated) == 0 {
     return "", nil
   }
-  configs := make([]string, 0, len(p.reached))
-  for config := range p.reached {
+  configs := make([]string, 0, len(p.delegated))
+  for config := range p.delegated {
     configs = append(configs, config)
   }
   sort.Strings(configs)

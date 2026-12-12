@@ -7,18 +7,18 @@ import (
   "encoding/hex"
   "os"
   "path/filepath"
-  "slices"
   "strings"
   "testing"
 )
 
 // TestCheckServeReportsWorkspaceDelegationPerRequest verifies check-serve
-// delegates sibling workspace sources as a one-shot check does, deciding
-// ownership afresh on every request.
+// decides sibling workspace ownership afresh on every request, keeping
+// non-lint siblings off the consumer's rules without delegating separate
+// Programs.
 //
 // Ownership reads workspace manifests and package boundaries that are not
 // Program inputs, so a warm Program must not carry an earlier request's
-// delegation, and each reply must name what ownership consulted.
+// workspace observations, and each reply must name what ownership consulted.
 //
 //  1. Check a consumer that imports a sibling package source with its own
 //     tsconfig, with and without --workspace-projects.
@@ -26,9 +26,9 @@ import (
 //     Check each change on the warm Program.
 //  3. Break the consumer's lint config and check once more.
 //
-// @evidence contracts/testing.md#behavioral-verification Real residentCheckState cycles must report the sibling config and owner, keep the consumer's no-var rule off the delegated source, and report every consulted workspace input with its observation.
-// @evidence contracts/testing.md#independent-expectations The test writes the manifest bytes and hashes them itself; the expected config paths and kinds follow from the files it authored and deleted.
-// @evidence contracts/testing.md#distinguishing-cases A session without the flag lints the sibling with the consumer's rule. The warm Program stops delegating when the sibling loses its config or package manifest, then picks up a newly created YAML manifest. A request failing before any report carries no earlier delegation.
+// @evidence contracts/testing.md#behavioral-verification Real residentCheckState cycles keep the consumer's no-var rule off a workspace sibling without spawning separate Programs, reclaim the source when boundaries vanish, and report every consulted workspace input with its observation.
+// @evidence contracts/testing.md#independent-expectations The test writes the manifest bytes and hashes them itself; the expected ownership transitions and observation kinds follow from the files it authored and deleted.
+// @evidence contracts/testing.md#distinguishing-cases A session without the flag lints the sibling with the consumer's rule. The warm Program reclaims the sibling when it loses its config or package manifest, then restores sibling ownership when a YAML manifest appears. A request failing before any report carries no earlier workspace observations.
 // @evidence contracts/testing.md#execution-ownership Drives residentCheckState in the Go test process against a temporary workspace; no daemon process or built binary is started.
 func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -73,18 +73,15 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   state := &residentCheckState{}
   defer state.close()
   delegated := state.run(base, false)
-  physicalRoot := realProjectPath(root)
-  expectedConfig := filepath.Join(physicalRoot, "packages", "api", "tsconfig.json")
   if delegated.Status != 0 || strings.Contains(delegated.Stderr, "[no-var]") ||
-    !slices.Equal(delegated.WorkspaceConfigs, []string{expectedConfig}) ||
-    delegated.WorkspaceOwner != filepath.Join(physicalRoot, "tsconfig.json") {
-    t.Fatalf("check-serve must delegate the sibling: %#v", delegated)
+    len(delegated.WorkspaceConfigs) != 0 || delegated.WorkspaceOwner != "" {
+    t.Fatalf("check-serve must keep consumer no-var off sibling without delegating: %#v", delegated)
   }
   digest := sha256.Sum256([]byte(manifest))
   if observed := workspaceInputObservation(delegated.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml")); observed != "sha256:"+hex.EncodeToString(digest[:]) {
     t.Fatalf("manifest observation %q in %v", observed, delegated.WorkspaceInputs)
   }
-  if observed := workspaceInputObservation(delegated.WorkspaceInputs, siblingConfig); observed != "file" {
+  if observed := workspaceInputObservation(delegated.WorkspaceInputs, siblingConfig); !strings.HasPrefix(observed, "sha256:") {
     t.Fatalf("sibling config observation %q in %v", observed, delegated.WorkspaceInputs)
   }
 
@@ -99,8 +96,9 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   }
 
   writeFile(t, siblingConfig, `{"files":["src/index.ts"]}`)
-  if again := state.run(base, state.apply(serveCheckRequest{})); len(again.WorkspaceConfigs) != 1 {
-    t.Fatalf("restored sibling config must delegate again: %#v", again)
+  if again := state.run(base, state.apply(serveCheckRequest{})); again.Status != 0 || len(again.WorkspaceConfigs) != 0 ||
+    !strings.HasPrefix(workspaceInputObservation(again.WorkspaceInputs, siblingConfig), "sha256:") {
+    t.Fatalf("restored sibling config must restore sibling ownership: %#v", again)
   }
   warmProgram := state.program
   if err := os.Remove(siblingManifest); err != nil {
@@ -115,9 +113,9 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   }
   writeFile(t, yamlManifest, "name: api\n")
   withYAML := state.run(base, state.apply(serveCheckRequest{}))
-  if withYAML.Status != 0 || !slices.Equal(withYAML.WorkspaceConfigs, []string{expectedConfig}) ||
-    workspaceInputObservation(withYAML.WorkspaceInputs, yamlManifest) != "file" || state.program != warmProgram {
-    t.Fatalf("creating a YAML manifest must restore delegation on the warm Program: %#v", withYAML)
+  if withYAML.Status != 0 || len(withYAML.WorkspaceConfigs) != 0 ||
+    !strings.HasPrefix(workspaceInputObservation(withYAML.WorkspaceInputs, yamlManifest), "sha256:") || state.program != warmProgram {
+    t.Fatalf("creating a YAML manifest must restore sibling ownership on the warm Program: %#v", withYAML)
   }
   writeFile(t, filepath.Join(app, "lint.config.json"), "{ not json")
   broken := state.run(base, state.apply(serveCheckRequest{}))

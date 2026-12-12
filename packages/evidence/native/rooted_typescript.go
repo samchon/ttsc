@@ -55,12 +55,13 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
   }
   // An open Program snapshot can precede its first save. It is authoritative
   // on the same terms as an edited file that already exists on disk.
-  for module := range loader.program {
+  identityRoot := loader.ensureIdentityRoot()
+  for _, module := range loader.programModules() {
     identity, resolved := loader.moduleIdentity(module)
     if !resolved {
       continue
     }
-    relative, ok := relativeProjectPath(from, resolveProjectPath(loader.identityRoot, identity))
+    relative, ok := relativeProjectPath(from, resolveProjectPath(identityRoot, identity))
     if ok && reference.Files.matches(relative) {
       entries[loader.projectPath(base.display(relative))] = true
     }
@@ -107,7 +108,7 @@ func (loader *typeScriptLoader) withinBoundary(module string) bool {
   if !baseOK || !sourceOK {
     return false
   }
-  relative, ok := relativeProjectPath(resolveProjectPath(loader.identityRoot, base), resolveProjectPath(loader.identityRoot, source))
+  relative, ok := relativeProjectPath(resolveProjectPath(loader.ensureIdentityRoot(), base), resolveProjectPath(loader.ensureIdentityRoot(), source))
   if !ok || strings.Contains("/"+relative+"/", "/node_modules/") {
     return false
   }

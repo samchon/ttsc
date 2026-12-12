@@ -56,8 +56,19 @@ func (p *program) recordRuleConfigInputs(rules RuleResolver) {
   if p.inputReader == nil {
     return
   }
+  p.configInputs = nil
+  p.appendRuleConfigInputs(rules)
+}
+
+// appendRuleConfigInputs appends resolver-owned file and directory witnesses
+// (for example, from an in-process sibling workspace lint config) to this
+// generation's observation ledger.
+func (p *program) appendRuleConfigInputs(rules RuleResolver) {
+  if p == nil || p.inputReader == nil {
+    return
+  }
   state := ruleConfigState(rules)
-  p.configInputs = state.dependencies
+  p.configInputs = append(p.configInputs, state.dependencies...)
   for _, tracked := range state.files {
     if !tracked {
       p.inputReader.Unavailable()

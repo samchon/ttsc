@@ -10,7 +10,6 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
@@ -22,18 +21,25 @@ import (
 // that symbol is precisely the one an obligation needs to name — an evidence
 // graph exists to report the operation the frontend never called.
 type typeScriptLoader struct {
-  inputs        evidenceInputReader
-  boundary      *populationBase
-  root          string
-  identityRoot  string
-  program       map[string]*artifactInventory
-  programIDs    map[string]*artifactInventory
-  parsed        map[string]*artifactInventory
-  resolved      map[string]string
-  failures      map[string]string
-  parseFailures map[string]string
-  identities    map[string]typeScriptModuleIdentity
-  installs      map[string]installedPackageLocation
+  inputs            evidenceInputReader
+  boundary          *populationBase
+  root              string
+  identityRoot      string
+  identityRootReady bool
+  rawProgram        map[string]*artifactInventory
+  rawSources        []*shimast.SourceFile
+  programIndexed    bool
+  program           map[string]*artifactInventory
+  programIDs        map[string]*artifactInventory
+  programSources    map[string]*shimast.SourceFile
+  programSourceIDs  map[string]*shimast.SourceFile
+  parsed            map[string]*artifactInventory
+  resolved          map[string]string
+  failures          map[string]string
+  parseFailures     map[string]string
+  identities        map[string]typeScriptModuleIdentity
+  physicalDirs      map[string]typeScriptModuleIdentity
+  installs          map[string]installedPackageLocation
 }
 
 func newTypeScriptLoader(
@@ -41,33 +47,65 @@ func newTypeScriptLoader(
   program map[string]*artifactInventory,
   readers ...evidenceInputReader,
 ) *typeScriptLoader {
-  loader := &typeScriptLoader{
-    inputs:        inputReader(readers),
-    root:          strings.ReplaceAll(root, "\\", "/"),
-    program:       map[string]*artifactInventory{},
-    programIDs:    map[string]*artifactInventory{},
-    parsed:        map[string]*artifactInventory{},
-    resolved:      map[string]string{},
-    failures:      map[string]string{},
-    parseFailures: map[string]string{},
-    identities:    map[string]typeScriptModuleIdentity{},
-    installs:      map[string]installedPackageLocation{},
+  return newTypeScriptLoaderWithSources(root, program, nil, readers...)
+}
+
+func newTypeScriptLoaderWithSources(
+  root string,
+  program map[string]*artifactInventory,
+  sources []*shimast.SourceFile,
+  readers ...evidenceInputReader,
+) *typeScriptLoader {
+  return &typeScriptLoader{
+    inputs:           inputReader(readers),
+    root:             strings.ReplaceAll(root, "\\", "/"),
+    rawProgram:       program,
+    rawSources:       sources,
+    program:          map[string]*artifactInventory{},
+    programIDs:       map[string]*artifactInventory{},
+    programSources:   map[string]*shimast.SourceFile{},
+    programSourceIDs: map[string]*shimast.SourceFile{},
+    parsed:           map[string]*artifactInventory{},
+    resolved:         map[string]string{},
+    failures:         map[string]string{},
+    parseFailures:    map[string]string{},
+    identities:       map[string]typeScriptModuleIdentity{},
+    physicalDirs:     map[string]typeScriptModuleIdentity{},
+    installs:         map[string]installedPackageLocation{},
   }
-  loader.identityRoot, _ = physicalTypeScriptPath(filepath.FromSlash(loader.root), loader.inputs)
-  keys := make([]string, 0, len(program))
-  for key := range program {
+}
+
+func (loader *typeScriptLoader) ensureIdentityRoot() string {
+  if loader == nil {
+    return ""
+  }
+  if !loader.identityRootReady {
+    loader.identityRoot, _ = physicalTypeScriptPath(filepath.FromSlash(loader.root), loader.inputs)
+    loader.identityRootReady = true
+  }
+  return loader.identityRoot
+}
+
+func (loader *typeScriptLoader) ensureProgramIndexed() {
+  if loader == nil || loader.programIndexed {
+    return
+  }
+  loader.programIndexed = true
+  loader.ensureIdentityRoot()
+  keys := make([]string, 0, len(loader.rawProgram))
+  for key := range loader.rawProgram {
     keys = append(keys, key)
   }
   sort.Strings(keys)
   for _, key := range keys {
-    inventory := program[key]
+    inventory := loader.rawProgram[key]
     if inventory == nil || inventory.Path == "" {
       continue
     }
     location := loader.projectPath(inventory.Path)
     identity, _ := loader.moduleIdentity(location)
     if inventory.Address != identity && inventory.Source != nil {
-      inventory = typeScriptInventories.scan(typeScriptModuleAddress(location, identity), inventory.Source)
+      inventory = typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(location, identity), inventory.Source)
     }
     current := loader.program[location]
     if current == nil ||
@@ -78,7 +116,40 @@ func newTypeScriptLoader(
       loader.programIDs[identity] = inventory
     }
   }
-  return loader
+  for _, file := range loader.rawSources {
+    if file == nil || !isTypeScriptPath(string(file.FileName())) {
+      continue
+    }
+    location := loader.projectPath(string(file.FileName()))
+    if loader.program[location] == nil && loader.programSources[location] == nil {
+      loader.programSources[location] = file
+    }
+    identity, _ := loader.moduleIdentity(location)
+    if loader.programIDs[identity] == nil &&
+      (loader.programSourceIDs[identity] == nil || location == identity) {
+      loader.programSourceIDs[identity] = file
+    }
+  }
+  loader.rawProgram = nil
+  loader.rawSources = nil
+}
+
+func (loader *typeScriptLoader) programModules() []string {
+  loader.ensureProgramIndexed()
+  seen := map[string]bool{}
+  modules := make([]string, 0, len(loader.program)+len(loader.programSources))
+  for module := range loader.program {
+    seen[module] = true
+    modules = append(modules, module)
+  }
+  for module := range loader.programSources {
+    if seen[module] {
+      continue
+    }
+    modules = append(modules, module)
+  }
+  sort.Strings(modules)
+  return modules
 }
 
 // inventory returns the scanned form of a project-relative TypeScript file.
@@ -141,17 +212,13 @@ func (loader *typeScriptLoader) parse(relative string) *artifactInventory {
   if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
     kind = shimcore.ScriptKindTSX
   }
-  file := shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: fileName},
-    string(content),
-    kind,
-  )
-  if file == nil {
+  identity, _ := loader.moduleIdentity(relative)
+  inventory := diskTypeScriptInventories.parseAndScan(fileName, kind, relative, identity, content)
+  if inventory == nil {
     loader.failures[relative] = "the TypeScript parser returned no source file"
     return nil
   }
-  identity, _ := loader.moduleIdentity(relative)
-  return scanTypeScriptInventoryAt(typeScriptModuleAddress(relative, identity), file)
+  return inventory
 }
 
 func (loader *typeScriptLoader) failure(relative string) string {
@@ -175,12 +242,29 @@ func (loader *typeScriptLoader) exists(relative string) bool {
 // Mixing them can mistake a sibling of a linked root for a different sibling
 // of the physical project. Identity lookup still recovers its editor snapshot.
 func (loader *typeScriptLoader) programInventory(module string) *artifactInventory {
+  loader.ensureProgramIndexed()
   if inventory := loader.program[module]; inventory != nil {
     return inventory
   }
-  if len(loader.programIDs) != 0 {
+  if file := loader.programSources[module]; file != nil {
+    identity, _ := loader.moduleIdentity(module)
+    inventory := typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(module, identity), file)
+    loader.program[module] = inventory
+    if loader.programIDs[identity] == nil || module == identity {
+      loader.programIDs[identity] = inventory
+    }
+    return inventory
+  }
+  if len(loader.programIDs) != 0 || len(loader.programSourceIDs) != 0 {
     if identity, ok := loader.moduleIdentity(module); ok {
-      return loader.programIDs[identity]
+      if inventory := loader.programIDs[identity]; inventory != nil {
+        return inventory
+      }
+      if file := loader.programSourceIDs[identity]; file != nil {
+        inventory := typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(module, identity), file)
+        loader.programIDs[identity] = inventory
+        return inventory
+      }
     }
   }
   return nil
@@ -218,7 +302,7 @@ func (loader *typeScriptLoader) resolveUncached(
   if strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../") {
     if loader.boundary != nil {
       if canonical, ok := loader.moduleIdentity(from); ok {
-        from = filepath.ToSlash(resolveProjectPath(loader.identityRoot, canonical))
+        from = filepath.ToSlash(resolveProjectPath(loader.ensureIdentityRoot(), canonical))
       }
     }
     base := path.Clean(path.Join(path.Dir(from), specifier))
@@ -276,14 +360,40 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
   if cached, exists := loader.identities[module]; exists {
     return cached.Path, cached.Resolved
   }
+  identityRoot := loader.ensureIdentityRoot()
   absolute := resolveProjectPath(loader.root, module)
-  resolved, ok := physicalTypeScriptPath(absolute, loader.inputs)
+  resolved, ok := loader.physicalPath(absolute)
   // Resolve both sides before taking a relative identity. Canonicalizing only
   // the file makes a project junction or Windows 8.3 root leak the checkout's
   // absolute location into every unit ID and invalidate unchanged reviews.
-  identity := projectRelativeDisplay(loader.identityRoot, resolved)
+  identity := projectRelativeDisplay(identityRoot, resolved)
   loader.identities[module] = typeScriptModuleIdentity{Path: identity, Resolved: ok}
   return identity, ok
+}
+
+// physicalPath memoizes resolved parent directories within one evaluation so
+// resolving many files under the same directory does not re-walk every ancestor
+// link component per file.
+func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
+  cleaned := filepath.Clean(absolute)
+  dir := filepath.Dir(cleaned)
+  if dir == cleaned {
+    return physicalTypeScriptPath(cleaned, loader.inputs)
+  }
+  dirIdentity, cached := loader.physicalDirs[dir]
+  if !cached {
+    resolvedDir, ok := physicalTypeScriptPath(dir, loader.inputs)
+    dirIdentity = typeScriptModuleIdentity{Path: resolvedDir, Resolved: ok}
+    loader.physicalDirs[dir] = dirIdentity
+  }
+  if !dirIdentity.Resolved {
+    return physicalTypeScriptPath(cleaned, loader.inputs)
+  }
+  candidate := filepath.Join(dirIdentity.Path, filepath.Base(cleaned))
+  if info, err := loader.inputs.Lstat(candidate); err == nil && info.Mode().IsRegular() {
+    return expandTypeScriptPath(candidate, loader.inputs), true
+  }
+  return physicalTypeScriptPath(candidate, loader.inputs)
 }
 
 func physicalTypeScriptPath(absolute string, readers ...evidenceInputReader) (string, bool) {

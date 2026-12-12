@@ -926,9 +926,6 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
       return nil, diags, nil
     }
   }
-  if scopes := pluginState.transformScopes; scopes != nil && scopes.Default != nil && !scopes.inactive {
-    scopes.validateProjects(parsed, fs, commandLine)
-  }
   if options.ForceNoEmit {
     forceNoEmit(parsed)
   }
