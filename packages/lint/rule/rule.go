@@ -352,6 +352,105 @@ type OptionsRule interface {
   AcceptsTtscLintOptions() bool
 }
 
+// FileCacheScope describes which inputs a contributor file rule's findings
+// depend on, allowing a resident host to reuse verified per-file findings
+// across incremental watch cycles.
+//
+// @evidence contracts/common.md#principled-implementation Ordered scope constants distinguish uncacheable rules, AST-only rules and type-scoped rules without inferring purity from rule names.
+// @evidence contracts/common.md#clear-and-simple-design One scalar scope communicates caching eligibility while leaving invalidation and retention with the host.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Zero value FileCacheNone keeps unmarked contributors on the conservative re-evaluation path.
+// @evidence contracts/common.md#meaningful-documentation Native prose and constant comments define each scope and its invalidation contract before tags.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation FileCacheScope is a declaration of data shape and performs no filesystem, path or process operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms FileCacheScope is a declaration of data shape and chooses no algorithm or processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work FileCacheScope is a declaration of data shape and coordinates no computation that could be shared.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources FileCacheScope is a declaration of data shape; the code that holds its values owns their lifetime.
+type FileCacheScope int
+
+const (
+  // FileCacheNone is the conservative default: the host re-runs the rule on
+  // every cycle because it may read external filesystem state or project-rule
+  // results.
+  FileCacheNone FileCacheScope = iota
+  // FileCacheAST declares that findings depend solely on the visited
+  // SourceFile AST, Severity and Options. Unchanged SourceFile pointers reuse
+  // cached findings even when other files change. Requires NeedsTypeChecker to
+  // return false; an inconsistent type-aware declaration falls back to
+  // FileCacheNone.
+  FileCacheAST
+  // FileCacheTypes declares that findings depend solely on the visited
+  // SourceFile AST, its transitive TypeScript type environment via Checker,
+  // Severity and Options, with no external filesystem or project-rule state.
+  // Unchanged SourceFile pointers outside the affected dependency closure
+  // reuse cached findings across incremental updates.
+  FileCacheTypes
+)
+
+// CacheableFileRule is an optional marker contributors implement to opt into
+// resident per-file finding reuse across incremental watch cycles.
+//
+// Contributor rules default to FileCacheNone so a rule that inspects disk state
+// or Context.ProjectResult is never served stale results. A contributor whose
+// file rule is a pure function of its SourceFile (or its SourceFile and
+// transitive type graph) implements this marker to let resident hosts skip
+// re-walking unaffected files. The returned scope is registration metadata and
+// must remain stable after registration.
+//
+// @evidence contracts/common.md#principled-implementation Explicit contributor scope declaration lets resident hosts reuse verified findings while keeping unmarked or inconsistently declared rules uncached.
+// @evidence contracts/common.md#clear-and-simple-design One optional marker extends resident caching without altering Rule.Check or host dispatch signatures.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Caching follows declared input boundaries rather than contributor-name allowlists.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains conservative defaults, purity requirements and metadata stability before tags.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation CacheableFileRule is a declaration of data shape and performs no filesystem, path or process operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms CacheableFileRule is a declaration of data shape and chooses no algorithm or processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work CacheableFileRule is a declaration of data shape and coordinates no computation that could be shared.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources CacheableFileRule is a declaration of data shape; the code that holds its values owns their lifetime.
+type CacheableFileRule interface {
+  Rule
+
+  // FileCacheScope returns the input scope that determines when cached
+  // per-file findings remain valid.
+  //
+  // @evidence contracts/common.md#principled-implementation Returning the input dependency scope binds host cache reuse to the rule's actual data dependencies.
+  // @evidence contracts/common.md#clear-and-simple-design One metadata method exposes caching eligibility separately from checking.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Capability detection avoids hardcoded contributor names.
+  // @evidence contracts/common.md#meaningful-documentation Native prose states cache validity scope with separated tags.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation CacheableFileRule.FileCacheScope is a method signature without a body; each implementation owns any filesystem or process behavior.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms CacheableFileRule.FileCacheScope is a method signature without a body; each implementation chooses its own algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work CacheableFileRule.FileCacheScope is a method signature without a body; each implementation decides what, if anything, to share.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources CacheableFileRule.FileCacheScope is a method signature without a body; each implementation owns any retained state.
+  FileCacheScope() FileCacheScope
+}
+
+// OptionsValidator is an optional marker contributors implement to validate
+// configured option payloads eagerly during engine construction, before any
+// source file is walked.
+//
+// A nil or empty payload represents the rule's default options and must return
+// nil when defaults are valid. Returning a non-nil error surfaces the
+// configuration failure through Engine.ConfigError once per distinct payload
+// rather than repeating it on every visited file.
+//
+// @evidence contracts/common.md#principled-implementation Eager validation rejects malformed contributor option payloads at engine construction before file dispatch begins.
+// @evidence contracts/common.md#clear-and-simple-design One optional interface separates schema validation from per-node checking without expanding the mandatory Rule contract.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Validation is invoked through structural interface satisfaction rather than contributor-name special cases.
+// @evidence contracts/common.md#meaningful-documentation Native prose states eager timing, nil-payload default semantics and error surfacing before tags.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation OptionsValidator is a declaration of data shape and performs no filesystem, path or process operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms OptionsValidator is a declaration of data shape and chooses no algorithm or processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work OptionsValidator is a declaration of data shape and coordinates no computation that could be shared.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources OptionsValidator is a declaration of data shape; the code that holds its values owns their lifetime.
+type OptionsValidator interface {
+  // ValidateOptions checks one raw JSON option payload; nil means default options.
+  //
+  // @evidence contracts/common.md#principled-implementation Returning an error rejects an invalid configured payload before rule execution starts.
+  // @evidence contracts/common.md#clear-and-simple-design One method owns schema validation for both default and explicit option tuples.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Validation operates on supplied configuration bytes without mutating host state.
+  // @evidence contracts/common.md#meaningful-documentation Native prose explains the nil-default convention with separated tags.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation OptionsValidator.ValidateOptions is a method signature without a body; each implementation owns any filesystem or process behavior.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms OptionsValidator.ValidateOptions is a method signature without a body; each implementation chooses its own algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work OptionsValidator.ValidateOptions is a method signature without a body; each implementation decides what, if anything, to share.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources OptionsValidator.ValidateOptions is a method signature without a body; each implementation owns any retained state.
+  ValidateOptions(options json.RawMessage) error
+}
+
 // Reporter is the engine-supplied callback that records a finding. The
 // host implements this and passes it to `NewContext` when invoking a
 // contributor rule.

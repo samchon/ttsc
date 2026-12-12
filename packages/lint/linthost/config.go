@@ -443,6 +443,10 @@ func (r boundProjectRuleResolver) residentRuleConfigState() residentRuleConfigSt
   return ruleConfigState(r.RuleResolver)
 }
 
+func (r boundProjectRuleResolver) declaredPluginMetadata() (map[string]struct{}, map[string]struct{}) {
+  return declaredPluginMetadataOf(r.RuleResolver)
+}
+
 // ResolveRules implements RuleResolver. A flat RuleConfig has no glob scoping,
 // so every file receives the full map with canonical built-in names.
 // Call ResolveProjectRules first to reject colliding canonical identities.
@@ -734,12 +738,14 @@ func (r InlineRuleResolver) ResolveProjectRules(names []string) (map[string]Proj
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ConfigStore is a declaration of data shape and coordinates no computation that could be shared.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ConfigStore is a declaration of data shape; the code that holds its values owns their lifetime.
 type ConfigStore struct {
-  patterns       *userPatternCache
-  cache          residentRuleConfigState
-  directories    []string
-  entries        []ConfigEntry
-  paths          []string
-  resolutionRoot string
+  patterns         *userPatternCache
+  cache            residentRuleConfigState
+  directories      []string
+  entries          []ConfigEntry
+  paths            []string
+  resolutionRoot   string
+  pluginNamespaces map[string]struct{}
+  pluginRules      map[string]struct{}
 }
 
 // ConfigPaths returns the config, extends and evaluated public dependency files
@@ -794,6 +800,22 @@ func (s *ConfigStore) residentRuleConfigState() residentRuleConfigState {
     return residentRuleConfigState{}
   }
   return s.cache
+}
+
+func (s *ConfigStore) declaredPluginMetadata() (map[string]struct{}, map[string]struct{}) {
+  if s == nil {
+    return nil, nil
+  }
+  return s.pluginNamespaces, s.pluginRules
+}
+
+func declaredPluginMetadataOf(resolver RuleResolver) (map[string]struct{}, map[string]struct{}) {
+  if source, ok := resolver.(interface {
+    declaredPluginMetadata() (map[string]struct{}, map[string]struct{})
+  }); ok {
+    return source.declaredPluginMetadata()
+  }
+  return nil, nil
 }
 
 // RuleOptions implements the file-agnostic RuleResolver compatibility method.
@@ -1371,6 +1393,33 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     }
   }
 
+  if pluginsValue, hasPlugins := obj["plugins"]; hasPlugins && pluginsValue != nil {
+    if pluginsMap, ok := pluginsValue.(map[string]any); ok {
+      for namespace, rawPlugin := range pluginsMap {
+        if namespace == "" {
+          continue
+        }
+        if store.pluginNamespaces == nil {
+          store.pluginNamespaces = make(map[string]struct{})
+        }
+        store.pluginNamespaces[namespace] = struct{}{}
+        if pluginObj, ok := rawPlugin.(map[string]any); ok {
+          if rulesList, ok := pluginObj["rules"].([]any); ok {
+            for _, item := range rulesList {
+              if ruleName, ok := item.(string); ok && ruleName != "" {
+                if store.pluginRules == nil {
+                  store.pluginRules = make(map[string]struct{})
+                }
+                store.pluginRules[ruleName] = struct{}{}
+                store.pluginRules[namespace+"/"+ruleName] = struct{}{}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   _, hasFilesSelector := obj["files"]
   files, err := parsePatternList(obj["files"], path+".files")
   if err != nil {
@@ -1604,6 +1653,16 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
 // @evidence contracts/performance.md#reuse-equivalent-work Executable evaluation delegates to a memory/disk cache keyed by version, absolute entry path/content and resolution-root namespace, with recorded dependency fingerprints revalidated on hits. Failed evaluations are not stored; dependency changes cause new work. JSON is read directly, and entry folding is performed for each load. Environment, network and arbitrary user filesystem effects are outside tracked equivalence and require the documented cache opt-out; no single-flight coordination is claimed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned parsed store owns entries/options and public/resident dependency provenance until its consumer releases it. Loader helpers wait for each evaluator child and defer temporary-directory cleanup on success/error; their background contexts provide no caller deadline or external cancellation, and cleanup errors are not surfaced. Memory evaluation entries live for the process and disk entries have no eviction policy here, growing with distinct versioned content/dependency payloads. This loader imposes no total config-byte, branch-population or evaluator-runtime bound.
 func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResolver, error) {
+  return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat)
+}
+
+func loadConfigResolverForEntry(
+  entry *PluginEntry,
+  cwd string,
+  tsconfigPath string,
+  useExplicitConfigDir bool,
+  stat func(string) (os.FileInfo, error),
+) (RuleResolver, error) {
   if entry == nil {
     return RuleConfig{}, nil
   }
@@ -1611,7 +1670,7 @@ func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResol
   if inline == nil {
     inline = map[string]any{}
   }
-  resolutionRoot := tsconfigBaseDir(cwd, tsconfigPath)
+  resolutionRoot := tsconfigBaseDirForProject(cwd, tsconfigPath, useExplicitConfigDir)
 
   if configFileValue, ok := inline["configFile"]; ok {
     configFile, ok := configFileValue.(string)
@@ -1621,11 +1680,11 @@ func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResol
     if strings.TrimSpace(configFile) == "" {
       return nil, fmt.Errorf("@ttsc/lint: \"configFile\" must not be empty")
     }
-    location := resolveConfigFilePath(configFile, cwd, tsconfigPath)
+    location := resolveConfigFilePathForProject(configFile, cwd, tsconfigPath, useExplicitConfigDir)
     return loadConfigResolver(location, resolutionRoot)
   }
 
-  discovered, err := findLintConfigFile(cwd, tsconfigPath)
+  discovered, err := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
   if err != nil {
     return nil, err
   }
@@ -1633,7 +1692,7 @@ func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResol
     return nil, fmt.Errorf(
       "%w (searched upward from %s); create one or set \"configFile\" on the tsconfig plugin entry",
       errNoLintConfigFile,
-      strings.Join(discoveryConfigBaseDirs(cwd, tsconfigPath), ", then from "),
+      strings.Join(discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir), ", then from "),
     )
   }
   return loadConfigResolver(discovered, resolutionRoot)
@@ -1713,8 +1772,20 @@ func appendConfigDirectories(store *ConfigStore, directories []string) {
 }
 
 func findLintConfigFile(cwd, tsconfigPath string) (string, error) {
-  for _, origin := range discoveryConfigBaseDirs(cwd, tsconfigPath) {
-    discovered, err := findLintConfigFileFrom(origin)
+  return findLintConfigFileForProject(cwd, tsconfigPath, true, os.Stat)
+}
+
+func findLintConfigFileForProject(
+  cwd string,
+  tsconfigPath string,
+  useExplicitConfigDir bool,
+  stat func(string) (os.FileInfo, error),
+) (string, error) {
+  if stat == nil {
+    stat = os.Stat
+  }
+  for _, origin := range discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir) {
+    discovered, err := findLintConfigFileFromWith(origin, stat)
     if err != nil {
       return "", err
     }
@@ -1730,6 +1801,10 @@ func findLintConfigFile(cwd, tsconfigPath string) (string, error) {
 // in the same directory is ambiguous and a hard error; an exhausted walk
 // returns "" so the caller can try the next discovery origin.
 func findLintConfigFileFrom(dir string) (string, error) {
+  return findLintConfigFileFromWith(dir, os.Stat)
+}
+
+func findLintConfigFileFromWith(dir string, stat func(string) (os.FileInfo, error)) (string, error) {
   for {
     matches := make([]string, 0, 1)
     for _, name := range []string{
@@ -1749,7 +1824,7 @@ func findLintConfigFileFrom(dir string) (string, error) {
       "ttsc-lint.config.cts",
     } {
       candidate := filepath.Join(dir, name)
-      if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
+      if info, err := stat(candidate); err == nil && !info.IsDir() {
         matches = append(matches, candidate)
       }
     }
@@ -1799,10 +1874,14 @@ func explicitPluginConfigDir(cwd string) string {
 // path. Absolute paths are returned unchanged; relative paths are joined to the
 // tsconfig directory (or cwd when no tsconfig is set).
 func resolveConfigFilePath(configPath, cwd, tsconfigPath string) string {
+  return resolveConfigFilePathForProject(configPath, cwd, tsconfigPath, true)
+}
+
+func resolveConfigFilePathForProject(configPath, cwd, tsconfigPath string, useExplicitConfigDir bool) string {
   if filepath.IsAbs(configPath) {
     return configPath
   }
-  return filepath.Join(tsconfigBaseDir(cwd, tsconfigPath), configPath)
+  return filepath.Join(tsconfigBaseDirForProject(cwd, tsconfigPath, useExplicitConfigDir), configPath)
 }
 
 // discoveryConfigBaseDirs returns the ordered directories from which
@@ -1816,8 +1895,14 @@ func resolveConfigFilePath(configPath, cwd, tsconfigPath string) string {
 // caller that points at an out-of-tree tsconfig still discovers the project's
 // lint config instead of failing on the tsconfig dir's empty ancestry.
 func discoveryConfigBaseDirs(cwd, tsconfigPath string) []string {
-  if explicit := explicitPluginConfigDir(cwd); explicit != "" {
-    return []string{explicit}
+  return discoveryConfigBaseDirsForProject(cwd, tsconfigPath, true)
+}
+
+func discoveryConfigBaseDirsForProject(cwd, tsconfigPath string, useExplicitConfigDir bool) []string {
+  if useExplicitConfigDir {
+    if explicit := explicitPluginConfigDir(cwd); explicit != "" {
+      return []string{explicit}
+    }
   }
   origins := make([]string, 0, 2)
   if tsconfigPath != "" {
@@ -1853,8 +1938,14 @@ func containsPath(paths []string, candidate string) bool {
 // project — otherwise the directory containing the tsconfig is used, falling
 // back to cwd when tsconfigPath is empty.
 func tsconfigBaseDir(cwd, tsconfigPath string) string {
-  if explicit := explicitPluginConfigDir(cwd); explicit != "" {
-    return explicit
+  return tsconfigBaseDirForProject(cwd, tsconfigPath, true)
+}
+
+func tsconfigBaseDirForProject(cwd, tsconfigPath string, useExplicitConfigDir bool) string {
+  if useExplicitConfigDir {
+    if explicit := explicitPluginConfigDir(cwd); explicit != "" {
+      return explicit
+    }
   }
   if tsconfigPath == "" {
     return cwd

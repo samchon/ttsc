@@ -77,15 +77,15 @@ func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
   gammaState := &residentCheckState{}
   defer gammaState.close()
 
-  // Alpha delegates beta, applies ONLY alpha's no-var (not root no-console or beta no-debugger).
+  // Alpha applies ONLY alpha's no-var (not root no-console or beta no-debugger,
+  // because beta does not enable @ttsc/lint) and does not delegate beta.
   alphaRes := alphaState.run(alphaOpts, false)
   if alphaRes.Status != 2 ||
     strings.Count(alphaRes.Stderr, "[no-var]") != 1 ||
     strings.Contains(alphaRes.Stderr, "[no-console]") ||
     strings.Contains(alphaRes.Stderr, "[no-debugger]") ||
-    len(alphaRes.WorkspaceConfigs) != 1 ||
-    alphaRes.WorkspaceConfigs[0] != filepath.Join(realProjectPath(beta), "tsconfig.json") {
-    t.Fatalf("alpha check must apply only alpha rules and delegate beta: %#v", alphaRes)
+    len(alphaRes.WorkspaceConfigs) != 0 {
+    t.Fatalf("alpha check must apply only alpha rules without delegating beta: %#v", alphaRes)
   }
 
   // Beta applies ONLY beta's no-debugger (not alpha's no-var or root's no-console).

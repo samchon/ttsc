@@ -10,21 +10,21 @@ import (
   "os"
   "path/filepath"
   "runtime"
-  "slices"
   "strings"
   "testing"
 )
 
 // TestCheckDelegatesLinkedWorkspaceLint verifies which project owns an
-// implicit TypeScript source when a native check requests workspace projects.
+// implicit TypeScript source when a native check enables workspace projects.
 //
 //  1. Create packages with distinct configs and one implementation import.
 //  2. Check with a workspace manifest and a consumer-specific lint rule.
-//  3. Assert the delegated config or the consumer's lint diagnostic.
+//  3. Assert sibling ownership (skipped without consumer no-var and without
+//     spawning a separate Program) or the consumer's lint diagnostic.
 //
-// @evidence contracts/testing.md#behavioral-verification The real check reports the expected package configs and filters their sources, or retains a no-var diagnostic under the consumer config. Its observations also hash the workspace manifest it consulted.
+// @evidence contracts/testing.md#behavioral-verification The real check isolates workspace siblings from consumer rules without delegating separate Programs when no missing contributor exists, or retains a no-var diagnostic under the consumer config. Its observations hash the workspace manifest and sibling configs it consulted.
 // @evidence contracts/testing.md#independent-expectations Each case authors its workspace manifest, import, config and expectation independently of the check's resolution output.
-// @evidence contracts/testing.md#distinguishing-cases Manifest variants, extglobs, explicit hidden names, escaped names, and injected packages delegate. A linked external package keeps its logical workspace for its own check. A declaration-only import does not start discovery or consult membership. A cycle to the caller's alternate-config package does not delegate back to its default config.
+// @evidence contracts/testing.md#distinguishing-cases Manifest variants, extglobs, explicit hidden names, escaped names, and injected packages establish sibling ownership on one Program. A linked external package keeps its logical workspace and alias witness. A declaration-only import does not start discovery or consult membership. A cycle to the caller's alternate-config package keeps the cycled-back source in the consumer scope.
 // @evidence contracts/testing.md#execution-ownership Each subtest invokes RunCheckWithIO directly and reads its own observation file. The launcher and child checks are covered at the E2E boundary.
 func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -98,15 +98,15 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       // Every case consults the manifest, including the malformed one.
       assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), test.manifest)
       if test.delegate {
-        if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(sibling, test.packageManifest)); observed != "file" {
-          t.Fatalf("package manifest observation %q in %v", observed, result.WorkspaceInputs)
+        observedManifest := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(sibling, test.packageManifest))
+        if observedManifest != "file" && !strings.HasPrefix(observedManifest, "sha256:") {
+          t.Fatalf("package manifest observation %q in %v", observedManifest, result.WorkspaceInputs)
         }
-        expected := filepath.Join(realProjectPath(sibling), "tsconfig.json")
-        if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 1 || result.WorkspaceConfigs[0] != expected {
-          t.Fatalf("check status %d, workspace configs %v, want %s\n%s", status, result.WorkspaceConfigs, expected, stderr.String())
+        if observedConfig := workspaceInputObservation(result.WorkspaceInputs, siblingConfig); !strings.HasPrefix(observedConfig, "sha256:") {
+          t.Fatalf("sibling tsconfig observation %q in %v", observedConfig, result.WorkspaceInputs)
         }
-        if owner := filepath.Join(realProjectPath(root), "tsconfig.json"); result.WorkspaceOwner != owner {
-          t.Fatalf("workspace owner %q, want %q", result.WorkspaceOwner, owner)
+        if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" {
+          t.Fatalf("check status %d, workspace configs %v, owner %q, want 0/empty\n%s", status, result.WorkspaceConfigs, result.WorkspaceOwner, stderr.String())
         }
       } else if status != 2 || len(result.WorkspaceConfigs) != 0 || !strings.Contains(stderr.String(), "[no-var]") {
         t.Fatalf("check status %d, workspace configs %v, want consumer no-var\n%s", status, result.WorkspaceConfigs, stderr.String())
@@ -156,19 +156,17 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
     assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
 
-    expected := []string{
-      filepath.Join(realProjectPath(api), "tsconfig.json"),
-      filepath.Join(realProjectPath(filepath.Dir(depAlias)), filepath.Base(depAlias), "tsconfig.json"),
+    if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" {
+      t.Fatalf("check status %d, workspace configs %v, owner %q, want 0/empty\n%s", status, result.WorkspaceConfigs, result.WorkspaceOwner, stderr.String())
     }
-    slices.Sort(expected)
-    if status != 0 || stderr.Len() != 0 || !slices.Equal(result.WorkspaceConfigs, expected) {
-      t.Fatalf("check status %d, workspace configs %v, want %v\n%s", status, result.WorkspaceConfigs, expected, stderr.String())
+    if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(api, "tsconfig.json")); !strings.HasPrefix(observed, "sha256:") {
+      t.Fatalf("api tsconfig observation %q in %v", observed, result.WorkspaceInputs)
+    }
+    if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(depAlias, "tsconfig.json")); !strings.HasPrefix(observed, "sha256:") {
+      t.Fatalf("dep alias tsconfig observation %q in %v", observed, result.WorkspaceInputs)
     }
     if observed := workspaceInputObservation(result.WorkspaceInputs, depAlias); observed != "realpath:"+realProjectPath(dep) {
       t.Fatalf("linked member observation %q, want target %s", observed, dep)
-    }
-    if owner := filepath.Join(realProjectPath(root), "tsconfig.json"); result.WorkspaceOwner != owner {
-      t.Fatalf("workspace owner %q, want %q", result.WorkspaceOwner, owner)
     }
   })
 
@@ -212,9 +210,11 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       "--workspace-projects", "--check-observations-json", report,
     }, &stdout, &stderr)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
-    expected := []string{filepath.Join(realProjectPath(sibling), "tsconfig.json")}
-    if status != 0 || stderr.Len() != 0 || !slices.Equal(result.WorkspaceConfigs, expected) {
-      t.Fatalf("check status %d, workspace configs %v, want %v\n%s", status, result.WorkspaceConfigs, expected, stderr.String())
+    if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" {
+      t.Fatalf("check status %d, workspace configs %v, owner %q, want 0/empty\n%s", status, result.WorkspaceConfigs, result.WorkspaceOwner, stderr.String())
+    }
+    if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(sibling, "tsconfig.json")); !strings.HasPrefix(observed, "sha256:") {
+      t.Fatalf("sibling tsconfig observation %q in %v", observed, result.WorkspaceInputs)
     }
     assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
   })
@@ -285,15 +285,15 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
     assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
 
-    expected := []string{filepath.Join(realProjectPath(api), "tsconfig.json")}
-    if !slices.Equal(result.WorkspaceConfigs, expected) {
-      t.Fatalf("workspace configs %v, want %v\n%s", result.WorkspaceConfigs, expected, stderr.String())
+    if len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" {
+      t.Fatalf("workspace configs %v, owner %q, want empty\n%s", result.WorkspaceConfigs, result.WorkspaceOwner, stderr.String())
     }
-    if owner := filepath.Join(realProjectPath(root), "tsconfig.json"); result.WorkspaceOwner != owner {
-      t.Fatalf("workspace owner %q, want %q", result.WorkspaceOwner, owner)
+    if observed := workspaceInputObservation(result.WorkspaceInputs, filepath.Join(api, "tsconfig.json")); !strings.HasPrefix(observed, "sha256:") {
+      t.Fatalf("api tsconfig observation %q in %v", observed, result.WorkspaceInputs)
     }
-    // The sibling is delegated, while the caller's own cycled-back source stays
-    // in the consumer's lint scope and the unused default config is not checked.
+    // The sibling is handled in-process without @ttsc/lint, while the caller's
+    // own cycled-back source stays in the consumer's lint scope and the unused
+    // default config is not checked.
     if status != 2 || strings.Count(stderr.String(), "[no-var]") != 1 ||
       !strings.Contains(stderr.String(), "cycle.ts") ||
       strings.Contains(stderr.String(), "default-only") ||

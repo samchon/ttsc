@@ -46,18 +46,24 @@ const semanticConfigPathEnv = "TTSC_SEMANTIC_CONFIG_PATH"
 // program bundles the tsgo Program with the parsed config and an optional
 // standalone checker for project rules and contributor file rules.
 type program struct {
-  cwd              string
-  inputObserver    *inputObservationFS
-  inputReader      *projectInputReader
-  configInputs     []configDependencyFingerprint
-  workspaceConfigs []string
-  workspaceOwner   string
+  cwd                   string
+  inputObserver         *inputObservationFS
+  inputReader           *projectInputReader
+  configInputs          []configDependencyFingerprint
+  workspaceConfigs      []string
+  workspaceOwner        string
+  workspaceUnknownRules []string
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.
-  workspaceInputs map[string]string
-  discovery       *pnpmDiscovery
-  tsProgram       *shimcompiler.Program
-  parsed          *tsoptions.ParsedCommandLine
+  workspaceInputs  map[string]string
+  discovery        *pnpmDiscovery
+  siblingStates    map[string]*siblingLintState
+  reachedSiblings  map[string]struct{}
+  affectedFn       func() affectedFileSet
+  affectedComputed bool
+  affected         affectedFileSet
+  tsProgram        *shimcompiler.Program
+  parsed           *tsoptions.ParsedCommandLine
   // hosts builds every generation's compiler host and owns the content-mapper
   // processes those hosts share on the TypeScript 7.1 target; close releases it.
   hosts   *shimcompiler.ProjectHosts
@@ -569,6 +575,29 @@ func (p *program) runCycleOver(engine *Engine, files []*shimast.SourceFile) []*F
 // file contributor rules that need a checker, keep their serial walk and
 // shared standalone checker, including access to project-rule results.
 func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*Finding {
+  var results publicrule.ProjectResultReader
+  if p.projectCycle != nil {
+    results = p.projectCycle.results
+  }
+  affected := allFilesAffected()
+  if p.fileCache != nil && engine.hasTypeScopedRules {
+    affected = p.affectedFiles()
+  }
+  return p.runFileRulesFor(engine, files, p.cwd, results, p.fileCache, affected)
+}
+
+// runFileRulesFor executes engine's file rules over files anchored at
+// currentDirectory with the supplied project results, optional per-file cache,
+// and incremental affected-file set. Used by both the consumer and in-process
+// sibling workspace packages on the same single Program.
+func (p *program) runFileRulesFor(
+  engine *Engine,
+  files []*shimast.SourceFile,
+  currentDirectory string,
+  results publicrule.ProjectResultReader,
+  fileCache *residentFileLintCache,
+  affected affectedFileSet,
+) []*Finding {
   var borrow borrowFileChecker
   if p.tsProgram != nil && !p.borrowedChecker && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
     ctx := context.Background()
@@ -578,8 +607,49 @@ func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*F
   }
   serial := engine.serial || (p.tsProgram != nil && p.tsProgram.SingleThreaded()) || (borrow == nil && engine.needsTypeChecker)
   return engine.runFiles(files, func(file *shimast.SourceFile) []*Finding {
-    return engine.runFileWithCache(file, p.checker, borrow, p.projectCycle.results, p.cwd, p.fileCache)
+    return engine.runFileWithCache(file, p.checker, borrow, results, currentDirectory, fileCache, affected.contains(file))
   }, serial)
+}
+
+func (p *program) affectedFiles() affectedFileSet {
+  if p == nil || p.affectedFn == nil {
+    return allFilesAffected()
+  }
+  if !p.affectedComputed {
+    p.affected = p.affectedFn()
+    p.affectedComputed = true
+  }
+  return p.affected
+}
+
+// unknownRules returns the deduplicated, sorted union of consumer and
+// in-process sibling workspace unknown rule names for the latest lint cycle.
+func (p *program) unknownRules(engine *Engine) []string {
+  consumer := engine.UnknownRules()
+  if p == nil || len(p.workspaceUnknownRules) == 0 {
+    return consumer
+  }
+  if len(consumer) == 0 {
+    return p.workspaceUnknownRules
+  }
+  seen := make(map[string]struct{}, len(consumer)+len(p.workspaceUnknownRules))
+  out := make([]string, 0, len(consumer)+len(p.workspaceUnknownRules))
+  for _, name := range consumer {
+    if _, dup := seen[name]; dup {
+      continue
+    }
+    seen[name] = struct{}{}
+    out = append(out, name)
+  }
+  for _, name := range p.workspaceUnknownRules {
+    if _, dup := seen[name]; dup {
+      continue
+    }
+    seen[name] = struct{}{}
+    out = append(out, name)
+  }
+  slices.Sort(out)
+  return out
 }
 
 // close drops the standalone lint checker and stops the project's
@@ -658,15 +728,19 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   if !ok {
     return 0, 0, false
   }
+  hadChecker := p.checker != nil
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
       continue
     }
-    if p.applyChange(path) {
+    if p.applyChangeWithChecker(path, false) {
       updates++
     } else {
       loads++
     }
+  }
+  if hadChecker && p.checker == nil && p.tsProgram != nil {
+    p.checker, _ = shimchecker.NewChecker(p.tsProgram, nil)
   }
   return updates, loads, true
 }
@@ -684,6 +758,10 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
 // file name. A file whose disk text, read once more, equals the parsed text
 // keeps the generation and returns true.
 func (p *program) applyChange(absPath string) bool {
+  return p.applyChangeWithChecker(absPath, true)
+}
+
+func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
   }
@@ -729,7 +807,11 @@ func (p *program) applyChange(absPath string) bool {
       delete(p.physicalPaths, absoluteProjectPath(p.cwd, string(name)))
     }
     if p.checker != nil {
-      p.checker, _ = shimchecker.NewChecker(newProg, nil)
+      if rebuildChecker {
+        p.checker, _ = shimchecker.NewChecker(newProg, nil)
+      } else {
+        p.checker = nil
+      }
     }
   }
   // The prior cycle described the pre-edit Program; drop it so the next verb
@@ -797,12 +879,23 @@ func (p *program) userSourceFiles() []*shimast.SourceFile {
   return out
 }
 
-// workspaceLintSourceFiles delegates only implicit workspace implementation files.
-// The consumer's explicit roots, including declarations and JavaScript,
-// still use its own config even when their directory belongs to a sibling.
-func (p *program) workspaceLintSourceFiles(skipImplicit func(string, bool) bool) []*shimast.SourceFile {
+type workspaceSourcePartition struct {
+  consumer []*shimast.SourceFile
+  siblings map[string][]*shimast.SourceFile
+}
+
+// partitionWorkspaceLintSources splits the Program's lintable sources into the
+// consumer's own scope and per-sibling workspace buckets (keyed by sibling
+// config path). The consumer's explicit roots, including declarations and
+// JavaScript, always stay in consumer even when their directory belongs to a
+// sibling. Implicit third-party node_modules sources are skipped.
+func (p *program) partitionWorkspaceLintSources(
+  assignImplicit func(physical string, caseSensitive bool) (ownerConfig string, skip bool),
+) workspaceSourcePartition {
   roots := p.projectSourceFileNames()
-  out := make([]*shimast.SourceFile, 0)
+  part := workspaceSourcePartition{
+    consumer: make([]*shimast.SourceFile, 0),
+  }
   caseSensitive := p.tsProgram.UseCaseSensitiveFileNames()
   for _, f := range p.tsProgram.SourceFiles() {
     if f == nil {
@@ -811,25 +904,39 @@ func (p *program) workspaceLintSourceFiles(skipImplicit func(string, bool) bool)
     name := string(f.FileName())
     if bundled.IsBundled(name) {
       if _, ok := roots[name]; ok {
-        out = append(out, f)
+        part.consumer = append(part.consumer, f)
       }
       continue
     }
     absolute := absoluteProjectPath(p.cwd, name)
     if _, ok := roots[filepath.ToSlash(absolute)]; ok {
-      out = append(out, f)
+      part.consumer = append(part.consumer, f)
       continue
     }
     if !isLintSourceFileName(name) {
       continue
     }
     physical := p.resolvePhysicalPath(absolute)
-    if _, ok := roots[filepath.ToSlash(physical)]; ok ||
-      (isImportedLintSourceFile(f) && !skipImplicit(physical, caseSensitive)) {
-      out = append(out, f)
+    if _, ok := roots[filepath.ToSlash(physical)]; ok {
+      part.consumer = append(part.consumer, f)
+      continue
+    }
+    if !isImportedLintSourceFile(f) {
+      continue
+    }
+    ownerConfig, skip := assignImplicit(physical, caseSensitive)
+    if !skip {
+      part.consumer = append(part.consumer, f)
+      continue
+    }
+    if ownerConfig != "" {
+      if part.siblings == nil {
+        part.siblings = make(map[string][]*shimast.SourceFile)
+      }
+      part.siblings[ownerConfig] = append(part.siblings[ownerConfig], f)
     }
   }
-  return out
+  return part
 }
 
 // hasNodeModulesDirectory recognizes an installation directory by path

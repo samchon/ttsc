@@ -62,8 +62,8 @@ type LoadedProgramCheckObservations struct {
 // @evidence contracts/common.md#meaningful-documentation The prose describes initialization, ownership, serialization and release.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
-// @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure file findings require the same source and engine.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Only current files, one rule selection and one workspace discovery survive. No compiler or checker lease is owned here.
+// @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Per-sibling state follows the same rules.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only live SourceFiles, the current dependency graph, one consumer rule selection, currently reached sibling states and one workspace discovery survive. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
   rules            residentRuleCache
@@ -73,21 +73,73 @@ type LoadedProgramCheckState struct {
   engineCwd        string
   engineBuilds     int
   fileCache        residentFileLintCache
+  siblings         map[string]*siblingLintState
+  graph            *residentProgramGraph
+  lastParsed       *tsoptions.ParsedCommandLine
 }
 
-func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine) {
+func (s *LoadedProgramCheckState) clearResidentLintState() {
+  for key, sibling := range s.siblings {
+    sibling.clear()
+    delete(s.siblings, key)
+  }
+  s.siblings = nil
+  if s.graph != nil {
+    s.graph.reset()
+  }
+  s.lastParsed = nil
+}
+
+func (s *LoadedProgramCheckState) invalidateTypeState() {
+  s.fileCache.invalidateTypeFindings()
+  for _, sibling := range s.siblings {
+    sibling.invalidateTypeFindings()
+  }
+  if s.graph != nil {
+    s.graph.reset()
+  }
+}
+
+func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine, structureReused bool) {
   if s.discovery == nil {
     s.discovery = &pnpmDiscovery{}
   }
+  if s.siblings == nil {
+    s.siblings = make(map[string]*siblingLintState)
+  }
+  if s.graph == nil {
+    s.graph = &residentProgramGraph{}
+  }
   prog.discovery = s.discovery
+  prog.siblingStates = s.siblings
+  prog.reachedSiblings = nil
   s.fileCache.prepare(engine, prog.cwd)
   prog.fileCache = &s.fileCache
+  prog.affectedComputed = false
+  prog.affected = affectedFileSet{}
+  prog.affectedFn = func() affectedFileSet {
+    return s.graph.update(prog.tsProgram, structureReused)
+  }
 }
 
 func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
+  live := prog.tsProgram.SourceFiles()
+  s.fileCache.prune(live)
+  for config, sibling := range s.siblings {
+    if _, reached := prog.reachedSiblings[config]; !reached {
+      sibling.clear()
+      delete(s.siblings, config)
+      continue
+    }
+    sibling.prune(live)
+  }
   prog.fileCache = nil
   prog.discovery = nil
-  s.fileCache.prune(prog.tsProgram.SourceFiles())
+  prog.siblingStates = nil
+  prog.reachedSiblings = nil
+  prog.affectedFn = nil
+  prog.affectedComputed = false
+  prog.affected = affectedFileSet{}
 }
 
 // CheckLoadedProgram runs the lint part of check on an existing generation.
@@ -101,8 +153,8 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the required lease, compatible inputs and effect boundary.
 // @evidence contracts/portability.md#os-neutral-implementation The existing argument parser, project identity and runtime filesystem choose paths and workspace boundaries.
 // @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
-// @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated engine, pure file results and workspace membership without extending the lease.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A fresh input reader records only the current call. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
+// @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated consumer and sibling engines, pure AST and unaffected type-scoped file results, whole-sibling results and workspace membership without extending the lease.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fresh input reader records only the current call; unreached sibling states and dropped SourceFiles are pruned on return. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
 func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string) (LoadedProgramCheck, error) {
   opts, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
   if err != nil {
@@ -126,12 +178,18 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
   }
   prog.recordRuleConfigInputs(engine.config)
-  s.prepareLintCycle(prog, engine)
+  if s.lastParsed != nil && s.lastParsed != parsed {
+    // A new ParsedCommandLine may carry different CompilerOptions; keep
+    // pure-AST entries warm while refreshing type-scoped findings.
+    s.invalidateTypeState()
+  }
+  s.lastParsed = parsed
+  s.prepareLintCycle(prog, engine, false)
   defer s.finishLintCycle(prog)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),
-    UnknownRules:     engine.UnknownRules(),
+    UnknownRules:     prog.unknownRules(engine),
     WorkspaceOwner:   prog.workspaceOwner,
     WorkspaceConfigs: prog.workspaceConfigs,
     WorkspaceInputs:  prog.workspaceInputs,
