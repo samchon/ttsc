@@ -1,6 +1,8 @@
 package evidence
 
 import (
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
   "github.com/samchon/ttsc/packages/lint/rule"
@@ -50,6 +52,8 @@ func (reviewRule) VisitsDeclarationFiles() bool { return false }
 // review — and per-directory scoping belongs in the outer `files` setting.
 func (reviewRule) AcceptsTtscLintOptions() bool { return false }
 
+func (reviewRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
+
 func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
@@ -57,8 +61,22 @@ func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
   if node.Kind != shimast.KindSourceFile {
     return
   }
+  if fileRuleCache.isReviewClean(ctx.File) {
+    return
+  }
+  content := ctx.File.Text()
+  if !strings.Contains(content, "@evidence") && !strings.Contains(content, "@link") {
+    fileRuleCache.markReviewClean(ctx.File)
+    return
+  }
+  reported := false
   for _, host := range documentedHosts(ctx.File) {
-    judgeReviewedHost(ctx, host)
+    if judgeReviewedHost(ctx, host) {
+      reported = true
+    }
+  }
+  if !reported {
+    fileRuleCache.markReviewClean(ctx.File)
   }
 }
 
@@ -72,7 +90,8 @@ func init() { rule.Register(reviewRule{}) }
 // its declarations and so may the review that answers it. Judging declarations
 // instead would demand a review on the half that happens to carry the tag,
 // which is placement the graph itself calls not worth a diagnostic.
-func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
+func judgeReviewedHost(ctx *rule.Context, host documentedHost) bool {
+  reported := false
   cited, reviewed := readHostTags(ctx.File, host)
   for _, key := range cited.order {
     if reviewed.byKey[key] != nil {
@@ -83,6 +102,7 @@ func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
     // reviewed with `@evidenceReview` stays unreviewed, so telling its author to
     // write that tag would send them into the one mistake this split exists to
     // prevent.
+    reported = true
     ctx.Report(
       host.Node,
       "Unreviewed @"+string(unreviewed.tag)+" for '"+displayTarget(unreviewed.target)+"' on "+host.describe()+
@@ -97,6 +117,7 @@ func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
     // orphan repair — "correct the target to match a citation" — is the
     // malformed one restated.
     if review.Target == "" {
+      reported = true
       ctx.Report(
         host.Node,
         "Malformed "+review.marker()+" on "+host.describe()+
@@ -105,6 +126,7 @@ func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
       continue
     }
     if review.Description == "" {
+      reported = true
       ctx.Report(
         host.Node,
         "Malformed "+review.marker()+" for '"+displayTarget(review.Target)+"' on "+host.describe()+
@@ -121,6 +143,7 @@ func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
     // the wrong question. Saying only "this identity cites no such target" would
     // send them looking for a typo that is not there.
     if other, found := cited.byKey[reviewKey(otherTag(review.Reviews), review.Target)]; found {
+      reported = true
       ctx.Report(
         host.Node,
         "Mismatched "+review.marker()+" for '"+displayTarget(review.Target)+"' on "+host.describe()+
@@ -131,6 +154,7 @@ func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
       )
       continue
     }
+    reported = true
     ctx.Report(
       host.Node,
       "Orphan "+review.marker()+" for '"+displayTarget(review.Target)+"' on "+host.describe()+
@@ -138,12 +162,14 @@ func judgeReviewedHost(ctx *rule.Context, host documentedHost) {
     )
   }
   for _, duplicate := range reviewed.duplicated {
+    reported = true
     ctx.Report(
       host.Node,
       "Duplicate "+reviewMarkerFor(duplicate.tag)+" for '"+displayTarget(duplicate.target)+"' on "+host.describe()+
         ": one acknowledgement is verified once. Keep the review that states what was checked and remove the other.",
     )
   }
+  return reported
 }
 
 // reviewExample shows the shape of a check that answers this tag's question.

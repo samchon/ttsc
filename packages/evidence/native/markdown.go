@@ -871,6 +871,8 @@ func scanMarkdownInventory(
     }
   }
   assignMarkdownDigests(inventory, content, lines, digestHostIDAtLine, commentSpans)
+  inventory.SemanticHash = computeInventorySemanticHash(inventory)
+  inventory.HasSemanticHash = true
   return inventory, problems
 }
 

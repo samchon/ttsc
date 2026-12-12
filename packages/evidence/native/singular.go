@@ -32,11 +32,16 @@ func (singularRule) VisitsDeclarationFiles() bool { return false }
 
 func (singularRule) AcceptsTtscLintOptions() bool { return false }
 
+func (singularRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
+
 func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
   if node.Kind != shimast.KindSourceFile {
+    return
+  }
+  if fileRuleCache.isSingularClean(ctx.File) {
     return
   }
   surface := collectPublicSurface(ctx.File)
@@ -63,17 +68,20 @@ func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   if len(surface.Identities) == 0 {
+    fileRuleCache.markSingularClean(ctx.File)
     return
   }
 
   base, extension := splitModuleBaseName(string(ctx.File.FileName()))
   if base == "index" {
+    fileRuleCache.markSingularClean(ctx.File)
     return
   }
   identity := surface.Identities[0]
   names := identity.matchable()
   for _, name := range names {
     if name == base {
+      fileRuleCache.markSingularClean(ctx.File)
       return
     }
   }
