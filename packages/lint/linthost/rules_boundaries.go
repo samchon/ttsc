@@ -407,7 +407,7 @@ func resolveBoundaryImportCached(ctx *Context, sourceFileName, specifier string)
     }
   }
   base := filepath.Dir(sourceFileName)
-  target := filepath.Clean(filepath.Join(base, filepath.FromSlash(specifier)))
+  target := filepath.Join(base, filepath.FromSlash(specifier))
   var result boundaryResolvedImport
   if cached, ok := ctx.cycleValue(boundaryTargetResolveKey{target: target}); ok {
     result = cached.(boundaryResolvedImport)
@@ -432,7 +432,9 @@ func classifyBoundaryFileCached(ctx *Context, compiled compiledBoundaryElements,
   } else if wd, err := os.Getwd(); err == nil {
     cwd = wd
   }
-  key := boundaryClassifyKey{cwd: cwd, elementsKey: compiled.key, fileName: fileName}
+  // The compiler uses slashes while import probes return native paths. Keep
+  // one classification for both without folding case or POSIX backslashes.
+  key := boundaryClassifyKey{cwd: cwd, elementsKey: compiled.key, fileName: filepath.ToSlash(fileName)}
   return boundaryClassifyCache.getOrCompute(key, func() *boundaryFile {
     return classifyBoundaryFileCompiled(fileName, cwd, compiled.elements)
   })
@@ -672,15 +674,6 @@ func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string)
 
 var boundaryImportExtensions = [...]string{
   ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
-}
-
-func resolveBoundaryImport(sourceFileName, specifier string) (string, bool) {
-  if !isRelativeBoundarySpecifier(specifier) {
-    return "", false
-  }
-  base := filepath.Dir(sourceFileName)
-  target := filepath.Clean(filepath.Join(base, filepath.FromSlash(specifier)))
-  return resolveBoundaryTarget(target)
 }
 
 func resolveBoundaryTarget(target string) (string, bool) {

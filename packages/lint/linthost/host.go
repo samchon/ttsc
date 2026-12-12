@@ -15,8 +15,10 @@ import (
   "fmt"
   "os"
   "path/filepath"
+  "runtime"
   "slices"
   "strings"
+  "sync"
   "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -676,9 +678,16 @@ func (p *program) close() {
   p.hosts = nil
 }
 
+func (p *program) initPhysicalPaths(size int) {
+  p.physicalPaths = make(map[string]string, size)
+  if p.cycleMemo != nil {
+    p.cycleMemo.freshPhysicalPaths = p.physicalPaths
+  }
+}
+
 func (p *program) resolvePhysicalPath(absolute string) string {
   if p.physicalPaths == nil {
-    p.physicalPaths = make(map[string]string)
+    p.initPhysicalPaths(0)
   }
   if resolved, ok := p.physicalPaths[absolute]; ok {
     return resolved
@@ -891,6 +900,45 @@ type workspaceSourcePartition struct {
   siblings map[string][]*shimast.SourceFile
 }
 
+// prepareWorkspacePaths overlaps independent filesystem walks only on a cold
+// partition. Each lane owns its result slots. The caller publishes the index
+// after the walks finish and still assigns ownership in Program order.
+func (p *program) prepareWorkspacePaths() {
+  if p.physicalPaths != nil || p.tsProgram.SingleThreaded() {
+    return
+  }
+  files := p.tsProgram.SourceFiles()
+  lanes := min(runtime.GOMAXPROCS(0), 8, len(files)/128)
+  if lanes < 2 {
+    return
+  }
+  paths := make([]struct{ absolute, physical string }, len(files))
+  var group sync.WaitGroup
+  for lane := range lanes {
+    group.Go(func() {
+      for i := lane; i < len(files); i += lanes {
+        if files[i] == nil {
+          continue
+        }
+        name := string(files[i].FileName())
+        if bundled.IsBundled(name) || !isLintSourceFileName(name) {
+          continue
+        }
+        absolute := absoluteProjectPath(p.cwd, name)
+        paths[i].absolute = absolute
+        paths[i].physical = realProjectPath(absolute)
+      }
+    })
+  }
+  group.Wait()
+  p.initPhysicalPaths(len(paths))
+  for _, entry := range paths {
+    if entry.absolute != "" {
+      p.physicalPaths[entry.absolute] = entry.physical
+    }
+  }
+}
+
 // partitionWorkspaceLintSources splits the Program's lintable sources into the
 // consumer's own scope and per-sibling workspace buckets (keyed by sibling
 // config path). The consumer's explicit roots, including declarations and
@@ -899,6 +947,7 @@ type workspaceSourcePartition struct {
 func (p *program) partitionWorkspaceLintSources(
   assignImplicit func(physical string, caseSensitive bool) (ownerConfig string, skip bool),
 ) workspaceSourcePartition {
+  p.prepareWorkspacePaths()
   roots := p.projectSourceFileNames()
   part := workspaceSourcePartition{
     consumer: make([]*shimast.SourceFile, 0),
@@ -949,8 +998,10 @@ func (p *program) partitionWorkspaceLintSources(
 // hasNodeModulesDirectory recognizes an installation directory by path
 // component, using the active compiler filesystem's case policy.
 func hasNodeModulesDirectory(name string, caseSensitive bool) bool {
-  for dir := filepath.Dir(name); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-    component := filepath.Base(dir)
+  // Dir cleans native separators once. A UNC share belongs to the volume,
+  // outside the directory components that identify an installation.
+  dir := filepath.Dir(name)
+  for component := range strings.SplitSeq(dir[len(filepath.VolumeName(dir)):], string(filepath.Separator)) {
     if component == "node_modules" || (!caseSensitive && strings.EqualFold(component, "node_modules")) {
       return true
     }

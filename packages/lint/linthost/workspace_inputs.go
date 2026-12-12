@@ -67,6 +67,10 @@ func (c *consultedWorkspaceInputs) Stat(name string) (os.FileInfo, error) {
 }
 
 func (c *consultedWorkspaceInputs) record(name string, observation string, read bool) {
+  c.recordWithPhysical(name, observation, read, "")
+}
+
+func (c *consultedWorkspaceInputs) recordWithPhysical(name, observation string, read bool, physical string) {
   absolute, err := filepath.Abs(name)
   if err != nil {
     return
@@ -77,7 +81,10 @@ func (c *consultedWorkspaceInputs) record(name string, observation string, read 
   }
   c.observed[key] = observation
   if read && strings.HasPrefix(observation, "sha256:") {
-    if physical := realProjectPath(key); physical != key {
+    if physical == "" {
+      physical = realProjectPath(key)
+    }
+    if physical != key {
       existing := c.observed[physical]
       if !strings.HasPrefix(existing, "entries:") && !strings.HasPrefix(existing, "realpath:") {
         c.observed[physical] = observation

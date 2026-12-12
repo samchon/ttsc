@@ -296,20 +296,26 @@ func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolv
   }
   state := ruleConfigState(resolver)
   for _, dep := range state.dependencies {
-    switch dep.Kind {
-    case configDependencyFile:
-      if len(dep.Digest) == 64 {
-        consulted.record(dep.Path, "sha256:"+dep.Digest, true)
-      }
-    case configDependencyOptionalFile:
+    if dep.Kind == configDependencyOptionalFile {
       switch {
       case dep.Digest == missingOptionalWorkspaceDigest:
         consulted.record(dep.Path, "missing", false)
+        continue
       case dep.Digest == observedDirectoryDigest:
         consulted.record(dep.Path, "directory", false)
-      case len(dep.Digest) == 64:
-        consulted.record(dep.Path, "sha256:"+dep.Digest, true)
+        continue
       }
+    } else if dep.Kind != configDependencyFile {
+      continue
+    }
+    if len(dep.Digest) == 64 {
+      // Bind the digest to the target consumed by the config loader, even
+      // if a directory link moved before the watch response was assembled.
+      physical := ""
+      if dep.IdentityStable && dep.Realpath != nil && filepath.IsAbs(*dep.Realpath) {
+        physical = filepath.Clean(*dep.Realpath)
+      }
+      consulted.recordWithPhysical(dep.Path, "sha256:"+dep.Digest, true, physical)
     }
   }
 }
