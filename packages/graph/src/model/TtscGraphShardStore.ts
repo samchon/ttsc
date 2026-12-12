@@ -427,7 +427,22 @@ function assertShardKey(key: string): void {
 }
 
 function compareText(left: string, right: string): number {
-  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
+  if (left === right) return 0;
+  const min = left.length < right.length ? left.length : right.length;
+  for (let i = 0; i < min; i++) {
+    const a = left.charCodeAt(i);
+    const b = right.charCodeAt(i);
+    if (a !== b) {
+      // UTF-8 byte order matches UTF-16 code unit order below the surrogate
+      // range, and neither code unit can complete a preceding high surrogate.
+      if (a < 0xd800 && b < 0xd800) return a < b ? -1 : 1;
+      return Buffer.compare(
+        Buffer.from(left, "utf8"),
+        Buffer.from(right, "utf8"),
+      );
+    }
+  }
+  return left.length < right.length ? -1 : 1;
 }
 
 function goJSON(value: unknown): string {

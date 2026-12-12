@@ -566,15 +566,17 @@ func transformInputObservationCompatible(observation TransformInputObservation) 
   return true
 }
 
-// predicateProof returns every compatible compiler filesystem constraint for
-// path without collapsing different predicates into a guessed object kind.
-func (fs *inputObservationFS) predicateProof(path string) (TransformInputObservation, inputProofFailure) {
+// observationSnapshot returns the predicate proof, any sticky failure, and
+// whether AccessibleEntries was recorded (including on a failed entry) in a
+// single mutex acquisition and path canonicalization.
+func (fs *inputObservationFS) observationSnapshot(path string) (TransformInputObservation, inputProofFailure, bool) {
   key := fs.observationKey(path)
   if key == "" {
-    return TransformInputObservation{}, inputProofInvalidPath
+    return TransformInputObservation{}, inputProofInvalidPath, false
   }
   fs.mu.Lock()
   observation, found := fs.observations[key]
+  hasAccessibleEntries := found && observation.proof.AccessibleEntries != nil
   // TypeScript-Go can probe a lexical symlink candidate and then read the
   // selected source by its physical filename. Reuse that exact observed read
   // for the alias instead of issuing an eager duplicate read from FileExists.
@@ -588,12 +590,19 @@ func (fs *inputObservationFS) predicateProof(path string) (TransformInputObserva
   }
   fs.mu.Unlock()
   if !found {
-    return TransformInputObservation{}, inputProofUnobserved
+    return TransformInputObservation{}, inputProofUnobserved, false
   }
   if observation.failure != "" {
-    return TransformInputObservation{}, observation.failure
+    return TransformInputObservation{}, observation.failure, hasAccessibleEntries
   }
-  return observation.proof, ""
+  return observation.proof, "", hasAccessibleEntries
+}
+
+// predicateProof returns every compatible compiler filesystem constraint for
+// path without collapsing different predicates into a guessed object kind.
+func (fs *inputObservationFS) predicateProof(path string) (TransformInputObservation, inputProofFailure) {
+  proof, failure, _ := fs.observationSnapshot(path)
+  return proof, failure
 }
 
 // proof returns a stable compiler-time state. A nil hash/realpath with an empty
@@ -604,6 +613,10 @@ func (fs *inputObservationFS) proof(path string) (hash, realpath *string, failur
   if failure != "" {
     return nil, nil, failure
   }
+  return legacyProofFromObservation(observation)
+}
+
+func legacyProofFromObservation(observation TransformInputObservation) (hash, realpath *string, failure inputProofFailure) {
   if observation.ReadFile != nil && observation.ReadFile.OK {
     if observation.Realpath == nil || !observation.Realpath.OK {
       return nil, nil, inputProofRealpathUnavailable

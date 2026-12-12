@@ -159,7 +159,7 @@ func adjustInlineSourceMap(text string, dropLines int) (string, bool) {
 // @evidence contracts/common.md#clear-and-simple-design JSON extraction, source eligibility, segment shifting, and embedded-content trimming are separate helpers.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Delta accumulators track decoded source positions even for dropped mappings, avoiding a constant encoded-delta patch that corrupts later segments.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state leading-line limitations, exact-correction alternatives, and single-application behavior following the documentation skill.
-// @evidence contracts/performance.md#efficient-algorithms JSON decoding/serialization scans map bytes; mapping line/segment splits and VLQ decoding/encoding process mapping text, while source masks scan filename bytes and optional content trimming processes embedded-source text. These invocation-local arrays and output buffers scale with those inputs; one segment pass maintains separate input/output delta accumulators instead of rescanning earlier segments.
+// @evidence contracts/performance.md#efficient-algorithms JSON decoding/serialization scans map bytes; a single-pass streaming scan decodes and re-encodes VLQ segments directly into an output builder using fixed-size stack buffers and table lookups, while source masks scan filename bytes and optional content trimming processes embedded-source text. Output buffers and source arrays scale linearly with those inputs, and separate input/output delta accumulators avoid rescanning earlier segments.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A map correction owns no cross-request cache or shared computation coordinator.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Decoded JSON and segment buffers are invocation-local without a retained cache or external handle.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation AdjustSourceMapForPreamble computes from its arguments only; it opens no file, builds no path and calls no platform or process API.
@@ -287,85 +287,128 @@ func shiftMappingSources(mappings string, dropLines int, mask []bool) (string, b
     return mask == nil || index < 0 || index >= len(mask) || mask[index]
   }
 
-  lines := strings.Split(mappings, ";")
-  outLines := make([]string, len(lines))
-  for li, line := range lines {
-    if line == "" {
-      outLines[li] = ""
-      continue
+  var out strings.Builder
+  out.Grow(len(mappings))
+  var fields [5]int
+  lineStart := 0
+  for lineIdx := 0; ; lineIdx++ {
+    semi := strings.IndexByte(mappings[lineStart:], ';')
+    var line string
+    if semi < 0 {
+      line = mappings[lineStart:]
+    } else {
+      line = mappings[lineStart : lineStart+semi]
     }
-    var genCol int    // resets each generated line (decode)
-    var outGenCol int // resets each generated line (encode)
-    segments := strings.Split(line, ",")
-    kept := make([]string, 0, len(segments))
-    for _, seg := range segments {
-      if seg == "" {
-        continue
-      }
-      fields := decodeVLQ(seg)
-      if len(fields) == 0 {
-        continue
-      }
-      genCol += fields[0]
-      if len(fields) < 4 {
-        // Generated-column-only segment: no source position to shift. Keep it,
-        // encoding the genCol delta against the running output genCol.
-        kept = append(kept, encodeVLQ([]int{genCol - outGenCol}))
-        outGenCol = genCol
-        continue
-      }
-      srcIdx += fields[1]
-      srcLine += fields[2]
-      srcCol += fields[3]
-      hasName := len(fields) >= 5
-      if hasName {
-        nameIdx += fields[4]
-      }
-      newSrcLine := srcLine
-      if shiftable(srcIdx) {
-        if srcLine < dropLines {
-          // Inside the injected preamble region: drop the mapping. The decode
-          // cumulants already advanced above, so deltas for later kept segments
-          // stay correct relative to the real source position.
-          changed = true
-          continue
+    if lineIdx > 0 {
+      out.WriteByte(';')
+    }
+    if line != "" {
+      var genCol int    // resets each generated line (decode)
+      var outGenCol int // resets each generated line (encode)
+      wroteSeg := false
+      segStart := 0
+      for {
+        comma := strings.IndexByte(line[segStart:], ',')
+        var seg string
+        if comma < 0 {
+          seg = line[segStart:]
+        } else {
+          seg = line[segStart : segStart+comma]
         }
-        newSrcLine = srcLine - dropLines
-        changed = changed || newSrcLine != srcLine
+        if seg != "" {
+          count, ok := decodeVLQInto(seg, &fields)
+          if ok && count > 0 {
+            genCol += fields[0]
+            if count < 4 {
+              // Generated-column-only segment: no source position to shift. Keep it,
+              // encoding the genCol delta against the running output genCol.
+              if wroteSeg {
+                out.WriteByte(',')
+              }
+              appendVLQValue(&out, genCol-outGenCol)
+              wroteSeg = true
+              outGenCol = genCol
+            } else {
+              srcIdx += fields[1]
+              srcLine += fields[2]
+              srcCol += fields[3]
+              hasName := count >= 5
+              if hasName {
+                nameIdx += fields[4]
+              }
+              newSrcLine := srcLine
+              drop := false
+              if shiftable(srcIdx) {
+                if srcLine < dropLines {
+                  // Inside the injected preamble region: drop the mapping. The decode
+                  // cumulants already advanced above, so deltas for later kept segments
+                  // stay correct relative to the real source position.
+                  changed = true
+                  drop = true
+                } else {
+                  newSrcLine = srcLine - dropLines
+                  changed = changed || newSrcLine != srcLine
+                }
+              }
+              if !drop {
+                if wroteSeg {
+                  out.WriteByte(',')
+                }
+                appendVLQValue(&out, genCol-outGenCol)
+                appendVLQValue(&out, srcIdx-outSrcIdx)
+                appendVLQValue(&out, newSrcLine-outSrcLine)
+                appendVLQValue(&out, srcCol-outSrcCol)
+                if hasName {
+                  appendVLQValue(&out, nameIdx-outNameIdx)
+                  outNameIdx = nameIdx
+                }
+                wroteSeg = true
+                outGenCol = genCol
+                outSrcIdx = srcIdx
+                outSrcLine = newSrcLine
+                outSrcCol = srcCol
+              }
+            }
+          }
+        }
+        if comma < 0 {
+          break
+        }
+        segStart += comma + 1
       }
-      out := []int{
-        genCol - outGenCol,
-        srcIdx - outSrcIdx,
-        newSrcLine - outSrcLine,
-        srcCol - outSrcCol,
-      }
-      if hasName {
-        out = append(out, nameIdx-outNameIdx)
-        outNameIdx = nameIdx
-      }
-      kept = append(kept, encodeVLQ(out))
-      outGenCol = genCol
-      outSrcIdx = srcIdx
-      outSrcLine = newSrcLine
-      outSrcCol = srcCol
     }
-    outLines[li] = strings.Join(kept, ",")
+    if semi < 0 {
+      break
+    }
+    lineStart += semi + 1
   }
-  return strings.Join(outLines, ";"), changed
+  return out.String(), changed
 }
 
 const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-// decodeVLQ decodes a Base64 VLQ-encoded source-map segment into its signed
-// integer fields.
-func decodeVLQ(segment string) []int {
-  var out []int
+var base64DecodeTable = func() [256]int8 {
+  var table [256]int8
+  for i := range table {
+    table[i] = -1
+  }
+  for i := 0; i < len(base64Chars); i++ {
+    table[base64Chars[i]] = int8(i)
+  }
+  return table
+}()
+
+// decodeVLQInto decodes a Base64 VLQ-encoded source-map segment into buf
+// without heap allocation. Returns total decoded field count (at most 5 are
+// written into buf) and whether every byte was a valid Base64 VLQ digit.
+func decodeVLQInto(segment string, buf *[5]int) (int, bool) {
+  count := 0
   shift := 0
   value := 0
   for i := 0; i < len(segment); i++ {
-    digit := strings.IndexByte(base64Chars, segment[i])
+    digit := int(base64DecodeTable[segment[i]])
     if digit < 0 {
-      return nil
+      return 0, false
     }
     cont := digit&32 != 0
     value += (digit & 31) << shift
@@ -378,34 +421,33 @@ func decodeVLQ(segment string) []int {
     if negative {
       value = -value
     }
-    out = append(out, value)
+    if count < len(buf) {
+      buf[count] = value
+    }
+    count++
     shift = 0
     value = 0
   }
-  return out
+  return count, true
 }
 
-// encodeVLQ encodes signed integer fields as a Base64 VLQ source-map segment.
-func encodeVLQ(fields []int) string {
-  var b strings.Builder
-  for _, field := range fields {
-    var value int
-    if field < 0 {
-      value = (-field << 1) | 1
-    } else {
-      value = field << 1
+// appendVLQValue encodes one signed integer as Base64 VLQ directly into b.
+func appendVLQValue(b *strings.Builder, field int) {
+  var value int
+  if field < 0 {
+    value = (-field << 1) | 1
+  } else {
+    value = field << 1
+  }
+  for {
+    digit := value & 31
+    value >>= 5
+    if value > 0 {
+      digit |= 32
     }
-    for {
-      digit := value & 31
-      value >>= 5
-      if value > 0 {
-        digit |= 32
-      }
-      b.WriteByte(base64Chars[digit])
-      if value == 0 {
-        break
-      }
+    b.WriteByte(base64Chars[digit])
+    if value == 0 {
+      return
     }
   }
-  return b.String()
 }

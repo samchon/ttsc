@@ -25,7 +25,7 @@ import (
 type pluginEmitHost struct {
   program         *shimcompiler.Program
   checker         *shimchecker.Checker
-  originalMembers map[*shimast.Node]struct{}
+  originalMembers *originalMemberIndex
 }
 
 func (h *pluginEmitHost) Options() *shimcore.CompilerOptions { return h.program.Options() }
@@ -43,6 +43,63 @@ func (h *pluginEmitHost) GetEmitModuleFormatOfFile(file shimast.HasFileName) shi
   return h.program.GetEmitModuleFormatOfFile(file)
 }
 
+// originalMemberIndex tracks original PropertyAccessExpression and
+// ElementAccessExpression pointers from the Program's input ASTs. Non-declaration
+// sources are indexed upfront before any plugin transform runs (because a
+// transform may mutate them in place), while immutable declaration files (.d.ts
+// and bundled libs) are indexed lazily only if a queried node belongs to one.
+type originalMemberIndex struct {
+  members      map[*shimast.Node]struct{}
+  declFiles    map[*shimast.SourceFile]struct{}
+  indexedDecls map[*shimast.SourceFile]struct{}
+}
+
+func newOriginalMemberIndex(files []*shimast.SourceFile) *originalMemberIndex {
+  index := &originalMemberIndex{
+    members:   make(map[*shimast.Node]struct{}),
+    declFiles: make(map[*shimast.SourceFile]struct{}),
+  }
+  for _, sf := range files {
+    if sf == nil {
+      continue
+    }
+    if sf.IsDeclarationFile {
+      index.declFiles[sf] = struct{}{}
+      continue
+    }
+    collectOriginalMembers(sf.AsNode(), index.members)
+  }
+  return index
+}
+
+func (index *originalMemberIndex) contains(node *shimast.Node) bool {
+  if index == nil || node == nil {
+    return false
+  }
+  if _, original := index.members[node]; original {
+    return true
+  }
+  if len(index.declFiles) == 0 {
+    return false
+  }
+  sf := shimast.GetSourceFileOfNode(node)
+  if sf == nil || !sf.IsDeclarationFile {
+    return false
+  }
+  if _, inProgram := index.declFiles[sf]; !inProgram {
+    return false
+  }
+  if index.indexedDecls == nil {
+    index.indexedDecls = make(map[*shimast.SourceFile]struct{})
+  }
+  if _, indexed := index.indexedDecls[sf]; !indexed {
+    index.indexedDecls[sf] = struct{}{}
+    collectOriginalMembers(sf.AsNode(), index.members)
+  }
+  _, original := index.members[node]
+  return original
+}
+
 // guardedEmitResolver only resolves member accesses from the program's input
 // trees. ParseNode follows original links but trusts the synthesized flag:
 // standalone factories leave it clear, even on generated nodes with copied
@@ -50,24 +107,26 @@ func (h *pluginEmitHost) GetEmitModuleFormatOfFile(file shimast.HasFileName) shi
 // lookup from recording diagnostics on a parameter the binder never saw.
 type guardedEmitResolver struct {
   shimprinter.EmitResolver
-  originalMembers map[*shimast.Node]struct{}
+  originalMembers *originalMemberIndex
 }
 
 func (g guardedEmitResolver) GetConstantValue(node *shimast.Node) any {
-  if _, original := g.originalMembers[node]; !original {
+  if !g.originalMembers.contains(node) {
     return nil
   }
   return g.EmitResolver.GetConstantValue(node)
 }
 
-func collectOriginalMembers(node *shimast.Node, members map[*shimast.Node]struct{}) {
-  if node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression {
-    members[node] = struct{}{}
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    collectOriginalMembers(child, members)
+func collectOriginalMembers(root *shimast.Node, members map[*shimast.Node]struct{}) {
+  var visit func(*shimast.Node) bool
+  visit = func(node *shimast.Node) bool {
+    if node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression {
+      members[node] = struct{}{}
+    }
+    node.ForEachChild(visit)
     return false
-  })
+  }
+  visit(root)
 }
 func (h *pluginEmitHost) GetProjectReferenceFromSource(path shimtspath.PathKey) *shimtsoptions.SourceOutputAndProjectReference {
   return h.program.GetProjectReferenceFromSource(path)
@@ -163,21 +222,26 @@ func (p *Program) EmitLinkedTransforms(writeFile shimcompiler.WriteFile) ([]Diag
 // parse tree, at the cost of one walk per file. EmitContext.ParseNode is
 // unaffected either way: it walks MostOriginal before testing the predicate, so
 // it always lands on the genuine parse node.
-func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, node *shimast.Node) {
-  if node == nil {
+func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimast.Node) {
+  if root == nil {
     return
   }
-  if data := node.DeclarationData(); data != nil && data.Symbol == nil {
-    if original := ec.MostOriginal(node); original != nil {
-      if originalData := original.DeclarationData(); originalData != nil {
-        data.Symbol = originalData.Symbol
+  var visit func(*shimast.Node) bool
+  visit = func(node *shimast.Node) bool {
+    if node == nil {
+      return false
+    }
+    if data := node.DeclarationData(); data != nil && data.Symbol == nil {
+      if original := ec.MostOriginal(node); original != nil {
+        if originalData := original.DeclarationData(); originalData != nil {
+          data.Symbol = originalData.Symbol
+        }
       }
     }
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    restoreOriginalDeclarationSymbols(ec, child)
+    node.ForEachChild(visit)
     return false
-  })
+  }
+  visit(root)
 }
 
 // EmitWithPluginTransformers emits every source file by assembling tsgo's
@@ -215,7 +279,7 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, node *shimas
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported factories, original-node ownership, and compiler transformers replace hardcoded import aliases or patched checker functions; noEmitOnError withholds writes until both phases succeed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain ordering, context integration, maps/BOM, and declaration delegation following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler output paths and native containment checks govern writes; no shell or OS-specific output directory is assumed.
-// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native emission and source-map correction own the work. Preparation indexes original members and builds one chain per project from the shared host prefix and linked hooks. Each original source selects and runs its chain once. AST size, callback work, output bytes, path checks and declaration work govern cost.
+// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native emission and source-map correction own the work. Preparation indexes original members of non-declaration sources upfront (indexing immutable declaration files only lazily if queried) and builds one chain per project from the shared host prefix and linked hooks. Each original source selects and runs its chain once. AST size, callback work, output bytes, path checks and declaration work govern cost.
 // @evidence contracts/performance.md#reuse-equivalent-work Linked program hooks are latched per generation, and the existing checker/resolver serves all per-file transforms instead of constructing independent compiler programs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation retains original-member references and, under noEmitOnError, all pending output text without a byte cap. Success flushes once; return ends this local ownership, not caller-held output or Program/checker lifetimes. Write failure can leave an already-written prefix; no rollback is promised.
 func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, writeFile shimcompiler.WriteFile) ([]Diagnostic, error) {
@@ -277,10 +341,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   }
   // Snapshot ownership before any transformer runs, including transforms that
   // mutate their input in place or reuse a member from another source file.
-  members := make(map[*shimast.Node]struct{})
-  for _, sf := range p.TSProgram.SourceFiles() {
-    collectOriginalMembers(sf.AsNode(), members)
-  }
+  members := newOriginalMemberIndex(p.TSProgram.SourceFiles())
   host := &pluginEmitHost{program: p.TSProgram, checker: p.Checker, originalMembers: members}
 
   // noEmitOnError applies to the whole build. The JS lane runs before the

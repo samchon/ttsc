@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "sort"
   "strings"
   "unicode"
 )
@@ -592,4 +593,43 @@ func lineAt(content string, offset int) int {
     offset = len(content)
   }
   return 1 + strings.Count(content[:offset], "\n")
+}
+
+// lineIndex indexes the byte offset of every LF in content once in O(N) so
+// repeated offset-to-line queries run in O(log L) instead of O(N) per query.
+type lineIndex struct {
+  length   int
+  newlines []int
+}
+
+func newLineIndex(content string) lineIndex {
+  var newlines []int
+  offset := 0
+  for {
+    rel := strings.IndexByte(content[offset:], '\n')
+    if rel < 0 {
+      break
+    }
+    pos := offset + rel
+    newlines = append(newlines, pos)
+    offset = pos + 1
+  }
+  return lineIndex{length: len(content), newlines: newlines}
+}
+
+func (idx lineIndex) lineAt(offset int) int {
+  if offset <= 0 {
+    return 1
+  }
+  if offset > idx.length {
+    offset = idx.length
+  }
+  // Number of '\n' bytes strictly before offset (matching strings.Count(content[:offset], "\n")).
+  return 1 + sort.SearchInts(idx.newlines, offset)
+}
+
+// mayContainEvidenceTag reports whether text could open any @evidence,
+// @evidenceExclude, @evidenceReview, @evidenceExcludeReview, or @link tag.
+func mayContainEvidenceTag(text string) bool {
+  return strings.Contains(text, "@evidence") || strings.Contains(text, "@link")
 }

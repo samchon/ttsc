@@ -9,6 +9,7 @@ import { normalizeSwaggerDocument } from "./normalizeSwaggerDocument";
 
 const MAX_DOCUMENT_BYTES: number = 16 * 1024 * 1024;
 const REMOTE_TIMEOUT_MILLISECONDS: number = 30_000;
+const UTF8_DECODER: TextDecoder = new TextDecoder("utf-8", { fatal: true });
 const METHODS = [
   "get",
   "post",
@@ -234,26 +235,44 @@ const readRemoteSource = async (source: string): Promise<string> => {
 };
 
 const decodeUtf8 = (content: Uint8Array): string =>
-  new TextDecoder("utf-8", { fatal: true }).decode(content);
+  UTF8_DECODER.decode(content);
 
 const operationsOf = (
   normalized: ReturnType<typeof normalizeSwaggerDocument>,
 ): ISwaggerOperation[] => {
   const document = normalized.document;
+  const defaultSecurity = canonicalSecurity(document.security ?? []);
+  const resolvedTargets = new Map<string, unknown>();
   const operations: ISwaggerOperation[] = [];
   for (const [operationPath, item] of Object.entries(document.paths ?? {})) {
     for (const method of METHODS) {
       const operation: OpenApi.IOperation | undefined = item[method];
       if (operation !== undefined)
         operations.push(
-          operationOf(method, operationPath, operation, item, normalized),
+          operationOf(
+            method,
+            operationPath,
+            operation,
+            item,
+            normalized,
+            defaultSecurity,
+            resolvedTargets,
+          ),
         );
     }
     for (const [method, operation] of Object.entries(
       item.additionalOperations ?? {},
     ))
       operations.push(
-        operationOf(method, operationPath, operation, item, normalized),
+        operationOf(
+          method,
+          operationPath,
+          operation,
+          item,
+          normalized,
+          defaultSecurity,
+          resolvedTargets,
+        ),
       );
   }
   operations.sort((left, right) => {
@@ -284,6 +303,8 @@ const operationOf = (
   operation: OpenApi.IOperation,
   item: OpenApi.IPath,
   normalized: Parameters<typeof operationsOf>[0],
+  defaultSecurity: Record<string, string[]>[],
+  resolvedTargets: Map<string, unknown>,
 ): ISwaggerOperation => {
   if (!operationPath.startsWith("/"))
     throw new Error(
@@ -298,9 +319,10 @@ const operationOf = (
     );
   const document = normalized.document;
   const servers = operation.servers ?? item.servers ?? document.servers;
-  const security = canonicalSecurity(
-    operation.security ?? document.security ?? [],
-  );
+  const security =
+    operation.security !== undefined
+      ? canonicalSecurity(operation.security)
+      : defaultSecurity;
   const schemes = document.components?.securitySchemes ?? {};
   const usedSchemes = Object.fromEntries(
     [
@@ -310,10 +332,11 @@ const operationOf = (
   // Resolve on original holders before copying: literal-position provenance is
   // keyed by object identity. Inheritance is represented outside the written
   // operation so explicit equivalent overrides cannot duplicate its contract.
-  const resolved = withResolvedReferences(operation, normalized) as Record<
-    string,
-    unknown
-  >;
+  const resolved = withResolvedReferences(
+    operation,
+    normalized,
+    resolvedTargets,
+  ) as Record<string, unknown>;
   const { servers: _servers, security: _security, ...content } = resolved;
   return {
     method: method.toUpperCase(),
@@ -322,7 +345,11 @@ const operationOf = (
       operation: content,
       servers: literalValue(servers?.length ? servers : [{ url: "/" }]),
       security,
-      securitySchemes: withResolvedReferences(usedSchemes, normalized),
+      securitySchemes: withResolvedReferences(
+        usedSchemes,
+        normalized,
+        resolvedTargets,
+      ),
     }),
   };
 };
@@ -421,13 +448,42 @@ const redactSwaggerUrls = (message: string, source: string): string => {
 const withResolvedReferences = (
   value: unknown,
   normalized: Parameters<typeof operationsOf>[0],
-  open: Set<string> = new Set<string>(),
-): unknown => {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value))
-    return value.map((element) =>
-      withResolvedReferences(element, normalized, open),
-    );
+  resolvedTargets: Map<string, unknown> = new Map<string, unknown>(),
+): unknown =>
+  resolveReferences(value, normalized, new Set<string>(), resolvedTargets)
+    .value;
+
+/**
+ * Recursively resolves `$ref` targets while memoizing strictly acyclic
+ * component targets for the current document.
+ *
+ * A target is cached only when resolving its full subtree encountered no open
+ * ancestor pointer (`hitCycle === false`). That guarantees the target's
+ * reachable graph is a finite acyclic DAG, so no ancestor in any later call can
+ * ever be reached from it and cyclic routes remain exact.
+ */
+const resolveReferences = (
+  value: unknown,
+  normalized: Parameters<typeof operationsOf>[0],
+  open: Set<string>,
+  resolvedTargets: Map<string, unknown>,
+): { value: unknown; hitCycle: boolean } => {
+  if (value === null || typeof value !== "object")
+    return { value, hitCycle: false };
+  if (Array.isArray(value)) {
+    let hitCycle = false;
+    const out = value.map((element) => {
+      const child = resolveReferences(
+        element,
+        normalized,
+        open,
+        resolvedTargets,
+      );
+      if (child.hitCycle) hitCycle = true;
+      return child.value;
+    });
+    return { value: out, hitCycle };
+  }
   const entries: Array<[string, unknown]> = Object.entries(
     value as Record<string, unknown>,
   );
@@ -437,38 +493,74 @@ const withResolvedReferences = (
       ? normalized.referenceAt(reference)
       : undefined;
   const target = preserved?.target;
-  if (target === undefined || open.has(target.pointer))
-    return Object.fromEntries(
-      entries.map(([key, element]) => [
-        key,
-        key === "$ref" && preserved !== undefined
-          ? preserved.reference
-          : normalized.isLiteral(value, key) || key.startsWith("x-")
-            ? literalValue(element)
-            : withResolvedReferences(element, normalized, open),
-      ]),
-    );
+  const cyclicReference = target !== undefined && open.has(target.pointer);
+  if (target === undefined || cyclicReference) {
+    let hitCycle = cyclicReference;
+    const out: Record<string, unknown> = {};
+    for (const [key, element] of entries) {
+      if (key === "$ref" && preserved !== undefined) {
+        out[key] = preserved.reference;
+      } else if (normalized.isLiteral(value, key) || key.startsWith("x-")) {
+        out[key] = literalValue(element);
+      } else {
+        const child = resolveReferences(
+          element,
+          normalized,
+          open,
+          resolvedTargets,
+        );
+        if (child.hitCycle) hitCycle = true;
+        out[key] = child.value;
+      }
+    }
+    return { value: out, hitCycle };
+  }
+  const hasSiblings = entries.length > 1;
+  const hasCached = resolvedTargets.has(target.pointer);
+  if (hasCached && !hasSiblings)
+    return { value: resolvedTargets.get(target.pointer), hitCycle: false };
   open.add(target.pointer);
   try {
-    const resolved: unknown = withResolvedReferences(
-      target.value,
-      normalized,
-      open,
-    );
-    const siblings: Array<[string, unknown]> = entries
-      .filter(([key]) => key !== "$ref")
-      .map(([key, element]) => [
-        key,
-        normalized.isLiteral(value, key) || key.startsWith("x-")
-          ? literalValue(element)
-          : withResolvedReferences(element, normalized, open),
-      ]);
-    if (siblings.length === 0) return resolved;
+    let resolved: unknown;
+    let hitCycle = false;
+    if (hasCached) {
+      resolved = resolvedTargets.get(target.pointer);
+    } else {
+      const targetResult = resolveReferences(
+        target.value,
+        normalized,
+        open,
+        resolvedTargets,
+      );
+      resolved = targetResult.value;
+      hitCycle = targetResult.hitCycle;
+      if (!targetResult.hitCycle) resolvedTargets.set(target.pointer, resolved);
+    }
+    if (!hasSiblings) return { value: resolved, hitCycle };
+    const siblings: Record<string, unknown> = {};
+    for (const [key, element] of entries) {
+      if (key === "$ref") continue;
+      if (normalized.isLiteral(value, key) || key.startsWith("x-")) {
+        siblings[key] = literalValue(element);
+      } else {
+        const child = resolveReferences(
+          element,
+          normalized,
+          open,
+          resolvedTargets,
+        );
+        if (child.hitCycle) hitCycle = true;
+        siblings[key] = child.value;
+      }
+    }
     if (resolved === null || typeof resolved !== "object")
-      return Object.fromEntries(siblings);
+      return { value: siblings, hitCycle };
     return {
-      ...(resolved as Record<string, unknown>),
-      ...Object.fromEntries(siblings),
+      value: {
+        ...(resolved as Record<string, unknown>),
+        ...siblings,
+      },
+      hitCycle,
     };
   } finally {
     open.delete(target.pointer);

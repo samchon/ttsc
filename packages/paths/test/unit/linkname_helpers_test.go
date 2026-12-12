@@ -23,6 +23,13 @@ type pathsRewriter struct {
   patterns          []pathsPathPattern
   rootDir           string
   sourceFiles       map[string]string
+  resolvedSpecs     map[string]pathsResolvedSpec
+  resolvedOutputs   map[string]string
+}
+
+type pathsResolvedSpec struct {
+  source string
+  ok     bool
 }
 
 type pathsPathPattern struct {

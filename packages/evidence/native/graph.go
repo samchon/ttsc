@@ -76,11 +76,14 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   // diagnostics.
   sourcePaths := newTypeScriptSourcePaths(root, config.inputs)
   typescript := map[string]*artifactInventory{}
+  governed := map[string]bool{}
+  tsClaimConfig := claimPopulationConfig(config, artifactTypeScript)
   extendTypeScriptInventoriesMatched(
     root,
     ctx.Sources,
-    claimPopulationConfig(config, artifactTypeScript),
+    tsClaimConfig,
     typescript,
+    governed,
     sourcePaths,
   )
   markdownSnapshot := &markdownCapture{}
@@ -89,14 +92,15 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     claimPopulationConfig(config, artifactMarkdown),
     markdownSnapshot,
   )
+  prismaClaimConfig := claimPopulationConfig(config, artifactPrisma)
   prismaClaims, prismaClaimProblems := loadPrismaInventories(
     root,
-    claimPopulationConfig(config, artifactPrisma),
+    prismaClaimConfig,
   )
   diagnostics = append(
     diagnostics,
     typeScriptBaseProblems(
-      claimPopulationConfig(config, artifactTypeScript),
+      tsClaimConfig,
       typescript,
     )...,
   )
@@ -108,13 +112,22 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   // population, and a claim that deactivated still declared one: judging after
   // activation silenced a file whose every declaration the author had
   // commented out, which is the shape the second repair clause exists for.
+  // Because Pass 1 already scanned and marked every declared TypeScript claim
+  // population before activation, only active local TypeScript references need
+  // a second scan over ctx.Sources.
   declared := config
   config = activeGraphConfig(config, markdownClaims, prismaClaims, typescript)
-  governed := map[string]bool{}
-  extendTypeScriptInventoriesMatched(root, ctx.Sources, config, typescript, sourcePaths)
-  recordGovernedTypeScriptFilesWithPaths(root, ctx.Sources, declared, governed, sourcePaths)
+  if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
+    extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
+  }
   markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
-  prisma, prismaProblems := loadPrismaInventories(root, config)
+  var prisma map[string]*artifactInventory
+  var prismaProblems graphDiagnostics
+  if samePrismaPopulations(prismaClaimConfig, config) {
+    prisma = prismaClaims
+  } else {
+    prisma, prismaProblems = loadPrismaInventories(root, config)
+  }
   swagger, swaggerProblems := loadSwaggerInventories(root, config)
   diagnostics = append(diagnostics, markdownProblems...)
   diagnostics = append(diagnostics, prismaProblems...)
@@ -223,6 +236,53 @@ func claimPopulationConfig(
     claims = append(claims, claim)
   }
   return graphConfig{Claims: claims, inputs: config.inputs}
+}
+
+// localTypeScriptReferenceConfig extracts only non-package TypeScript
+// references from active claims so the second Program scan never re-matches
+// claim globs that Pass 1 already scanned.
+func localTypeScriptReferenceConfig(config graphConfig) graphConfig {
+  var claims []claimSpec
+  for _, claim := range config.Claims {
+    var refs []referenceSpec
+    for _, reference := range claim.References {
+      if reference.Type == artifactTypeScript && reference.Package == "" {
+        refs = append(refs, reference)
+      }
+    }
+    if len(refs) == 0 {
+      continue
+    }
+    claims = append(claims, claimSpec{
+      Index:      claim.Index,
+      Level:      claim.Level,
+      References: refs,
+    })
+  }
+  return graphConfig{Claims: claims, inputs: config.inputs}
+}
+
+// samePrismaPopulations reports whether active config selects the exact same
+// Prisma claim populations as prismaClaimConfig with no Prisma references,
+// allowing Check to reuse the claim-pass Prisma load without a second walk.
+func samePrismaPopulations(prismaClaimConfig graphConfig, active graphConfig) bool {
+  claimIndex := 0
+  for _, claim := range active.Claims {
+    for _, reference := range claim.References {
+      if reference.Type == artifactPrisma {
+        return false
+      }
+    }
+    if claim.Type != artifactPrisma {
+      continue
+    }
+    if claimIndex >= len(prismaClaimConfig.Claims) ||
+      prismaClaimConfig.Claims[claimIndex].Index != claim.Index {
+      return false
+    }
+    claimIndex++
+  }
+  return claimIndex == len(prismaClaimConfig.Claims)
 }
 
 // activeGraphConfig omits healthy claim populations that contain no own unit

@@ -1,9 +1,7 @@
 package evidence
 
 import (
-  "container/list"
   "crypto/sha256"
-  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
@@ -81,44 +79,28 @@ func newTypeScriptInventoryCache() *typeScriptInventoryCache {
 }
 
 func newTypeScriptInventoryCacheWithLimit(limit int) *typeScriptInventoryCache {
-  if limit <= 0 {
-    limit = typeScriptProjectCacheLimit
-  }
   return &typeScriptInventoryCache{
-    limit:    limit,
-    projects: map[string]*list.Element{},
-    order:    list.New(),
+    lruCache: newLRUCache(limit, typeScriptProjectCacheLimit, func(bucket *typeScriptProjectBucket) string {
+      return bucket.project
+    }),
   }
 }
 
 type typeScriptInventoryCache struct {
-  mutex    sync.Mutex
-  limit    int
-  projects map[string]*list.Element
-  order    *list.List
+  lruCache[string, *typeScriptProjectBucket]
 }
 
 // bucketLocked returns the two-generation bucket for one project key, creating
 // it and evicting the least-recently-used project when the cap is reached.
 // Caller must hold cache.mutex.
 func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptProjectBucket {
-  if element, exists := cache.projects[project]; exists {
-    cache.order.MoveToBack(element)
-    return element.Value.(*typeScriptProjectBucket)
-  }
-  if cache.order.Len() >= cache.limit {
-    if oldest := cache.order.Front(); oldest != nil {
-      cache.order.Remove(oldest)
-      delete(cache.projects, oldest.Value.(*typeScriptProjectBucket).project)
+  return cache.getOrCreateLocked(project, func() *typeScriptProjectBucket {
+    return &typeScriptProjectBucket{
+      project:   project,
+      live:      map[typeScriptInventoryKey]*artifactInventory{},
+      livePaths: map[*shimast.SourceFile]cachedSourcePath{},
     }
-  }
-  bucket := &typeScriptProjectBucket{
-    project:   project,
-    live:      map[typeScriptInventoryKey]*artifactInventory{},
-    livePaths: map[*shimast.SourceFile]cachedSourcePath{},
-  }
-  cache.projects[project] = cache.order.PushBack(bucket)
-  return bucket
+  })
 }
 
 // beginCycle retires the default project bucket's previous generation and
@@ -253,10 +235,7 @@ type diskTypeScriptCacheEntry struct {
 }
 
 type diskTypeScriptInventoryCache struct {
-  mutex   sync.Mutex
-  limit   int
-  entries map[diskTypeScriptInventoryKey]*list.Element
-  order   *list.List
+  lruCache[diskTypeScriptInventoryKey, *diskTypeScriptCacheEntry]
 }
 
 func newDiskTypeScriptInventoryCache() *diskTypeScriptInventoryCache {
@@ -264,13 +243,10 @@ func newDiskTypeScriptInventoryCache() *diskTypeScriptInventoryCache {
 }
 
 func newDiskTypeScriptInventoryCacheWithLimit(limit int) *diskTypeScriptInventoryCache {
-  if limit <= 0 {
-    limit = diskTypeScriptCacheLimit
-  }
   return &diskTypeScriptInventoryCache{
-    limit:   limit,
-    entries: map[diskTypeScriptInventoryKey]*list.Element{},
-    order:   list.New(),
+    lruCache: newLRUCache(limit, diskTypeScriptCacheLimit, func(entry *diskTypeScriptCacheEntry) diskTypeScriptInventoryKey {
+      return entry.key
+    }),
   }
 }
 
@@ -302,14 +278,9 @@ func (cache *diskTypeScriptInventoryCache) parseAndScan(
     identity:   identity,
     digest:     sha256.Sum256(content),
   }
-  cache.mutex.Lock()
-  if element, hit := cache.entries[key]; hit {
-    cache.order.MoveToBack(element)
-    inventory := element.Value.(*diskTypeScriptCacheEntry).inventory
-    cache.mutex.Unlock()
-    return inventory
+  if entry, hit := cache.get(key); hit {
+    return entry.inventory
   }
-  cache.mutex.Unlock()
 
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{FileName: fileName},
@@ -320,23 +291,8 @@ func (cache *diskTypeScriptInventoryCache) parseAndScan(
     return nil
   }
   inventory := scanTypeScriptInventoryAt(typeScriptModuleAddress(display, identity), file)
-
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  if element, hit := cache.entries[key]; hit {
-    cache.order.MoveToBack(element)
-    return element.Value.(*diskTypeScriptCacheEntry).inventory
-  }
-  if cache.order.Len() >= cache.limit {
-    if oldest := cache.order.Front(); oldest != nil {
-      cache.order.Remove(oldest)
-      delete(cache.entries, oldest.Value.(*diskTypeScriptCacheEntry).key)
-    }
-  }
-  element := cache.order.PushBack(&diskTypeScriptCacheEntry{
+  return cache.putIfAbsent(key, &diskTypeScriptCacheEntry{
     key:       key,
     inventory: inventory,
-  })
-  cache.entries[key] = element
-  return inventory
+  }).inventory
 }

@@ -150,45 +150,27 @@ func resolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath str
   }
   resolutionRoot := tsconfigBaseDir(cwd, tsconfigPath)
 
+  var location string
   if rawConfigFile, ok := config["configFile"]; ok {
     configFile, ok := rawConfigFile.(string)
     if !ok || strings.TrimSpace(configFile) == "" {
       return "", fmt.Errorf("@ttsc/banner: \"configFile\" must be a non-empty string path")
     }
-    location := resolveBannerConfigPath(configFile, cwd, tsconfigPath)
-    loaded, err := loadBannerConfigFileWithInputs(location, resolutionRoot)
+    location = resolveBannerConfigPath(configFile, cwd, tsconfigPath)
+  } else {
+    discovered, probed, err := findBannerConfigFile(cwd, tsconfigPath)
+    // Report the rejected candidates before the error checks: a search that ended
+    // ambiguous or empty examined them just the same, and a consumer that learns
+    // of them can invalidate a generation the next search would answer
+    // differently.
+    driver.ReportRejectedConfigCandidates(probed, hashReporter, realpathReporter)
     if err != nil {
       return "", err
     }
-    reportBannerConfigInputs(loaded.inputs, loaded.hashes, loaded.realpaths, reporter, hashReporter, realpathReporter)
-    if !loaded.complete {
-      for _, report := range incompleteReporters {
-        if report != nil {
-          report()
-        }
-      }
+    if discovered == "" {
+      return "", fmt.Errorf("@ttsc/banner: no banner.config.{ts,cts,mts,js,cjs,mjs,json} file found; create one or set \"configFile\" in the tsconfig plugin entry")
     }
-    text, ok, err := bannerTextFromConfigValue(loaded.value, filepath.Base(location))
-    if err != nil {
-      return "", err
-    }
-    if !ok {
-      return "", fmt.Errorf("@ttsc/banner: %s must export an object with a non-empty \"text\" string", location)
-    }
-    return text, nil
-  }
-
-  location, probed, err := findBannerConfigFile(cwd, tsconfigPath)
-  // Report the rejected candidates before the error checks: a search that ended
-  // ambiguous or empty examined them just the same, and a consumer that learns
-  // of them can invalidate a generation the next search would answer
-  // differently.
-  driver.ReportRejectedConfigCandidates(probed, hashReporter, realpathReporter)
-  if err != nil {
-    return "", err
-  }
-  if location == "" {
-    return "", fmt.Errorf("@ttsc/banner: no banner.config.{ts,cts,mts,js,cjs,mjs,json} file found; create one or set \"configFile\" in the tsconfig plugin entry")
+    location = discovered
   }
   loaded, err := loadBannerConfigFileWithInputs(location, resolutionRoot)
   if err != nil {

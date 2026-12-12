@@ -614,11 +614,14 @@ function fingerprintProjectViews(props: {
   const projects = [
     stableFingerprintProjectView(primary, props.compilerOptions),
   ];
+  const seenProjects = new Set<string>([snapshotPathKey(primary.tsconfig)]);
   for (const tsconfig of firstMap.files) {
     const resolved = path.resolve(tsconfig);
-    if (projects.some((project) => samePath(project.tsconfig, resolved))) {
+    const key = snapshotPathKey(resolved);
+    if (seenProjects.has(key)) {
       continue;
     }
+    seenProjects.add(key);
     projects.push(
       stableFingerprintProjectView(
         createProjectView({
@@ -636,12 +639,11 @@ function fingerprintProjectViews(props: {
   // key the cache as well. The solution's own snapshot covers its list.
   for (const project of [...projects]) {
     for (const referenced of searchedReferencedProjects(project.tsconfig)) {
-      if (
-        !fs.existsSync(referenced) ||
-        projects.some((known) => samePath(known.tsconfig, referenced))
-      ) {
+      const key = snapshotPathKey(referenced);
+      if (!fs.existsSync(referenced) || seenProjects.has(key)) {
         continue;
       }
+      seenProjects.add(key);
       projects.push(
         stableFingerprintProjectView(
           createProjectView({
@@ -1043,8 +1045,19 @@ function isEnvironmentNames(value: unknown): value is string[] {
         !/[=\x00]/u.test(name) &&
         nativeEnvironmentName(name) === name,
     ) &&
-    stableStringify(value) === stableStringify([...new Set(value)].sort())
+    isStrictlySortedStrings(value)
   );
+}
+
+/**
+ * True iff `values` is strictly sorted in UTF-16 code-unit order (unique &
+ * sorted).
+ */
+function isStrictlySortedStrings(values: readonly string[]): boolean {
+  for (let i = 1; i < values.length; i++) {
+    if (!(values[i - 1]! < values[i]!)) return false;
+  }
+  return true;
 }
 
 /** A run baseline contains a digest for every recorded native name. */
@@ -2447,24 +2460,17 @@ function parseSnapshotDocument(text: string): SnapshotDocument | undefined {
         typeof entry !== "string" ||
         !(path.posix.isAbsolute(entry) || path.win32.isAbsolute(entry)),
     ) ||
-    fileSet.size !== document.files.length ||
-    stableStringify(document.files) !==
-      stableStringify([...document.files].sort()) ||
+    !isStrictlySortedStrings(document.files as string[]) ||
     !Array.isArray(document.trees) ||
     document.trees.some(
       (entry) => typeof entry !== "string" || !fileSet.has(entry),
     ) ||
-    new Set(document.trees).size !== document.trees.length ||
-    stableStringify(document.trees) !==
-      stableStringify([...document.trees].sort()) ||
+    !isStrictlySortedStrings(document.trees as string[]) ||
     !Array.isArray(document.accessibleEntries) ||
     document.accessibleEntries.some(
       (entry) => typeof entry !== "string" || !fileSet.has(entry),
     ) ||
-    new Set(document.accessibleEntries).size !==
-      document.accessibleEntries.length ||
-    stableStringify(document.accessibleEntries) !==
-      stableStringify([...document.accessibleEntries].sort()) ||
+    !isStrictlySortedStrings(document.accessibleEntries as string[]) ||
     typeof document.tainted !== "boolean" ||
     typeof document.volatile !== "boolean" ||
     (document.id !== undefined &&
@@ -2531,7 +2537,7 @@ function isNativePredicateRequests(
         (kind) =>
           !["directory", "entry", "file", "optional-file"].includes(kind),
       ) ||
-      stableStringify(kinds) !== stableStringify([...new Set(kinds)].sort())
+      !isStrictlySortedStrings(kinds as string[])
     ) {
       return false;
     }

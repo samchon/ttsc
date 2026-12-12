@@ -79,7 +79,7 @@ import { NodeFlags, SyntaxKind } from "./syntax";
  *
  * @author Jeongho Nam - https://github.com/samchon
  * @evidence contracts/common.md#principled-implementation Discriminant dispatch lowers each outline kind to grammar-specific documents; precedence, associativity, optional-chain boundaries and assignment-target context constrain parentheses and commas independently of layout. Numeric and bitwise operands retain grouping because rounding and observable conversions forbid general reassociation; class expression statements preserve expression-local names. Parentheses and blocks also cover the grammar slots a fuzz against the TypeScript parser showed to rebind: `new` targets, `as`/`satisfies` before `&`, `|`, `<` or a conditional `?`, statement-leading comma lists, `for`-header `in`, dangling `else`, `for...of` sources and decorator element access. A `<` comparison that a later `>` followed by `(` or a template could pair with into type arguments is parenthesized, or its right operand is written as `(+0 as number, ...)`, so the printed tree parses back to the same tree. Inputs must be well-formed acyclic trees; arbitrary typed shapes are not a grammar validator.
- * @evidence contracts/common.md#clear-and-simple-design The instance retains only three layout settings; private helpers own grammar boundaries, comment rendering and list layout, while the document engine owns width decisions. The exhaustive switch keeps node lowering visible in one owner.
+ * @evidence contracts/common.md#clear-and-simple-design The instance retains only three layout settings across calls, scoping per-print grammar predicate memoization to one invocation; private helpers own grammar boundaries, comment rendering and list layout, while the document engine owns width decisions. The exhaustive switch keeps node lowering visible in one owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Grammar exceptions such as rest-target commas and JSX whitespace preserve supported syntax and meaning rather than fixture answers; the printer reads package-owned comment metadata and does not patch a compiler or consumer.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains width-aware output, outline input constraints and string-unit width; examples and separately documented options apply the documentation skill's paragraph separation and reasons for nonobvious limits.
  */
@@ -87,6 +87,13 @@ export class TsPrinter {
   private readonly printWidth_: number;
   private readonly indent_: string;
   private readonly newLine_: string;
+  private memo_?: {
+    containsClosingOpener: Map<object, boolean>;
+    endsWithTypeAssertion: Map<Expression, boolean>;
+    hasOpenLess: Map<Expression, boolean>;
+    literalKindOfBinaryPlus: Map<Expression, string | undefined>;
+    startsWithOpener: Map<Expression, boolean>;
+  };
 
   public constructor(options: TsPrinter.IProps = {}) {
     this.printWidth_ = options.printWidth ?? 80;
@@ -106,7 +113,7 @@ export class TsPrinter {
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies supported whole-file use and current mutable-content reads, with a separate paragraph before tags following the documentation skill.
    */
   public print(node: Node): string {
-    return this.layout(this.emit(node));
+    return this.withPrintMemo(() => this.layout(this.emit(node)));
   }
 
   /**
@@ -121,10 +128,12 @@ export class TsPrinter {
    * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs state joining, mandatory boundaries and empty behavior, applying the documentation skill's useful information and paragraph separation.
    */
   public printNodes(nodes: readonly Node[]): string {
-    return this.layout(
-      join(
-        hardline,
-        nodes.map((n) => this.emit(n)),
+    return this.withPrintMemo(() =>
+      this.layout(
+        join(
+          hardline,
+          nodes.map((n) => this.emit(n)),
+        ),
       ),
     );
   }
@@ -152,19 +161,35 @@ export class TsPrinter {
     const list: readonly Statement[] = sourceFile
       ? sourceFile.statements
       : statements;
-    return (
-      this.layout(
-        join(
-          hardline,
-          list.map((s) => this.emit(s)),
-        ),
-      ) + this.newLine_
+    return this.withPrintMemo(
+      () =>
+        this.layout(
+          join(
+            hardline,
+            list.map((s) => this.emit(s)),
+          ),
+        ) + this.newLine_,
     );
   }
 
   /* ----------------------------------------------------------------------- */
   /*  INTERNAL                                                               */
   /* ----------------------------------------------------------------------- */
+  private withPrintMemo<T>(run: () => T): T {
+    const previous = this.memo_;
+    this.memo_ = {
+      containsClosingOpener: new Map(),
+      endsWithTypeAssertion: new Map(),
+      hasOpenLess: new Map(),
+      literalKindOfBinaryPlus: new Map(),
+      startsWithOpener: new Map(),
+    };
+    try {
+      return run();
+    } finally {
+      this.memo_ = previous;
+    }
+  }
   private layout(doc: Doc): string {
     return printDocToString(doc, {
       printWidth: this.printWidth_,
@@ -399,14 +424,9 @@ export class TsPrinter {
   }
 
   private args(args: readonly Expression[]): Doc {
-    return this.delim(
-      "(",
-      args.map((_a, i) => this.listElement(args, i)),
-      ")",
-      {
-        trailingComma: this.argsTrailingComma(args),
-      },
-    );
+    return this.delim("(", this.emitListElements(args), ")", {
+      trailingComma: this.argsTrailingComma(args),
+    });
   }
 
   private modifiers(
@@ -589,9 +609,7 @@ export class TsPrinter {
       case "ArrayLiteralExpression":
         return this.delim(
           "[",
-          node.elements.map((_e, i) =>
-            this.listElement(node.elements, i, assignmentTarget),
-          ),
+          this.emitListElements(node.elements, assignmentTarget),
           "]",
           {
             trailingComma: this.literalTrailingComma(
@@ -1528,18 +1546,22 @@ export class TsPrinter {
         ]);
       case "MetaProperty":
         return concat([node.keywordToken, ".", this.emit(node.name)]);
-      case "CommaListExpression":
+      case "CommaListExpression": {
+        let lastClosingOpener: number | undefined;
         return join(
           ", ",
-          node.elements.map((e, i) =>
-            this.hasOpenLess(e) &&
-            node.elements
-              .slice(i + 1)
-              .some((later) => this.containsClosingOpener(later))
-              ? this.parenthesizedExpression(e)
-              : this.emit(e),
-          ),
+          node.elements.map((e, i) => {
+            if (i + 1 < node.elements.length && this.hasOpenLess(e)) {
+              lastClosingOpener ??= this.findLastClosingOpener(
+                node.elements,
+                i,
+              );
+              if (i < lastClosingOpener) return this.parenthesizedExpression(e);
+            }
+            return this.emit(e);
+          }),
         );
+      }
       case "ComputedPropertyName":
         return concat([
           "[",
@@ -2180,49 +2202,57 @@ export class TsPrinter {
    */
   private endsWithTypeAssertion(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
+    const cache = this.memo_?.endsWithTypeAssertion;
+    const cached = cache?.get(expression);
+    if (cached !== undefined) return cached;
+    let result: boolean;
     switch (expression.kind) {
       case "AsExpression":
       case "SatisfiesExpression":
-        return true;
+        result = true;
+        break;
       case "BinaryExpression":
-        return (
+        result =
           !this.binaryOperandNeedsParentheses(
             expression.operator,
             expression.right,
             false,
             expression.left,
-          ) && this.endsWithTypeAssertion(expression.right)
-        );
+          ) && this.endsWithTypeAssertion(expression.right);
+        break;
       case "PrefixUnaryExpression":
-        return (
+        result =
           this.isUnaryExpression(expression.operand) &&
-          this.endsWithTypeAssertion(expression.operand)
-        );
+          this.endsWithTypeAssertion(expression.operand);
+        break;
       case "AwaitExpression":
       case "TypeOfExpression":
       case "VoidExpression":
       case "DeleteExpression":
       case "TypeAssertion":
-        return (
+        result =
           this.isUnaryExpression(expression.expression) &&
-          this.endsWithTypeAssertion(expression.expression)
-        );
+          this.endsWithTypeAssertion(expression.expression);
+        break;
       case "ConditionalExpression":
-        return (
+        result =
           this.expressionPrecedence(expression.whenFalse) >
             ExpressionPrecedence.Comma &&
-          this.endsWithTypeAssertion(expression.whenFalse)
-        );
+          this.endsWithTypeAssertion(expression.whenFalse);
+        break;
       case "YieldExpression":
-        return (
+        result =
           expression.expression !== undefined &&
           this.expressionPrecedence(expression.expression) >
             ExpressionPrecedence.Comma &&
-          this.endsWithTypeAssertion(expression.expression)
-        );
+          this.endsWithTypeAssertion(expression.expression);
+        break;
       default:
-        return false;
+        result = false;
+        break;
     }
+    cache?.set(expression, result);
+    return result;
   }
 
   /**
@@ -2342,9 +2372,9 @@ export class TsPrinter {
     // closes the list follows it, directly or through `|`, `&`, `??` or `,`.
     if (
       isLeftSide &&
-      this.hasOpenLess(emittedOperand) &&
+      rightOperand !== undefined &&
       ((isGreaterThanOperator(operator) &&
-        rightOperand !== undefined &&
+        this.hasOpenLess(emittedOperand) &&
         (this.binaryOperandNeedsParentheses(
           operator,
           rightOperand,
@@ -2353,7 +2383,7 @@ export class TsPrinter {
         ) ||
           this.startsWithOpener(rightOperand))) ||
         (isTypeListConnector(operator) &&
-          rightOperand !== undefined &&
+          this.hasOpenLess(emittedOperand) &&
           this.containsClosingOpener(rightOperand)))
     )
       return true;
@@ -2372,14 +2402,14 @@ export class TsPrinter {
       emittedOperand.operator === operator
     ) {
       if (this.operatorHasAssociativeProperty(operator)) return false;
-      if (
-        operator === SyntaxKind.PlusToken &&
-        leftOperand !== undefined &&
-        this.literalKindOfBinaryPlusOperand(leftOperand) !== undefined &&
-        this.literalKindOfBinaryPlusOperand(leftOperand) ===
-          this.literalKindOfBinaryPlusOperand(emittedOperand)
-      )
-        return false;
+      if (operator === SyntaxKind.PlusToken && leftOperand !== undefined) {
+        const leftKind = this.literalKindOfBinaryPlusOperand(leftOperand);
+        if (
+          leftKind !== undefined &&
+          leftKind === this.literalKindOfBinaryPlusOperand(emittedOperand)
+        )
+          return false;
+      }
     }
     return this.expressionAssociativity(emittedOperand) === Associativity.Left;
   }
@@ -2543,25 +2573,34 @@ export class TsPrinter {
     expression: Expression,
   ): string | undefined {
     expression = this.skipPartiallyEmittedExpressions(expression);
+    const cache = this.memo_?.literalKindOfBinaryPlus;
+    if (cache?.has(expression)) return cache.get(expression);
+    let result: string | undefined;
     // Literal strings concatenate associatively and BigInts add exactly.
     // Numeric literals still use rounded Number addition.
     switch (expression.kind) {
       case "StringLiteral":
       case "BigIntLiteral":
-        return expression.kind;
+        result = expression.kind;
+        break;
       case "BinaryExpression": {
-        if (expression.operator !== SyntaxKind.PlusToken) return undefined;
-        const left: string | undefined = this.literalKindOfBinaryPlusOperand(
-          expression.left,
-        );
-        return left !== undefined &&
-          left === this.literalKindOfBinaryPlusOperand(expression.right)
-          ? left
-          : undefined;
+        if (expression.operator === SyntaxKind.PlusToken) {
+          const left: string | undefined = this.literalKindOfBinaryPlusOperand(
+            expression.left,
+          );
+          if (
+            left !== undefined &&
+            left === this.literalKindOfBinaryPlusOperand(expression.right)
+          )
+            result = left;
+        }
+        break;
       }
       default:
-        return undefined;
+        break;
     }
+    cache?.set(expression, result);
+    return result;
   }
 
   private isUnaryExpression(expression: Expression): boolean {
@@ -2845,18 +2884,40 @@ export class TsPrinter {
    */
   private containsClosingOpener(node: unknown): boolean {
     if (typeof node !== "object" || node === null) return false;
-    if (Array.isArray(node))
-      return node.some((child) => this.containsClosingOpener(child));
-    const record = node as Record<string, unknown>;
-    if (
-      record.kind === "BinaryExpression" &&
-      isGreaterThanOperator(record.operator as SyntaxKind) &&
-      this.closesTypeList(record as unknown as BinaryExpression)
-    )
-      return true;
-    return Object.keys(record).some(
-      (key) => key !== "original" && this.containsClosingOpener(record[key]),
-    );
+    const cache = this.memo_?.containsClosingOpener;
+    const cached = cache?.get(node);
+    if (cached !== undefined) return cached;
+    let result = false;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        if (this.containsClosingOpener(node[i])) {
+          result = true;
+          break;
+        }
+      }
+    } else {
+      const record = node as Record<string, unknown>;
+      if (
+        record.kind === "BinaryExpression" &&
+        isGreaterThanOperator(record.operator as SyntaxKind) &&
+        this.closesTypeList(record as unknown as BinaryExpression)
+      ) {
+        result = true;
+      } else {
+        for (const key in record) {
+          if (
+            key !== "original" &&
+            Object.prototype.hasOwnProperty.call(record, key) &&
+            this.containsClosingOpener(record[key])
+          ) {
+            result = true;
+            break;
+          }
+        }
+      }
+    }
+    cache?.set(node, result);
+    return result;
   }
 
   private closesTypeList(node: BinaryExpression): boolean {
@@ -2873,74 +2934,82 @@ export class TsPrinter {
   /** Whether the printed text of the expression opens with `(` or a template. */
   private startsWithOpener(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
+    const cache = this.memo_?.startsWithOpener;
+    const cached = cache?.get(expression);
+    if (cached !== undefined) return cached;
+    let result: boolean;
     switch (expression.kind) {
       case "ParenthesizedExpression":
       case "TemplateExpression":
       case "NoSubstitutionTemplateLiteral":
-        return true;
+        result = true;
+        break;
       case "ArrowFunction":
-        return (
+        result =
           (expression.modifiers?.length ?? 0) === 0 &&
-          (expression.typeParameters?.length ?? 0) === 0
-        );
+          (expression.typeParameters?.length ?? 0) === 0;
+        break;
       case "CommaListExpression":
-        return (
+        result =
           expression.elements.length !== 0 &&
-          this.startsWithOpener(expression.elements[0]!)
-        );
+          this.startsWithOpener(expression.elements[0]!);
+        break;
       case "BinaryExpression":
-        return (
+        result =
           this.binaryOperandNeedsParentheses(
             expression.operator,
             expression.left,
             true,
             undefined,
             expression.right,
-          ) || this.startsWithOpener(expression.left)
-        );
+          ) || this.startsWithOpener(expression.left);
+        break;
       case "ConditionalExpression":
-        return (
+        result =
           this.expressionPrecedence(expression.condition) <=
             ExpressionPrecedence.Conditional ||
           this.endsWithTypeAssertion(expression.condition) ||
-          this.startsWithOpener(expression.condition)
-        );
+          this.startsWithOpener(expression.condition);
+        break;
       case "AsExpression":
       case "SatisfiesExpression":
-        return (
+        result =
           this.expressionPrecedence(expression.expression) <
             ExpressionPrecedence.Relational ||
-          this.startsWithOpener(expression.expression)
-        );
+          this.startsWithOpener(expression.expression);
+        break;
       case "PostfixUnaryExpression":
-        return (
+        result =
           !this.isLeftHandSideExpression(expression.operand) ||
-          this.startsWithOpener(expression.operand)
-        );
+          this.startsWithOpener(expression.operand);
+        break;
       case "CallExpression":
       case "PropertyAccessExpression":
       case "ElementAccessExpression":
       case "NonNullExpression":
-        return (
+        result =
           this.leftSideNeedsParentheses(expression.expression, false) ||
-          this.startsWithOpener(expression.expression)
-        );
+          this.startsWithOpener(expression.expression);
+        break;
       case "CallChain":
       case "PropertyAccessChain":
       case "ElementAccessChain":
       case "NonNullChain":
-        return (
+        result =
           this.leftSideNeedsParentheses(expression.expression, true) ||
-          this.startsWithOpener(expression.expression)
-        );
+          this.startsWithOpener(expression.expression);
+        break;
       case "TaggedTemplateExpression":
-        return (
+        result =
           this.leftSideNeedsParentheses(expression.tag, false) ||
-          this.startsWithOpener(expression.tag)
-        );
+          this.startsWithOpener(expression.tag);
+        break;
       default:
-        return false;
+        result = false;
+        break;
     }
+    cache?.set(expression, result);
+    return result;
   }
 
   /**
@@ -2956,71 +3025,96 @@ export class TsPrinter {
    */
   private hasOpenLess(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
-    if (expression.kind === "CommaListExpression")
-      return expression.elements.some((element) => this.hasOpenLess(element));
-    if (expression.kind === "SpreadElement")
-      return this.hasOpenLess(expression.expression);
-    if (expression.kind === "ConditionalExpression")
-      return (
+    const cache = this.memo_?.hasOpenLess;
+    const cached = cache?.get(expression);
+    if (cached !== undefined) return cached;
+    let result: boolean;
+    if (expression.kind === "CommaListExpression") {
+      result = expression.elements.some((element) => this.hasOpenLess(element));
+    } else if (expression.kind === "SpreadElement") {
+      result = this.hasOpenLess(expression.expression);
+    } else if (expression.kind === "ConditionalExpression") {
+      result =
         this.expressionPrecedence(expression.whenFalse) >
-          ExpressionPrecedence.Comma && this.hasOpenLess(expression.whenFalse)
-      );
-    if (expression.kind === "ArrowFunction")
-      return (
+          ExpressionPrecedence.Comma && this.hasOpenLess(expression.whenFalse);
+    } else if (expression.kind === "ArrowFunction") {
+      result =
         expression.body.kind !== "Block" &&
         !this.expressionNeedsConciseBodyParentheses(expression.body) &&
-        this.hasOpenLess(expression.body)
-      );
-    if (expression.kind !== "BinaryExpression") return false;
-    const operator: SyntaxKind = expression.operator;
-    if (
-      operator === SyntaxKind.LessThanToken ||
-      operator === SyntaxKind.LessThanLessThanToken
-    )
-      return true;
-    return (
-      (isTypeListConnector(operator) &&
-        !this.binaryOperandNeedsParentheses(
-          operator,
-          expression.left,
-          true,
-          undefined,
-          expression.right,
-        ) &&
-        this.hasOpenLess(expression.left)) ||
-      (!this.binaryOperandNeedsParentheses(
-        operator,
-        expression.right,
-        false,
-        expression.left,
-      ) &&
-        this.hasOpenLess(expression.right))
-    );
+        this.hasOpenLess(expression.body);
+    } else if (expression.kind !== "BinaryExpression") {
+      result = false;
+    } else {
+      const operator: SyntaxKind = expression.operator;
+      if (
+        operator === SyntaxKind.LessThanToken ||
+        operator === SyntaxKind.LessThanLessThanToken
+      ) {
+        result = true;
+      } else {
+        result =
+          (isTypeListConnector(operator) &&
+            !this.binaryOperandNeedsParentheses(
+              operator,
+              expression.left,
+              true,
+              undefined,
+              expression.right,
+            ) &&
+            this.hasOpenLess(expression.left)) ||
+          (!this.binaryOperandNeedsParentheses(
+            operator,
+            expression.right,
+            false,
+            expression.left,
+          ) &&
+            this.hasOpenLess(expression.right));
+      }
+    }
+    cache?.set(expression, result);
+    return result;
   }
 
   /**
-   * Emit one element of an argument, array or comma list, parenthesized when it
-   * leaves a `<` open and a later element holds a `>` operator.
+   * Emit elements of an argument or array list, parenthesizing any element that
+   * leaves a `<` open when a later element holds a closing `>` opener.
    */
-  private listElement(
+  private emitListElements(
     elements: readonly Expression[],
-    index: number,
     assignmentTarget: boolean = false,
-  ): Doc {
-    const element: Expression = elements[index]!;
-    if (
-      !this.hasOpenLess(element) ||
-      !elements
-        .slice(index + 1)
-        .some((later) => this.containsClosingOpener(later))
-    )
+  ): Doc[] {
+    let lastClosingOpener: number | undefined;
+    return elements.map((element, index) => {
+      if (index + 1 < elements.length && this.hasOpenLess(element)) {
+        lastClosingOpener ??= this.findLastClosingOpener(elements, index);
+        if (index < lastClosingOpener) {
+          return element.kind === "SpreadElement"
+            ? this.withComments(
+                element,
+                concat([
+                  "...",
+                  this.parenthesizedExpression(element.expression),
+                ]),
+              )
+            : this.parenthesizedExpression(element);
+        }
+      }
       return this.expressionForDisallowedComma(element, assignmentTarget);
-    return element.kind === "SpreadElement"
-      ? this.withComments(
-          element,
-          concat(["...", this.parenthesizedExpression(element.expression)]),
-        )
-      : this.parenthesizedExpression(element);
+    });
+  }
+
+  /**
+   * Return the greatest index strictly after `afterIndex` whose element
+   * contains a closing `>` opener, or `-1` if none does.
+   */
+  private findLastClosingOpener(
+    elements: readonly Expression[],
+    afterIndex: number,
+  ): number {
+    for (let index = elements.length - 1; index > afterIndex; index--) {
+      if (this.containsClosingOpener(elements[index])) return index;
+    }
+    return -1;
   }
 
   /**

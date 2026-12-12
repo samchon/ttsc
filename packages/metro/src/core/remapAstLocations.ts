@@ -117,20 +117,28 @@ export function remapAstLocations(
   };
 
   const visited = new Set<object>();
-  const pending: unknown[] = [ast];
+  const pending: object[] =
+    typeof ast === "object" && ast !== null ? [ast] : [];
   while (pending.length !== 0) {
-    const value = pending.pop();
-    if (typeof value !== "object" || value === null || visited.has(value)) {
+    const value = pending.pop()!;
+    if (visited.has(value)) {
       continue;
     }
     visited.add(value);
     if (Array.isArray(value)) {
-      for (const entryToAppend of value) pending.push(entryToAppend);
+      for (let i = 0; i < value.length; i++) {
+        const entry = value[i];
+        if (typeof entry === "object" && entry !== null) pending.push(entry);
+      }
       continue;
     }
     const node = value as Record<string, unknown>;
-    for (const [key, child] of Object.entries(node)) {
-      if (key !== "loc") pending.push(child);
+    for (const key in node) {
+      if (key === "loc" || !Object.prototype.hasOwnProperty.call(node, key)) {
+        continue;
+      }
+      const child = node[key];
+      if (typeof child === "object" && child !== null) pending.push(child);
     }
     const loc = node.loc;
     if (typeof loc !== "object" || loc === null) continue;
@@ -170,6 +178,16 @@ interface Segment {
   column: number;
 }
 
+const VLQ_DECODE: Int8Array = (() => {
+  const table = new Int8Array(128).fill(-1);
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (let i = 0; i < alphabet.length; i++) {
+    table[alphabet.charCodeAt(i)] = i;
+  }
+  return table;
+})();
+
 /**
  * Decode `mappings` into its segments per generated line, in column order.
  * Segments of every source are kept, and a segment with no source position is
@@ -177,43 +195,69 @@ interface Segment {
  * instead of reaching past it to an earlier mapping.
  */
 function decodeSegments(mappings: string): Segment[][] {
-  const alphabet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   const lines: Segment[][] = [];
+  let segments: Segment[] = [];
+  let generatedColumn = 0;
   let source = 0;
   let line = 0;
   let column = 0;
-  for (const text of mappings.split(";")) {
-    const segments: Segment[] = [];
-    let generatedColumn = 0;
-    for (const encoded of text.split(",")) {
-      if (encoded === "") continue;
-      const fields: number[] = [];
-      let value = 0;
-      let shift = 0;
-      for (const char of encoded) {
-        const digit = alphabet.indexOf(char);
-        if (digit < 0) return lines;
-        value += (digit & 31) << shift;
-        if ((digit & 32) !== 0) {
-          shift += 5;
-          continue;
-        }
-        fields.push((value & 1) !== 0 ? -(value >>> 1) : value >>> 1);
-        value = 0;
-        shift = 0;
-      }
-      generatedColumn += fields[0] ?? 0;
-      if (fields.length < 4) {
-        segments.push({ column: 0, generatedColumn, line: 0, source: -1 });
-        continue;
-      }
-      source += fields[1]!;
-      line += fields[2]!;
-      column += fields[3]!;
+  let hasEncodedChar = false;
+  let fieldCount = 0;
+  let field0 = 0;
+  let field1 = 0;
+  let field2 = 0;
+  let field3 = 0;
+  let value = 0;
+  let shift = 0;
+
+  const finishSegment = (): void => {
+    if (!hasEncodedChar) return;
+    generatedColumn += fieldCount > 0 ? field0 : 0;
+    if (fieldCount < 4) {
+      segments.push({ column: 0, generatedColumn, line: 0, source: -1 });
+    } else {
+      source += field1;
+      line += field2;
+      column += field3;
       segments.push({ column, generatedColumn, line, source });
     }
-    lines.push(segments);
+    hasEncodedChar = false;
+    fieldCount = 0;
+    value = 0;
+    shift = 0;
+  };
+
+  for (let i = 0; i < mappings.length; i++) {
+    const code = mappings.charCodeAt(i);
+    if (code === 59 /* ; */) {
+      finishSegment();
+      lines.push(segments);
+      segments = [];
+      generatedColumn = 0;
+      continue;
+    }
+    if (code === 44 /* , */) {
+      finishSegment();
+      continue;
+    }
+    const digit = code < 128 ? VLQ_DECODE[code]! : -1;
+    if (digit < 0) return lines;
+    hasEncodedChar = true;
+    value += (digit & 31) << shift;
+    if ((digit & 32) !== 0) {
+      shift += 5;
+      continue;
+    }
+    const decoded = (value & 1) !== 0 ? -(value >>> 1) : value >>> 1;
+    if (fieldCount === 0) field0 = decoded;
+    else if (fieldCount === 1) field1 = decoded;
+    else if (fieldCount === 2) field2 = decoded;
+    else if (fieldCount === 3) field3 = decoded;
+    fieldCount++;
+    value = 0;
+    shift = 0;
   }
+  finishSegment();
+  lines.push(segments);
   return lines;
 }

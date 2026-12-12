@@ -828,21 +828,25 @@ func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
   return append(current, inputs.diagnosticScopes...)
 }
 
+func (inputs *pluginHostInputs) addObservation(target map[string]pluginHostInputHash, file string, value *string) {
+  inputs.files[file] = struct{}{}
+  previous, exists := target[file]
+  if !exists {
+    target[file] = pluginHostInputHash{hash: cloneStringPointer(value), known: true}
+    return
+  }
+  if !previous.known || !sameStringPointer(previous.hash, value) {
+    target[file] = pluginHostInputHash{known: false}
+  }
+}
+
 func (inputs *pluginHostInputs) addHash(file string, hash *string) {
   if inputs == nil {
     return
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  inputs.files[file] = struct{}{}
-  previous, exists := inputs.hashes[file]
-  if !exists {
-    inputs.hashes[file] = pluginHostInputHash{hash: cloneStringPointer(hash), known: true}
-    return
-  }
-  if !previous.known || !sameStringPointer(previous.hash, hash) {
-    inputs.hashes[file] = pluginHostInputHash{known: false}
-  }
+  inputs.addObservation(inputs.hashes, file, hash)
 }
 
 func (inputs *pluginHostInputs) invalidateHash(file string) {
@@ -861,15 +865,7 @@ func (inputs *pluginHostInputs) addRealpath(file string, realpath *string) {
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  inputs.files[file] = struct{}{}
-  previous, exists := inputs.realpaths[file]
-  if !exists {
-    inputs.realpaths[file] = pluginHostInputHash{hash: cloneStringPointer(realpath), known: true}
-    return
-  }
-  if !previous.known || !sameStringPointer(previous.hash, realpath) {
-    inputs.realpaths[file] = pluginHostInputHash{known: false}
-  }
+  inputs.addObservation(inputs.realpaths, file, realpath)
 }
 
 func (inputs *pluginHostInputs) invalidateRealpath(file string) {
@@ -906,40 +902,46 @@ func (inputs *pluginHostInputs) add(file string) {
   inputs.mu.Unlock()
 }
 
-func (inputs *pluginHostInputs) snapshot() (map[string]struct{}, map[string]pluginHostInputHash, map[string]pluginHostInputHash) {
+func (inputs *pluginHostInputs) copyFilesInto(union map[string]struct{}) {
   if inputs == nil {
-    return nil, nil, nil
+    return
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  files := make(map[string]struct{}, len(inputs.files))
   for file := range inputs.files {
-    files[file] = struct{}{}
+    union[file] = struct{}{}
   }
-  hashes := make(map[string]pluginHostInputHash, len(inputs.hashes))
-  for file, observation := range inputs.hashes {
-    hashes[file] = pluginHostInputHash{
-      hash:  cloneStringPointer(observation.hash),
-      known: observation.known,
+}
+
+func (inputs *pluginHostInputs) mergeObservationsInto(
+  combined map[string]pluginHostInputHash,
+  selectMap func(*pluginHostInputs) map[string]pluginHostInputHash,
+) {
+  if inputs == nil {
+    return
+  }
+  inputs.mu.Lock()
+  defer inputs.mu.Unlock()
+  observed := selectMap(inputs)
+  for file := range inputs.files {
+    observation, exists := observed[file]
+    if !exists || !observation.known {
+      combined[file] = pluginHostInputHash{known: false}
+      continue
+    }
+    previous, exists := combined[file]
+    if !exists {
+      combined[file] = pluginHostInputHash{hash: cloneStringPointer(observation.hash), known: true}
+    } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
+      combined[file] = pluginHostInputHash{known: false}
     }
   }
-  realpaths := make(map[string]pluginHostInputHash, len(inputs.realpaths))
-  for file, observation := range inputs.realpaths {
-    realpaths[file] = pluginHostInputHash{
-      hash:  cloneStringPointer(observation.hash),
-      known: observation.known,
-    }
-  }
-  return files, hashes, realpaths
 }
 
 func (inputs *pluginHostInputScopes) list() []string {
   union := map[string]struct{}{}
   for _, scope := range inputs.snapshot() {
-    files, _, _ := scope.snapshot()
-    for file := range files {
-      union[file] = struct{}{}
-    }
+    scope.copyFilesInto(union)
   }
   files := make([]string, 0, len(union))
   for file := range union {
@@ -949,64 +951,35 @@ func (inputs *pluginHostInputScopes) list() []string {
   return files
 }
 
-func (inputs *pluginHostInputScopes) hashList() map[string]*string {
+func (inputs *pluginHostInputScopes) mergeObservationList(
+  selectMap func(*pluginHostInputs) map[string]pluginHostInputHash,
+) map[string]*string {
   combined := map[string]pluginHostInputHash{}
   for _, scope := range inputs.snapshot() {
-    files, hashes, _ := scope.snapshot()
-    for file := range files {
-      observation, exists := hashes[file]
-      if !exists || !observation.known {
-        combined[file] = pluginHostInputHash{known: false}
-        continue
-      }
-      previous, exists := combined[file]
-      if !exists {
-        combined[file] = observation
-      } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
-        combined[file] = pluginHostInputHash{known: false}
-      }
-    }
+    scope.mergeObservationsInto(combined, selectMap)
   }
-  hashes := map[string]*string{}
+  result := map[string]*string{}
   for file, observation := range combined {
     if observation.known {
-      hashes[file] = cloneStringPointer(observation.hash)
+      result[file] = cloneStringPointer(observation.hash)
     }
   }
-  if len(hashes) == 0 {
+  if len(result) == 0 {
     return nil
   }
-  return hashes
+  return result
+}
+
+func (inputs *pluginHostInputScopes) hashList() map[string]*string {
+  return inputs.mergeObservationList(func(scope *pluginHostInputs) map[string]pluginHostInputHash {
+    return scope.hashes
+  })
 }
 
 func (inputs *pluginHostInputScopes) realpathList() map[string]*string {
-  combined := map[string]pluginHostInputHash{}
-  for _, scope := range inputs.snapshot() {
-    files, _, realpaths := scope.snapshot()
-    for file := range files {
-      observation, exists := realpaths[file]
-      if !exists || !observation.known {
-        combined[file] = pluginHostInputHash{known: false}
-        continue
-      }
-      previous, exists := combined[file]
-      if !exists {
-        combined[file] = observation
-      } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
-        combined[file] = pluginHostInputHash{known: false}
-      }
-    }
-  }
-  realpaths := map[string]*string{}
-  for file, observation := range combined {
-    if observation.known {
-      realpaths[file] = cloneStringPointer(observation.hash)
-    }
-  }
-  if len(realpaths) == 0 {
-    return nil
-  }
-  return realpaths
+  return inputs.mergeObservationList(func(scope *pluginHostInputs) map[string]pluginHostInputHash {
+    return scope.realpaths
+  })
 }
 
 var pluginRegistry []any

@@ -38,6 +38,7 @@ import {
   createDocumentSelectorPattern,
   createResolutionCandidates,
   createServerExecutable,
+  createServerRootPathIdentityContext,
   executeCommandIDPrefix,
   filterNonOverlappingCandidates,
   isPathInsideRoot,
@@ -537,13 +538,23 @@ async function reconcileClientsForDocuments(
   for (const spec of fallbackSpecs) {
     pushSpec(spec);
   }
+  const identities = createServerRootPathIdentityContext();
   const plannedRoots = planNonOverlappingClientRoots(
     [...specs.values()].map((spec) => spec.cwd),
     activeSpec?.cwd,
+    process.platform,
+    identities,
   );
-  await stopClientRoots(rootsToStopForPlan(clientRoots(), plannedRoots));
+  await stopClientRoots(
+    rootsToStopForPlan(
+      clientRoots(),
+      plannedRoots,
+      process.platform,
+      identities,
+    ),
+  );
   for (const root of plannedRoots) {
-    const spec = specs.get(rootKey(root));
+    const spec = specs.get(rootKey(root, process.platform, identities));
     if (spec && !clients.has(spec.id)) {
       await startClient(spec, traceChannel);
     }
@@ -574,10 +585,18 @@ function documentsOutsideRoots(
   if (roots.length === 0) {
     return [...documents];
   }
+  const identities = createServerRootPathIdentityContext();
   return documents.filter(
     (document) =>
       document.uri.scheme !== "file" ||
-      !roots.some((root) => isPathInsideRoot(document.uri.fsPath, root)),
+      !roots.some((root) =>
+        isPathInsideRoot(
+          document.uri.fsPath,
+          root,
+          process.platform,
+          identities,
+        ),
+      ),
   );
 }
 
@@ -611,15 +630,20 @@ async function stopClientRoot(root: string): Promise<void> {
   }
 }
 
+const SUPPORTED_LANGUAGE_IDS = new Set([
+  "typescript",
+  "typescriptreact",
+  "javascript",
+  "javascriptreact",
+]);
+
 function isSupportedDocument(document: {
   languageId: string;
   uri: Uri;
 }): boolean {
   return (
     document.uri.scheme === "file" &&
-    ["typescript", "typescriptreact", "javascript", "javascriptreact"].includes(
-      document.languageId,
-    )
+    SUPPORTED_LANGUAGE_IDS.has(document.languageId)
   );
 }
 

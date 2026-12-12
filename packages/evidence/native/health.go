@@ -8,6 +8,10 @@ package evidence
 // materialization can tell "matched nothing" from "could not inspect enough to
 // know what matched". Its NUL-prefixed key cannot be produced by a normalized
 // artifact address and matchingInventoryPaths rejects it through relativeOf.
+func populationFailureKey(kind artifactKind, base populationBase) string {
+  return "\x00load-failure:" + string(kind) + ":" + base.Absolute
+}
+
 func recordPopulationFailure(
   inventories map[string]*artifactInventory,
   kind artifactKind,
@@ -16,12 +20,18 @@ func recordPopulationFailure(
   if inventories == nil || base.Absolute == "" {
     return
   }
-  key := "\x00load-failure:" + string(kind) + ":" + base.Absolute
-  inventories[key] = &artifactInventory{
+  inventories[populationFailureKey(kind, base)] = &artifactInventory{
     Type:        kind,
     LoadFailed:  true,
     FailureBase: base.Absolute,
   }
+}
+
+var allArtifactKinds = [...]artifactKind{
+  artifactMarkdown,
+  artifactPrisma,
+  artifactSwagger,
+  artifactTypeScript,
 }
 
 func populationIsHealthy(
@@ -29,11 +39,11 @@ func populationIsHealthy(
   base populationBase,
   paths []string,
 ) bool {
-  for _, inventory := range inventories {
-    if inventory != nil &&
-      inventory.LoadFailed &&
-      inventory.FailureBase == base.Absolute {
-      return false
+  if base.Absolute != "" {
+    for _, kind := range allArtifactKinds {
+      if marker := inventories[populationFailureKey(kind, base)]; marker != nil && marker.LoadFailed {
+        return false
+      }
     }
   }
   for _, path := range paths {

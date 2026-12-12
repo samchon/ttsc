@@ -7,6 +7,7 @@ import { canonicalDigest, withoutKeys } from "./canonicalDigest";
 
 const MAX_SCHEMA_BYTES: number = 16 * 1024 * 1024;
 const ANSI_PATTERN: RegExp = /\x1b\[[0-9;]*m/gu;
+const UTF8_DECODER: TextDecoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * The separator between a path and its hash inside the composite digest.
@@ -262,7 +263,7 @@ const readSchema = async (root: string, source: string): Promise<Buffer> => {
 };
 
 const decodeUtf8 = (content: Uint8Array): string =>
-  new TextDecoder("utf-8", { fatal: true }).decode(content);
+  UTF8_DECODER.decode(content);
 
 /**
  * Runs the parser over one whole set and classifies what it declares.

@@ -795,9 +795,13 @@ func scanMarkdownInventory(
   reportUnreadableMarkdownTags(inventory, address.Display, lexical, sections)
 
   sequence := 0
+  var commentLines lineIndex
+  if len(commentSpans) != 0 {
+    commentLines = newLineIndex(content)
+  }
   for _, match := range commentSpans {
     commentStart := match[0]
-    line := lineAt(content, commentStart)
+    line := commentLines.lineAt(commentStart)
     if line <= 0 || line > len(lines) {
       continue
     }
@@ -808,6 +812,9 @@ func scanMarkdownInventory(
       continue
     }
     comment := content[bodyStart:bodyEnd]
+    if !mayContainEvidenceTag(comment) {
+      continue
+    }
     for _, parsed := range parseDeclarations(comment) {
       sequence++
       inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{

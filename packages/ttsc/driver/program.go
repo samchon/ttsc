@@ -1138,18 +1138,21 @@ func (fs sourcePreambleFS) ReadFile(filePath tspath.RootedFilePath) (string, boo
 // the file at filePath. Declaration files are excluded; all other TypeScript
 // and JavaScript source extensions qualify.
 func isSourcePreambleTarget(filePath string) bool {
-  lower := strings.ToLower(filepath.ToSlash(filePath))
-  for _, suffix := range []string{".d.ts", ".d.mts", ".d.cts"} {
-    if strings.HasSuffix(lower, suffix) {
+  for _, suffix := range [...]string{".d.ts", ".d.mts", ".d.cts"} {
+    if hasSuffixFold(filePath, suffix) {
       return false
     }
   }
-  for _, suffix := range []string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"} {
-    if strings.HasSuffix(lower, suffix) {
+  for _, suffix := range [...]string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"} {
+    if hasSuffixFold(filePath, suffix) {
       return true
     }
   }
   return false
+}
+
+func hasSuffixFold(value string, suffix string) bool {
+  return len(value) >= len(suffix) && strings.EqualFold(value[len(value)-len(suffix):], suffix)
 }
 
 // ApplySourcePreambleToFile uses a case-insensitive supported filename-suffix
@@ -1161,8 +1164,8 @@ func isSourcePreambleTarget(filePath string) bool {
 // @evidence contracts/common.md#clear-and-simple-design One predicate delegates to the byte-preserving insertion operation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler source extensions replace fixture filenames or parser mutation.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies declaration exclusion and wrapper correspondence following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation filepath.ToSlash normalizes native separators without assuming a host separator.
-// @evidence contracts/performance.md#efficient-algorithms Native separator conversion and lowercasing scan filename text before fixed suffix comparisons; admitted input then incurs the source/preamble scan and output allocation of ApplySourcePreamble. Filename and returned text bytes govern total work despite the fixed extension set.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Suffix checks inspect fixed extension strings without separator assumptions or filesystem operations.
+// @evidence contracts/performance.md#efficient-algorithms Case-insensitive suffix checks compare trailing extension bytes in place without copying or lowercasing the full path; admitted input then incurs the source/preamble scan and output allocation of ApplySourcePreamble. Returned text bytes govern total work despite the fixed extension set.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work One source operation owns no repeated-work coordinator.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned string is caller-owned without a resident collection or resource.
 func ApplySourcePreambleToFile(filePath string, text string, preamble string) string {
@@ -1362,7 +1365,7 @@ func (p *Program) HasLinkedProgramPlugins() bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Recorded inputs replace guessed plugin files or weakened unknown observations.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies input scope and lifetime following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Already recorded paths are returned without new native resolution.
-// @evidence contracts/performance.md#efficient-algorithms The ledger copies the scope list and each scope's file/hash/realpath maps under their locks, unions file membership and sorts distinct paths. Cost includes all recorded metadata copied by the shared snapshot helper, path hashing/comparison bytes and distinct-path sort work, not only the returned slice length.
+// @evidence contracts/performance.md#efficient-algorithms The ledger copies the scope list, unions each scope's recorded file set under its lock without copying unrelated hash/realpath maps, and sorts distinct paths. Cost scales with scope count, recorded paths, path hashing/comparison bytes and distinct-path sort work.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This accessor has no independent shared-work coordinator.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The snapshot is caller-owned without another retained cache.
 func (p *Program) PluginHostInputs() []string {
@@ -1381,7 +1384,7 @@ func (p *Program) PluginHostInputs() []string {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Later filesystem reads cannot replace evaluation-time observations.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes consistent supplied hash/absence reports from the full declared input set and independent read authentication following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Observation exposure performs no native path resolution or filesystem access.
-// @evidence contracts/performance.md#efficient-algorithms Per-scope snapshots copy file/hash/realpath metadata under locks; file membership then drives sticky unknown/conflict merging and a copied result map. Scope entries, path hashing and compared hash text govern work, including unrelated metadata copied by the shared helper.
+// @evidence contracts/performance.md#efficient-algorithms Each scope locks once to merge its file set and hash map directly into a combined sticky unknown/conflict table without copying realpath maps, then emits a copied result map. Scope entries, path hashing and compared hash text govern work.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This accessor exposes proof without deciding reuse.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Copied results create no additional resident collection.
 func (p *Program) PluginHostInputHashes() map[string]*string {
@@ -1401,7 +1404,7 @@ func (p *Program) PluginHostInputHashes() map[string]*string {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts This accessor adds no lexical guess or later filesystem query to fill missing reported identity.
 // @evidence contracts/common.md#meaningful-documentation Native prose separates supplied identity/absence agreement from independently authenticated symlink/junction observation following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The accessor exposes the ledger's existing native observations.
-// @evidence contracts/performance.md#efficient-algorithms Per-scope snapshots copy file/hash/realpath metadata under locks, then membership drives sticky unknown/conflict merging and copied result pointers. Scope entries and filename/realpath text hashing and comparison govern work, including all metadata copied by the shared helper.
+// @evidence contracts/performance.md#efficient-algorithms Each scope locks once to merge its file set and realpath map directly into a combined sticky unknown/conflict table without copying hash maps, then emits a copied result map. Scope entries and filename/realpath text hashing and comparison govern work.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Identity exposure does not coordinate artifact work.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No resource or independent cache is acquired.
 func (p *Program) PluginHostInputRealpaths() map[string]*string {

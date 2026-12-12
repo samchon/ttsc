@@ -236,12 +236,15 @@ function resolveConfigFileContributors(
   const discovery =
     explicitConfigPath === undefined
       ? discoverLintConfigFile(context)
-      : {
-          configPath: explicitConfigPath,
-          hostInputHashes: hashHostInputPaths([explicitConfigPath]),
-          hostInputRealpaths: realpathHostInputPaths([explicitConfigPath]),
-          hostInputs: [explicitConfigPath],
-        };
+      : (() => {
+          const observed = observeConfigCandidate(explicitConfigPath);
+          return {
+            configPath: explicitConfigPath,
+            hostInputHashes: { [explicitConfigPath]: observed.hash },
+            hostInputRealpaths: { [explicitConfigPath]: observed.realpath },
+            hostInputs: [explicitConfigPath],
+          };
+        })();
   const { configPath } = discovery;
   if (!configPath || !fs.existsSync(configPath)) {
     return {
@@ -333,32 +336,9 @@ function resolveConfigFileContributors(
   };
 }
 
-/** Snapshot config candidates before any discovery/evaluation side effect. */
-function hashHostInputPaths(
-  inputs: readonly string[],
-): Record<string, string | null> {
-  return Object.fromEntries(
-    inputs.map((input) => {
-      const file = path.resolve(input);
-      try {
-        if (fs.statSync(file).isDirectory()) {
-          return [
-            file,
-            createHash("sha256")
-              .update("ttsc:host-input:directory\0")
-              .digest("hex"),
-          ] as const;
-        }
-        return [
-          file,
-          createHash("sha256").update(fs.readFileSync(file)).digest("hex"),
-        ] as const;
-      } catch {
-        return [file, null] as const;
-      }
-    }),
-  );
-}
+const DIRECTORY_INPUT_HASH = createHash("sha256")
+  .update("ttsc:host-input:directory\0")
+  .digest("hex");
 
 function hostInputRealpath(file: string): string | null {
   try {
@@ -368,15 +348,34 @@ function hostInputRealpath(file: string): string | null {
   }
 }
 
-function realpathHostInputPaths(
-  inputs: readonly string[],
-): Record<string, string | null> {
-  return Object.fromEntries(
-    inputs.map((input) => {
-      const file = path.resolve(input);
-      return [file, hostInputRealpath(file)] as const;
-    }),
-  );
+/**
+ * Observe one candidate's existence, content digest and physical target with a
+ * single stat for absent paths. Go's os.Stat follows symlinks and junctions, so
+ * a directory or dangling link never stops discovery before a valid ancestor.
+ */
+function observeConfigCandidate(file: string): {
+  existsAsFile: boolean;
+  hash: string | null;
+  realpath: string | null;
+} {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return { existsAsFile: false, hash: null, realpath: null };
+  }
+  const realpath = hostInputRealpath(file);
+  if (stat.isDirectory()) {
+    return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
+  }
+  try {
+    const hash = createHash("sha256")
+      .update(fs.readFileSync(file))
+      .digest("hex");
+    return { existsAsFile: true, hash, realpath };
+  } catch {
+    return { existsAsFile: true, hash: null, realpath };
+  }
 }
 
 /** Mirror native discovery and fingerprint every candidate before selecting. */
@@ -391,24 +390,24 @@ function discoverLintConfigFile(
   const hostInputHashes: Record<string, string | null> = {};
   const hostInputRealpaths: Record<string, string | null> = {};
   const hostInputs: string[] = [];
-  const recordCandidates = (candidates: readonly string[]): void => {
-    for (const candidate of candidates) {
-      const absolute = path.resolve(candidate);
-      if (Object.prototype.hasOwnProperty.call(hostInputHashes, absolute)) {
-        continue;
-      }
-      hostInputs.push(absolute);
-      Object.assign(hostInputHashes, hashHostInputPaths([absolute]));
-      Object.assign(hostInputRealpaths, realpathHostInputPaths([absolute]));
-    }
-  };
+  const visitedDirectories = new Set<string>();
   for (const origin of discoveryConfigBaseDirs(context)) {
     for (let directory = origin; ; directory = path.dirname(directory)) {
-      const candidates = LINT_CONFIG_FILENAMES.map((name) =>
-        path.join(directory, name),
-      );
-      recordCandidates(candidates);
-      const matches = lintConfigMatchesIn(directory);
+      if (visitedDirectories.has(directory)) break;
+      visitedDirectories.add(directory);
+      const matches: string[] = [];
+      for (const name of LINT_CONFIG_FILENAMES) {
+        const candidate = path.join(directory, name);
+        const absolute = path.resolve(candidate);
+        if (Object.prototype.hasOwnProperty.call(hostInputHashes, absolute)) {
+          continue;
+        }
+        const observed = observeConfigCandidate(absolute);
+        hostInputs.push(absolute);
+        hostInputHashes[absolute] = observed.hash;
+        hostInputRealpaths[absolute] = observed.realpath;
+        if (observed.existsAsFile) matches.push(candidate);
+      }
       if (matches.length === 1) {
         return {
           configPath: matches[0],
@@ -476,25 +475,6 @@ function discoveryConfigBaseDirs(
   const tsconfigDir = tsconfigBaseDir(context);
   const cwd = path.resolve(context.cwd ?? context.projectRoot);
   return tsconfigDir === cwd ? [tsconfigDir] : [tsconfigDir, cwd];
-}
-
-/** Return the non-directory candidates native discovery recognizes. */
-function lintConfigMatchesIn(directory: string): string[] {
-  const matches: string[] = [];
-  for (const name of LINT_CONFIG_FILENAMES) {
-    const candidate = path.join(directory, name);
-    try {
-      // Go's os.Stat follows symlinks and junctions. Follow them here too so a
-      // directory or dangling link cannot stop descriptor discovery before
-      // the native host reaches a valid ancestor config. Probing the canonical
-      // candidate spelling also preserves Go's behavior on case-insensitive
-      // filesystems when the directory entry uses different casing.
-      if (!fs.statSync(candidate).isDirectory()) matches.push(candidate);
-    } catch {
-      // Missing, dangling, and unreadable candidates are not native matches.
-    }
-  }
-  return matches;
 }
 
 /**

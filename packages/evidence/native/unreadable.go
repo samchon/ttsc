@@ -54,6 +54,10 @@ func reportUnreadableTypeScriptTags(
     return
   }
   content := file.Text()
+  if !mayContainEvidenceTag(content) {
+    return
+  }
+  lines := newLineIndex(content)
   forEachComment(file, func(_ shimast.Kind, start int, end int) {
     if start < 0 || end > len(content) || start >= end {
       return
@@ -61,8 +65,12 @@ func reportUnreadableTypeScriptTags(
     if attached.holds(start, end) {
       return
     }
-    body := readableCommentBody(content[start:end])
-    baseLine := lineAt(content, start)
+    snippet := content[start:end]
+    if !mayContainEvidenceTag(snippet) {
+      return
+    }
+    body := readableCommentBody(snippet)
+    baseLine := lines.lineAt(start)
     for _, parsed := range parseDeclarations(body) {
       inventory.Unreadable = append(inventory.Unreadable, unreadableTagProblem(
         "@"+string(parsed.Tag),

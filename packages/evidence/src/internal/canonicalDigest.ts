@@ -34,7 +34,7 @@ export const canonicalDigest = (value: unknown): string =>
  * @internal
  */
 export const canonicalJson = (value: unknown): string =>
-  render(value, new Set<object>());
+  render(value, new Set<object>(), new Map<object, string>()).text;
 
 /**
  * Renders one value, refusing to descend into a container already on the path
@@ -53,26 +53,49 @@ export const canonicalJson = (value: unknown): string =>
  * the loader accept either kind of cycle. Finite recursive $ref strings use its
  * separate reference guard.
  */
-const render = (value: unknown, seen: Set<object>): string => {
-  if (value === null || typeof value !== "object") return stringify(value);
-  if (seen.has(value as object)) return '"[circular]"';
-  seen.add(value as object);
+const render = (
+  value: unknown,
+  seen: Set<object>,
+  memo: Map<object, string>,
+): { text: string; hitCycle: boolean } => {
+  if (value === null || typeof value !== "object")
+    return { text: stringify(value), hitCycle: false };
+  const object = value as object;
+  if (seen.has(object)) return { text: '"[circular]"', hitCycle: true };
+  const cached = memo.get(object);
+  if (cached !== undefined) return { text: cached, hitCycle: false };
+  seen.add(object);
   try {
-    if (Array.isArray(value))
-      return `[${value.map((element) => render(element ?? null, seen)).join(",")}]`;
-    const entries: Array<[string, unknown]> = Object.entries(
-      value as Record<string, unknown>,
-    ).filter(([, element]) => element !== undefined);
-    entries.sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
-    return `{${entries
-      .map(
-        ([key, element]) => `${JSON.stringify(key)}:${render(element, seen)}`,
-      )
-      .join(",")}}`;
+    let hitCycle = false;
+    let text: string;
+    if (Array.isArray(value)) {
+      const parts: string[] = new Array(value.length);
+      for (let i = 0; i < value.length; i++) {
+        const child = render(value[i] ?? null, seen, memo);
+        if (child.hitCycle) hitCycle = true;
+        parts[i] = child.text;
+      }
+      text = `[${parts.join(",")}]`;
+    } else {
+      const entries: Array<[string, unknown]> = Object.entries(
+        value as Record<string, unknown>,
+      ).filter(([, element]) => element !== undefined);
+      entries.sort(([left], [right]) =>
+        left < right ? -1 : left > right ? 1 : 0,
+      );
+      const parts: string[] = new Array(entries.length);
+      for (let i = 0; i < entries.length; i++) {
+        const [key, element] = entries[i]!;
+        const child = render(element, seen, memo);
+        if (child.hitCycle) hitCycle = true;
+        parts[i] = `${JSON.stringify(key)}:${child.text}`;
+      }
+      text = `{${parts.join(",")}}`;
+    }
+    if (!hitCycle) memo.set(object, text);
+    return { text, hitCycle };
   } finally {
-    seen.delete(value as object);
+    seen.delete(object);
   }
 };
 

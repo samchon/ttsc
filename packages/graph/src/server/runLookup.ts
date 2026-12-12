@@ -67,6 +67,7 @@ export function runLookup(
     };
 
   const scored: ITtscGraphLookup.IHit[] = [];
+  const fileSubwords = new Map<string, string[]>();
   // With no term to match, nothing is a name match. The whole-query bonus below
   // is awarded when every term landed, and no terms trivially satisfies that —
   // so a query the tokenizer cannot read (an address in another script) would
@@ -84,6 +85,7 @@ export function runLookup(
       requestedKinds,
       wantsInternal,
       wantsSupport,
+      fileSubwords,
     );
     if (score <= 0) continue;
     const hit: ITtscGraphLookup.IHit = {
@@ -187,12 +189,23 @@ function scoreNode(
   requestedKinds: Set<string>,
   wantsInternal: boolean,
   wantsSupport: boolean,
+  fileSubwords: Map<string, string[]>,
 ): number {
   const name = node.name.toLowerCase();
-  const qualified = (node.qualifiedName ?? node.name).toLowerCase();
+  const hasDistinctQualified =
+    node.qualifiedName !== undefined && node.qualifiedName !== node.name;
+  const qualified = hasDistinctQualified
+    ? node.qualifiedName!.toLowerCase()
+    : name;
   const nameSubs = subwords(node.name);
-  const qualifiedSubs = subwords(node.qualifiedName ?? node.name);
-  const pathSubs = subwords(node.file);
+  const qualifiedSubs = hasDistinctQualified
+    ? subwords(node.qualifiedName!)
+    : nameSubs;
+  let pathSubs = fileSubwords.get(node.file);
+  if (pathSubs === undefined) {
+    pathSubs = subwords(node.file);
+    fileSubwords.set(node.file, pathSubs);
+  }
 
   let score = 0;
   if (queryLc === name || queryLc === qualified) {

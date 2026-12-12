@@ -337,55 +337,84 @@ func sourceMapPosition(text string) (int, int) {
 func remapSourcePositions(mappings string, remap func(source, line, column int) (int, int, bool)) (string, bool) {
   var source, sourceLine, sourceColumn, name int
   var outSource, outSourceLine, outSourceColumn, outName int
-  lines := strings.Split(mappings, ";")
-  for lineIndex, line := range lines {
-    if line == "" {
-      continue
+  var out strings.Builder
+  out.Grow(len(mappings))
+  var fields [5]int
+  lineStart := 0
+  for lineIndex := 0; ; lineIndex++ {
+    semi := strings.IndexByte(mappings[lineStart:], ';')
+    var line string
+    if semi < 0 {
+      line = mappings[lineStart:]
+    } else {
+      line = mappings[lineStart : lineStart+semi]
     }
-    var column, outColumn int
-    segments := strings.Split(line, ",")
-    kept := make([]string, 0, len(segments))
-    for _, segment := range segments {
-      if segment == "" {
-        continue
-      }
-      fields := decodeVLQ(segment)
-      if len(fields) != 1 && len(fields) != 4 && len(fields) != 5 {
-        return "", false
-      }
-      column += fields[0]
-      if len(fields) == 1 {
-        kept = append(kept, encodeVLQ([]int{column - outColumn}))
-        outColumn = column
-        continue
-      }
-      source += fields[1]
-      sourceLine += fields[2]
-      sourceColumn += fields[3]
-      if len(fields) == 5 {
-        name += fields[4]
-      }
-      mappedLine, mappedColumn, keep := remap(source, sourceLine, sourceColumn)
-      if !keep {
-        continue
-      }
-      out := []int{
-        column - outColumn,
-        source - outSource,
-        mappedLine - outSourceLine,
-        mappedColumn - outSourceColumn,
-      }
-      if len(fields) == 5 {
-        out = append(out, name-outName)
-        outName = name
-      }
-      kept = append(kept, encodeVLQ(out))
-      outColumn = column
-      outSource = source
-      outSourceLine = mappedLine
-      outSourceColumn = mappedColumn
+    if lineIndex > 0 {
+      out.WriteByte(';')
     }
-    lines[lineIndex] = strings.Join(kept, ",")
+    if line != "" {
+      var column, outColumn int
+      wroteSeg := false
+      segStart := 0
+      for {
+        comma := strings.IndexByte(line[segStart:], ',')
+        var segment string
+        if comma < 0 {
+          segment = line[segStart:]
+        } else {
+          segment = line[segStart : segStart+comma]
+        }
+        if segment != "" {
+          count, ok := decodeVLQInto(segment, &fields)
+          if !ok || (count != 1 && count != 4 && count != 5) {
+            return "", false
+          }
+          column += fields[0]
+          if count == 1 {
+            if wroteSeg {
+              out.WriteByte(',')
+            }
+            appendVLQValue(&out, column-outColumn)
+            wroteSeg = true
+            outColumn = column
+          } else {
+            source += fields[1]
+            sourceLine += fields[2]
+            sourceColumn += fields[3]
+            if count == 5 {
+              name += fields[4]
+            }
+            mappedLine, mappedColumn, keep := remap(source, sourceLine, sourceColumn)
+            if keep {
+              if wroteSeg {
+                out.WriteByte(',')
+              }
+              appendVLQValue(&out, column-outColumn)
+              appendVLQValue(&out, source-outSource)
+              appendVLQValue(&out, mappedLine-outSourceLine)
+              appendVLQValue(&out, mappedColumn-outSourceColumn)
+              if count == 5 {
+                appendVLQValue(&out, name-outName)
+                outName = name
+              }
+              wroteSeg = true
+              outColumn = column
+              outSource = source
+              outSourceLine = mappedLine
+              outSourceColumn = mappedColumn
+            }
+          }
+        }
+        if comma < 0 {
+          break
+        }
+        segStart += comma + 1
+      }
+    }
+    if semi < 0 {
+      break
+    }
+    lineStart += semi + 1
   }
-  return strings.Join(lines, ";"), true
+  return out.String(), true
 }

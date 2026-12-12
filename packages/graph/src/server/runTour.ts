@@ -101,7 +101,20 @@ export function runTour(
     limit,
     neighbors: 1,
   }).result;
-  const seeds = tourSeedsOf(graph, entry, query, limit, named, terms);
+  const rankedSeeds = rankTourSeedItems(graph, terms);
+  const rankedNamedSeeds =
+    named.size === 0
+      ? undefined
+      : rankedSeeds.filter((item) => named.has(item.node.id));
+  const seeds = tourSeedsOf(
+    graph,
+    entry,
+    query,
+    limit,
+    rankedSeeds,
+    rankedNamedSeeds,
+    terms,
+  );
   const seedIds = seeds.map((node) => node.id);
   const entrypoints = seeds.map((node) => graphNodeOf(graph, node));
 
@@ -145,7 +158,8 @@ export function runTour(
       entry,
       query,
       limit * FLOW_SEED_CANDIDATES,
-      named,
+      rankedSeeds,
+      rankedNamedSeeds,
       terms,
     ),
   )) {
@@ -352,7 +366,8 @@ function tourSeedsOf(
   entry: ITtscGraphEntrypoints,
   query: string,
   limit: number,
-  named: ReadonlySet<string>,
+  rankedSeeds: readonly IRankedTourSeed[],
+  rankedNamedSeeds: readonly IRankedTourSeed[] | undefined,
   terms: string[],
 ): ITtscGraphNode[] {
   const out: ITtscGraphNode[] = [];
@@ -386,8 +401,13 @@ function tourSeedsOf(
   // what is left. A caller that names nine symbols does not get nine names and
   // no centre, and one that names the wrong symbol still gets a tour.
   const share = Math.floor(limit * NAMED_SHARE);
-  if (share > 0 && named.size !== 0) {
-    for (const node of rankedTourSeeds(graph, terms, share, named)) add(node);
+  if (
+    share > 0 &&
+    rankedNamedSeeds !== undefined &&
+    rankedNamedSeeds.length !== 0
+  ) {
+    for (const item of diverseTourSeeds(rankedNamedSeeds, terms, share))
+      add(item.node);
   }
   // The other half is the graph's, and the names do not reach it. Weighting the
   // named symbols in this ranking too let them take both halves: Opus named ten
@@ -397,7 +417,8 @@ function tourSeedsOf(
   // it by hand and said so. A caller's belief about where the answer lives is
   // worth half a tour; the other half is what the codebase says is central,
   // including the symbol the caller did not think to name.
-  for (const node of rankedTourSeeds(graph, terms, limit)) add(node);
+  for (const item of diverseTourSeeds(rankedSeeds, terms, limit))
+    add(item.node);
   if (out.length === 0) {
     for (const hit of entry.hits) add(graph.node(hit.id));
   }
@@ -502,45 +523,52 @@ function queryTermsOf(
   return out;
 }
 
-function rankedTourSeeds(
-  graph: TtscGraphMemory,
-  terms: string[],
-  count: number,
-  only?: ReadonlySet<string>,
-): ITtscGraphNode[] {
-  const items = graph.nodes
-    .filter(
-      (node) =>
-        isTourSeed(graph, node) && (only === undefined || only.has(node.id)),
-    )
-    .map((node) => ({
-      node,
-      score: tourSeedScore(graph, node, terms),
-      matchedTerms: matchedQueryTerms(node, terms),
-    }))
-    .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return diverseTourSeeds(items, terms, count).map((item) => item.node);
+interface IRankedTourSeed {
+  node: ITtscGraphNode;
+  score: number;
+  matchedTerms: ReadonlySet<string>;
 }
 
+const EMPTY_MATCHED_TERMS: ReadonlySet<string> = new Set();
+
 /**
- * Rank a seed by normalized publication, bounded execution reach and fan-in,
- * then apply the caller's identifier alignment and broad-tour damping.
+ * Score and sort every candidate tour seed once per tour request.
  *
- * This is a graph-structure heuristic, not PageRank or proof that a seed
- * answers the question. `computeCentrality` owns the underlying score.
+ * Ranks each seed by normalized publication, bounded execution reach and
+ * fan-in, then applies the caller's identifier alignment and broad-tour
+ * damping. `computeCentrality` owns the underlying centrality score.
  */
-function tourSeedScore(
+function rankTourSeedItems(
   graph: TtscGraphMemory,
-  node: ITtscGraphNode,
   terms: string[],
-): number {
-  const queryWords = new Set(terms);
-  const matchScore = queryMatchScore(node, terms);
-  let score = centralityOf(graph, node.id) + matchScore;
-  score *= queryAlignmentFactor(matchScore, queryWords);
-  score *= broadTourDamping(node);
-  return score;
+): IRankedTourSeed[] {
+  const hasTerms = terms.length > 0;
+  const termStems = hasTerms ? terms.map(stemWord) : [];
+  const fileTermMatches = hasTerms ? new Map<string, number>() : undefined;
+  const items: IRankedTourSeed[] = [];
+  for (const node of graph.nodes) {
+    if (!isTourSeed(graph, node)) continue;
+    let matched: ReadonlySet<string>;
+    let matchScore: number;
+    if (hasTerms) {
+      matched = matchedQueryTerms(node, terms, termStems);
+      let fileMatches = fileTermMatches!.get(node.file);
+      if (fileMatches === undefined) {
+        fileMatches = matchedTerms(subwords(node.file), terms, termStems).size;
+        fileTermMatches!.set(node.file, fileMatches);
+      }
+      matchScore = matched.size * 8 + fileMatches * 2;
+    } else {
+      matched = EMPTY_MATCHED_TERMS;
+      matchScore = 0;
+    }
+    let score = centralityOf(graph, node.id) + matchScore;
+    score *= queryAlignmentFactor(matchScore, hasTerms);
+    score *= broadTourDamping(node);
+    if (score > 0) items.push({ node, score, matchedTerms: matched });
+  }
+  items.sort((a, b) => b.score - a.score);
+  return items;
 }
 
 /** Centrality is reported on a 0..100 scale: 100 is this graph's most central. */
@@ -586,13 +614,21 @@ function centralityOf(graph: TtscGraphMemory, id: string): number {
  * of the structure being toured and stay out of all three.
  */
 function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
-  const production = (node: ITtscGraphNode): boolean =>
-    !node.external &&
-    !node.ignored &&
-    !isTestPath(node.file) &&
-    !isNoisePath(node.file);
+  const productionFileCache = new Map<string, boolean>();
+  const production = (node: ITtscGraphNode): boolean => {
+    if (node.external || node.ignored) return false;
+    let cached = productionFileCache.get(node.file);
+    if (cached === undefined) {
+      cached = !isTestPath(node.file) && !isNoisePath(node.file);
+      productionFileCache.set(node.file, cached);
+    }
+    return cached;
+  };
 
+  const invokedCache = new Map<string, string[]>();
   const invoked = (id: string): string[] => {
+    const cached = invokedCache.get(id);
+    if (cached !== undefined) return cached;
     const out: string[] = [];
     for (const edge of graph.outgoing(id)) {
       if (INVOKE_KINDS.has(edge.kind)) out.push(edge.to);
@@ -609,6 +645,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
         if (DISPATCH_KINDS.has(edge.kind)) out.push(edge.from);
       }
     }
+    invokedCache.set(id, out);
     return out;
   };
 
@@ -917,33 +954,34 @@ function ownerOf(graph: TtscGraphMemory, id: string): string | undefined {
   return undefined;
 }
 
-function queryMatchScore(node: ITtscGraphNode, terms: string[]): number {
-  return (
-    matchedQueryTerms(node, terms).size * 8 +
-    matchedFileTerms(node, terms).size * 2
-  );
+function matchedQueryTerms(
+  node: ITtscGraphNode,
+  terms: string[],
+  termStems: readonly string[],
+): Set<string> {
+  const words =
+    node.qualifiedName !== undefined && node.qualifiedName !== node.name
+      ? [...subwords(node.name), ...subwords(node.qualifiedName)]
+      : subwords(node.name);
+  return matchedTerms(words, terms, termStems);
 }
 
-function matchedQueryTerms(node: ITtscGraphNode, terms: string[]): Set<string> {
-  const words = [...subwords(node.name), ...subwords(node.qualifiedName ?? "")];
-  return matchedTerms(words, terms);
-}
-
-function matchedFileTerms(node: ITtscGraphNode, terms: string[]): Set<string> {
-  return matchedTerms(subwords(node.file), terms);
-}
-
-function matchedTerms(words: string[], terms: string[]): Set<string> {
+function matchedTerms(
+  words: string[],
+  terms: string[],
+  termStems: readonly string[],
+): Set<string> {
   const wordSet = new Set(words);
-  const stems = new Set(words.map(stemWord));
+  const wordStems = words.map(stemWord);
+  const stems = new Set(wordStems);
   const matched = new Set<string>();
-  for (const term of terms) {
+  for (let i = 0; i < terms.length; i++) {
+    const term = terms[i]!;
+    const termStem = termStems[i]!;
     if (
       wordSet.has(term) ||
-      stems.has(stemWord(term)) ||
-      words.some(
-        (word) => commonPrefixLength(stemWord(term), stemWord(word)) >= 6,
-      )
+      stems.has(termStem) ||
+      wordStems.some((wordStem) => commonPrefixLength(termStem, wordStem) >= 6)
     ) {
       matched.add(term);
     }
@@ -960,26 +998,41 @@ function matchedTerms(words: string[], terms: string[]): Set<string> {
  * O(n²) — on VS Code, where tens of thousands of symbols score above zero, one
  * tour spent six minutes ranking seeds it then threw away, because the caller
  * keeps only the first few. Stopping at `count` makes the cover O(count · n)
- * candidate visits, each comparing against the picks so far, and the picks it
- * does make are the same ones.
+ * candidate visits, marking same-file restatements once per pick so neither
+ * restatement checks nor array splicing scale quadratically.
  */
 function diverseTourSeeds<
   T extends {
     node: ITtscGraphNode;
     score: number;
-    matchedTerms: Set<string>;
+    matchedTerms: ReadonlySet<string>;
   },
->(items: T[], terms: string[], count: number): T[] {
+>(items: readonly T[], terms: string[], count: number): T[] {
   if (items.length <= 1 || terms.length === 0) return items.slice(0, count);
   const out: T[] = [];
-  const remaining = [...items];
+  const excluded = new Uint8Array(items.length);
+  const byFile = new Map<string, number[]>();
+  for (let i = 0; i < items.length; i++) {
+    const file = items[i]!.node.file;
+    let group = byFile.get(file);
+    if (group === undefined) {
+      group = [];
+      byFile.set(file, group);
+    }
+    group.push(i);
+  }
+  const stemmedNameWords: (string[] | undefined)[] = new Array(items.length);
+  const wordsOf = (index: number): string[] =>
+    (stemmedNameWords[index] ??= subwords(items[index]!.node.name).map(
+      stemWord,
+    ));
   const uncovered = new Set(terms);
-  while (remaining.length > 0 && out.length < count) {
+  while (out.length < count) {
     let bestIndex = -1;
     let bestScore = Number.NEGATIVE_INFINITY;
-    for (let i = 0; i < remaining.length; i++) {
-      const item = remaining[i]!;
-      if (out.some((picked) => restates(picked.node, item.node))) continue;
+    for (let i = 0; i < items.length; i++) {
+      if (excluded[i] !== 0) continue;
+      const item = items[i]!;
       let coverage = 0;
       for (const term of item.matchedTerms) if (uncovered.has(term)) coverage++;
       const score = coverage * 120 + item.score;
@@ -989,16 +1042,25 @@ function diverseTourSeeds<
       }
     }
     if (bestIndex === -1) break;
-    const [picked] = remaining.splice(bestIndex, 1);
-    out.push(picked!);
-    for (const term of picked!.matchedTerms) uncovered.delete(term);
+    const picked = items[bestIndex]!;
+    out.push(picked);
+    excluded[bestIndex] = 1;
+    for (const term of picked.matchedTerms) uncovered.delete(term);
+    const sameFile = byFile.get(picked.node.file);
+    if (sameFile !== undefined && sameFile.length > 1) {
+      const pickedWords = wordsOf(bestIndex);
+      for (const index of sameFile) {
+        if (excluded[index] === 0 && restatesWords(pickedWords, wordsOf(index)))
+          excluded[index] = 1;
+      }
+    }
   }
   return out;
 }
 
 /**
- * Whether a candidate seed would only say again what a chosen seed says: the
- * same file, and a name the chosen one already contains word for word.
+ * Whether a candidate seed in the same file would only say again what a chosen
+ * seed says: a name the chosen one already contains word for word.
  *
  * `LinearElementEditor.handlePointerMove` and its `...InEditMode` sibling, and
  * `renderNewElementScene` beside its own throttled twin, took four of the five
@@ -1007,10 +1069,10 @@ function diverseTourSeeds<
  * them. A seed that restates a chosen one is a slot spent on a fact the tour
  * already has.
  */
-function restates(chosen: ITtscGraphNode, candidate: ITtscGraphNode): boolean {
-  if (chosen.file !== candidate.file) return false;
-  const chosenWords = subwords(chosen.name).map(stemWord);
-  const candidateWords = subwords(candidate.name).map(stemWord);
+function restatesWords(
+  chosenWords: readonly string[],
+  candidateWords: readonly string[],
+): boolean {
   const [shorter, longer] =
     chosenWords.length <= candidateWords.length
       ? [chosenWords, candidateWords]
@@ -1020,11 +1082,8 @@ function restates(chosen: ITtscGraphNode, candidate: ITtscGraphNode): boolean {
   );
 }
 
-function queryAlignmentFactor(
-  matchScore: number,
-  queryWords: ReadonlySet<string>,
-): number {
-  if (queryWords.size === 0) return 1;
+function queryAlignmentFactor(matchScore: number, hasTerms: boolean): number {
+  if (!hasTerms) return 1;
   if (matchScore >= 24) return 1.45;
   if (matchScore >= 8) return 1.15;
   return 0.45;

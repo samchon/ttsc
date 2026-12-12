@@ -1,13 +1,11 @@
 package evidence
 
 import (
-  "container/list"
   "crypto/sha256"
   "encoding/binary"
   "encoding/json"
   "hash"
   "sort"
-  "sync"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
@@ -36,10 +34,7 @@ type graphEvalCacheEntry struct {
 }
 
 type graphEvalCache struct {
-  mutex   sync.Mutex
-  limit   int
-  entries map[string]*list.Element
-  order   *list.List
+  lruCache[string, *graphEvalCacheEntry]
 }
 
 func newGraphEvalCache() *graphEvalCache {
@@ -47,13 +42,10 @@ func newGraphEvalCache() *graphEvalCache {
 }
 
 func newGraphEvalCacheWithLimit(limit int) *graphEvalCache {
-  if limit <= 0 {
-    limit = graphEvalCacheLimit
-  }
   return &graphEvalCache{
-    limit:   limit,
-    entries: map[string]*list.Element{},
-    order:   list.New(),
+    lruCache: newLRUCache(limit, graphEvalCacheLimit, func(entry *graphEvalCacheEntry) string {
+      return entry.project
+    }),
   }
 }
 
@@ -82,25 +74,11 @@ func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics 
   copied := append(graphDiagnostics(nil), diagnostics...)
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
-  if element, exists := cache.entries[project]; exists {
-    entry := element.Value.(*graphEvalCacheEntry)
-    entry.digest = digest
-    entry.diagnostics = copied
-    cache.order.MoveToBack(element)
-    return
-  }
-  if cache.order.Len() >= cache.limit {
-    if oldest := cache.order.Front(); oldest != nil {
-      cache.order.Remove(oldest)
-      delete(cache.entries, oldest.Value.(*graphEvalCacheEntry).project)
-    }
-  }
-  element := cache.order.PushBack(&graphEvalCacheEntry{
+  cache.putLocked(project, &graphEvalCacheEntry{
     project:     project,
     digest:      digest,
     diagnostics: copied,
   })
-  cache.entries[project] = element
 }
 
 // canCacheGraphEvaluation reports whether evaluation depends exclusively on the
