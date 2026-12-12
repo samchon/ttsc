@@ -122,15 +122,18 @@ interface ITtscPlugin {
   hostInputHashes?: Record<string, string | null>;
   hostInputRealpaths?: Record<string, string | null>;
   source: string;
+  linkedCheckSource?: string;
   composes?: string[];
   stage?: "transform" | "check";
   capabilities?: {
+    preservesCheckSources?: true;
     checkObservations?: true;
     compilerArgsCwd?: true;
     diagnosticsTiming?: boolean;
     emitProvenance?: true;
     emitObservations?: true;
     environmentInputs?: true;
+    fileTransformProjects?: true;
     lsp?: boolean;
     projectContextArgs?: boolean;
     projectDiagnostics?: boolean;
@@ -140,6 +143,7 @@ interface ITtscPlugin {
     residentTransform?: boolean;
     residentTransformProjects?: boolean;
     threadingArgs?: boolean;
+    workspaceProjectChecks?: true;
   };
   reportsTypeScriptDiagnostics?: boolean;
   contributors?: ITtscPluginContributor[];
@@ -155,6 +159,7 @@ Field rules:
 
 - `name`: optional display label for diagnostics and build messages. Routing is not based on package identity.
 - `source`: Go package directory or `go.mod` file. A `package main` source builds as an executable sidecar. A non-`main` transform source is linked into the selected native host and must register itself through `driver.RegisterPlugin`. Relative paths resolve from the compiler's source root, including its explicit `projectRoot`; package descriptors should return an absolute path based on `context.dirname` (see [ESM-safety](#manifest) above).
+- `linkedCheckSource`: optional Go library package implementing a driver-level diagnostic check against an existing transform host's Program. When every transform plugin declares `capabilities.preservesCheckSources: true` and there is at most one executable transform host, `ttsc` links this adapter together with the check plugin's own `contributors` into the transform host binary so no-emit checks (and in-memory utility transforms) share one Program. The executable `source` remains for standalone checks, `fix`, `format` and `project-inputs`.
 - `composes`: optional list of other plugin names (or original `transform` specifiers) whose source build should be redirected to this descriptor's `source`. Composition is **one hop only**: `A.composes = ["B"]` sends B to A's binary, but if `B.composes = ["C"]` then C is sent to B's original binary, not A's. Reciprocal entries (`A.composes = ["B"]` and `B.composes = ["A"]`) are rejected as a cycle.
 - `hostInputs`: optional absolute paths whose content or presence universally affects the descriptor or native transform. Missing paths are valid resolution candidates. Ttsc already records tsconfig ancestry, package manifests inspected by auto-discovery, the descriptor's loaded CommonJS graph, and an explicit plugin `configFile`; use this field for implicit config discovery or other native inputs outside the TypeScript reference graph. For a bare specifier the descriptor resolves, the loaded graph holds the candidates of each `node_modules` search root up to the one whose package the resolution selected: the lookup never reads the roots after it, so a missing candidate there cannot change the descriptor, and a busy directory above the project, such as a home directory, cannot withdraw the descriptor's cache proof. A `#` specifier whose package `imports` maps it to a bare package holds that package's candidates the same way, from the importer up to the root that selected it. A linked native plugin that discovers inputs only while it evaluates configuration calls `PluginContext.ReportHostInput(absolutePath)` instead. Native transform envelopes return that generation-wide union and the JavaScript host merges it with descriptor inputs. The plugin's own Go source needs no report: the build keys the binary on it and on the Go build environment, and every transformation reports the directories it keyed on, with the state of each, sources and environment together, as `pluginSources`.
 - `hostInputHashes`: optional evaluation-time fingerprints for `hostInputs`. Use a lowercase SHA-256 digest for an observed file and `null` for a missing candidate. An existing directory candidate is fingerprinted as the SHA-256 of the directory-kind marker `ttsc:host-input:directory` followed by one NUL byte, the digest ttsc-generated resolution loaders and the Go driver report for a directory, so replacing that directory with a file invalidates the generation. Capture the fingerprint when the descriptor reads or probes the input, before module/config resolution can select a result. Ttsc still watches an input without a fingerprint, but persistent bundler adapters decline narrow cache reuse because they cannot prove which state produced the descriptor, and neither the descriptor evaluation cache nor the capability cache keeps such an answer. The map also declares that the listed files are all the descriptor read outside its module graph: return `{}` from a descriptor that reads none, so a later launch can reuse its evaluation. A linked native plugin reports the same evidence with `PluginContext.ReportHostInputHash(absolutePath, &digest)` or a nil digest for a missing candidate; contradictory observations keep the path in `hostInputs` and omit its fingerprint.
@@ -288,7 +293,7 @@ A host should re-check only the files an update affects, as `tsc --watch` does. 
 
 `typeScriptDiagnosticsReported` is optional. A host sets it only when `stderr` holds the loaded Program's complete TypeScript diagnostic batch, failing or not. The launcher then runs no independent recovery check after a failing reply. Omit it when the request failed before reporting a Program, for example on a load, config, or panic failure.
 
-A transform-stage host may declare `residentCheck` as well. In a no-emit watch, the launcher starts its `check` command as `check-serve` with the same arguments. When the host links the check adapter and both stages use the same compiler arguments, one request returns both analyses from the same Program. The reply carries `workspaceOwner`, `workspaceConfigs` and `workspaceInputs` when the linked check reports them. When stages use separate hosts, the transform host receives a request after the check hosts pass.
+A transform-stage host may declare `residentCheck` as well. In a no-emit watch, the launcher starts its `check` command as `check-serve` with the same arguments. When the host links the check adapter (and any check contributors), declares `preservesCheckSources` (plus `checkObservations` and `workspaceProjectChecks` when workspace checks are active), and both stages use the same compiler arguments, one request returns both analyses from the same Program. The reply carries `workspaceOwner`, `workspaceConfigs` and `workspaceInputs` when the linked check reports them. When stages use separate hosts, the transform host receives a request after the check hosts pass.
 
 ttsc's linked utility host retains its Program when every linked `ProgramPlugin` implements `driver.CheckingProgramPlugin`. That interface's `CheckProgram` reports the hook outcome without mutating the AST. A host whose program hooks mutate the parsed ASTs loads a fresh Program for each request.
 

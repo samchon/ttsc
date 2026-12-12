@@ -26,11 +26,11 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 //  1. Load one CommonJS graph with source maps and declarations enabled.
 //  2. Assign different rewrites, then replace a dependency's source tree.
 //  3. Check JavaScript, maps and declarations for each file.
-//  4. Check owner changes, overlapping and unknown sources, and whole-Program hooks.
+//  4. Check divergent sibling options/files, overlapping/unknown sources, and whole-Program hooks.
 //
 // @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
 // @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Alpha must see an unrestricted rewrite between its two project hooks. Declaration inference still uses the original zero.
-// @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration fails before load. Overlapping scopes and unclassified dependencies fail before any write, then explicitly unowned sources take the default chain. A missing ambient root and divergent native target prevent sharing. A Program hook keeps the whole Program on the project path.
+// @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration fails before load. Overlapping scopes and unclassified dependencies fail before any write, then explicitly unowned sources take the default chain. Divergent sibling module/target/references and unimported sibling roots still run the sibling's own transform chain under the invoking project's compiler options. A sibling whole-Program hook falls back to the default chain, and a default or unrestricted Program hook keeps the whole Program on the project path.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   resetLinkedPluginRegistry()
@@ -204,10 +204,37 @@ export const value = 0;`)
     }
   }
   assertAlpha("0")
+  // Only the invoking project's tsconfig governs compiler options and Program
+  // membership; sibling configs contribute only their plugin chains.
   writeProjectFile(t, root, "alpha/ambient.d.ts", "declare const ambient: string;")
-  writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts","ambient.d.ts"]}`)
-  assertAlpha("5")
-  writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","compilerOptions":{"target":"es2017"},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "alpha/unused.ts", "export const unused = 1;\n")
+  writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts","ambient.d.ts","unused.ts"]}`)
+  assertAlpha("0")
+  writeProjectFile(t, root, "alpha/tsconfig.json", `{"compilerOptions":{"module":"esnext","target":"es2017","strict":true,"types":[]},"files":["index.ts","unused.ts"]}`)
+  assertAlpha("0")
+
+  // A sibling with divergent module/target/unimported files still runs its own
+  // transform chain on the consumer's ONE Program (emitting under consumer CJS).
+  defaultPlan["entries"] = []int{0, 1}
+  defaultPlan["registrations"] = []int{0, 0}
+  t.Setenv(driver.LinkedPluginsEnv, `[`+
+    `{"name":"numeric-rewrite","stage":"transform","config":{"from":"0","to":"5","cwd":`+quoteJSON(t, root)+`,"tsconfig":"tsconfig.json"}},`+
+    `{"name":"numeric-rewrite","stage":"transform","config":{"from":"0","to":"7","cwd":`+quoteJSON(t, filepath.Join(root, "alpha"))+`,"tsconfig":`+quoteJSON(t, filepath.Join(root, "alpha", "tsconfig.json"))+`}}`+
+    `]`)
+  assertAlpha("7")
+  delete(defaultPlan, "registrations")
+  defaultPlan["entries"] = []int{0}
+  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"numeric-rewrite","stage":"transform","config":{"from":"0","to":"5","cwd":`+quoteJSON(t, root)+`,"tsconfig":"tsconfig.json"}}]`)
+
+  // A sibling whose entry implements ProgramPlugin stays off and takes the
+  // default chain instead of applying whole-Program mutations from a sibling.
+  driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "0", to: "6"})
+  defaultPlan["entries"] = []int{0, 1}
+  defaultPlan["registrations"] = []int{0, 2}
+  t.Setenv(driver.LinkedPluginsEnv, `[`+
+    `{"name":"numeric-rewrite","stage":"transform","config":{"from":"0","to":"5","cwd":`+quoteJSON(t, root)+`,"tsconfig":"tsconfig.json"}},`+
+    `{"name":"program-rewrite","stage":"transform"}`+
+    `]`)
   assertAlpha("5")
 
   resetLinkedPluginRegistry()

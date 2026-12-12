@@ -214,8 +214,10 @@ export namespace NativeSourcePackages {
       )
         return recalled;
     }
+    const overlays = opts.readings?.overlays ?? selectionOverlayDirs(env);
     const sourceRoots = [
       moduleRoot,
+      ...overlays,
       ...opts.packages.flatMap(({ source }) =>
         source === undefined ? [] : [source],
       ),
@@ -285,7 +287,7 @@ export namespace NativeSourcePackages {
       );
       SourcePluginWorkspace.writeGoWork(
         scratch,
-        selectionOverlayDirs(env),
+        overlays,
         goBinary,
         opts.pluginName,
         env,
@@ -328,7 +330,7 @@ export namespace NativeSourcePackages {
         selection !== undefined &&
         copiesKeyed &&
         observed.every((input) => input.Error === undefined) &&
-        JSON.stringify(overlayDigests(env, opts.identities)) ===
+        JSON.stringify(overlayDigests(overlays, opts.identities)) ===
           JSON.stringify(selection.identity.overlays) &&
         PluginBuildEnvironmentWitness.reusable(selection.witness) &&
         (useOrigin ||
@@ -790,10 +792,10 @@ function selectionIdentity(
 
 /** The digest of every overlay module, in the generated workspace's order. */
 function overlayDigests(
-  env: NodeJS.ProcessEnv,
+  overlays: readonly string[],
   identities: PluginContentIdentities.Store | undefined,
 ): string[] {
-  return selectionOverlayDirs(env).map((directory) =>
+  return overlays.map((directory) =>
     PluginContentIdentities.sourceDirectory(identities, directory),
   );
 }

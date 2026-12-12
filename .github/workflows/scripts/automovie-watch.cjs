@@ -281,7 +281,8 @@ function describeComparison(runs) {
   )))].sort();
   const toolchains = residentToolchains(first.report);
   const diagnostics = first.report.measures.oneShot;
-  for (const { report, output } of runs) {
+  const delegatedByVariant = new Map();
+  for (const { variant, report, output } of runs) {
     const current = report.measures.identity;
     const differing = ["fixture", "lockfile", "compilerModule", "typia", "typescript", "node", "go"]
       .filter((key) => current[key] !== identity[key]);
@@ -293,8 +294,10 @@ function describeComparison(runs) {
     if (report.measures.oneShot.status !== diagnostics.status ||
       !identical(report.measures.oneShot.diagnostics, diagnostics.diagnostics))
       throw new Error(`${output}: one-shot diagnostics differ from the first sample`);
-    if (!identical(report.measures.delegated.toSorted(), first.report.measures.delegated.toSorted()))
-      throw new Error(`${output}: delegated project scope differs from the first sample`);
+    const sortedDelegated = report.measures.delegated.toSorted();
+    if (!delegatedByVariant.has(variant)) delegatedByVariant.set(variant, sortedDelegated);
+    else if (!identical(sortedDelegated, delegatedByVariant.get(variant)))
+      throw new Error(`${output}: delegated project scope differs within ${variant} samples`);
   }
   const release = runs.filter(({ variant }) => variant === "release");
   const candidate = runs.filter(({ variant }) => variant === "candidate");
@@ -515,9 +518,11 @@ class WatchSession {
   }
 
   async captureHeap(label) {
-    const lintPids = new Set(this.events
-      .filter((event) => event.kind === "reply" && event.data.plugin === LINT)
-      .map((event) => event.data.pid));
+    const lintReplies = this.events.filter((event) => event.kind === "reply" && event.data.plugin === LINT);
+    const targetReplies = lintReplies.length !== 0
+      ? lintReplies
+      : this.events.filter((event) => event.kind === "reply" && event.data.plugin === TYPIA);
+    const lintPids = new Set(targetReplies.map((event) => event.data.pid));
     const hosts = sampleTree(this.child.pid).processes.filter((entry) => lintPids.has(entry.pid));
     if (hosts.length !== 1) throw new Error(`${label}: expected one live lint host, found ${hosts.length}`);
     const [{ pid, rssKiB }] = hosts;
@@ -677,6 +682,7 @@ function cycleWindow(watch, from, to) {
   const durations = {};
   if (cycle && rootLint) durations[LINT] = rootLint.at - cycle.at;
   if (rootLint && typia) durations[TYPIA] = typia.at - rootLint.at;
+  else if (cycle && typia) durations[TYPIA] = typia.at - cycle.at;
   const firstMarker = markers[0];
   const output = [];
   let inBuild = false;
@@ -733,17 +739,25 @@ function analyze(watch, measures) {
   const reported = new Set(startup.events.filter((e) => e.kind === "membership").map((e) => e.data.project));
   const delegated = [...reported].filter((file) => !roots.has(file));
   measures.delegated = delegated.map((file) => path.relative(automovie, file));
+  const isRelease = Boolean(process.env.TTSC_AUTOMOVIE_RELEASE);
   assert("startup: one build", startup.markers.length === 1 && startup.events.filter((e) => e.kind === "rebuilding").length === 1,
     `${startup.markers.length} markers`);
   assert("startup: no project listed", listings.size === 0, JSON.stringify(measures.listings));
   assert("startup: root project's membership came from its check", [...reported].some((file) => roots.has(file)),
     [...reported].map((file) => path.relative(automovie, file)).join(", "));
-  assert("startup: delegated workspace projects reached", delegated.length !== 0, measures.delegated.join(", "));
+  if (isRelease) {
+    assert("startup: delegated workspace projects reached", delegated.length !== 0, measures.delegated.join(", "));
+  } else {
+    assert("startup: single-Program workspace check (no delegated projects)",
+      delegated.length === 0 && reported.size === 1,
+      delegated.length === 0 ? "0 delegated" : measures.delegated.join(", "));
+  }
   const byProject = countBy(startup.replies.map(projectKey));
   const lintReplies = startup.replies.filter((e) => e.data.plugin === LINT);
   const lintPids = new Set(lintReplies.map((e) => e.data.pid));
   const lintProjects = new Set(lintReplies.map((e) => e.data.tsconfig));
   const typiaPids = new Set(startup.replies.filter((e) => e.data.plugin === TYPIA).map((e) => e.data.pid));
+  const sharedHost = !isRelease && lintPids.size === 0 && typiaPids.size === 1;
   measures.startupReplies = { [LINT]: lintPids.size, [TYPIA]: typiaPids.size };
   measures.startupPrograms = {};
   for (const { data } of startup.replies)
@@ -751,12 +765,18 @@ function analyze(watch, measures) {
   measures.startupChecks = startup.replies.length;
   assert("startup: each resident project checked once", [...byProject.values()].every((count) => count === 1),
     JSON.stringify(Object.fromEntries(byProject)));
-  assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
-    startup.rootLint?.data.tsconfig);
-  assert("startup: one lint host serves every reported project",
-    lintPids.size === 1 && lintProjects.size === reported.size,
-    `${lintPids.size} lint hosts, ${lintProjects.size} lint projects, ${reported.size} reported projects`);
-  assert("startup: one typia host", typiaPids.size === 1, `${typiaPids.size}`);
+  if (sharedHost) {
+    assert("startup: single shared resident host answers root project",
+      startup.replies.length === 1 && roots.has(startup.typia?.data.tsconfig),
+      `${startup.replies.length} replies, tsconfig=${startup.typia?.data.tsconfig}`);
+  } else {
+    assert("startup: the consumer's lint project answered first", roots.has(startup.rootLint?.data.tsconfig),
+      startup.rootLint?.data.tsconfig);
+    assert("startup: one lint host serves every reported project",
+      lintPids.size === 1 && lintProjects.size === reported.size,
+      `${lintPids.size} lint hosts, ${lintProjects.size} lint projects, ${reported.size} reported projects`);
+    assert("startup: one typia host", typiaPids.size === 1, `${typiaPids.size}`);
+  }
   assert("startup: each host loaded its Program once",
     startup.replies.every((event) => event.data.programLoads === 1 && event.data.reused === false), "");
   const baseline = measures.oneShot;
@@ -771,12 +791,13 @@ function analyze(watch, measures) {
   // These boundaries are observations in the launcher transcript. A span
   // includes all work between its two events, including transport and I/O.
   const membership = startup.events.find((event) => event.kind === "membership");
+  const firstReply = startup.rootLint ?? startup.typia;
   const lastReply = startup.replies.at(-1);
   measures.startupStagesMs = {
     "Launch to watching": measures.watchingMs,
-    "Watching to root lint reply": startup.rootLint?.at - watch.spawnedAt - measures.watchingMs,
-    "Root lint to typia reply": startup.durations[TYPIA],
-    "Typia to final delegated reply": lastReply?.at - startup.typia?.at,
+    "Watching to root lint reply": firstReply?.at - watch.spawnedAt - measures.watchingMs,
+    "Root lint to typia reply": sharedHost ? 0 : startup.durations[TYPIA],
+    "Typia to final delegated reply": lastReply?.at - (startup.typia ?? firstReply)?.at,
     "Final reply to first membership": membership?.at - lastReply?.at,
     "First membership to marker": startup.firstMarker?.at - membership?.at,
   };
@@ -784,7 +805,7 @@ function analyze(watch, measures) {
     .every((value) => Number.isFinite(value) && value >= 0), JSON.stringify(measures.startupStagesMs));
 
   // Edits: one cycle each, carrying only the edited path to the consumer's own
-  // warm hosts; delegated projects replay their stored results.
+  // warm hosts; delegated projects (on legacy releases) replay their stored results.
   const targets = new Set([target, fs.realpathSync(target)]);
   const last = new Map(startup.replies.map((event) => [projectKey(event), event.data]));
   const rootLint = startup.rootLint === undefined ? undefined : projectKey(startup.rootLint);
@@ -799,7 +820,7 @@ function analyze(watch, measures) {
     assert(`${label}: cycle carries only the edited source`,
       change.reload !== true && change.invalidate !== true && change.changed?.length === 1 && targets.has(change.changed[0]),
       JSON.stringify(change));
-    const expected = edit.expect === "TS2322" ? [LINT] : [LINT, TYPIA];
+    const expected = sharedHost ? [TYPIA] : edit.expect === "TS2322" ? [LINT] : [LINT, TYPIA];
     const plugins = cycle.replies.map((event) => event.data.plugin);
     edit.replies = plugins.length;
     // A failing check host ends the cycle's checks, so typia keeps the change
@@ -809,8 +830,10 @@ function analyze(watch, measures) {
     assert(`${label}: each project checked at most once`,
       [...countBy(cycle.replies.map(projectKey)).values()].every((count) => count === 1), "");
     assert(`${label}: the consumer's hosts answered`,
-      rootLint !== undefined && cycle.rootLint !== undefined && projectKey(cycle.rootLint) === rootLint &&
-        (cycle.typia === undefined || typiaPids.has(cycle.typia.data.pid)),
+      sharedHost
+        ? cycle.typia !== undefined && typiaPids.has(cycle.typia.data.pid)
+        : rootLint !== undefined && cycle.rootLint !== undefined && projectKey(cycle.rootLint) === rootLint &&
+          (cycle.typia === undefined || typiaPids.has(cycle.typia.data.pid)),
       cycle.replies.map((event) => `${event.data.plugin}@${event.data.pid}`).join(", "));
     const warm = cycle.replies.every((event) => {
       const previous = last.get(projectKey(event));

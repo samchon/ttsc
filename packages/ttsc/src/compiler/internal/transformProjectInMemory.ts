@@ -161,7 +161,8 @@ export function transformProjectInMemory(
     env: inheritedSidecarEnv(options.env, options.binary),
     pluginConfigDir: options.pluginConfigDir,
     projectRoot: options.projectRoot,
-    skipStandaloneCheck: true,
+    skipStandaloneCheck: (plugins) =>
+      selectLinkedTransformCheck(plugins) !== undefined,
     tsconfig: options.tsconfig,
   });
   return CompilationSnapshot.run(
@@ -402,24 +403,9 @@ function transformProjectWithPlugins(
   volatile?: string[];
 } {
   const { project } = loaded;
-  const checks: ITtscLoadedNativePlugin[] = [];
-  const transformers: ITtscLoadedNativePlugin[] = [];
-  let executable: ITtscLoadedNativePlugin | undefined;
-  let multipleExecutables = false;
-  for (const plugin of loaded.nativePlugins) {
-    if (plugin.stage === "check") checks.push(plugin);
-    else {
-      transformers.push(plugin);
-      if (plugin.kind !== "linked") {
-        if (executable) multipleExecutables = true;
-        else executable = plugin;
-      }
-    }
-  }
-  const linkedCheck =
-    transformers.length !== 0 && !executable
-      ? checks.find((plugin) => plugin.linkedCheck)
-      : undefined;
+  const { checks, executable, multipleExecutables, transformers } =
+    partitionNativePlugins(loaded.nativePlugins);
+  const linkedCheck = selectLinkedTransformCheck(loaded.nativePlugins);
   const standaloneChecks =
     linkedCheck === undefined
       ? checks
@@ -932,4 +918,43 @@ function mergeTransformGraphs(
     return graph;
   const { compilationSnapshot: _snapshot, ...unqualified } = graph;
   return unqualified;
+}
+
+function partitionNativePlugins(
+  nativePlugins: readonly ITtscLoadedNativePlugin[],
+): {
+  checks: ITtscLoadedNativePlugin[];
+  executable: ITtscLoadedNativePlugin | undefined;
+  multipleExecutables: boolean;
+  transformers: ITtscLoadedNativePlugin[];
+} {
+  const checks: ITtscLoadedNativePlugin[] = [];
+  const transformers: ITtscLoadedNativePlugin[] = [];
+  let executable: ITtscLoadedNativePlugin | undefined;
+  let multipleExecutables = false;
+  for (const plugin of nativePlugins) {
+    if (plugin.stage === "check") checks.push(plugin);
+    else {
+      transformers.push(plugin);
+      if (plugin.kind !== "linked") {
+        if (executable) multipleExecutables = true;
+        else executable = plugin;
+      }
+    }
+  }
+  return { checks, executable, multipleExecutables, transformers };
+}
+
+/**
+ * Only the utility transform host guarantees check diagnostics and host-input
+ * proof publication inside `transform`. An executable transform host still
+ * keeps a standalone check binary on this in-memory lane.
+ */
+function selectLinkedTransformCheck(
+  nativePlugins: readonly ITtscLoadedNativePlugin[],
+): ITtscLoadedNativePlugin | undefined {
+  const { checks, executable, transformers } =
+    partitionNativePlugins(nativePlugins);
+  if (transformers.length === 0 || executable !== undefined) return undefined;
+  return checks.find((plugin) => plugin.linkedCheck);
 }

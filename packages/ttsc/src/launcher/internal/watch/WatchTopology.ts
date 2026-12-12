@@ -3306,20 +3306,23 @@ function resolveWatchTopology(
     // A positional build writes into a private directory and copies out one
     // file, so the project's own outputs are not its products.
     if (options.files.length !== 0) continue;
-    const compilerOutputs = resolveCompilerOutputs(project, inspected.options);
+    const emit = effectiveCompilerEmit(project, inspected.options);
+    const compilerOutputs = resolveCompilerOutputs(project, emit);
     addPaths(fixedOutputFiles, compilerOutputs.files, identities);
     addPaths(outputFiles, compilerOutputs.files, identities);
-    addPaths(
-      outputFiles,
-      inferPerSourceCompilerOutputs(
-        project,
-        inspected.options,
-        compilerInputs,
+    if (!analysisOnly && (emit.javascript || emit.declaration)) {
+      addPaths(
+        outputFiles,
+        inferPerSourceCompilerOutputs(
+          project,
+          emit,
+          compilerInputs,
+          identities,
+        ),
         identities,
-      ),
-      identities,
-    );
-    addPaths(outputs, compilerOutputs.directories, identities);
+      );
+      addPaths(outputs, compilerOutputs.directories, identities);
+    }
   }
   if (options.files.length !== 0) {
     const project = selection.project;
@@ -3517,9 +3520,8 @@ function listCompilerInputs(
 
 function resolveCompilerOutputs(
   project: ITtscParsedProjectConfig,
-  options: WatchTopologyOptions,
+  emit: EffectiveCompilerEmit,
 ): { directories: string[]; files: string[] } {
-  const emit = effectiveCompilerEmit(project, options);
   const directories = new Set<string>();
   const files = new Set<string>();
   if (
@@ -3542,11 +3544,11 @@ function resolveCompilerOutputs(
 
 function inferPerSourceCompilerOutputs(
   project: ITtscParsedProjectConfig,
-  options: WatchTopologyOptions,
+  emit: EffectiveCompilerEmit,
   inputs: readonly string[],
   identities: ProjectInputPathIdentityContext,
 ): string[] {
-  const emit = effectiveCompilerEmit(project, options);
+  if (!emit.javascript && !emit.declaration) return [];
   const outputs = new Set<string>();
   // TypeScript-Go 7 requires an explicit rootDir when output layout would
   // otherwise need inference. While reporting TS5011 it still emits relative
