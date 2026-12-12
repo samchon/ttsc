@@ -54,6 +54,8 @@ export namespace CompilerTrackedFilesIndex {
     readonly extensions: ReadonlySet<string>;
     /** Tracked files whose resolved spelling contains a non-ASCII character. */
     readonly nonAscii: readonly string[];
+    /** Platform path grammar used to normalize and split keys in this index. */
+    readonly platform: NodeJS.Platform;
   }
 
   /**
@@ -82,20 +84,24 @@ export namespace CompilerTrackedFilesIndex {
    * @evidence contracts/common.md#clear-and-simple-design One pass populates exact-path, ancestor, non-ASCII and extension indexes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No tracked file is omitted; non-ASCII spellings are preserved verbatim in `nonAscii`.
    * @evidence contracts/common.md#meaningful-documentation States the indexed population.
-   * @evidence contracts/portability.md#os-neutral-implementation Uses `resolveFilesystemPath` and `node:path` for host path normalization and parent traversal.
+   * @evidence contracts/portability.md#os-neutral-implementation Uses `resolveFilesystemPath` and the supplied platform's `node:path` grammar (`path.win32` or `path.posix`) for path normalization, extension extraction and parent traversal.
    * @evidence contracts/performance.md#efficient-algorithms Visits each file once and stops each ancestor walk at the first already-indexed directory, costing O(F + D) rather than O(F * depth).
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Callers reuse the returned index across events while their tracked-file map stays unchanged.
    * @evidence contracts/performance.md#bound-retention-and-release-resources All structures transfer to the caller; nothing is retained in module state.
    */
-  export function create(trackedFiles: ReadonlyMap<string, string>): Index {
+  export function create(
+    trackedFiles: ReadonlyMap<string, string>,
+    platform: NodeJS.Platform = process.platform,
+  ): Index {
+    const pathApi = platform === "win32" ? path.win32 : path.posix;
     const ancestorLowers = new Set<string>();
     const byLower = new Map<string, string[]>();
     const extensions = new Set<string>();
     const nonAscii: string[] = [];
     for (const file of trackedFiles.values()) {
-      const ext = path.extname(file).toLowerCase();
+      const ext = pathApi.extname(file).toLowerCase();
       if (ext !== "") extensions.add(ext);
-      const resolved = resolveFilesystemPath(file);
+      const resolved = resolveFilesystemPath(file, platform);
       if (!isAscii(resolved)) {
         nonAscii.push(file);
         continue;
@@ -107,11 +113,11 @@ export namespace CompilerTrackedFilesIndex {
       let current = lower;
       while (!ancestorLowers.has(current)) {
         ancestorLowers.add(current);
-        const parent = path.dirname(current);
+        const parent = pathApi.dirname(current);
         if (parent === current) break;
         current = parent;
       }
     }
-    return { ancestorLowers, byLower, extensions, nonAscii };
+    return { ancestorLowers, byLower, extensions, nonAscii, platform };
   }
 }

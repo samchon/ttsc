@@ -167,9 +167,12 @@ function matchingTrackedCandidates(
   identities: ProjectInputPathIdentityContext,
 ): string[] {
   const changed = input.changed!;
-  const index = input.trackedIndex;
+  const index =
+    input.trackedIndex?.platform === input.platform
+      ? input.trackedIndex
+      : undefined;
   if (index !== undefined) {
-    const normalized = resolveFilesystemPath(changed);
+    const normalized = resolveFilesystemPath(changed, input.platform);
     if (CompilerTrackedFilesIndex.isAscii(normalized)) {
       const candidates: string[] = [];
       const exact = index.byLower.get(normalized.toLowerCase());
@@ -197,9 +200,12 @@ function holdsTrackedMember(
   identities: ProjectInputPathIdentityContext,
   directory: string,
 ): boolean {
-  const index = input.trackedIndex;
+  const index =
+    input.trackedIndex?.platform === input.platform
+      ? input.trackedIndex
+      : undefined;
   if (index !== undefined) {
-    const normalized = resolveFilesystemPath(directory);
+    const normalized = resolveFilesystemPath(directory, input.platform);
     if (CompilerTrackedFilesIndex.isAscii(normalized)) {
       const lower = normalized.toLowerCase();
       if (!index.ancestorLowers.has(lower)) {
@@ -236,7 +242,9 @@ function createdDirectory(
     return undefined;
   if (holdsTrackedMember(input, identities, changed)) return undefined;
   const extensions =
-    input.trackedIndex?.extensions ??
+    (input.trackedIndex?.platform === input.platform
+      ? input.trackedIndex.extensions
+      : undefined) ??
     new Set(
       [...input.trackedFiles.values()].map((file) =>
         path.extname(file).toLowerCase(),
@@ -296,7 +304,10 @@ function namedEventMayMoveMembership(
         (input.platform !== "win32" && input.platform !== "darwin")
       );
   }
-  const index = input.trackedIndex;
+  const index =
+    input.trackedIndex?.platform === input.platform
+      ? input.trackedIndex
+      : undefined;
   return compilerMayReadName(
     changed,
     index !== undefined

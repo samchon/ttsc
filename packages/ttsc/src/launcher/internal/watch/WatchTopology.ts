@@ -232,6 +232,7 @@ export class WatchTopology {
    */
   private projectInputFileSnapshots = new Map<string, CompilerFileSnapshot>();
   private projectInputMatches = new Map<string, string>();
+  private projectInputGlobKeys = new Set<string>();
   private projectInputs: ITtscProjectInputSnapshot = {
     files: [],
     globs: [],
@@ -804,7 +805,7 @@ export class WatchTopology {
   private acknowledgeProjectInputCompilerMembership(
     changed: readonly string[],
   ): boolean {
-    const matches = this.collectProjectInputMatches();
+    const { matches, globKeys } = this.collectProjectInputMatches();
     const { fingerprints, snapshots } = fingerprintProjectInputMatches(
       matches,
       this.readDirectory,
@@ -843,6 +844,7 @@ export class WatchTopology {
     // first, so a concurrent selection delta becomes one cold transition
     // instead of disappearing behind the warm compiler-membership handoff.
     this.projectInputMatches = matches;
+    this.projectInputGlobKeys = globKeys;
     this.projectInputFingerprints = fingerprints;
     this.projectInputFileSnapshots = snapshots;
     return reload;
@@ -1013,7 +1015,9 @@ export class WatchTopology {
       inputs,
       { ...(inputs.declared ?? inputs), root: inputs.root },
     ]);
-    this.projectInputMatches = this.collectProjectInputMatches();
+    const initial = this.collectProjectInputMatches();
+    this.projectInputMatches = initial.matches;
+    this.projectInputGlobKeys = initial.globKeys;
     const baseline = fingerprintProjectInputMatches(
       this.projectInputMatches,
       this.readDirectory,
@@ -2720,6 +2724,7 @@ export class WatchTopology {
       // carried-over glob file vanished or changed kind, fall back to the full
       // glob walk immediately.
       let next: Map<string, string>;
+      let nextGlobKeys: Set<string>;
       let scanned: ReturnType<typeof fingerprintProjectInputMatches>;
       if (
         changed !== undefined &&
@@ -2731,8 +2736,10 @@ export class WatchTopology {
       ) {
         const explicit = this.collectExplicitProjectInputMatches(identities);
         next = new Map(explicit);
-        for (const [key, entry] of previous) {
-          if (!next.has(key)) next.set(key, entry);
+        nextGlobKeys = this.projectInputGlobKeys;
+        for (const key of this.projectInputGlobKeys) {
+          const entry = previous.get(key);
+          if (entry !== undefined && !next.has(key)) next.set(key, entry);
         }
         scanned = fingerprintProjectInputMatches(
           next,
@@ -2740,9 +2747,10 @@ export class WatchTopology {
           fingerprintOptions,
         );
         let carriedEntryChangedKind = false;
-        for (const key of next.keys()) {
+        for (const key of this.projectInputGlobKeys) {
           if (
             !explicit.has(key) &&
+            next.has(key) &&
             (scanned.snapshots.get(key)?.content ?? "") === ""
           ) {
             carriedEntryChangedKind = true;
@@ -2750,7 +2758,9 @@ export class WatchTopology {
           }
         }
         if (carriedEntryChangedKind) {
-          next = this.collectProjectInputMatches(identities);
+          const full = this.collectProjectInputMatches(identities);
+          next = full.matches;
+          nextGlobKeys = full.globKeys;
           scanned = fingerprintProjectInputMatches(
             next,
             this.readDirectory,
@@ -2758,7 +2768,9 @@ export class WatchTopology {
           );
         }
       } else {
-        next = this.collectProjectInputMatches(identities);
+        const full = this.collectProjectInputMatches(identities);
+        next = full.matches;
+        nextGlobKeys = full.globKeys;
         // Every admitted event needs a scan. Only an unnamed event needs all bytes.
         scanned = fingerprintProjectInputMatches(
           next,
@@ -2805,6 +2817,7 @@ export class WatchTopology {
         previous,
       });
       this.projectInputMatches = next;
+      this.projectInputGlobKeys = nextGlobKeys;
       this.projectInputFingerprints = nextFingerprints;
       this.projectInputFileSnapshots = scanned.snapshots;
       this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
@@ -2908,8 +2921,9 @@ export class WatchTopology {
 
   private collectProjectInputMatches(
     identities: ProjectInputPathIdentityContext = this.projectInputIdentities(),
-  ): Map<string, string> {
+  ): { matches: Map<string, string>; globKeys: Set<string> } {
     const matches = this.collectExplicitProjectInputMatches(identities);
+    const globKeys = new Set<string>();
     const globRoots = new Map<
       string,
       { root: string; patterns: CompiledProjectInputGlob[] }
@@ -3010,11 +3024,12 @@ export class WatchTopology {
               continue;
             const identity = identities.resolve(location);
             matches.set(identity.key, identity.path);
+            globKeys.add(identity.key);
           }
         }
       }
     }
-    return matches;
+    return { matches, globKeys };
   }
 
   private refreshFromDirectory(location: string, changed?: string): void {

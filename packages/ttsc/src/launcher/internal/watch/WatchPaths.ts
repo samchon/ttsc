@@ -4,7 +4,6 @@ import path from "node:path";
 import type { ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../../internal/pathIdentity/isFilesystemPathIdentityWithin";
-import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
 
 /**
  * Path helpers the watch topology calls per event.
@@ -132,10 +131,7 @@ export namespace WatchPaths {
     const lexical = new Map<string, string>();
     const owners = new Map<string, string>();
     for (const [key, location] of directories) {
-      const identity =
-        platform === process.platform
-          ? cachedLexicalKey(location, identities)
-          : identities.lexicalKey(location);
+      const identity = identities.lexicalKey(location);
       lexical.set(key, identity);
       owners.set(identity, key);
     }
@@ -168,7 +164,7 @@ export namespace WatchPaths {
    * @evidence contracts/performance.md#efficient-algorithms Two delegated component-key constructions precede one separator-prefix comparison. Parent-directory keys and case answers memoize per supplied identity transaction, so sibling paths walk shared prefixes once; work still includes spelling/ancestor/entry observations and possible synchronous case-query processes, plus key text comparison, with no descendant corpus enumerated and no population cap here.
    * @evidence contracts/performance.md#reuse-equivalent-work The supplied transaction shares parent-directory capability observations and lexical key prefixes with sibling key and containment requests; standalone calls create fresh observations.
    *
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows the transaction or creates invocation-local caches weakly bound to that transaction and acquires no watcher or persistent history.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows the transaction or creates a standalone one that becomes unreachable on return, and acquires no watcher or persistent history.
    */
   export function isPathWithin(
     root: string,
@@ -178,8 +174,8 @@ export namespace WatchPaths {
     }),
   ): boolean {
     return isFilesystemPathIdentityWithin(
-      cachedLexicalKey(root, identities),
-      cachedLexicalKey(candidate, identities),
+      identities.lexicalKey(root),
+      identities.lexicalKey(candidate),
     );
   }
 
@@ -191,16 +187,16 @@ export namespace WatchPaths {
    * the shared resolver's separate rule.
    *
    * @evidence contracts/common.md#principled-implementation The shared component key folds only native evidence of insensitive parents, so sensitive and unknown names remain distinct while lexical symlink ownership is preserved.
-   * @evidence contracts/common.md#clear-and-simple-design One delegation uses the transaction's lexical policy and shares parent-directory prefix keys per transaction without duplicating physical resolution or native probing.
+   * @evidence contracts/common.md#clear-and-simple-design One delegation uses the transaction's lexical policy without duplicating physical resolution, parent-prefix memoization or native probing.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An OS name never supplies case evidence, and physical realpath keys do not replace declarations merely to normalize aliases.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes lexical ownership, proved folding and unknown spelling following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation The shared resolver applies native root grammar and actual parent-directory capability; Windows sensitive directories and POSIX insensitive volumes follow their measured policy.
    *
-   * @evidence contracts/performance.md#efficient-algorithms The first lookup under a directory computes its parent key and case policy once per supplied identity transaction; subsequent siblings fold only their basename instead of re-walking every ancestor segment. Path/name/output text and visited populations remain uncapped here.
+   * @evidence contracts/performance.md#efficient-algorithms Delegates to `identities.lexicalKey`, which memoizes parent-directory prefixes and case policies per supplied identity transaction so subsequent siblings fold only their basename. Path/name/output text and visited populations remain uncapped here.
    *
-   * @evidence contracts/performance.md#reuse-equivalent-work Callers share one transaction across reconciliation keys, reusing parent-directory keys and case answers weakly keyed to that transaction; omitted contexts start fresh capability observations rather than reuse historical generations.
+   * @evidence contracts/performance.md#reuse-equivalent-work Callers share one transaction across reconciliation keys, reusing parent-directory keys and case answers inside that transaction; omitted contexts start fresh capability observations rather than reuse historical generations.
    *
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Weakly keyed prefix maps expire with the caller's identity transaction; a standalone context becomes unreachable on return and no watcher is acquired.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Delegates to the caller's identity transaction; a standalone context becomes unreachable on return and no watcher is acquired.
    */
   export function pathKey(
     location: string,
@@ -210,73 +206,6 @@ export namespace WatchPaths {
       },
     ),
   ): string {
-    return cachedLexicalKey(location, identities);
+    return identities.lexicalKey(location);
   }
-}
-
-interface LexicalKeyCache {
-  readonly caseSensitive: Map<string, boolean | undefined>;
-  readonly keys: Map<string, string>;
-}
-
-/**
- * Memoize lexical keys and parent-directory case policies per identity
- * transaction. Within one transaction `identities.caseSensitive(parent)` is
- * invariant, so computing each directory prefix once avoids re-walking every
- * ancestor segment for thousands of sibling Program files (#2113).
- */
-const LEXICAL_KEY_CACHES = new WeakMap<
-  ProjectInputPathIdentityContext,
-  LexicalKeyCache
->();
-
-function cachedLexicalKey(
-  location: string,
-  identities: ProjectInputPathIdentityContext,
-): string {
-  let cache = LEXICAL_KEY_CACHES.get(identities);
-  if (cache === undefined) {
-    cache = { caseSensitive: new Map(), keys: new Map() };
-    LEXICAL_KEY_CACHES.set(identities, cache);
-  }
-  return computeCachedLexicalKey(
-    resolveFilesystemPath(location),
-    identities,
-    cache,
-  );
-}
-
-function computeCachedLexicalKey(
-  normalized: string,
-  identities: ProjectInputPathIdentityContext,
-  cache: LexicalKeyCache,
-): string {
-  const hit = cache.keys.get(normalized);
-  if (hit !== undefined) return hit;
-  const parent = path.dirname(normalized);
-  let key: string;
-  if (parent === normalized) {
-    key = identities.lexicalKey(normalized);
-  } else {
-    const parentKey = computeCachedLexicalKey(parent, identities, cache);
-    let sensitive: boolean | undefined;
-    if (cache.caseSensitive.has(parent)) {
-      sensitive = cache.caseSensitive.get(parent);
-    } else {
-      sensitive = identities.caseSensitive(parent);
-      cache.caseSensitive.set(parent, sensitive);
-    }
-    const base = path.basename(normalized);
-    const segment = sensitive === false ? foldAsciiCase(base) : base;
-    key = parentKey.endsWith(path.sep)
-      ? parentKey + segment
-      : parentKey + path.sep + segment;
-  }
-  cache.keys.set(normalized, key);
-  return key;
-}
-
-/** ASCII folding matching `createFilesystemPathIdentityContext`'s case policy. */
-function foldAsciiCase(value: string): string {
-  return value.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }

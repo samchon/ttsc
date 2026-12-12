@@ -173,4 +173,31 @@ export function test_compiler_tracked_files_index_matches_unindexed_event_planni
       "an untracked file with a tracked member's extension must refresh",
     );
   }
+
+  // Verify explicit non-host platform identities and tracked indexes do not
+  // fall back to host path grammar.
+  const otherPlatform: NodeJS.Platform =
+    process.platform === "win32" ? "linux" : "win32";
+  const otherSample =
+    otherPlatform === "win32"
+      ? "C:\\Work\\Project\\Src\\Main.ts"
+      : "/work/project/Src/Main.ts";
+  const otherIdentities = createProjectInputPathIdentityContext({
+    caseSensitive: () => false,
+    platform: otherPlatform,
+    realpath: (value) => value,
+    throwOnRealpathError: false,
+  });
+  assert.equal(
+    WatchPaths.pathKey(otherSample, otherIdentities),
+    otherIdentities.lexicalKey(otherSample),
+    "WatchPaths.pathKey must honor the supplied context platform",
+  );
+  const otherKey = otherIdentities.lexicalKey(otherSample);
+  const otherIndex = CompilerTrackedFilesIndex.create(
+    new Map([[otherKey, otherSample]]),
+    otherPlatform,
+  );
+  assert.equal(otherIndex.platform, otherPlatform);
+  assert.ok(otherIndex.extensions.has(".ts"));
 }
