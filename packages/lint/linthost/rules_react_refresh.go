@@ -56,13 +56,15 @@ func (onlyExportComponents) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
+var onlyExportComponentsOptionsCache = newJSONOptionsCache[onlyExportComponentsOptions](nil)
+
 func (onlyExportComponents) Check(ctx *Context, node *shimast.Node) {
   if ctx.File == nil || node == nil || node.Kind != shimast.KindSourceFile {
     return
   }
 
-  var options onlyExportComponentsOptions
-  if err := ctx.DecodeOptions(&options); err != nil {
+  options, err := onlyExportComponentsOptionsCache.getForContext(ctx)
+  if err != nil {
     return
   }
   if !shouldScanReactRefreshFile(string(ctx.File.FileName()), options.CheckJS) {

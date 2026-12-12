@@ -58,6 +58,8 @@ type formatClauseJoinOptions struct {
   EndOfLine  *string `json:"endOfLine"`
 }
 
+var formatClauseJoinOptionsCache = newJSONOptionsCache[formatClauseJoinOptions](nil)
+
 func (formatClauseJoin) Name() string   { return "format/clause-join" }
 func (formatClauseJoin) IsFormat() bool { return true }
 
@@ -78,8 +80,7 @@ func (formatClauseJoin) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatClauseJoinOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatClauseJoinOptionsCache.getForContext(ctx)
   printWidth := 80
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
     printWidth = *opts.PrintWidth

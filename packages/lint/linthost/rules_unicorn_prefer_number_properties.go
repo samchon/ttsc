@@ -62,8 +62,10 @@ func (unicornPreferNumberProperties) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindIdentifier}
 }
 
+var unicornPreferNumberPropertiesOptionsCache = newRuleOptionsCache(decodeUnicornPreferNumberPropertiesOptions)
+
 func (unicornPreferNumberProperties) ValidateOptions(raw json.RawMessage) error {
-  _, err := decodeUnicornPreferNumberPropertiesOptions(raw)
+  _, err := unicornPreferNumberPropertiesOptionsCache.get(raw)
   return err
 }
 
@@ -73,7 +75,7 @@ func (unicornPreferNumberProperties) Check(ctx *Context, node *shimast.Node) {
   if !tracked {
     return
   }
-  options, err := decodeUnicornPreferNumberPropertiesOptions(ctx.Options)
+  options, err := unicornPreferNumberPropertiesOptionsCache.getForContext(ctx)
   if err != nil {
     // Malformed options are already surfaced as a configuration error at
     // engine construction; stay side-effect-free here.

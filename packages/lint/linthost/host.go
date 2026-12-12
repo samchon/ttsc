@@ -91,6 +91,9 @@ type program struct {
   // fileCache optionally supplies per-file AST lint caching for resident
   // check-serve cycles; nil in one-shot and LSP invocations.
   fileCache *residentFileLintCache
+  // cycleMemo optionally shares per-cycle read-only memos across consumer and
+  // sibling file passes inside one collectScopedLint invocation; nil outside.
+  cycleMemo *cycleMemo
   // parsedFiles is the parse cache the Program was loaded over, which its
   // updates use too; nil outside resident check-serve.
   parsedFiles *shimcompiler.ParsedFileCache
@@ -605,9 +608,13 @@ func (p *program) runFileRulesFor(
       return p.tsProgram.GetTypeCheckerForFileExclusive(ctx, file)
     }
   }
+  memo := p.cycleMemo
+  if memo == nil {
+    memo = &cycleMemo{}
+  }
   serial := engine.serial || (p.tsProgram != nil && p.tsProgram.SingleThreaded()) || (borrow == nil && engine.needsTypeChecker)
   return engine.runFiles(files, func(file *shimast.SourceFile) []*Finding {
-    return engine.runFileWithCache(file, p.checker, borrow, results, currentDirectory, fileCache, affected.contains(file))
+    return engine.runFileWithCache(file, p.checker, borrow, results, currentDirectory, fileCache, affected.contains(file), memo)
   }, serial)
 }
 

@@ -217,9 +217,22 @@ type functionalImmutabilityRule struct {
   Identifiers interface{} `json:"identifiers"`
 }
 
+var (
+  functionalParametersOptionsCache              = newJSONOptionsCache[functionalParametersOptions](nil)
+  functionalImmutableDataOptionsCache           = newJSONOptionsCache[functionalImmutableDataOptions](nil)
+  functionalNoLetOptionsCache                   = newJSONOptionsCache[functionalNoLetOptions](nil)
+  functionalNoMixedTypesOptionsCache            = newJSONOptionsCache[functionalNoMixedTypesOptions](nil)
+  functionalNoReturnVoidOptionsCache            = newJSONOptionsCache[functionalNoReturnVoidOptions](nil)
+  functionalNoTryOptionsCache                   = newJSONOptionsCache[functionalNoTryOptions](nil)
+  functionalPreferImmutableTypesOptionsCache    = newJSONOptionsCache[functionalPreferImmutableTypesOptions](nil)
+  functionalPreferReadonlyTypeOptionsCache      = newJSONOptionsCache[functionalPreferReadonlyTypeOptions](nil)
+  functionalPreferTacitOptionsCache             = newJSONOptionsCache[functionalPreferTacitOptions](nil)
+  functionalReadonlyTypeOptionsCache            = newJSONOptionsCache[functionalReadonlyTypeOptions](nil)
+  functionalImmutabilityDeclarationOptionsCache = newJSONOptionsCache[functionalImmutabilityDeclarationOptions](nil)
+)
+
 func (functionalParameters) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalParametersOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalParametersOptionsCache.getForContext(ctx)
   switch node.Kind {
   case shimast.KindParameter:
     param := node.AsParameterDeclaration()
@@ -258,8 +271,7 @@ func (functionalParameters) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalImmutableDataOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalImmutableDataOptionsCache.getForContext(ctx)
   switch node.Kind {
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
@@ -350,8 +362,7 @@ func (functionalNoLet) Check(ctx *Context, node *shimast.Node) {
   if !shimast.IsLet(node) {
     return
   }
-  var opts functionalNoLetOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalNoLetOptionsCache.getForContext(ctx)
   if opts.AllowInForLoopInit && node.Parent != nil && node.Parent.Kind == shimast.KindForStatement {
     return
   }
@@ -374,8 +385,7 @@ func (functionalNoLoopStatements) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalNoMixedTypes) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalNoMixedTypesOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalNoMixedTypesOptionsCache.getForContext(ctx)
   switch node.Kind {
   case shimast.KindInterfaceDeclaration:
     if opts.CheckInterfaces != nil && !*opts.CheckInterfaces {
@@ -415,8 +425,7 @@ func (functionalNoPromiseReject) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalNoReturnVoid) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalNoReturnVoidOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalNoReturnVoidOptionsCache.getForContext(ctx)
   if node.Kind == shimast.KindReturnStatement {
     ret := node.AsReturnStatement()
     if ret == nil || ret.Expression != nil {
@@ -471,8 +480,7 @@ func (functionalNoThrowStatements) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalNoTryStatements) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalNoTryOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalNoTryOptionsCache.getForContext(ctx)
   try := node.AsTryStatement()
   if try == nil {
     return
@@ -487,8 +495,7 @@ func (functionalNoTryStatements) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalPreferImmutableTypes) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalPreferImmutableTypesOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalPreferImmutableTypesOptionsCache.getForContext(ctx)
   typeNode := declarationTypeNode(node)
   if typeNode == nil || !functionalMutableType(typeNode) {
     return
@@ -505,8 +512,7 @@ func (functionalPreferPropertySignatures) Check(ctx *Context, node *shimast.Node
 }
 
 func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalPreferReadonlyTypeOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalPreferReadonlyTypeOptionsCache.getForContext(ctx)
   if opts.IgnoreInterface && hasAncestor(node, func(ancestor *shimast.Node) bool {
     return ancestor.Kind == shimast.KindInterfaceDeclaration
   }) {
@@ -554,8 +560,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalPreferTacit) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalPreferTacitOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalPreferTacitOptionsCache.getForContext(ctx)
   text := compactFunctionalWhitespace(nodeText(ctx.File, node))
   if !isTacitWrapperText(text) {
     return
@@ -584,8 +589,7 @@ func isTacitWrapperMemberCallee(text string) bool {
 }
 
 func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalReadonlyTypeOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalReadonlyTypeOptionsCache.getForContext(ctx)
   prefer := opts.Prefer
   if prefer == "" {
     prefer = "keyword"
@@ -603,8 +607,7 @@ func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalTypeDeclarationImmutability) Check(ctx *Context, node *shimast.Node) {
-  var opts functionalImmutabilityDeclarationOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := functionalImmutabilityDeclarationOptionsCache.getForContext(ctx)
   if opts.IgnoreInterfaces && node.Kind == shimast.KindInterfaceDeclaration {
     return
   }

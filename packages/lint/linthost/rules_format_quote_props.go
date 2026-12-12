@@ -30,6 +30,8 @@ type formatQuotePropsOptions struct {
   Mode string `json:"mode"`
 }
 
+var formatQuotePropsOptionsCache = newJSONOptionsCache[formatQuotePropsOptions](nil)
+
 func (formatQuoteProps) Name() string   { return "format/quote-props" }
 func (formatQuoteProps) IsFormat() bool { return true }
 
@@ -51,8 +53,7 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
   if len(members) == 0 {
     return
   }
-  var opts formatQuotePropsOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatQuotePropsOptionsCache.getForContext(ctx)
   mode := opts.Mode
   switch mode {
   case "consistent", "preserve", "as-needed":

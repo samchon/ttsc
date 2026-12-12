@@ -8,6 +8,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "regexp"
   "strings"
 
@@ -55,16 +56,26 @@ func (switchExhaustivenessCheck) NeedsTypeChecker() bool {
 func (switchExhaustivenessCheck) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSwitchStatement}
 }
+
+var switchExhaustivenessCheckOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSwitchExhaustivenessCheckOptions, error) {
+  var rawOptions switchExhaustivenessCheckOptions
+  if len(rawPayload) > 0 {
+    if err := json.Unmarshal(rawPayload, &rawOptions); err != nil {
+      return resolvedSwitchExhaustivenessCheckOptions{}, err
+    }
+  }
+  return resolveSwitchExhaustivenessCheckOptions(rawOptions), nil
+})
+
 func (switchExhaustivenessCheck) Check(ctx *Context, node *shimast.Node) {
   if ctx.Checker == nil {
     return
   }
 
-  var rawOptions switchExhaustivenessCheckOptions
-  if err := ctx.DecodeOptions(&rawOptions); err != nil {
+  options, err := switchExhaustivenessCheckOptionsCache.getForContext(ctx)
+  if err != nil {
     return
   }
-  options := resolveSwitchExhaustivenessCheckOptions(rawOptions)
   metadata := switchExhaustivenessCheckCollectMetadata(
     ctx,
     node,

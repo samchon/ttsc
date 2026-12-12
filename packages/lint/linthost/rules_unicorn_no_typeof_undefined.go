@@ -58,8 +58,10 @@ func (unicornNoTypeofUndefined) Visits() []shimast.Kind {
 // ambient `window` global (skipped by default).
 func (unicornNoTypeofUndefined) NeedsTypeChecker() bool { return true }
 
+var unicornNoTypeofUndefinedOptionsCache = newRuleOptionsCache(decodeUnicornNoTypeofUndefinedOptions)
+
 func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
-  _, err := decodeUnicornNoTypeofUndefinedOptions(raw)
+  _, err := unicornNoTypeofUndefinedOptionsCache.get(raw)
   return err
 }
 
@@ -67,7 +69,7 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
     return
   }
-  options, err := decodeUnicornNoTypeofUndefinedOptions(ctx.Options)
+  options, err := unicornNoTypeofUndefinedOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }

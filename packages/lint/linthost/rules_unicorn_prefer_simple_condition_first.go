@@ -53,13 +53,20 @@ func (unicornPreferSimpleConditionFirst) Check(ctx *Context, root *shimast.Node)
   if ctx == nil || ctx.File == nil || root == nil {
     return
   }
-  comments := make([]unicornPreferSimpleConditionFirstCommentSpan, 0)
-  forEachCommentToken(ctx.File, func(_ shimast.Kind, start, end int) {
-    comments = append(comments, unicornPreferSimpleConditionFirstCommentSpan{start: start, end: end})
-  })
+  var comments []unicornPreferSimpleConditionFirstCommentSpan
+  commentsLoaded := false
+  getComments := func() []unicornPreferSimpleConditionFirstCommentSpan {
+    if !commentsLoaded {
+      commentsLoaded = true
+      forEachCommentToken(ctx.File, func(_ shimast.Kind, start, end int) {
+        comments = append(comments, unicornPreferSimpleConditionFirstCommentSpan{start: start, end: end})
+      })
+    }
+    return comments
+  }
   walkDescendants(root, func(node *shimast.Node) {
     if node.Kind == shimast.KindBinaryExpression {
-      unicornPreferSimpleConditionFirstCheckLogical(ctx, node, comments)
+      unicornPreferSimpleConditionFirstCheckLogical(ctx, node, getComments)
     }
   })
 }
@@ -67,7 +74,7 @@ func (unicornPreferSimpleConditionFirst) Check(ctx *Context, root *shimast.Node)
 func unicornPreferSimpleConditionFirstCheckLogical(
   ctx *Context,
   node *shimast.Node,
-  comments []unicornPreferSimpleConditionFirstCommentSpan,
+  getComments func() []unicornPreferSimpleConditionFirstCommentSpan,
 ) {
   binary := node.AsBinaryExpression()
   if binary == nil || binary.OperatorToken == nil ||
@@ -119,7 +126,7 @@ func unicornPreferSimpleConditionFirstCheckLogical(
   reportNode := unicornPreferSimpleConditionFirstReportNode(nodes[firstMisplacedSimple])
   if !canSafelyReorder ||
     unicornPreferSimpleConditionFirstHasTypeScriptWrappedLogical(node, operator) ||
-    unicornPreferSimpleConditionFirstCommentsPreventFix(ctx, node, nodes, comments) {
+    unicornPreferSimpleConditionFirstCommentsPreventFix(ctx, node, nodes, getComments()) {
     ctx.Report(reportNode, message)
     return
   }

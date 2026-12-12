@@ -73,6 +73,8 @@ type noFallthroughOptions struct {
 
 type noFallthrough struct{ optionsRule }
 
+var noFallthroughOptionsCache = newJSONOptionsCache[noFallthroughOptions](nil)
+
 func (noFallthrough) Name() string           { return "no-fallthrough" }
 func (noFallthrough) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSwitchStatement} }
 func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
@@ -84,8 +86,7 @@ func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
   if block == nil || block.Clauses == nil {
     return
   }
-  var opts noFallthroughOptions
-  ctx.DecodeOptions(&opts)
+  opts, _ := noFallthroughOptionsCache.getForContext(ctx)
   pattern := noFallthroughDefaultCommentPattern
   if opts.CommentPattern != "" {
     if custom, err := ctx.compileUserPattern(opts.CommentPattern); err == nil {

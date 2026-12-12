@@ -968,6 +968,8 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
 
 func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
   prog.workspaceUnknownRules = nil
+  prog.cycleMemo = &cycleMemo{}
+  defer func() { prog.cycleMemo = nil }()
   if !delegateWorkspace {
     return prog.runLintCycle(engine), nil
   }

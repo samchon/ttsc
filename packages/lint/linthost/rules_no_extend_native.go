@@ -155,9 +155,10 @@ func extendNativeResolvesGlobal(ctx *Context, identifier *shimast.Node, name str
 
 // extendNativeExcepted reports whether the rule's `exceptions` option opts the
 // given builtin out of the protected set.
+var noExtendNativeOptionsCache = newJSONOptionsCache[noExtendNativeOptions](nil)
+
 func extendNativeExcepted(ctx *Context, builtin string) bool {
-  var options noExtendNativeOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := noExtendNativeOptionsCache.getForContext(ctx)
   for _, name := range options.Exceptions {
     if name == builtin {
       return true

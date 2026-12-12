@@ -25,6 +25,13 @@ func (noDupeElseIf) Check(ctx *Context, node *shimast.Node) {
   if statement == nil || statement.Expression == nil {
     return
   }
+  if node.Parent == nil || node.Parent.Kind != shimast.KindIfStatement {
+    return
+  }
+  firstParent := node.Parent.AsIfStatement()
+  if firstParent == nil || firstParent.ElseStatement != node || firstParent.Expression == nil {
+    return
+  }
 
   test := stripParens(statement.Expression)
   conditionsToCheck := []*shimast.Node{test}

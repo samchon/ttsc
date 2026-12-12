@@ -301,9 +301,10 @@ func (l formatLayout) indent(depth int) string {
 // used by `format/statement-split` and `format/indent` and applies the
 // Prettier defaults. Both rules carry the identical option struct shape,
 // so the decode is funneled through the statement-split option struct.
+var formatStatementSplitOptionsCache = newJSONOptionsCache[formatStatementSplitOptions](nil)
+
 func loadFormatLayout(ctx *Context) formatLayout {
-  var opts formatStatementSplitOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatStatementSplitOptionsCache.getForContext(ctx)
   layout := formatLayout{tabWidth: 2, useTabs: false, eol: "\n"}
   if opts.TabWidth != nil && *opts.TabWidth > 0 {
     layout.tabWidth = *opts.TabWidth

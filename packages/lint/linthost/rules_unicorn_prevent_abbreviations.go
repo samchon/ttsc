@@ -218,8 +218,11 @@ func (unicornPreventAbbreviations) NeedsTypeChecker() bool {
 func (unicornPreventAbbreviations) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
+
+var unicornPreventAbbreviationsOptionsCache = newRuleOptionsCache(decodeUnicornPreventAbbreviationsOptions)
+
 func (unicornPreventAbbreviations) ValidateOptions(raw json.RawMessage) error {
-  _, err := decodeUnicornPreventAbbreviationsOptions(raw)
+  _, err := unicornPreventAbbreviationsOptionsCache.get(raw)
   return err
 }
 
@@ -227,7 +230,7 @@ func (unicornPreventAbbreviations) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
     return
   }
-  options, err := decodeUnicornPreventAbbreviationsOptions(ctx.Options)
+  options, err := unicornPreventAbbreviationsOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }

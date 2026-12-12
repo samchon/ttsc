@@ -35,6 +35,8 @@ type formatJSDocOptions struct {
   SortTags    bool              `json:"sortTags"`
 }
 
+var formatJSDocOptionsCache = newJSONOptionsCache[formatJSDocOptions](nil)
+
 func (formatJSDoc) Name() string   { return "format/jsdoc" }
 func (formatJSDoc) IsFormat() bool { return true }
 func (formatJSDoc) Visits() []shimast.Kind {
@@ -55,8 +57,7 @@ func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil {
     return
   }
-  var opts formatJSDocOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatJSDocOptionsCache.getForContext(ctx)
   synonyms := jsdocTagSynonyms
   if len(opts.TagSynonyms) > 0 {
     synonyms = make(map[string]string, len(jsdocTagSynonyms)+len(opts.TagSynonyms))

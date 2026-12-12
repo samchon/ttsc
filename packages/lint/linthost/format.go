@@ -248,7 +248,7 @@ func (r formatCommandResolver) ResolveRules(fileName string) ResolvedRuleConfig 
       // synthetic default set is allowed to introduce an undeclared rule.
       continue
     }
-    if resolved.Rules.Severity(name) == SeverityOff {
+    if resolved.ruleSeverity(name) == SeverityOff {
       resolved.Rules[name] = SeverityWarn
     }
     if len(resolved.RuleOptions(name)) == 0 {

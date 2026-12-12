@@ -36,6 +36,8 @@ type noElseReturnOptions struct {
   AllowElseIf *bool `json:"allowElseIf"`
 }
 
+var noElseReturnOptionsCache = newJSONOptionsCache[noElseReturnOptions](nil)
+
 func (noElseReturn) Name() string { return "no-else-return" }
 func (noElseReturn) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindIfStatement}
@@ -54,8 +56,7 @@ func (noElseReturn) Check(ctx *Context, node *shimast.Node) {
   }
 
   allowElseIf := true
-  var opts noElseReturnOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := noElseReturnOptionsCache.getForContext(ctx)
   if opts.AllowElseIf != nil {
     allowElseIf = *opts.AllowElseIf
   }

@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -359,16 +358,17 @@ var cypressUnsafeActionMethods = map[string]bool{
   "within":         true,
 }
 
+type cypressUnsafeActionMethodsOptions struct {
+  Methods []string `json:"methods"`
+}
+
+var cypressUnsafeActionMethodsCache = newJSONOptionsCache[cypressUnsafeActionMethodsOptions](nil)
+
 func isUnsafeCypressAction(ctx *Context, method string) bool {
   if cypressUnsafeActionMethods[method] {
     return true
   }
-  var options struct {
-    Methods []string `json:"methods"`
-  }
-  if ctx != nil && len(ctx.Options) > 0 {
-    _ = json.Unmarshal(ctx.Options, &options)
-  }
+  options, _ := cypressUnsafeActionMethodsCache.getForContext(ctx)
   for _, extra := range options.Methods {
     if method == extra {
       return true

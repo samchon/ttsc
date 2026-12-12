@@ -134,13 +134,15 @@ func noParamReassignStringListOption(
   return decoded, true, nil
 }
 
+var noParamReassignOptionsCache = newJSONOptionsCache[noParamReassignOptions](nil)
+
 func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.Checker == nil || node == nil {
     return
   }
 
-  var options noParamReassignOptions
-  if err := ctx.DecodeOptions(&options); err != nil {
+  options, err := noParamReassignOptionsCache.getForContext(ctx)
+  if err != nil {
     return
   }
 
@@ -176,6 +178,9 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
       return
     }
     if _, reported := directTargets[target]; reported {
+      return
+    }
+    if _, possible := parameterNames[identifierText(target)]; !possible {
       return
     }
     parameter, ok := parameters[valueSymbolAtIdentifier(ctx, target)]
@@ -251,16 +256,21 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
     if _, direct := directTargets[child]; direct {
       return
     }
-    if _, possibleParameter := parameterNames[identifierText(child)]; !possibleParameter {
+    name := identifierText(child)
+    if _, possibleParameter := parameterNames[name]; !possibleParameter {
+      return
+    }
+    if noParamReassignIgnoresProperty(name, ignoredNames, ignoredPatterns) {
+      return
+    }
+    if !noParamReassignModifiesProperty(child) {
       return
     }
     parameter, ok := parameters[valueSymbolAtIdentifier(ctx, child)]
-    if !ok || noParamReassignIgnoresProperty(parameter.name, ignoredNames, ignoredPatterns) {
+    if !ok {
       return
     }
-    if noParamReassignModifiesProperty(child) {
-      ctx.Report(child, "Assignment to property of function parameter '"+parameter.name+"'.")
-    }
+    ctx.Report(child, "Assignment to property of function parameter '"+parameter.name+"'.")
   })
 }
 

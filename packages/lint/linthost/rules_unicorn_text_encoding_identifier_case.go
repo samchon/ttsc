@@ -33,6 +33,8 @@ const unicornTextEncodingIdentifierCaseRuleName = "unicorn/text-encoding-identif
 
 type unicornTextEncodingIdentifierCase struct{ optionsRule }
 
+var unicornTextEncodingIdentifierCaseOptionsCache = newJSONOptionsCache[unicornTextEncodingIdentifierCaseOptions](nil)
+
 // unicornTextEncodingIdentifierCaseOptions decodes the single `{withDash}`
 // option slot. `withDash: true` prefers the dashed WHATWG spelling (`utf-8`)
 // everywhere; the default (`false`) prefers `utf8` outside the dash-only
@@ -73,8 +75,7 @@ func (unicornTextEncodingIdentifierCase) Check(ctx *Context, node *shimast.Node)
     return
   }
 
-  var options unicornTextEncodingIdentifierCaseOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := unicornTextEncodingIdentifierCaseOptionsCache.getForContext(ctx)
   withDash := options.WithDash || unicornTextEncodingShouldEnforceDash(node)
 
   replacement := unicornTextEncodingReplacement(value, withDash)

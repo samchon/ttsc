@@ -205,9 +205,10 @@ func (l declarationHeaderLayout) indent(base string, depth int) string {
   return base + strings.Repeat(l.oneLevel, depth)
 }
 
+var formatDeclarationHeaderOptionsCache = newJSONOptionsCache[formatDeclarationHeaderOptions](nil)
+
 func loadDeclarationHeaderLayout(ctx *Context) declarationHeaderLayout {
-  var opts formatDeclarationHeaderOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatDeclarationHeaderOptionsCache.getForContext(ctx)
   l := declarationHeaderLayout{printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n"}
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
     l.printWidth = *opts.PrintWidth

@@ -33,6 +33,8 @@ type formatOrphanSemiOptions struct {
   Semi *bool `json:"semi"`
 }
 
+var formatOrphanSemiOptionsCache = newJSONOptionsCache[formatOrphanSemiOptions](nil)
+
 func (formatOrphanSemi) Name() string   { return "format/orphan-semi" }
 func (formatOrphanSemi) IsFormat() bool { return true }
 
@@ -44,8 +46,7 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatOrphanSemiOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatOrphanSemiOptionsCache.getForContext(ctx)
   // Only the semi:false guard idiom is in scope.
   if opts.Semi == nil || *opts.Semi {
     return

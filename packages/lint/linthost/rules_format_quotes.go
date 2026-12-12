@@ -32,6 +32,8 @@ type formatQuotesOptions struct {
   Prefer string `json:"prefer"`
 }
 
+var formatQuotesOptionsCache = newJSONOptionsCache[formatQuotesOptions](nil)
+
 func (formatQuotes) Name() string   { return "format/quotes" }
 func (formatQuotes) IsFormat() bool { return true }
 
@@ -48,8 +50,7 @@ func (formatQuotes) Check(ctx *Context, node *shimast.Node) {
   if parent := node.Parent; parent != nil && parent.Kind == shimast.KindJsxAttribute {
     return
   }
-  var opts formatQuotesOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatQuotesOptionsCache.getForContext(ctx)
   preferSingle := opts.Prefer == "single"
 
   pos, end := tokenRange(ctx.File, node)

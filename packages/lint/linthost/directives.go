@@ -110,24 +110,26 @@ func filterInlineDisabledFindingsWithDirectives(file *shimast.SourceFile, findin
 // markers and returns a structured summary of the per-line and range-style
 // suppressions found.
 func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
-  directives := &lintInlineDirectives{
-    lines: make(map[int][]lintDirectiveRules),
-  }
   // Cheap byte-scan short-circuit: a file with no `-disable` or
   // `-enable` substring cannot contain any recognized directive
   // (`eslint-disable`, `lint-disable`, `eslint-enable`, `lint-enable`
   // all match one of these). Running the full TypeScript scanner over
   // every file just to find comments accounts for ~15 % of the lint
   // engine's CPU on directive-free codebases; the substring check
-  // turns that into ~50 ns regardless of file size.
+  // turns that into ~50 ns regardless of file size and avoids allocating
+  // a directives struct or map when absent.
   text := file.Text()
   if !strings.Contains(text, "-disable") && !strings.Contains(text, "-enable") {
-    return directives
+    return nil
   }
+  var directives *lintInlineDirectives
   forEachCommentToken(file, func(_ shimast.Kind, start, end int) {
     directive, ok := parseLintDirectiveComment(text[start:end])
     if !ok {
       return
+    }
+    if directives == nil {
+      directives = &lintInlineDirectives{}
     }
     startLine := shimscanner.GetECMALineOfPosition(file, start)
     endLine := startLine
@@ -140,8 +142,14 @@ func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
       // `disable-line` reasons about the comment's end the same way
       // disable-next-line does (endLine+1). A single-line comment has
       // startLine == endLine, so same-line suppression is unchanged.
+      if directives.lines == nil {
+        directives.lines = make(map[int][]lintDirectiveRules)
+      }
       directives.lines[endLine] = append(directives.lines[endLine], directive.rules)
     case lintDirectiveDisableNextLine:
+      if directives.lines == nil {
+        directives.lines = make(map[int][]lintDirectiveRules)
+      }
       directives.lines[endLine+1] = append(directives.lines[endLine+1], directive.rules)
     case lintDirectiveDisable:
       directives.events = append(directives.events, lintDirectiveEvent{

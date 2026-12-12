@@ -85,8 +85,10 @@ func (noRestrictedImports) Visits() []shimast.Kind {
   }
 }
 
+var noRestrictedImportsOptionsCache = newRuleOptionsCache(parseNoRestrictedImportsOptions)
+
 func (noRestrictedImports) ValidateOptions(raw json.RawMessage) error {
-  _, err := parseNoRestrictedImportsOptions(raw)
+  _, err := noRestrictedImportsOptionsCache.get(raw)
   return err
 }
 
@@ -94,7 +96,7 @@ func (noRestrictedImports) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || node == nil {
     return
   }
-  options, err := parseNoRestrictedImportsOptions(ctx.Options)
+  options, err := noRestrictedImportsOptionsCache.get(ctx.Options)
   if err != nil || (len(options.paths) == 0 && len(options.patterns) == 0) {
     return
   }
@@ -702,10 +704,18 @@ func (pattern noRestrictedImportsPattern) matches(source string) bool {
   if len(pattern.group) == 0 {
     return false
   }
-  parts := strings.Split(source, "/")
-  for index := range parts {
-    candidate := strings.Join(parts[:index+1], "/")
-    directory := index < len(parts)-1
+  for offset := 0; ; {
+    slash := strings.IndexByte(source[offset:], '/')
+    var candidate string
+    directory := false
+    if slash >= 0 {
+      end := offset + slash
+      candidate = source[:end]
+      directory = true
+      offset = end + 1
+    } else {
+      candidate = source
+    }
     ignored := false
     for _, glob := range pattern.group {
       if glob.directoryOnly && !directory {
@@ -717,6 +727,9 @@ func (pattern noRestrictedImportsPattern) matches(source string) bool {
     }
     if ignored {
       return true
+    }
+    if !directory {
+      break
     }
   }
   return false

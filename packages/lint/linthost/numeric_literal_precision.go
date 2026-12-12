@@ -11,6 +11,11 @@ const (
   smallestRoundedDecimalMagnitude = -324
 )
 
+var (
+  largestFiniteDecimalMagnitudeBig   = big.NewInt(largestFiniteDecimalMagnitude)
+  smallestRoundedDecimalMagnitudeBig = big.NewInt(smallestRoundedDecimalMagnitude)
+)
+
 type normalizedDecimalLiteral struct {
   coefficient       string
   magnitude         *big.Int
@@ -21,8 +26,14 @@ type normalizedDecimalLiteral struct {
 // conversion preserves the significant digits requested by a numeric literal.
 // It handles every Number spelling while leaving BigInt literals alone.
 func numericLiteralLosesPrecision(text string) bool {
-  clean := strings.ReplaceAll(strings.TrimSpace(text), "_", "")
-  if clean == "" || strings.HasSuffix(strings.ToLower(clean), "n") {
+  clean := strings.TrimSpace(text)
+  if strings.IndexByte(clean, '_') >= 0 {
+    clean = strings.ReplaceAll(clean, "_", "")
+  }
+  if clean == "" {
+    return false
+  }
+  if last := clean[len(clean)-1]; last == 'n' || last == 'N' {
     return false
   }
   if clean[0] == '+' || clean[0] == '-' {
@@ -32,7 +43,17 @@ func numericLiteralLosesPrecision(text string) bool {
     return false
   }
 
+  // Exact IEEE-754 double fast path: every integer strictly below 2^53 is
+  // represented without precision loss, so short plain decimal integers
+  // (<= 15 digits, max 999_999_999_999_999 < 2^53) need no big.Int/big.Rat.
+  if isShortExactDecimalInteger(clean) {
+    return false
+  }
+
   if base, digits, ok := nonDecimalInteger(clean); ok {
+    if isShortExactRadixInteger(digits, base) {
+      return false
+    }
     return integerLiteralLosesPrecision(digits, base)
   }
 
@@ -40,8 +61,8 @@ func numericLiteralLosesPrecision(text string) bool {
   if !ok || literal.significantDigits == "" {
     return false
   }
-  if literal.magnitude.Cmp(big.NewInt(largestFiniteDecimalMagnitude)) > 0 ||
-    literal.magnitude.Cmp(big.NewInt(smallestRoundedDecimalMagnitude)) < 0 {
+  if literal.magnitude.Cmp(largestFiniteDecimalMagnitudeBig) > 0 ||
+    literal.magnitude.Cmp(smallestRoundedDecimalMagnitudeBig) < 0 {
     return true
   }
 
@@ -56,6 +77,41 @@ func numericLiteralLosesPrecision(text string) bool {
     len(literal.coefficient),
   )
   return storedMagnitude != magnitude || coefficient != literal.coefficient
+}
+
+// isShortExactDecimalInteger reports whether clean is a non-empty ASCII
+// decimal integer of at most 15 digits (<= 999,999,999,999,999 < 2^53), which
+// is always exact in IEEE-754 binary64.
+func isShortExactDecimalInteger(clean string) bool {
+  if len(clean) == 0 || len(clean) > 15 {
+    return false
+  }
+  for i := 0; i < len(clean); i++ {
+    if clean[i] < '0' || clean[i] > '9' {
+      return false
+    }
+  }
+  return true
+}
+
+// isShortExactRadixInteger reports whether digits in the given base (2, 8, 16)
+// cannot exceed 53 significant bits after trimming leading zeroes.
+func isShortExactRadixInteger(digits string, base int) bool {
+  i := 0
+  for i < len(digits) && digits[i] == '0' {
+    i++
+  }
+  sig := len(digits) - i
+  switch base {
+  case 16:
+    return sig <= 13 // 16^13 - 1 = 2^52 - 1 < 2^53
+  case 8:
+    return sig <= 17 // 8^17 - 1 = 2^51 - 1 < 2^53
+  case 2:
+    return sig <= 53 // 2^53 - 1
+  default:
+    return false
+  }
 }
 
 func nonDecimalInteger(text string) (base int, digits string, ok bool) {

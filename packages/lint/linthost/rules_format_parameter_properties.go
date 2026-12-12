@@ -35,6 +35,8 @@ type formatParameterPropertiesOptions struct {
   EndOfLine *string `json:"endOfLine"`
 }
 
+var formatParameterPropertiesOptionsCache = newJSONOptionsCache[formatParameterPropertiesOptions](nil)
+
 func (formatParameterProperties) Name() string   { return "format/parameter-properties" }
 func (formatParameterProperties) IsFormat() bool { return true }
 
@@ -104,8 +106,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  var opts formatParameterPropertiesOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatParameterPropertiesOptionsCache.getForContext(ctx)
   oneLevel := "  "
   if opts.UseTabs != nil && *opts.UseTabs {
     oneLevel = "\t"

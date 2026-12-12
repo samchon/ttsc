@@ -92,11 +92,27 @@ type boundaryDependenciesEvaluation struct {
   policy      *boundaryDependenciesPolicy
 }
 
+type decodedBoundaryDependenciesOptions struct {
+  options  boundaryDependenciesOptions
+  compiled compiledBoundaryElements
+}
+
+var boundaryDependenciesOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedBoundaryDependenciesOptions, error) {
+  options, err := parseBoundaryDependenciesOptions(raw)
+  if err != nil {
+    return decodedBoundaryDependenciesOptions{}, err
+  }
+  return decodedBoundaryDependenciesOptions{
+    options:  options,
+    compiled: compileBoundaryElements(options.Elements),
+  }, nil
+})
+
 func (boundariesDependencies) NeedsTypeChecker() bool   { return true }
 func (boundariesDependencies) ReadsExternalState() bool { return true }
 
 func (boundariesDependencies) ValidateOptions(raw json.RawMessage) error {
-  _, err := parseBoundaryDependenciesOptions(raw)
+  _, err := boundaryDependenciesOptionsCache.get(raw)
   return err
 }
 
@@ -104,20 +120,21 @@ func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  options, err := parseBoundaryDependenciesOptions(ctx.Options)
+  decoded, err := boundaryDependenciesOptionsCache.get(ctx.Options)
   if err != nil {
     return
   }
-  source := classifyBoundaryFile(string(ctx.File.FileName()), options.Elements)
+  options := decoded.options
+  source := classifyBoundaryFileCached(ctx, decoded.compiled, string(ctx.File.FileName()))
   if source == nil {
     return
   }
 
-  for _, dependency := range collectBoundaryPolicyDependencies(node) {
+  for _, dependency := range collectBoundaryPolicyDependenciesCached(ctx, node) {
     if boundaryDependenciesShadowedRequire(ctx, dependency) {
       continue
     }
-    description := describeBoundaryDependency(ctx, options, source, dependency)
+    description := describeBoundaryDependency(ctx, decoded, source, dependency)
     if description.To.Origin != "local" && !options.CheckAllOrigins {
       continue
     }
@@ -592,7 +609,7 @@ func parseBoundaryDependenciesEffect(raw json.RawMessage, path string, targetsDe
 
 func describeBoundaryDependency(
   ctx *Context,
-  options boundaryDependenciesOptions,
+  decoded decodedBoundaryDependenciesOptions,
   source *boundaryFile,
   dependency boundaryDependency,
 ) boundaryDependenciesDescription {
@@ -603,7 +620,7 @@ func describeBoundaryDependency(
     if !resolved && dependency.relative {
       resolvedPath = filepath.Clean(filepath.Join(filepath.Dir(string(ctx.File.FileName())), filepath.FromSlash(dependency.specifier)))
     }
-    target := classifyBoundaryFile(resolvedPath, options.Elements)
+    target := classifyBoundaryFileCached(ctx, decoded.compiled, resolvedPath)
     to := boundaryDependenciesEntityFromFile(target, resolvedPath, "local")
     to.Source = dependency.specifier
     to.Unknown = target == nil
@@ -663,7 +680,7 @@ func resolveBoundaryDependencyPath(ctx *Context, dependency boundaryDependency) 
     }
   }
   if ctx != nil && ctx.File != nil {
-    return resolveBoundaryImport(string(ctx.File.FileName()), dependency.specifier)
+    return resolveBoundaryImportCached(ctx, string(ctx.File.FileName()), dependency.specifier)
   }
   return "", false
 }

@@ -101,8 +101,10 @@ func (unicornImportStyle) Visits() []shimast.Kind {
   }
 }
 
+var unicornImportStyleOptionsCache = newRuleOptionsCache(parseUnicornImportStyleOptions)
+
 func (unicornImportStyle) ValidateOptions(raw json.RawMessage) error {
-  _, err := parseUnicornImportStyleOptions(raw)
+  _, err := unicornImportStyleOptionsCache.get(raw)
   return err
 }
 
@@ -110,7 +112,7 @@ func (unicornImportStyle) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || node == nil {
     return
   }
-  options, err := parseUnicornImportStyleOptions(ctx.Options)
+  options, err := unicornImportStyleOptionsCache.getForContext(ctx)
   if err != nil || len(options.styles) == 0 {
     return
   }

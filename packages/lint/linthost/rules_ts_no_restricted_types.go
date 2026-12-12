@@ -40,13 +40,15 @@ func (noRestrictedTypes) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
+var noRestrictedTypesOptionsCache = newRuleOptionsCache(decodeNoRestrictedTypesOptions)
+
 func (noRestrictedTypes) ValidateOptions(raw json.RawMessage) error {
-  _, err := decodeNoRestrictedTypesOptions(raw)
+  _, err := noRestrictedTypesOptionsCache.get(raw)
   return err
 }
 
 func (noRestrictedTypes) Check(ctx *Context, node *shimast.Node) {
-  configured, err := decodeNoRestrictedTypesOptions(ctx.Options)
+  configured, err := noRestrictedTypesOptionsCache.getForContext(ctx)
   if err != nil || len(configured) == 0 {
     // Real config-loading paths reject malformed settings through
     // ValidateOptions. A directly constructed resolver still fails safely.

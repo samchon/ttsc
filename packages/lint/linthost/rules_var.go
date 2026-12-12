@@ -671,6 +671,10 @@ type preferConstCandidate struct {
   writes           []preferConstWrite
 }
 
+var preferConstOptionsCache = newJSONOptionsCache(func() preferConstOptions {
+  return preferConstOptions{Destructuring: "any"}
+})
+
 func (preferConst) Name() string { return "prefer-const" }
 func (preferConst) NeedsTypeChecker() bool {
   return true
@@ -681,8 +685,7 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  options := preferConstOptions{Destructuring: "any"}
-  _ = ctx.DecodeOptions(&options)
+  options, _ := preferConstOptionsCache.getForContext(ctx)
   if options.Destructuring != "all" {
     options.Destructuring = "any"
   }
@@ -745,6 +748,9 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
       bySymbol[symbol] = candidate
     }
   })
+  if len(candidates) == 0 {
+    return
+  }
 
   writeTargets := make(map[*shimast.Node]struct{})
   walkDescendants(node, func(child *shimast.Node) {
@@ -761,10 +767,13 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
       }
       targets := assignmentTargetIdentifiers(expr.Left)
       for _, target := range targets {
-        preferConstRecordWrite(ctx, bySymbol, writeTargets, target, child, kind)
+        preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, child, kind)
       }
       if kind == preferConstSimpleAssignment && len(targets) > 1 {
         for _, target := range targets {
+          if _, possible := candidateNames[identifierText(target)]; !possible {
+            continue
+          }
           symbol := valueSymbolAtIdentifier(ctx, target)
           if candidate := bySymbol[symbol]; candidate != nil {
             groups[child] = appendPreferConstCandidate(groups[child], candidate)
@@ -775,14 +784,14 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
       expr := child.AsPrefixUnaryExpression()
       if expr != nil && (expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken) {
         for _, target := range assignmentTargetIdentifiers(expr.Operand) {
-          preferConstRecordWrite(ctx, bySymbol, writeTargets, target, nil, preferConstReassignment)
+          preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
         }
       }
     case shimast.KindPostfixUnaryExpression:
       expr := child.AsPostfixUnaryExpression()
       if expr != nil && (expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken) {
         for _, target := range assignmentTargetIdentifiers(expr.Operand) {
-          preferConstRecordWrite(ctx, bySymbol, writeTargets, target, nil, preferConstReassignment)
+          preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
         }
       }
     case shimast.KindForOfStatement, shimast.KindForInStatement:
@@ -791,36 +800,46 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
         return
       }
       for _, target := range assignmentTargetIdentifiers(stmt.Initializer) {
-        preferConstRecordWrite(ctx, bySymbol, writeTargets, target, nil, preferConstReassignment)
+        preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
       }
     }
   })
 
-  // Only declaration-only candidates need read history. A read preceding the
-  // sole assignment changes the diagnostic location under the default option,
-  // and suppresses the diagnostic when ignoreReadBeforeAssign is enabled.
-  walkDescendants(node, func(child *shimast.Node) {
-    if child.Kind != shimast.KindIdentifier {
-      return
+  // Only declaration-only candidates with a single write need read history. A
+  // read preceding the sole assignment changes the diagnostic location under
+  // the default option, and suppresses the diagnostic when
+  // ignoreReadBeforeAssign is enabled.
+  needsReadHistory := false
+  for _, candidate := range candidates {
+    if !candidate.initialized && len(candidate.writes) == 1 {
+      needsReadHistory = true
+      break
     }
-    if _, ok := declarationNames[child]; ok {
-      return
-    }
-    if _, ok := writeTargets[child]; ok {
-      return
-    }
-    if _, ok := candidateNames[identifierText(child)]; !ok {
-      return
-    }
-    symbol := valueSymbolAtIdentifier(ctx, child)
-    candidate := bySymbol[symbol]
-    if candidate == nil || candidate.initialized || len(candidate.writes) != 1 {
-      return
-    }
-    if child.Pos() < candidate.writes[0].target.Pos() {
-      candidate.readBeforeAssign = true
-    }
-  })
+  }
+  if needsReadHistory {
+    walkDescendants(node, func(child *shimast.Node) {
+      if child.Kind != shimast.KindIdentifier {
+        return
+      }
+      if _, ok := declarationNames[child]; ok {
+        return
+      }
+      if _, ok := writeTargets[child]; ok {
+        return
+      }
+      if _, ok := candidateNames[identifierText(child)]; !ok {
+        return
+      }
+      symbol := valueSymbolAtIdentifier(ctx, child)
+      candidate := bySymbol[symbol]
+      if candidate == nil || candidate.initialized || len(candidate.writes) != 1 {
+        return
+      }
+      if child.Pos() < candidate.writes[0].target.Pos() {
+        candidate.readBeforeAssign = true
+      }
+    })
+  }
 
   eligible := make(map[*preferConstCandidate]bool, len(candidates))
   for _, candidate := range candidates {
@@ -869,12 +888,16 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
 func preferConstRecordWrite(
   ctx *Context,
   bySymbol map[*shimast.Symbol]*preferConstCandidate,
+  candidateNames map[string]struct{},
   writeTargets map[*shimast.Node]struct{},
   target *shimast.Node,
   assignment *shimast.Node,
   kind preferConstWriteKind,
 ) {
   if target == nil || target.Kind != shimast.KindIdentifier {
+    return
+  }
+  if _, possible := candidateNames[identifierText(target)]; !possible {
     return
   }
   symbol := valueSymbolAtIdentifier(ctx, target)

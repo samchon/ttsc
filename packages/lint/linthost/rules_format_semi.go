@@ -65,6 +65,8 @@ type formatSemiOptions struct {
   Prefer string `json:"prefer"`
 }
 
+var formatSemiOptionsCache = newJSONOptionsCache[formatSemiOptions](nil)
+
 func (formatSemi) Name() string   { return "format/semi" }
 func (formatSemi) IsFormat() bool { return true }
 
@@ -107,8 +109,7 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  var opts formatSemiOptions
-  _ = ctx.DecodeOptions(&opts)
+  opts, _ := formatSemiOptionsCache.getForContext(ctx)
   preferNever := opts.Prefer == "never"
 
   src := ctx.File.Text()

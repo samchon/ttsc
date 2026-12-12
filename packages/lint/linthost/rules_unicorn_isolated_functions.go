@@ -101,8 +101,10 @@ func (unicornIsolatedFunctions) Visits() []shimast.Kind {
 // validation interface. Parsing here makes malformed selectors and
 // overrideGlobals values a project configuration error before any file is
 // linted.
+var unicornIsolatedFunctionsOptionsCache = newRuleOptionsCache(compileUnicornIsolatedFunctionsOptions)
+
 func (unicornIsolatedFunctions) ValidateOptions(raw json.RawMessage) error {
-  _, err := compileUnicornIsolatedFunctionsOptions(raw)
+  _, err := unicornIsolatedFunctionsOptionsCache.get(raw)
   return err
 }
 
@@ -110,7 +112,7 @@ func (unicornIsolatedFunctions) Check(ctx *Context, root *shimast.Node) {
   if ctx == nil || ctx.File == nil || ctx.Checker == nil || root == nil {
     return
   }
-  options, err := compileUnicornIsolatedFunctionsOptions(ctx.Options)
+  options, err := unicornIsolatedFunctionsOptionsCache.getForContext(ctx)
   if err != nil {
     // Engine construction already records this as a configuration error.
     // Check stays side-effect-free for direct contributor calls.

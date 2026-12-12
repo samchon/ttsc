@@ -149,7 +149,14 @@ func (noMisusedPromises) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
+var noMisusedPromisesOptionsCache = newRuleOptionsCache(parseNoMisusedPromisesOptions)
+
 func noMisusedPromisesResolveOptions(ctx *Context) noMisusedPromisesOptions {
+  options, _ := noMisusedPromisesOptionsCache.getForContext(ctx)
+  return options
+}
+
+func parseNoMisusedPromisesOptions(rawPayload json.RawMessage) (noMisusedPromisesOptions, error) {
   resolved := noMisusedPromisesOptions{
     checksConditionals: true,
     checksSpreads:      true,
@@ -160,9 +167,12 @@ func noMisusedPromisesResolveOptions(ctx *Context) noMisusedPromisesOptions {
     returns:            true,
     variables:          true,
   }
+  if len(rawPayload) == 0 {
+    return resolved, nil
+  }
   var raw noMisusedPromisesRawOptions
-  if ctx.DecodeOptions(&raw) != nil {
-    return resolved
+  if json.Unmarshal(rawPayload, &raw) != nil {
+    return resolved, nil
   }
   if raw.ChecksConditionals != nil {
     resolved.checksConditionals = *raw.ChecksConditionals
@@ -171,7 +181,7 @@ func noMisusedPromisesResolveOptions(ctx *Context) noMisusedPromisesOptions {
     resolved.checksSpreads = *raw.ChecksSpreads
   }
   if len(raw.ChecksVoidReturn) == 0 {
-    return resolved
+    return resolved, nil
   }
   var enabled bool
   if json.Unmarshal(raw.ChecksVoidReturn, &enabled) == nil {
@@ -181,11 +191,11 @@ func noMisusedPromisesResolveOptions(ctx *Context) noMisusedPromisesOptions {
     resolved.properties = enabled
     resolved.returns = enabled
     resolved.variables = enabled
-    return resolved
+    return resolved, nil
   }
   var positions noMisusedPromisesVoidOptions
   if json.Unmarshal(raw.ChecksVoidReturn, &positions) != nil {
-    return resolved
+    return resolved, nil
   }
   noMisusedPromisesSetOption(&resolved.arguments, positions.Arguments)
   noMisusedPromisesSetOption(&resolved.attributes, positions.Attributes)
@@ -193,7 +203,7 @@ func noMisusedPromisesResolveOptions(ctx *Context) noMisusedPromisesOptions {
   noMisusedPromisesSetOption(&resolved.properties, positions.Properties)
   noMisusedPromisesSetOption(&resolved.returns, positions.Returns)
   noMisusedPromisesSetOption(&resolved.variables, positions.Variables)
-  return resolved
+  return resolved, nil
 }
 
 func noMisusedPromisesSetOption(target *bool, configured *bool) {

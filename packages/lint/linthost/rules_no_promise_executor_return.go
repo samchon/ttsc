@@ -21,6 +21,8 @@ type noPromiseExecutorReturnOptions struct {
   AllowVoid bool `json:"allowVoid"`
 }
 
+var noPromiseExecutorReturnOptionsCache = newJSONOptionsCache[noPromiseExecutorReturnOptions](nil)
+
 func (noPromiseExecutorReturn) Name() string { return "no-promise-executor-return" }
 func (noPromiseExecutorReturn) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression}
@@ -45,8 +47,7 @@ func (noPromiseExecutorReturn) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  var options noPromiseExecutorReturnOptions
-  _ = ctx.DecodeOptions(&options)
+  options, _ := noPromiseExecutorReturnOptionsCache.getForContext(ctx)
   if executor.Kind == shimast.KindArrowFunction && body.Kind != shimast.KindBlock {
     reportPromiseExecutorReturn(ctx, body, body, options)
     return

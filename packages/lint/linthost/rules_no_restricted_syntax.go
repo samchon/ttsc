@@ -51,11 +51,13 @@ func (noRestrictedSyntax) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
+var noRestrictedSyntaxOptionsCache = newRuleOptionsCache(compileNoRestrictedSyntaxOptions)
+
 // ValidateOptions is consumed by the engine's optional rule-options
 // validation interface. Parsing here makes malformed selectors/configuration a
 // project configuration error before any file is linted.
 func (noRestrictedSyntax) ValidateOptions(raw json.RawMessage) error {
-  _, err := compileNoRestrictedSyntaxOptions(raw)
+  _, err := noRestrictedSyntaxOptionsCache.get(raw)
   return err
 }
 
@@ -63,7 +65,7 @@ func (noRestrictedSyntax) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || node == nil {
     return
   }
-  options, err := compileNoRestrictedSyntaxOptions(ctx.Options)
+  options, err := noRestrictedSyntaxOptionsCache.get(ctx.Options)
   if err != nil {
     // Engine construction already records this as ConfigError. Check stays
     // side-effect-free for direct contributor calls that bypass validation.

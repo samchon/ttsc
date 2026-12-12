@@ -6,6 +6,7 @@ package linthost
 
 import (
   "sort"
+  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -38,6 +39,9 @@ func forEachCommentToken(file *shimast.SourceFile, visit func(kind shimast.Kind,
     return
   }
   text := file.Text()
+  if !strings.Contains(text, "//") && !strings.Contains(text, "/*") {
+    return
+  }
   opaque := parserOpaqueTokenSpans(file)
   comments := make([]commentToken, 0)
   seen := make(map[sourceSpan]struct{})
@@ -87,6 +91,10 @@ func forEachCommentToken(file *shimast.SourceFile, visit func(kind shimast.Kind,
 func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
   spans := make([]sourceSpan, 0)
   var walk func(*shimast.Node)
+  childCB := func(child *shimast.Node) bool {
+    walk(child)
+    return false
+  }
   walk = func(node *shimast.Node) {
     if node == nil {
       return
@@ -98,10 +106,7 @@ func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
       }
       return
     }
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
+    node.ForEachChild(childCB)
   }
   walk(file.AsNode())
   sort.Slice(spans, func(i, j int) bool {
