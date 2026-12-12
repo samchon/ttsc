@@ -191,6 +191,7 @@ export function createFilesystemPathIdentityContext(
   };
 
   return {
+    platform,
     caseSensitive: directoryCaseSensitive,
     isWithin: (root, candidate) =>
       isFilesystemPathIdentityWithin(

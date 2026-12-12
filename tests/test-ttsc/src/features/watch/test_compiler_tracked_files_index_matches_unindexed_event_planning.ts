@@ -27,6 +27,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    member-free outputs, member-holding outputs and directories under
  *    insensitive, sensitive and unknown case policies, requiring exact plan
  *    equality.
+ * 4. Use the other path grammar to check unnamed events and parent renames against
+ *    the known source, with and without the index.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises `CompilerTrackedFilesIndex.create`, `WatchPaths.pathKey` and `planCompilerDirectoryWatchEvent` directly against real temporary paths and explicit case-policy contexts.
  * @evidence contracts/testing.md#independent-expectations Unindexed `planCompilerDirectoryWatchEvent` and `identities.lexicalKey` act as exact reference oracles alongside explicit semantic assertions on each event plan.
@@ -194,10 +196,32 @@ export function test_compiler_tracked_files_index_matches_unindexed_event_planni
     "WatchPaths.pathKey must honor the supplied context platform",
   );
   const otherKey = otherIdentities.lexicalKey(otherSample);
+  const otherFiles = new Map([[otherKey, otherSample]]);
   const otherIndex = CompilerTrackedFilesIndex.create(
-    new Map([[otherKey, otherSample]]),
+    otherFiles,
     otherPlatform,
   );
   assert.equal(otherIndex.platform, otherPlatform);
   assert.ok(otherIndex.extensions.has(".ts"));
+  const otherPath = otherPlatform === "win32" ? path.win32 : path.posix;
+  const location = otherPath.dirname(otherSample);
+  for (const trackedIndex of [undefined, otherIndex]) {
+    const input: Parameters<typeof planCompilerDirectoryWatchEvent>[0] = {
+      event: "rename",
+      exists: (file: string) => file === otherSample,
+      identities: otherIdentities,
+      location,
+      platform: otherPlatform,
+      trackedFiles: otherFiles,
+      trackedIndex,
+    };
+    assert.deepEqual(planCompilerDirectoryWatchEvent(input).changes, [
+      otherSample,
+    ]);
+    assert.equal(
+      planCompilerDirectoryWatchEvent({ ...input, changed: location }).refresh,
+      true,
+      "a renamed parent can remove a tracked source",
+    );
+  }
 }

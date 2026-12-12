@@ -9,6 +9,7 @@ import (
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
 // bundledScheme prefixes the virtual paths of the TypeScript-Go standard
@@ -31,7 +32,7 @@ const bundledScheme = "bundled:///"
 //     reachability closure themselves.
 //   - Globals lists the files that contribute to the global scope (ambient
 //     declaration files, script files, global augmentations, `typeRoots`
-//     entries). A change to any of them can affect every file.
+//     entries and UMD exports) and their transitive references.
 //   - Configs lists the project tsconfig followed by its `extends` ancestry.
 //   - Candidates maps each importing file to the resolution probes that precede
 //     or otherwise participate in its selected module and type-reference
@@ -182,7 +183,7 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
       continue
     }
     key := TransformOutputKey(cwd, string(fileName))
-    if shimcompiler.FileAffectsGlobalScope(file) {
+    if globalinputs.Provides(file) {
       graph.Globals = append(graph.Globals, key)
     }
     // Keep leaf modules as empty adjacency-list entries. Besides making the
@@ -192,7 +193,14 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
     // pre/post project snapshots for A.
     graph.Edges[key] = referenceTargets(prog, cwd, file)
   }
-  sort.Strings(graph.Globals)
+  graph.Globals = globalinputs.Closure(graph.Globals, graph.Edges)
+  // A new resolution winner can change a global without changing its owner.
+  for _, owner := range graph.Globals {
+    graph.ResolutionInputs = append(graph.ResolutionInputs, graph.Candidates[owner]...)
+    if _, failed := resolution.Failures[owner]; failed {
+      resolution.universalFailure = true
+    }
+  }
   graph.Configs = configChain(prog, cwd)
   resolution.ApplyUniversalResolutionFailure(graph.Edges)
   if len(resolution.Failures) != 0 {
