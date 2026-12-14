@@ -195,7 +195,7 @@ export function test_native_build_rewrites_ts_extensions_and_reports_snapshot_di
       0,
       `expected snapshot emit with check plugin and allowImportingTsExtensions to pass, got status=${passed.status}, stderr=${passed.stderr}, stdout=${passed.stdout}, diagnostics=${JSON.stringify(passed.diagnostics)}`,
     );
-    const emittedIndex = passed.emittedFiles.find((file) =>
+    const emittedIndex = passed.emittedFiles?.find((file) =>
       file.endsWith(`${path.sep}index.js`),
     );
     assert.ok(emittedIndex, "expected index.js to be emitted");

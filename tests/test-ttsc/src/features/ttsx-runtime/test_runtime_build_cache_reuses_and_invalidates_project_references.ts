@@ -5,6 +5,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/build/runBuild";
+import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { prepareExecution } from "../../../../../packages/ttsc/src/launcher/internal/prepareExecution";
 import { runtimeCompilerArgs } from "../../../../../packages/ttsc/src/launcher/internal/runtimeCompilerArgs";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
@@ -199,29 +200,12 @@ export async function test_runtime_build_cache_reuses_and_invalidates_project_re
           runtimeCacheDir: storeDir,
           quiet: true,
           env: { TTSC_EXPLAIN_CACHE: "1" },
-          passthrough: runtimeCompilerArgs({
-            path: apiConfigPath,
-            root: path.join(root, "apps", "api"),
-            configPaths: [apiConfigPath],
-            configInputs: [apiConfigPath],
-            configInputsComplete: true,
-            pluginBaseDirs: [],
-            identity: {
-              configPath: apiConfigPath,
-              physicalConfigPath: apiConfigPath,
-              projectRoot: path.join(root, "apps", "api"),
-              physicalProjectRoot: path.join(root, "apps", "api"),
-            },
-            compilerOptions: {
-              noLib: true,
-              target: "ES2022",
-              module: "NodeNext",
-              moduleResolution: "NodeNext",
-              outDir: path.join(root, "apps", "api", "dist"),
-              types: [],
-              plugins: [],
-            },
-          }),
+          passthrough: runtimeCompilerArgs(
+            readProjectConfig({
+              cwd: path.join(root, "apps", "api"),
+              tsconfig: apiConfigPath,
+            }),
+          ),
         });
         assert.equal(result.status, 0, result.stderr || result.stdout);
       });
