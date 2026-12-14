@@ -272,6 +272,9 @@ export namespace RuntimeDependencyPrebuild {
   }): StopHandle {
     const noop = (): StopHandle =>
       Object.assign(async () => undefined, { sync: () => undefined });
+    // A prebuild worker never spawns nested prebuild workers even when the
+    // inherited NODE_OPTIONS preloads `ttsc/register` alongside a `.ts` module.
+    if (process.env.TTSX_RUNTIME_PREBUILD === "1") return noop();
     let projects: string[];
     try {
       if (props.canChange?.(props.store) === false) return noop();
@@ -354,7 +357,7 @@ export namespace RuntimeDependencyPrebuild {
         );
         const worker = ProcessTree.spawn(process.execPath, args, {
           cwd: props.projectRoot,
-          env: environment,
+          env: { ...environment, TTSX_RUNTIME_PREBUILD: "1" },
           stdio: "ignore",
           windowsHide: true,
         });

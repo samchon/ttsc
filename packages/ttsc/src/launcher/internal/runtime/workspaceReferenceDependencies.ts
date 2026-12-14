@@ -231,6 +231,7 @@ function exportsReachTypeScript(
   if (Array.isArray(value)) {
     for (const entry of value) {
       const target = resolveExportTarget(entry, conditions);
+      if (target === null) return false;
       if (target !== undefined) return isExecutableTypeScript(target);
     }
     return false;
@@ -242,36 +243,41 @@ function exportsReachTypeScript(
   if (entries.every(([key]) => key.startsWith("."))) {
     return entries.some(([, subpathTarget]) => {
       const resolved = resolveExportTarget(subpathTarget, conditions);
-      return resolved !== undefined && isExecutableTypeScript(resolved);
+      return typeof resolved === "string" && isExecutableTypeScript(resolved);
     });
   }
   // Conditional map at root
   const resolved = resolveExportTarget(value, conditions);
-  return resolved !== undefined && isExecutableTypeScript(resolved);
+  return typeof resolved === "string" && isExecutableTypeScript(resolved);
 }
 
 /**
- * Resolve one `exports` target (string, fallback array, or nested condition
- * object) under `conditions` using Node's first-matching-key rule.
+ * Resolve one `exports` target (string, null block, fallback array, or nested
+ * condition object) under `conditions` using Node's first-matching-key rule.
+ * Returns `null` when a matched condition explicitly blocks resolution, or
+ * `undefined` when no condition matched.
  */
 function resolveExportTarget(
   value: unknown,
   conditions: ReadonlySet<string>,
-): string | undefined {
+): string | null | undefined {
+  if (value === null) return null;
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
     for (const entry of value) {
       const target = resolveExportTarget(entry, conditions);
+      if (target === null) return null;
       if (target !== undefined) return target;
     }
     return undefined;
   }
-  if (typeof value !== "object" || value === null) return undefined;
+  if (typeof value !== "object") return undefined;
   for (const [key, nested] of Object.entries(
     value as Record<string, unknown>,
   )) {
     if (!conditions.has(key)) continue;
     const target = resolveExportTarget(nested, conditions);
+    if (target === null) return null;
     if (target !== undefined) return target;
   }
   return undefined;

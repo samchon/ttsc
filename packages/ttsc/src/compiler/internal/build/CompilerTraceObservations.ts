@@ -555,6 +555,7 @@ export namespace CompilerTraceObservations {
 
         // Explicit `files` entries in a referenced project define its redirect
         // membership without an `include` directory walk, so record each path.
+        const refConfigDir = path.dirname(path.resolve(refProject.path));
         for (const configFile of [...refProject.configPaths].reverse()) {
           try {
             const cfg = readJsoncFile(configFile) as { files?: unknown } | null;
@@ -562,8 +563,17 @@ export namespace CompilerTraceObservations {
               if (Array.isArray(cfg.files)) {
                 const ownerDir = path.dirname(path.resolve(configFile));
                 for (const entry of cfg.files) {
-                  if (typeof entry === "string")
-                    readFiles.add(path.resolve(ownerDir, entry));
+                  if (typeof entry === "string") {
+                    const resolved = entry
+                      .toLowerCase()
+                      .startsWith("${configdir}")
+                      ? path.resolve(
+                          refConfigDir,
+                          `./${entry.slice("${configDir}".length)}`,
+                        )
+                      : path.resolve(ownerDir, entry);
+                    readFiles.add(resolved);
+                  }
                 }
               }
               break;
