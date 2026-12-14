@@ -7,6 +7,8 @@ import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories"
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { packageManifestProjection } from "../input/packageManifestProjection";
+import { readJsoncFile } from "../project/readJsoncFile";
+import { readProjectConfig } from "../project/readProjectConfig";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
@@ -25,7 +27,7 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  * (samchon/ttsc#1859). The compiler's own words are recorded; no resolution
  * rule is reproduced here.
  *
- * Three questions the trace does not print are answered from the project's own
+ * Four questions the trace does not print are answered from the project's own
  * declarations, each conservatively:
  *
  * - Root membership: the compiler expands `include` by listing directories. The
@@ -49,6 +51,12 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *   `node_modules/@types`, and reads the manifest of each package there, so
  *   those listings and manifests, or their absence, are recorded. Any other
  *   `types` value names its packages, whose resolution the trace reports.
+ * - Project references: a single-project compile (`-p`, never `--build`) does not
+ *   build referenced projects, but reads their configs and file membership to
+ *   map project-reference redirects. Every transitive referenced config chain,
+ *   explicit `files` entry, and `include` directory listing is recorded, and
+ *   absent targets record their missing predicate; an incomplete referenced
+ *   chain returns undefined so caching stays conservative.
  *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
@@ -146,6 +154,7 @@ export namespace CompilerTraceObservations {
     const at = (file: string): ITtscCompilerTransformation.IInputObservation =>
       (observations[path.resolve(file)] ??= {});
     const listed: string[] = [];
+    const redirectConfigs: string[] = [];
     for (const raw of props.output.split(/\r?\n/)) {
       const line = raw.trim();
       if (line.length === 0) continue;
@@ -177,6 +186,13 @@ export namespace CompilerTraceObservations {
         (match = /^Resolving real path for '(.+)', result '(.+)'\.$/.exec(line))
       )
         at(match[1]!).realpath = { ok: true, path: path.resolve(match[2]!) };
+      else if (
+        (match =
+          /^Using compiler options of project reference redirect '(.+)'\.$/.exec(
+            line,
+          ))
+      )
+        redirectConfigs.push(path.resolve(match[1]!));
       else if (path.isAbsolute(line) && /\.(?:[cm]?[jt]sx?|json)$/i.test(line))
         listed.push(path.resolve(line));
     }
@@ -186,13 +202,24 @@ export namespace CompilerTraceObservations {
       props.compilerArgs,
     );
     if (project === undefined) return undefined;
+    const referenced = collectProjectReferences(
+      props.configPaths[props.configPaths.length - 1]!,
+    );
+    if (referenced === undefined) return undefined;
+    for (const missingDir of referenced.missingDirectories)
+      at(missingDir).directoryExists = false;
+    for (const missingFile of referenced.missingFiles)
+      at(missingFile).fileExists = false;
 
-    // The files the Program read, the config chain and every package.json the
-    // compiler found carry their content and physical path.
+    // The files the Program read, the config chain, transitive referenced
+    // configs and every package.json the compiler found carry their content
+    // and physical path.
     const read = new Set([
       ...listed,
       ...props.configPaths.map((file) => path.resolve(file)),
       ...props.configInputs.map((file) => path.resolve(file)),
+      ...referenced.readFiles,
+      ...redirectConfigs,
       ...Object.keys(observations).filter(
         (file) =>
           path.basename(file) === "package.json" &&
@@ -248,9 +275,19 @@ export namespace CompilerTraceObservations {
       }
     }
 
-    // Root membership is a directory listing.
+    // Root membership is a directory listing, for this project and every
+    // transitively referenced project whose membership participates in
+    // project-reference redirection.
     for (const { base, recursive } of project.includes)
       list(base, recursive ? project.descends : undefined, at, props.contents);
+    for (const refProject of referenced.includeGroups)
+      for (const { base, recursive } of refProject.includes)
+        list(
+          base,
+          recursive ? refProject.descends : undefined,
+          at,
+          props.contents,
+        );
     return observations;
   }
 
@@ -419,5 +456,132 @@ export namespace CompilerTraceObservations {
       for (const name of entries.directories)
         if (descends(directory, name)) pending.push(path.join(directory, name));
     }
+  }
+
+  /**
+   * Collect transitive project `references` starting from `entryConfig` so
+   * plain `tsgo` builds witness every referenced config chain, explicit `files`
+   * entry, include directory listing, and missing reference target. Returns
+   * `undefined` when any referenced config chain is incomplete or unreadable,
+   * keeping caching conservative.
+   */
+  function collectProjectReferences(entryConfig: string):
+    | {
+        readFiles: string[];
+        missingFiles: string[];
+        missingDirectories: string[];
+        includeGroups: NonNullable<
+          ReturnType<typeof compilerIncludeDirectories>
+        >[];
+      }
+    | undefined {
+    const readFiles = new Set<string>();
+    const missingFiles = new Set<string>();
+    const missingDirectories = new Set<string>();
+    const includeGroups: NonNullable<
+      ReturnType<typeof compilerIncludeDirectories>
+    >[] = [];
+    const visited = new Set<string>([path.resolve(entryConfig)]);
+    const queue = [path.resolve(entryConfig)];
+
+    while (queue.length !== 0) {
+      const current = queue.pop()!;
+      let declared: { references?: unknown };
+      try {
+        const parsed = readJsoncFile(current);
+        declared =
+          typeof parsed === "object" && parsed !== null
+            ? (parsed as { references?: unknown })
+            : {};
+      } catch {
+        return undefined;
+      }
+      if (!Array.isArray(declared.references)) continue;
+      const baseDir = path.dirname(current);
+      for (const ref of declared.references) {
+        if (
+          typeof ref !== "object" ||
+          ref === null ||
+          typeof (ref as { path?: unknown }).path !== "string"
+        )
+          continue;
+        const target = path.resolve(baseDir, (ref as { path: string }).path);
+        const stat = fs.statSync(target, { throwIfNoEntry: false });
+        let refConfig: string;
+        if (stat === undefined) {
+          if (target.toLowerCase().endsWith(".json")) {
+            missingFiles.add(target);
+          } else {
+            missingDirectories.add(target);
+            missingFiles.add(path.join(target, "tsconfig.json"));
+          }
+          continue;
+        }
+        if (stat.isFile()) {
+          refConfig = target;
+        } else if (stat.isDirectory()) {
+          refConfig = path.join(target, "tsconfig.json");
+          if (!fs.statSync(refConfig, { throwIfNoEntry: false })?.isFile()) {
+            missingFiles.add(refConfig);
+            continue;
+          }
+        } else {
+          continue;
+        }
+        const resolvedRef = path.resolve(refConfig);
+        if (visited.has(resolvedRef)) continue;
+        visited.add(resolvedRef);
+
+        let refProject: ReturnType<typeof readProjectConfig>;
+        try {
+          refProject = readProjectConfig({
+            cwd: path.dirname(resolvedRef),
+            tsconfig: resolvedRef,
+          });
+        } catch {
+          return undefined;
+        }
+        if (refProject.configInputsComplete !== true) return undefined;
+        visited.add(path.resolve(refProject.path));
+
+        for (const file of refProject.configPaths)
+          readFiles.add(path.resolve(file));
+        for (const file of refProject.configInputs ?? [])
+          readFiles.add(path.resolve(file));
+
+        const includes = compilerIncludeDirectories(refProject.configPaths, []);
+        if (includes === undefined) return undefined;
+        includeGroups.push(includes);
+
+        // Explicit `files` entries in a referenced project define its redirect
+        // membership without an `include` directory walk, so record each path.
+        for (const configFile of [...refProject.configPaths].reverse()) {
+          try {
+            const cfg = readJsoncFile(configFile) as { files?: unknown } | null;
+            if (cfg !== null && typeof cfg === "object" && "files" in cfg) {
+              if (Array.isArray(cfg.files)) {
+                const ownerDir = path.dirname(path.resolve(configFile));
+                for (const entry of cfg.files) {
+                  if (typeof entry === "string")
+                    readFiles.add(path.resolve(ownerDir, entry));
+                }
+              }
+              break;
+            }
+          } catch {
+            return undefined;
+          }
+        }
+
+        queue.push(path.resolve(refProject.path));
+      }
+    }
+
+    return {
+      readFiles: [...readFiles],
+      missingFiles: [...missingFiles],
+      missingDirectories: [...missingDirectories],
+      includeGroups,
+    };
   }
 }

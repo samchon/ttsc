@@ -68,6 +68,13 @@ export interface RuntimeManifest {
   readonly depCacheDir: string;
 
   /**
+   * Run directory owning this preparation, when the host process prepares
+   * entries in-process (such as `ttsc/register`) without exporting
+   * `TTSX_RUNTIME_RUN_DIR`. Used to record served dependency projects.
+   */
+  readonly runDir?: string;
+
+  /**
    * Directory of lowered orphan sources under the resolved cache root, outside
    * the run's disposable project directory. Cache collection or explicit root
    * cleanup, rather than this manifest, determines its continued storage.

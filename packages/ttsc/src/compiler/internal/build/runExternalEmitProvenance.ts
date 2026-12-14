@@ -402,7 +402,6 @@ function prepareProbe(
     const { config } = parsed;
     const compilerOptions = config.compilerOptions;
     if (
-      config.references?.length ||
       compilerOptions.outFile ||
       compilerOptions.generateTrace ||
       compilerOptions.generateCpuProfile ||
@@ -424,7 +423,7 @@ function prepareProbe(
           ].includes(compilerOptions.jsx)))
     )
       return unavailable(
-        `Effective configuration selects unsupported provenance layout or reporting: ${JSON.stringify({ references: config.references?.length, outFile: compilerOptions.outFile, rootDir: compilerOptions.rootDir, outDir: compilerOptions.outDir, jsx: compilerOptions.jsx, explainFiles: compilerOptions.explainFiles, generateTrace: compilerOptions.generateTrace, generateCpuProfile: compilerOptions.generateCpuProfile, pprofDir: compilerOptions.pprofDir })}.`,
+        `Effective configuration selects unsupported provenance layout or reporting: ${JSON.stringify({ outFile: compilerOptions.outFile, rootDir: compilerOptions.rootDir, outDir: compilerOptions.outDir, jsx: compilerOptions.jsx, explainFiles: compilerOptions.explainFiles, generateTrace: compilerOptions.generateTrace, generateCpuProfile: compilerOptions.generateCpuProfile, pprofDir: compilerOptions.pprofDir })}.`,
       );
     stage = "selected configuration anchor";
     const base = projectBase(inspected.args, options.cwd);

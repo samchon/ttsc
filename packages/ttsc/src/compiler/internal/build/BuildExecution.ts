@@ -1595,20 +1595,29 @@ export namespace BuildExecution {
       plugins: [],
       cacheDir: options.cacheDir,
     });
+    const rendered =
+      compiled.result.stderr.length === 0 &&
+      compiled.result.stdout.length === 0 &&
+      compiled.result.diagnostics.length > 0
+        ? {
+            ...compiled.result,
+            stderr: `${CompilerDiagnostics.formatDiagnostics(compiled.result.diagnostics)}\n`,
+          }
+        : compiled.result;
     const emittedFiles: string[] = [];
     if (
       SidecarEnvironment.read(options.env, PRIVATE_CONFIG_OVERLAY_ENV) &&
       options.skipDiagnosticsCheck !== true &&
-      compiled.result.status !== 0
+      rendered.status !== 0
     )
-      return { ...compiled.result, emittedFiles };
+      return { ...rendered, emittedFiles };
     for (const [name, text] of Object.entries(compiled.output)) {
       const output = path.resolve(execution.projectRoot, name);
       fs.mkdirSync(path.dirname(output), { recursive: true });
       fs.writeFileSync(output, text);
       emittedFiles.push(output);
     }
-    return { ...compiled.result, emittedFiles };
+    return { ...rendered, emittedFiles };
   }
 
   /**

@@ -336,6 +336,11 @@ export namespace RuntimeManifestRegistry {
       }
     }
     if (
+      manifest.runDir !== undefined &&
+      (typeof manifest.runDir !== "string" || !path.isAbsolute(manifest.runDir))
+    )
+      return false;
+    if (
       manifest.tsconfig !== undefined &&
       (typeof manifest.tsconfig !== "string" ||
         !path.isAbsolute(manifest.tsconfig))

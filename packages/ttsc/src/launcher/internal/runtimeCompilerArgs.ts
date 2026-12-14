@@ -21,7 +21,12 @@ import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscPa
  * A forwarded `--noEmit` or `--emitDeclarationOnly` is switched back off as
  * well. ttsx forwards the flags before the entry to its type-check, and the
  * check is unchanged by them, but the runtime build is that check's emit, and
- * without JavaScript there is nothing to run.
+ * without JavaScript there is nothing to run. When the effective options enable
+ * `allowImportingTsExtensions` without an explicit
+ * `rewriteRelativeImportExtensions` setting,
+ * `--rewriteRelativeImportExtensions` is added so turning emit back on
+ * satisfies TypeScript's TS5096 rule while an explicit
+ * `--rewriteRelativeImportExtensions false` remains preserved.
  *
  * Declarations are switched off, as the single-root lane already does: the
  * runtime executes JavaScript and nothing reads them. The diagnostics only a
@@ -34,7 +39,7 @@ import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscPa
  * this exact project and forwarded arguments. Null preserves the compiler's
  * argument-rejection path; omission creates the reader here.
  *
- * @evidence contracts/common.md#principled-implementation Effective compiler options determine runtime-only target/JSX overrides; preserving implied module and library choices keeps the original check's meaning while producing executable syntax.
+ * @evidence contracts/common.md#principled-implementation Effective compiler options determine runtime-only target/JSX overrides and automatic relative extension rewriting; preserving implied module, library and explicit rewrite choices keeps the original check's meaning while producing executable syntax.
  * @evidence contracts/common.md#clear-and-simple-design One ordered argument adapter separates runtime emit policy from project configuration and leaves invalid-argument diagnostics to the compiler.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts ES2025 and JSX discriminants reflect supported compiler transforms; no source-text patch or consumer-specific override substitutes for emission.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain decorator, JSX, library and no-emit decisions and their runtime-only scope without changing the user's project.
@@ -100,6 +105,11 @@ export function runtimeCompilerArgs(
   // Unconditional, after every forwarded token: a response file can carry the
   // flag too. Explicit false operands clear the two native boolean assignments.
   args.push("--noEmit", "false", "--emitDeclarationOnly", "false");
+  if (
+    enabled(option("allowImportingTsExtensions")) &&
+    option("rewriteRelativeImportExtensions") == null
+  )
+    args.push("--rewriteRelativeImportExtensions");
   // Nothing reads a runtime build's declarations, and writing them cost a third
   // of its outputs and emit time (samchon/ttsc#1859). A composite project
   // requires them, and `isolatedDeclarations` is a check the compiler only runs

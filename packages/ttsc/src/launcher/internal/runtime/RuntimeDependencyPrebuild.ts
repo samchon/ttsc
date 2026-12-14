@@ -1,10 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { ProcessTree } from "./ProcessTree";
+import { workspaceReferenceDependencies } from "./workspaceReferenceDependencies";
 import { writeRuntimeManifest } from "./writeRuntimeManifest";
 
 /**
@@ -18,15 +20,18 @@ import { writeRuntimeManifest } from "./writeRuntimeManifest";
  * is known after its first run: every process of the run notes each dependency
  * project it served in the run directory, and the launcher keeps that list in
  * the runtime build store, keyed by the entry project and its plugin policy.
- * The next run starts up to four worker processes for the listed projects as
- * soon as its run directory exists; each builds or adopts its projects through
- * the same per-run dependency cache, lock and store as the program, which then
- * finds each ready or waits for the worker holding its lock. Starting them only
- * after the entry build was measured to double the cost of a run whose edit
- * reached both the entry and a dependency. A worker's cache decisions are
- * speculative, so it reports them apart from the program's own
- * (`RuntimeBuildExplanation.speculative`), and a run whose entry build fails
- * stops its workers.
+ * The next run starts parallel worker processes (four on up to four-core hosts,
+ * scaling up to eight on wider hosts) for the listed projects as soon as its
+ * run directory exists; when no prior list exists yet, the first run seeds from
+ * transitive workspace `references` whose packages expose TypeScript under the
+ * active Node export conditions (samchon/ttsc#2122). Each worker builds or
+ * adopts its projects through the same per-run dependency cache, lock and store
+ * as the program, which then finds each ready or waits for the worker holding
+ * its lock. Starting them only after the entry build was measured to double the
+ * cost of a run whose edit reached both the entry and a dependency. A worker's
+ * cache decisions are speculative, so it reports them apart from the program's
+ * own (`RuntimeBuildExplanation.speculative`), and a run whose entry build
+ * fails stops its workers.
  *
  * No worker starts when `NODE_OPTIONS` selects an inspector, since a worker
  * runs under the program's options and would open, or wait for, a debugger of
@@ -46,7 +51,7 @@ import { writeRuntimeManifest } from "./writeRuntimeManifest";
  * @evidence contracts/portability.md#os-neutral-implementation Workers are the current Node executable with argument arrays and no shell, started and stopped as process trees through ProcessTree; paths are native.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups operations; each states its cost.
  * @evidence contracts/performance.md#reuse-equivalent-work A worker's build is the program's own build of that project in this run, shared through the run's dependency cache.
- * @evidence contracts/performance.md#bound-retention-and-release-resources At most four workers run; the launcher stops and joins them before the run directory goes.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources At most eight workers run (four on hosts with up to four cores); the launcher stops and joins them before the run directory goes, and in-process `ttsc/register` hosts unref and synchronously stop them on exit.
  */
 export namespace RuntimeDependencyPrebuild {
   /** File in a run directory listing the dependency projects it served. */
@@ -189,8 +194,40 @@ export namespace RuntimeDependencyPrebuild {
   }
 
   /**
-   * Start building the projects the last run of this entry served, or return a
-   * no-op when none is recorded. Called before the entry project builds.
+   * Stop handle returned by {@link start}, combining async worker shutdown with
+   * a synchronous signalling entry for host exit callbacks.
+   *
+   * @evidence contracts/common.md#principled-implementation Async callers join worker close while synchronous exit callbacks signal the same worker set without awaiting.
+   * @evidence contracts/common.md#clear-and-simple-design One callable interface preserves compatibility with async callers while exposing synchronous exit signalling.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Both shutdown paths target only the workers owned by this start invocation.
+   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes async join from synchronous exit signalling.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Interface declaration carries no native operation; ProcessTree owns platform signalling.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Interface declaration chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Interface declaration coordinates no shared work.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Interface declaration owns no resource; start owns worker handles.
+   */
+  export interface StopHandle {
+    (): Promise<void>;
+    /**
+     * Synchronously signal every still-running worker without awaiting close.
+     *
+     * @evidence contracts/common.md#principled-implementation Delegates each worker handle to ProcessTree.killSync so exit hooks do not leave background compilers running.
+     * @evidence contracts/common.md#clear-and-simple-design One method gives synchronous exit hooks direct access to the worker list.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Signals only workers launched by this handle.
+     * @evidence contracts/common.md#meaningful-documentation States synchronous non-awaiting behavior.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Method signature carries no native operation; ProcessTree.killSync owns platform signalling.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Method signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signalling is a shutdown effect.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Method signature retains no handle.
+     */
+    sync(): void;
+  }
+
+  /**
+   * Start building the projects the last run of this entry served — or, on the
+   * first run before any list is recorded, the transitive workspace
+   * `references` exposing TypeScript under the active Node conditions — or
+   * return a no-op when none apply. Called before the entry project builds.
    *
    * @param props.runDir The run directory, which holds the run's dependency
    *   cache.
@@ -203,18 +240,22 @@ export namespace RuntimeDependencyPrebuild {
    * @param props.systemProjectRoots Consumer boundaries of a system cache.
    * @param props.canChange Current directory qualification for system storage.
    * @param props.plugins The run's plugin policy.
+   * @param props.execArgv Node `execArgv` used to read active `--conditions`
+   *   for first-run reference seeding (defaults to `process.execArgv`).
+   * @param props.unref When true, unref spawned workers so in-process hosts
+   *   like `ttsc/register` do not hang awaiting background workers at exit.
    * @param props.environment The environment the program will run under, for
    *   the worker manifest named.
    * @returns A function that stops every worker still running and resolves once
-   *   each has exited.
-   * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache, cache root and plugin policy and owns no source, so a worker's builds land in the store the program looks up.
-   * @evidence contracts/common.md#clear-and-simple-design Projects are dealt round-robin to at most four workers.
+   *   each has exited, plus a synchronous `.sync()` helper for exit hooks.
+   * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache, cache root and plugin policy and owns no source, so a worker's builds land in the store the program looks up. First-run reference seeding admits only packages exposing TypeScript under the active Node conditions.
+   * @evidence contracts/common.md#clear-and-simple-design Projects are dealt round-robin to bounded parallel workers (4 to 8 by CPU parallelism).
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing config drops out of the list; a worker failure is not reported, because the program builds what it needs itself.
    * @evidence contracts/common.md#meaningful-documentation Parameters state their roles and the result's contract.
    * @evidence contracts/portability.md#os-neutral-implementation The current Node executable, an argument array and hidden windows; stopping ends each worker with the compiler it runs.
-   * @evidence contracts/performance.md#efficient-algorithms One record read and up to four process starts.
+   * @evidence contracts/performance.md#efficient-algorithms One record read (or reference scan on cold first run) and bounded worker starts.
    * @evidence contracts/performance.md#reuse-equivalent-work See the namespace.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Child handles are held until the returned function joins them.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Child handles are held until the returned function joins or synchronously signals them.
    */
   export function start(props: {
     runDir: string;
@@ -225,12 +266,15 @@ export namespace RuntimeDependencyPrebuild {
     systemProjectRoots?: readonly string[];
     canChange?: (directory: string) => boolean;
     plugins: false | undefined;
+    execArgv?: readonly string[];
+    unref?: boolean;
     environment: (manifest: string) => NodeJS.ProcessEnv;
-  }): () => Promise<void> {
+  }): StopHandle {
+    const noop = (): StopHandle =>
+      Object.assign(async () => undefined, { sync: () => undefined });
     let projects: string[];
     try {
-      if (props.canChange?.(props.store) === false)
-        return async () => undefined;
+      if (props.canChange?.(props.store) === false) return noop();
       const record = recordFile(props.store, props.tsconfig, props.plugins);
       let text: string;
       if (props.systemProjectRoots === undefined)
@@ -255,8 +299,15 @@ export namespace RuntimeDependencyPrebuild {
     } catch {
       projects = [];
     }
-    if (projects.length === 0) return async () => undefined;
     const manifest = path.join(props.runDir, "prebuild-manifest.json");
+    if (projects.length === 0) {
+      projects = workspaceReferenceDependencies(
+        props.tsconfig,
+        props.execArgv ?? process.execArgv,
+        process.env.NODE_OPTIONS,
+      ).filter((project) => path.isAbsolute(project) && fs.existsSync(project));
+    }
+    if (projects.length === 0) return noop();
     try {
       writeRuntimeManifest(
         manifest,
@@ -273,16 +324,17 @@ export namespace RuntimeDependencyPrebuild {
         props.canChange,
       );
     } catch {
-      return async () => undefined;
+      return noop();
     }
     const environment = props.environment(manifest);
     // A worker runs under the program's NODE_OPTIONS, which key its builds.
     // An inspector option there would make each worker open, or wait for, a
     // debugger of its own while the program waits on the worker's lock.
     if (/--(?:inspect|debug)/.test(environment.NODE_OPTIONS ?? ""))
-      return async () => undefined;
+      return noop();
     const workers: ChildProcess[] = [];
-    const count = Math.min(4, projects.length);
+    const maxWorkers = Math.min(8, Math.max(4, os.availableParallelism()));
+    const count = Math.min(maxWorkers, projects.length);
     for (let index = 0; index < count; ++index) {
       const assigned = projects.filter(
         (_project, position) => position % count === index,
@@ -306,6 +358,7 @@ export namespace RuntimeDependencyPrebuild {
           stdio: "ignore",
           windowsHide: true,
         });
+        if (props.unref === true) worker.unref();
         E2ETrace.asynchronous(trace, worker);
         worker.on("error", () => undefined);
         workers.push(worker);
@@ -313,9 +366,16 @@ export namespace RuntimeDependencyPrebuild {
         /* The program builds this share itself. */
       }
     }
-    return async () => {
-      await Promise.all(workers.map(ProcessTree.stop));
-    };
+    return Object.assign(
+      async () => {
+        await Promise.all(workers.map(ProcessTree.stop));
+      },
+      {
+        sync: () => {
+          for (const worker of workers) ProcessTree.killSync(worker);
+        },
+      },
+    );
   }
 
   /** The store record of one entry project's dependency projects. */
