@@ -227,30 +227,36 @@ export namespace RuntimeBuildInputs {
     )
       return refuse("effectful-compiler-options");
     // Declared in a config of the chain, these select work a stored result
-    // cannot stand for: other projects' builds, external code, or reports and
-    // traces written beside it. Any config of the chain declaring one refuses,
-    // whichever the effective value is.
+    // cannot stand for: external code, or reports and traces written beside it.
+    // Project `references` alone do not build referenced projects outside
+    // `--build` (already refused above); replayed builds observe referenced
+    // configs and inputs directly, while legacy non-replayed capture refuses
+    // them separately below.
     const declaresUnsupportedConfiguration = (): boolean =>
       execution.project.configPaths.some((config) => {
         const declared = readJsoncFile(config) as {
           compilerOptions?: Record<string, unknown>;
+        };
+        return [
+          "runExternalCode",
+          "generateTrace",
+          "generateCpuProfile",
+          "pprofDir",
+          "diagnostics",
+          "extendedDiagnostics",
+          "traceResolution",
+          "explainFiles",
+          "listFiles",
+          "listEmittedFiles",
+        ].some((name) => declared.compilerOptions?.[name]);
+      });
+    const declaresProjectReferences = (): boolean =>
+      execution.project.configPaths.some((config) => {
+        const declared = readJsoncFile(config) as {
           references?: unknown;
         };
         return (
-          (Array.isArray(declared.references) &&
-            declared.references.length !== 0) ||
-          [
-            "runExternalCode",
-            "generateTrace",
-            "generateCpuProfile",
-            "pprofDir",
-            "diagnostics",
-            "extendedDiagnostics",
-            "traceResolution",
-            "explainFiles",
-            "listFiles",
-            "listEmittedFiles",
-          ].some((name) => declared.compilerOptions?.[name])
+          Array.isArray(declared.references) && declared.references.length !== 0
         );
       });
     // A native host that has not declared its environment reads may read any
@@ -754,7 +760,10 @@ export namespace RuntimeBuildInputs {
           // the snapshot, so the compiler is not started a second time only to
           // restate them (samchon/ttsc#1852).
           const chained = execution.project.configInputsComplete === true;
-          if (chained && declaresUnsupportedConfiguration())
+          if (
+            chained &&
+            (declaresUnsupportedConfiguration() || declaresProjectReferences())
+          )
             return refuse("unsupported-effective-configuration");
           const config = chained
             ? undefined

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { BuildExecution } from "../../compiler/internal/build/BuildExecution";
+import { CompilerDiagnostics } from "../../compiler/internal/build/CompilerDiagnostics";
 import { PassthroughFlags } from "../../compiler/internal/build/PassthroughFlags";
 import type { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { runBuild } from "../../compiler/internal/build/runBuild";
@@ -501,19 +502,7 @@ function compile(
           : `ttsx: ${props.role} build produced no output for ${props.source}`,
         result.stderr ||
           result.stdout ||
-          result.diagnostics
-            .map((diagnostic) => {
-              const code =
-                typeof diagnostic.code === "number"
-                  ? `TS${diagnostic.code}`
-                  : diagnostic.code;
-              const position =
-                diagnostic.file === null
-                  ? ""
-                  : `${diagnostic.file}${diagnostic.line === undefined ? "" : `(${diagnostic.line},${diagnostic.character ?? 1})`}: `;
-              return `${position}${diagnostic.category} ${code}: ${diagnostic.messageText}`;
-            })
-            .join("\n"),
+          CompilerDiagnostics.formatDiagnostics(result.diagnostics),
       ]
         .filter((line) => line.trim().length !== 0)
         .join("\n"),

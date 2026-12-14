@@ -80,15 +80,35 @@ export namespace ProcessTree {
       if (child.exitCode !== null || child.signalCode !== null)
         return resolve();
       child.once("close", () => resolve());
-      if (GROUPED && child.pid !== undefined)
-        try {
-          process.kill(-child.pid, "SIGTERM");
-          return;
-        } catch {
-          // The group is gone or refuses the signal; end the child itself.
-        }
-      child.kill();
+      killSync(child);
     });
+  }
+
+  /**
+   * Synchronously signal a child {@link spawn} started, with its descendants,
+   * without waiting for close. Used by synchronous exit handlers such as
+   * `ttsc/register` where awaiting close is impossible.
+   *
+   * @param child The child.
+   * @evidence contracts/common.md#principled-implementation Signals the POSIX process group leader or falls back to the child, matching stop's platform termination semantics.
+   * @evidence contracts/common.md#clear-and-simple-design Shared by stop and synchronous exit cleanup so termination logic lives in one place.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No process enumeration or name matching; only the spawned child or its group is signalled.
+   * @evidence contracts/common.md#meaningful-documentation States why synchronous signalling exists alongside async stop.
+   * @evidence contracts/portability.md#os-neutral-implementation Uses negative-pid group signalling on POSIX and Node's default kill on Windows.
+   * @evidence contracts/performance.md#efficient-algorithms One guard check and one signal call.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signalling is an effect on one child.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no handle or listener.
+   */
+  export function killSync(child: ChildProcess): void {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (GROUPED && child.pid !== undefined)
+      try {
+        process.kill(-child.pid, "SIGTERM");
+        return;
+      } catch {
+        // The group is gone or refuses the signal; end the child itself.
+      }
+    child.kill();
   }
 
   /**

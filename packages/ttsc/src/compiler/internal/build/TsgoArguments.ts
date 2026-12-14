@@ -202,17 +202,17 @@ export namespace TsgoArguments {
   /**
    * The forwarded-tsgo payload for a native `build`/`check` emit invocation.
    *
-   * The sidecar builds its Program in-process, so runtime source-map defaults
-   * and the pinned `rootDir` travel the same channel as other tsgo options —
-   * the host flag set does not declare `--rootDir`, and `filterHostArgs` would
-   * strip it.
+   * The sidecar builds its Program in-process, so relative `.ts` extension
+   * rewriting for emitting builds, runtime source-map defaults and the pinned
+   * `rootDir` travel the same channel as other tsgo options — the host flag set
+   * does not declare `--rootDir`, and `filterHostArgs` would strip it.
    *
-   * @evidence contracts/common.md#principled-implementation The same private layout root and forced runtime source-map default used by direct builds precede user arguments in the sidecar compiler-option channel, preserving explicit overrides and declared/composite containment without a new host flag.
+   * @evidence contracts/common.md#principled-implementation The same relative extension rewriting, private layout root and forced runtime source-map default used by direct builds precede user arguments in the sidecar compiler-option channel, preserving explicit overrides and declared/composite containment without a new host flag.
    * @evidence contracts/common.md#clear-and-simple-design Root pinning stays in one helper and general payload ordering/serialization stays in createNativeTsgoArgs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The supported environment payload carries compiler options instead of injecting unknown flags into strict foreign host parsers.
-   * @evidence contracts/common.md#meaningful-documentation Native prose explains why rootDir travels with compiler options rather than through the host flag set.
+   * @evidence contracts/common.md#meaningful-documentation Native prose explains why emit-only compiler defaults such as extension rewriting and rootDir travel with compiler options rather than through the host flag set.
    * @evidence contracts/portability.md#os-neutral-implementation The already-selected native project-root spelling is preserved in JSON argv, avoiding further alias expansion or shell/path quoting.
-   * @evidence contracts/performance.md#efficient-algorithms Root selection precedes delegated visible-option filtering, isolation path resolution, argv copies and JSON serialization. Work/storage follow argument count, normalization/lookahead text and serialized payload/path bytes.
+   * @evidence contracts/performance.md#efficient-algorithms Emit default and root selection precede delegated visible-option filtering, isolation path resolution, argv copies and JSON serialization. Work/storage follow argument count, normalization/lookahead text and serialized payload/path bytes.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work This adapter composes one current payload without caching project-derived argv across invocations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned JSON is transferred to the process boundary; no retained process or cache is owned.
@@ -224,6 +224,9 @@ export namespace TsgoArguments {
     return createNativeTsgoArgs(
       options,
       [
+        ...(execution.rewriteRelativeImportExtensionsForEmit
+          ? ["--rewriteRelativeImportExtensions"]
+          : []),
         ...forcedSourceMapArgs(options),
         ...pinnedRootDirArgs(execution, options),
         ...emitNoCheckArgs(options),

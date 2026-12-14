@@ -286,6 +286,47 @@ export namespace CompilerDiagnostics {
   }
 
   /**
+   * Render structured diagnostics as plain TypeScript diagnostic lines so
+   * text-oriented callers (`ttsc`, `ttsx`, `prepareExecution`) display findings
+   * from structured-only producers such as in-memory snapshot builds.
+   *
+   * Each line uses the classic `file(line,character): category TScode: message`
+   * shape when a file and line are present, `file: category TScode: message`
+   * when only a file is present, and `category TScode: message` for global
+   * diagnostics. Numeric codes carry the `TS` prefix; string plugin codes stay
+   * verbatim.
+   *
+   * @param diagnostics Structured diagnostics to render.
+   * @returns Newline-joined diagnostic text, or an empty string when none
+   *   exist.
+   * @evidence contracts/common.md#principled-implementation Every structured field (file, one-based line/character, category, numeric TS or string plugin code, and messageText) maps directly to the compiler's own diagnostic line grammar without dropping or rewriting codes.
+   * @evidence contracts/common.md#clear-and-simple-design One pure formatter serves snapshot builds and single-root failure reporting, avoiding duplicated inline formatters across launchers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing locations remain omitted rather than fabricated, and non-numeric plugin codes stay verbatim instead of being coerced.
+   * @evidence contracts/common.md#meaningful-documentation Native paragraphs document all three location shapes and numeric vs string code formatting.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Formatting already-resolved diagnostic strings touches no native filesystem or process boundary.
+   * @evidence contracts/performance.md#efficient-algorithms One linear map and join over the diagnostic array, proportional to diagnostic count and message text bytes.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure text formatting coordinates no shared computation across calls.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned string transfers to the caller without retaining diagnostic references or handles.
+   */
+  export function formatDiagnostics(
+    diagnostics: readonly ITtscCompilerDiagnostic[],
+  ): string {
+    return diagnostics
+      .map((diagnostic) => {
+        const code =
+          typeof diagnostic.code === "number"
+            ? `TS${diagnostic.code}`
+            : diagnostic.code;
+        const position =
+          diagnostic.file === null
+            ? ""
+            : `${diagnostic.file}${diagnostic.line === undefined ? "" : `(${diagnostic.line},${diagnostic.character ?? 1})`}: `;
+        return `${position}${diagnostic.category} ${code}: ${diagnostic.messageText}`;
+      })
+      .join("\n");
+  }
+
+  /**
    * Strip ANSI escape sequences from `text` for line-by-line diagnostic
    * parsing.
    *

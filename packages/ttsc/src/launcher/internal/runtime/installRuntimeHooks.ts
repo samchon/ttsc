@@ -2305,9 +2305,14 @@ function ensureProjectBuilt(
     selection,
     () => {
       const built = buildSelectedProject(tsconfig);
-      // The launcher starts this project's build early next run. Only a project
-      // the program itself reached is noted, not one a prebuild worker built.
-      const runDir = process.env.TTSX_RUNTIME_RUN_DIR;
+      // The launcher or in-process register host starts this project's build
+      // early next run. Only a project the program itself reached is noted,
+      // not one a prebuild worker built.
+      const runDir =
+        process.env.TTSX_RUNTIME_RUN_DIR ??
+        runtimeBuildPath()
+          .RuntimeManifestRegistry.runtimeManifests()
+          .find((entry) => entry.runDir !== undefined)?.runDir;
       if (
         !prebuilding &&
         runDir !== undefined &&

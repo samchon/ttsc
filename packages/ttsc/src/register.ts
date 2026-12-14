@@ -3,7 +3,9 @@ import path from "node:path";
 
 import { RuntimeBuildCache } from "./compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "./compiler/internal/build/RuntimeEmitBundle";
+import { SidecarEnvironment } from "./compiler/internal/sharedHost/SidecarEnvironment";
 import { prepareExecution } from "./launcher/internal/prepareExecution";
+import { RuntimeDependencyPrebuild } from "./launcher/internal/runtime/RuntimeDependencyPrebuild";
 import { type RuntimeManifest } from "./launcher/internal/runtime/RuntimeManifest";
 import { installRuntimeHooks } from "./launcher/internal/runtime/installRuntimeHooks";
 import { runtimeRunKey } from "./launcher/internal/runtime/runtimeRunKey";
@@ -18,6 +20,8 @@ const cleanupDirectories = new Map<
     runtimeRoot: string;
     buildStore?: string;
     systemProjectRoots?: readonly string[];
+    stopDependencies?: RuntimeDependencyPrebuild.StopHandle;
+    rememberDependencies?: () => void;
   }
 >();
 let runtimeSequence = 0;
@@ -34,15 +38,59 @@ let runtimeSequence = 0;
  * The program runs in this process, so nothing here advances a build's
  * publication while it runs. Each fresh build is instead saved to be parked
  * when the host exits, which lets another run needing the same build go on at
- * once instead of waiting for this host to end.
+ * once instead of waiting for this host to end. Parallel dependency prebuild
+ * workers start beside the entry build (seeded from prior runs or referenced
+ * workspace packages exporting TypeScript under the active Node conditions) and
+ * are unref'd so short-lived processes exit immediately.
  */
 function prepareEntry(filename: string): RuntimeManifest {
-  const execution = prepareExecution(filename, {
-    runtimeCacheKey: `register-${runtimeRunKey()}-${++runtimeSequence}`,
-    parkRuntimeBuilds: true,
-  });
+  let stopDependencies: RuntimeDependencyPrebuild.StopHandle | undefined;
+  let rememberDependencies: (() => void) | undefined;
+  let execution: ReturnType<typeof prepareExecution>;
+  try {
+    execution = prepareExecution(filename, {
+      runtimeCacheKey: `register-${runtimeRunKey()}-${++runtimeSequence}`,
+      parkRuntimeBuilds: true,
+      onRuntimeDirectory: (run) => {
+        const store = run.runtimeBuildCacheDir;
+        if (
+          store === undefined ||
+          process.env.TTSX_DISABLE_CACHE === "1" ||
+          process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1" ||
+          run.canChangeRuntimeRun?.(store) === false
+        )
+          return;
+        stopDependencies = RuntimeDependencyPrebuild.start({
+          runDir: run.processDir,
+          store,
+          orphanCacheDir: run.orphanCacheDir,
+          tsconfig: run.tsconfig,
+          projectRoot: run.projectRoot,
+          systemProjectRoots: run.systemProjectRoots,
+          canChange: run.canChangeRuntimeRun,
+          plugins: undefined,
+          unref: true,
+          environment: (manifest) => registerPrebuildEnvironment(run, manifest),
+        });
+        rememberDependencies = () => {
+          if (run.canChangeRuntimeRun?.(store) === false) return;
+          RuntimeDependencyPrebuild.remember({
+            runDir: run.processDir,
+            store,
+            tsconfig: run.tsconfig,
+            plugins: undefined,
+            canChange: run.canChangeRuntimeRun,
+          });
+        };
+      },
+    });
+  } catch (error) {
+    stopDependencies?.sync();
+    throw error;
+  }
   const manifest: RuntimeManifest = {
     depCacheDir: path.join(execution.cleanupDir, "deps"),
+    runDir: execution.cleanupDir,
     emitDir: execution.emitDir,
     bundledOutputs: execution.bundledOutputs,
     emittedSources: execution.emittedSources,
@@ -62,6 +110,8 @@ function prepareEntry(filename: string): RuntimeManifest {
     runtimeRoot: execution.runtimeCacheDir,
     buildStore: execution.runtimeBuildCacheDir,
     systemProjectRoots: execution.systemProjectRoots,
+    stopDependencies,
+    rememberDependencies,
   });
   if (execution.canChangeRuntimeRun !== undefined)
     writeRuntimeManifest(
@@ -73,21 +123,62 @@ function prepareEntry(filename: string): RuntimeManifest {
 }
 
 /**
+ * Environment handed to a `ttsc/register` dependency prebuild worker: exact
+ * host `process.env` plus only the unkeyed `TTSX_RUNTIME_*` run channels, so
+ * every worker's `runtimeBuildEnvironment` cache key matches the host process.
+ */
+function registerPrebuildEnvironment(
+  run: {
+    processDir: string;
+    cacheDir: string;
+    systemProjectRoots?: readonly string[];
+  },
+  manifest: string,
+): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = {
+    ...process.env,
+    TTSX_RUNTIME_MANIFEST: manifest,
+    TTSX_RUNTIME_CACHE_DIR: run.cacheDir,
+    TTSX_RUNTIME_RUN_DIR: run.processDir,
+    TTSX_RUNTIME_RUNS_DIR: path.dirname(run.processDir),
+  };
+  SidecarEnvironment.write(
+    environment,
+    "TTSX_RUNTIME_SYSTEM_PROJECTS",
+    run.systemProjectRoots === undefined
+      ? undefined
+      : JSON.stringify(run.systemProjectRoots),
+  );
+  return environment;
+}
+
+/**
  * Remove every register-owned transient emit when the JavaScript host exits.
  * Cleanup is best-effort and does not override the host's exit status.
  *
- * Each recorded tree is visited once. The builds its preparation saved for
- * parking, fresh or adopted, move into the build store first, under the system
- * cache lock for a system cache. Failed cleanup may leave disk output, and
- * abrupt process termination can bypass this callback.
+ * Each recorded tree is visited once. Any still-running dependency prebuild
+ * workers are signalled synchronously, the run's served dependency projects are
+ * saved for future starts, and the builds its preparation saved for parking,
+ * fresh or adopted, move into the build store first, under the system cache
+ * lock for a system cache. Failed cleanup may leave disk output, and abrupt
+ * process termination can bypass this callback.
  */
 function cleanupRuntimeOutputs(): void {
   RuntimeEmitBundle.release();
   for (const [
     directory,
-    { canChange, runtimeRoot, buildStore, systemProjectRoots },
+    {
+      canChange,
+      runtimeRoot,
+      buildStore,
+      systemProjectRoots,
+      stopDependencies,
+      rememberDependencies,
+    },
   ] of cleanupDirectories) {
     try {
+      stopDependencies?.sync();
+      rememberDependencies?.();
       const remove = () => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
         if (buildStore !== undefined)
