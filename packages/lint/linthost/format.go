@@ -4,8 +4,11 @@ import (
   "encoding/json"
   "fmt"
   "io"
+  "maps"
   "os"
+  "slices"
   "sort"
+  "strings"
   "sync"
 )
 
@@ -27,9 +30,9 @@ const maxFormatPasses = 10
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nonconvergence returns a visible failure; default formatting is a documented command policy rather than a test-dependent activation.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes format-only edits, omission of the final diagnostic pass and visible command failures; cascade comments explain failure at the pass bound.
 // @evidence contracts/portability.md#os-neutral-implementation RunFormat delegates native cwd/config/project loading and writable source paths to the shared compiler and fix helpers; default format policy can additionally read native editor settings. Source writes use filepath-resolved names and os.WriteFile, not shell interpolation or guessed case policy. Selected finding groups are atomic within edit selection, not transactional filesystem writes.
-// @evidence contracts/performance.md#efficient-algorithms Config/default format policy and one Engine are prepared once. At most ten write-scoped cycles select format findings and apply grouped edits; each modifying pass reloads its Program from disk. Builtin-only formatting leaves unrelated lint callbacks and their checker demands out of execution. A custom formatter retains the configured project and file checks because it can consume their project results. Total work still includes Program creation, source visits, edit/path sorting and rewritten bytes for each pass. The pass cap imposes no project-byte or evaluator-time bound.
+// @evidence contracts/performance.md#efficient-algorithms Config/default format policy and one Engine are prepared once. At most ten write-scoped cycles select format findings and apply grouped edits; each subsequent pass reloads its Program from disk. Only the last two passes hash written bytes and sort accepted rule names per changed path. Builtin-only formatting leaves unrelated lint callbacks and their checker demands out of execution. A custom formatter retains the configured project and file checks because it can consume their project results. Total work still includes Program creation, source visits, edit/path sorting and rewritten bytes for each pass. The pass cap imposes no project-byte or evaluator-time bound.
 // @evidence contracts/performance.md#reuse-equivalent-work One resolved format policy and Engine serve the cascade, with Programs refreshed after modifying passes to avoid stale source positions. The configured/default options remain the invocation's policy snapshot; config evaluation and resolver metadata have their own validity premises. No cross-command sharing of effectful source writes is inferred from matching options.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Program reloads close the previous standalone checker and the deferred final close drops the current checker on normal/error returns after acquisition. Ordinary Program/finding/edit/output references become reclaimable when no longer held; Engine/resolver state lasts for the invocation and shared cache/registry state has separate owners. No source-byte cap, caller cancellation deadline or rollback of earlier file writes is established here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Program reloads close the previous standalone checker and the deferred final close drops the current checker on normal/error returns after acquisition. Two late passes retain at most two digests and a sorted rule list per changed path per pass. Ordinary Program/finding/edit/output references become reclaimable when no longer held; Engine/resolver state lasts for the invocation and shared cache/registry state has separate owners. No source-byte cap, caller cancellation deadline or rollback of earlier file writes is established here.
 func RunFormat(args []string) int {
   return runFormatWithIO(args, os.Stdout, os.Stderr)
 }
@@ -87,37 +90,44 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
   }()
 
   totalFixes := 0
-  cascadeConverged := false
-  for pass := 0; pass < maxFormatPasses; pass++ {
-    // Format's cycle stays inside the project's own sources, so every finding
-    // it sees is one it may write.
-    findings := prog.runWriteScopedCycle(engine)
-    fixed, err := applyFindingFixes(opts.cwd, filterFormatFindings(findings))
+  var previous map[string]formatWrite
+  for pass := 1; pass <= maxFormatPasses; pass++ {
+    // A repeated file alone cannot terminate the cascade because a
+    // contributor may read other files. Trace only near the limit (#2124).
+    var writes map[string]formatWrite
+    if pass >= maxFormatPasses-1 {
+      writes = make(map[string]formatWrite)
+    }
+    findings := filterFormatFindings(prog.runWriteScopedCycle(engine))
+    fixed, err := applyFindingFixesWithTrace(opts.cwd, findings, writes)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
     }
     if fixed == 0 {
-      cascadeConverged = true
       break
     }
+    if pass == maxFormatPasses {
+      fmt.Fprintf(stderr, "@ttsc/lint: format cascade did not converge after %d passes\n", pass)
+      for _, path := range slices.Sorted(maps.Keys(writes)) {
+        last := writes[path]
+        fmt.Fprintf(stderr, "  %s: pass %d [%s]", path, pass, strings.Join(last.rules, ", "))
+        if prior, ok := previous[path]; ok {
+          fmt.Fprintf(stderr, ", pass %d [%s]", pass-1, strings.Join(prior.rules, ", "))
+          if prior.before == last.after && prior.after == last.before {
+            fmt.Fprint(stderr, " (two-pass repeat)")
+          }
+        }
+        fmt.Fprintln(stderr)
+      }
+      return 2
+    }
+    previous = writes
     totalFixes += fixed
     prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr)
     if code != 0 {
       return code
     }
-  }
-  if !cascadeConverged {
-    // Format runs are write-only by contract, so a non-converged exit
-    // leaves the user's files in a partially-formatted state with no
-    // diagnostic surface to expose the cause. Emit an explicit signal
-    // and a non-zero exit code so a CI gate like
-    // `ttsc format && echo done` does not silently accept the
-    // non-idempotent state.
-    fmt.Fprintf(stderr,
-      "@ttsc/lint: format cascade did not converge after %d passes; rerun or check for a non-idempotent format rule\n",
-      maxFormatPasses)
-    return 2
   }
 
   if opts.verbose && totalFixes > 0 {

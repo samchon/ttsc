@@ -13,14 +13,8 @@ import (
 // within a `printWidth`-column budget, mirroring Prettier's headline
 // formatting feature.
 //
-// Coverage in v1 is intentionally narrow: the rule activates on the
-// node kinds whose per-node printers are registered with the
-// dispatcher (object/array literals, call/new expressions, named
-// import / export clauses, top-level import declarations). For every
-// other kind, the rule abstains, it never emits an edit that would
-// modify bytes the dispatcher does not fully control. Coverage
-// expands by adding kinds to the dispatcher; the rule itself does not
-// need to grow.
+// Signatures, binary chains and control flow only break token gaps.
+// The following rendering steps apply to complete printer-owned nodes.
 //
 // Per-node decision flow:
 //
@@ -84,6 +78,12 @@ func (formatPrintWidth) Visits() []shimast.Kind {
     shimast.KindNamedExports,
     shimast.KindImportDeclaration,
     shimast.KindConditionalExpression,
+    shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
+    shimast.KindMethodDeclaration, shimast.KindMethodSignature, shimast.KindConstructor,
+    shimast.KindCallSignature, shimast.KindConstructSignature, shimast.KindFunctionType,
+    shimast.KindConstructorType, shimast.KindBinaryExpression, shimast.KindIfStatement,
+    shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement,
+    shimast.KindWhileStatement,
   }
 }
 
@@ -111,6 +111,9 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
+  if node.Kind == shimast.KindBinaryExpression && node.Parent != nil && node.Parent.Kind == shimast.KindBinaryExpression {
+    return // The outer chain measures the line once.
+  }
   opts, _ := formatPrintWidthOptionsCache.getForContext(ctx)
   printOpts := DefaultPrintOptions()
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
@@ -136,6 +139,10 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
+  if !isReflowKind(node.Kind) {
+    breakSyntaxLines(ctx, node, start, printOpts)
+    return
+  }
   printOpts.StartingColumn = leadingColumn(src, start, printOpts.TabWidth)
 
   // trailingWidth is the column span of the tokens that stay on the

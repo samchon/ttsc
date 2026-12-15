@@ -5,8 +5,7 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// formatWhitespace performs file-level text hygiene, mirroring the
-// whitespace normalization Prettier applies regardless of node shape:
+// formatWhitespace normalizes token gaps and file-level whitespace.
 //
 //  (a) trailing whitespace (spaces, tabs, `\r`) before a `\n` is
 //      trimmed;
@@ -30,10 +29,6 @@ import (
 // interpolations between them) and skips any line whose terminating
 // newline falls strictly inside such a range. The hygiene edits then
 // only ever touch real source whitespace, never template content.
-//
-// Idempotent: a file that already has no trailing whitespace, at most
-// one consecutive blank line, no leading/trailing blank lines, and a
-// single final EOL produces no edits.
 type formatWhitespace struct{ optionsRule }
 
 // formatWhitespaceOptions carries only the EOL setting; the rule needs
@@ -49,11 +44,25 @@ var formatWhitespaceOptionsCache = newJSONOptionsCache[formatWhitespaceOptions](
 func (formatWhitespace) Name() string   { return "format/whitespace" }
 func (formatWhitespace) IsFormat() bool { return true }
 func (formatWhitespace) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindSourceFile}
+  return []shimast.Kind{
+    shimast.KindSourceFile, shimast.KindBinaryExpression, shimast.KindForStatement,
+    shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindPropertyDeclaration,
+    shimast.KindPropertySignature, shimast.KindPropertyAssignment, shimast.KindBindingElement,
+    shimast.KindEnumMember, shimast.KindTypeAliasDeclaration, shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression, shimast.KindMethodDeclaration, shimast.KindMethodSignature,
+    shimast.KindArrowFunction, shimast.KindGetAccessor, shimast.KindCallSignature,
+    shimast.KindConstructSignature, shimast.KindConditionalExpression,
+    shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForOfStatement,
+    shimast.KindForInStatement, shimast.KindCallExpression, shimast.KindNewExpression,
+  }
 }
 
 func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil {
+    return
+  }
+  if node != nil && node.Kind != shimast.KindSourceFile {
+    normalizeSyntaxGaps(ctx, node)
     return
   }
   opts, _ := formatWhitespaceOptionsCache.getForContext(ctx)

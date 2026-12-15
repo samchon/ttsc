@@ -26,7 +26,7 @@ func TestSelectTextEditGroupsCollapsesDuplicateEditWithinFinding(t *testing.T) {
     {Pos: 2, End: 4, Text: "AA"},
     {Pos: 6, End: 8, Text: "BB"},
   }
-  selected := selectTextEditGroups(20, [][]TextEdit{group})
+  selected := selectTextEditGroups("01234567890123456789", []*Finding{{Fix: group}}, nil)
   want := []TextEdit{
     {Pos: 2, End: 4, Text: "AA"},
     {Pos: 6, End: 8, Text: "BB"},

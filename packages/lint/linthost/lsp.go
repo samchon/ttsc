@@ -1305,14 +1305,7 @@ func scriptKindForPath(path string) shimcore.ScriptKind {
 // finding still forms its own atomic edit group so a partially-overlapped
 // multi-edit fix is dropped whole rather than half-applied (samchon/ttsc#605).
 func applyFindingFixesToText(text string, findings []*Finding) (string, int) {
-  groups := make([][]TextEdit, 0, len(findings))
-  for _, finding := range findings {
-    if finding == nil || len(finding.Fix) == 0 {
-      continue
-    }
-    groups = append(groups, finding.Fix)
-  }
-  selected := selectTextEditGroups(len(text), groups)
+  selected := selectTextEditGroups(text, findings, nil)
   if len(selected) == 0 {
     return text, 0
   }

@@ -28,7 +28,7 @@ func TestSelectTextEditGroupsDropsPartiallyOverlappedFindingWhole(t *testing.T) 
     {Pos: 3, End: 6, Text: "OVERLAP"},    // overlaps groupA's [2,4)
     {Pos: 12, End: 12, Text: "DISJOINT"}, // disjoint zero-width insert
   }
-  selected := selectTextEditGroups(20, [][]TextEdit{groupA, groupB})
+  selected := selectTextEditGroups("01234567890123456789", []*Finding{{Fix: groupA}, {Fix: groupB}}, nil)
   if len(selected) != 1 {
     t.Fatalf("expected only group A to survive, got %d edits: %+v", len(selected), selected)
   }

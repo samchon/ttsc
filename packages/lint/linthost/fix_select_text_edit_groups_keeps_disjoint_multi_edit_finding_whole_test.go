@@ -24,7 +24,7 @@ func TestSelectTextEditGroupsKeepsDisjointMultiEditFindingWhole(t *testing.T) {
     {Pos: 6, End: 8, Text: "BB"},
     {Pos: 12, End: 12, Text: "INS"},
   }
-  selected := selectTextEditGroups(20, [][]TextEdit{groupA, groupB})
+  selected := selectTextEditGroups("01234567890123456789", []*Finding{{Fix: groupA}, {Fix: groupB}}, nil)
   want := []TextEdit{
     {Pos: 2, End: 4, Text: "AA"},
     {Pos: 6, End: 8, Text: "BB"},
