@@ -1,39 +1,16 @@
 # Format rules
 
-The format rule set in `@ttsc/lint`, semicolons, quotes, trailing commas, import ordering, JSDoc normalization, and column-aware print-width reflow. It covers most of Prettier's configuration surface in a `ttsc` project, with one deliberate hole. Read [Scope](#scope) before adopting it as your only formatter.
+Use the `format` block in `@ttsc/lint` to configure spacing, quotes, semicolons, trailing commas, imports and line breaks.
 
 ## Scope
 
-The format set is a collection of targeted passes, not a pretty-printer. Each pass owns one decision (a quote style, a trailing comma, a statement's indentation, whether a list still fits `printWidth`) and rewrites only the bytes that decision governs. Everything else passes through byte-identical.
+`ttsc format` normalizes spaces around binary and assignment operators, arrows and conditional operators. It removes spaces before type colons and adds a space after them. It also spaces loop separators, control headers, call arguments and parameters.
 
-The consequence worth knowing before you adopt it: **no pass has the whitespace between two tokens as its subject.** `a=1` stays `a=1`, `if(x){` stays `if(x){`, `1+2` stays `1+2`, `1===1` stays `1===1`, `const i : number` keeps both of its spaces, `run (1)` keeps the gap before its parenthesis, and `(x: number)=>x*2` keeps the arrow glued on both sides. Prettier normalizes every one of those. `ttsc format` rewrites none of them, and `ttsc check` reports nothing for them at any `format.severity`, so CI cannot catch what `ttsc format` will not fix.
+For example, `let n:number=0;` becomes `let n: number = 0;` and `n+=1;` becomes `n += 1;`. The spacing rule keeps comments and line breaks in place. It preserves literal text, including the text between template substitutions.
 
-Three passes do write canonical spacing, but only inside a region they rebuild from the syntax tree:
+Set `format.severity` to `"warn"` or `"error"` to report these findings in `ttsc check`. Use `ttsc format` to apply them.
 
-- The `printWidth` reflow re-prints a node that does not fit its budget. A node whose flat form already fits is never re-printed, so its interior spacing survives exactly as written.
-- Declaration-header reflow rebuilds a class or interface header between the name and the `{`, so its type parameters and `extends` / `implements` clauses come out canonically separated. The individual types are copied verbatim.
-- Parameter-property breaking rebuilds a constructor's parameter list when it force-breaks. Each parameter's own text is copied verbatim.
-
-A file already formatted by Prettier is therefore left alone, the fixed point the repository's own format corpus measures, and a file that is not is normalized on every axis the key table below lists and on no other.
-
-### Partial normalization
-
-`bracketSpacing` governs the padding immediately inside a brace pair and nothing between the tokens that pair wraps. On an interior that is itself unspaced, the result is a shape neither the author wrote nor Prettier emits:
-
-```ts
-// input
-export type J = {alpha:number;bravo:string};
-
-// prettier 3.8.3
-export type J = { alpha: number; bravo: string };
-
-// ttsc format
-export type J = { alpha:number;bravo:string };
-```
-
-This is a deliberate decision, not an oversight. Abstaining here would mean recognizing that the interior is not in Prettier's shape, which is the token-spacing analysis that does not exist, and it would cost the `{alpha: 1}` to `{ alpha: 1 }` fix that agrees with Prettier today. The padding is applied and the interior is left to its author.
-
-Token spacing is a candidate for a future pass, not a promise. Until it lands, `ttsc format` is a complete formatter for code already written in Prettier's token shape and a partial one for code that is not, so keep Prettier in the loop when migrating a codebase that has never been through it.
+The rules cover specific syntax. A clean second run means the enabled rules have no more edits. It does not guarantee byte equality with Prettier or a hard line length limit.
 
 ## When formatting fails to converge
 
@@ -125,7 +102,7 @@ Parentheses around a single arrow-function parameter. `"always"` (default) keeps
 
 ### `bracketSpacing`
 
-Inner spaces in single-line braces. `true` (default) keeps the space inside object literals, destructuring patterns, named imports/exports, type literals, mapped types, and import attributes (`{ a }`); `false` removes it (`{a}`). Block, class, interface, and enum braces are unaffected. The padding is all this key governs, so an interior that is not already in Prettier's shape keeps its own spacing, see [Partial normalization](#partial-normalization). Driven by `format.bracketSpacing`.
+Inner spaces in single-line braces. `true` (default) keeps the space inside object literals, destructuring patterns, named imports/exports, type literals, mapped types, and import attributes (`{ a }`); `false` removes it (`{a}`). Block, class, interface, and enum braces are unaffected. The [spacing rule](#scope) handles gaps between tokens inside the braces. Driven by `format.bracketSpacing`.
 
 ### `quoteProps`
 
@@ -247,13 +224,15 @@ A ternary (conditional expression) is reflowed too: Prettier's indented staircas
 
 Width is measured in **display columns** (Prettier's `getStringWidth`), not UTF-8 bytes: a wide East Asian or emoji code point counts as two columns, so a Hangul or CJK identifier is charged its true width.
 
-#### What it does NOT touch (yet)
+Long signatures break at parameter boundaries. Long binary chains can break after operators. An overlong loop header can split across clauses. The formatter can move an unbraced body to the next line even when its header fits.
+
+These breaks preserve existing tokens. Nested calls inside binary expressions and unbraced statements keep their internal layout to prevent competing width decisions. A long literal or a fragment with no available break can still exceed `printWidth`.
+
+#### Limits
 
 This list is the reflow's own, scoped to node shapes. The boundary that applies to the whole format set is [Scope](#scope).
 
 - JSX elements and fragments.
-- Binary expressions, including otherwise supported calls and value literals nested inside them. The rule preserves those fragments until it can render the complete binary chain. A direct destructuring assignment target remains covered because its literal printer owns the complete left-hand list; when that assignment is nested in another binary expression, the rule preserves it with the outer expression.
-- Unbraced control-flow statements, including expressions in their headers and bodies. Their layouts remain intact so independently reflowed expressions cannot alternate between flat and broken forms. Calls inside a braced body still reflow, even beneath an outer unbraced statement.
 - Binding destructuring patterns.
 - Decorators (their call arguments still hug per the rules above).
 - Multi-line string and template literals.

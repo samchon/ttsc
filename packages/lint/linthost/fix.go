@@ -424,22 +424,38 @@ func selectTextEditGroups(source string, groups []*Finding, rules map[string]str
     if flatten && flattenEnd >= 0 && !sliceContainsNewline(source, flattenEnd, finding.Fix[0].Pos) {
       continue
     }
-    group := dedupeTextEdits(finding.Fix)
-    candidate := make([]TextEdit, 0, len(selected)+len(group))
-    candidate = append(candidate, selected...)
-    candidate = append(candidate, group...)
-    kept := selectTextEdits(len(source), candidate)
-    // Accept the group only if nothing was dropped: a shorter result means one
-    // of its edits collided with an already-selected edit (or a sibling edit of
-    // its own group), so the group cannot apply atomically here.
-    if len(kept) == len(candidate) {
+    // Syntax gaps arrive in source order. Append a disjoint run without
+    // copying and sorting the accepted prefix for each operator (#2126).
+    group := finding.Fix
+    tail := TextEdit{Pos: -1, End: -1}
+    if len(selected) > 0 {
+      tail = selected[len(selected)-1]
+    }
+    appendable := true
+    for _, edit := range group {
+      if edit.Pos < 0 || edit.End < edit.Pos || edit.End > len(source) || edit.Pos < tail.End ||
+        edit.Pos == tail.Pos && edit.End == edit.Pos {
+        appendable = false
+        break
+      }
+      tail = edit
+    }
+    if appendable {
+      selected = append(selected, group...)
+    } else {
+      group = dedupeTextEdits(group)
+      candidate := append(selected, group...)
+      kept := selectTextEdits(len(source), candidate)
+      if len(kept) != len(candidate) {
+        continue // Reject the whole group if any member collided.
+      }
       selected = kept
-      if flatten {
-        flattenEnd = group[0].End
-      }
-      if rules != nil {
-        rules[finding.Rule] = struct{}{}
-      }
+    }
+    if flatten {
+      flattenEnd = group[0].End
+    }
+    if rules != nil {
+      rules[finding.Rule] = struct{}{}
     }
   }
   return selected

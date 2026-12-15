@@ -104,7 +104,7 @@ npx ttsc format
 
 Configure the formatter through the `format` block in `lint.config.ts`. Keys mirror `.prettierrc`; the presence of the block, even empty `format: {}`, enables the always-on format rules at Prettier defaults so `ttsc format` rewrites your source to match.
 
-One boundary to know before you drop `prettier`: no pass normalizes the whitespace between two tokens, so `a=1`, `if(x){`, and `const i : number` are left as written. See [Format → Scope](https://ttsc.dev/docs/lint/format#scope).
+See [Format scope](https://ttsc.dev/docs/lint/format#scope) for the token spacing and line breaks that `ttsc format` applies.
 
 ```ts
 // lint.config.ts

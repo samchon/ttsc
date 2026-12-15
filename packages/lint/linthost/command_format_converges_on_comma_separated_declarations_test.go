@@ -26,7 +26,15 @@ function demo(mesh: { positions: number[] }, positions: number[], ids: number[])
 const first = standalone("a long first argument", "a long second argument", "third"),
   second = 0;
 `
-  const want = shared + `const independent = standalone(
+  const want = `declare function normal(positions: number[], ids: number[]): number[];
+function demo(
+  mesh: { positions: number[] },
+  positions: number[],
+  ids: number[],
+) {
+  const a: number[] = normal(mesh.positions, ids), b: number[] = normal(positions, ids);
+}
+const independent = standalone(
   "a long first argument",
   "a long second argument",
   "third",
