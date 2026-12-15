@@ -8,6 +8,7 @@
 package linthost
 
 import (
+  "crypto/sha256"
   "fmt"
   "io"
   "os"
@@ -216,7 +217,7 @@ func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker b
 type fileFixes struct {
   path   string
   text   string
-  groups [][]TextEdit
+  groups []*Finding
 }
 
 // applyFindingFixes groups all fixable findings by file, resolves each
@@ -224,6 +225,17 @@ type fileFixes struct {
 // deterministic order (sorted by path). Returns the total number of edits
 // written to disk.
 func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
+  return applyFindingFixesWithTrace(cwd, findings, nil)
+}
+
+// A trace records only successful writes near the format pass limit (#2124).
+// Digests describe individual files, never project or checker equivalence.
+type formatWrite struct {
+  before, after [sha256.Size]byte
+  rules         []string
+}
+
+func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[string]formatWrite) (int, error) {
   byFile := map[string]*fileFixes{}
   for _, finding := range findings {
     if finding == nil || finding.File == nil || len(finding.Fix) == 0 {
@@ -244,7 +256,7 @@ func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
       bucket = &fileFixes{path: path, text: finding.File.Text()}
       byFile[path] = bucket
     }
-    bucket.groups = append(bucket.groups, finding.Fix)
+    bucket.groups = append(bucket.groups, finding)
   }
 
   paths := make([]string, 0, len(byFile))
@@ -255,7 +267,7 @@ func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
   total := 0
   for _, p := range paths {
     bucket := byFile[p]
-    fixed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups)
+    fixed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups, trace)
     if err != nil {
       return total, err
     }
@@ -269,8 +281,12 @@ func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
 // source order without shifting snapshot offsets, and writes the
 // result to `path`. Returns the number of edits applied, or 0 when no edits
 // survive selection.
-func applyTextEditsToFile(path, source string, groups [][]TextEdit) (int, error) {
-  selected := selectTextEditGroups(len(source), groups)
+func applyTextEditsToFile(path, source string, groups []*Finding, trace map[string]formatWrite) (int, error) {
+  var rules map[string]struct{}
+  if trace != nil {
+    rules = make(map[string]struct{})
+  }
+  selected := selectTextEditGroups(source, groups, rules)
   if len(selected) == 0 {
     return 0, nil
   }
@@ -280,6 +296,13 @@ func applyTextEditsToFile(path, source string, groups [][]TextEdit) (int, error)
   }
   if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
     return 0, fmt.Errorf("@ttsc/lint fix: write %s: %w", path, err)
+  }
+  if trace != nil {
+    trace[path] = formatWrite{
+      before: sha256.Sum256([]byte(source)),
+      after:  sha256.Sum256([]byte(next)),
+      rules:  sortedKeys(rules),
+    }
   }
   return len(selected), nil
 }
@@ -378,28 +401,45 @@ func selectTextEdits(sourceLen int, edits []TextEdit) []TextEdit {
 // selected edit, is a coincident zero-width insert, or is out of bounds), the
 // WHOLE group is skipped so the owning finding re-fires on the next cascade
 // pass rather than half-applying (samchon/ttsc#605).
-func selectTextEditGroups(sourceLen int, groups [][]TextEdit) []TextEdit {
-  order := make([]int, 0, len(groups))
-  for i := range groups {
-    if len(groups[i]) > 0 {
-      order = append(order, i)
+// When rules is nonnil, record the names of accepted groups for diagnostics.
+func selectTextEditGroups(source string, groups []*Finding, rules map[string]struct{}) []TextEdit {
+  order := make([]*Finding, 0, len(groups))
+  for _, finding := range groups {
+    if finding != nil && len(finding.Fix) > 0 {
+      order = append(order, finding)
     }
   }
   sort.SliceStable(order, func(a, b int) bool {
-    return textEditGroupLess(groups[order[a]], groups[order[b]])
+    return textEditGroupLess(order[a].Fix, order[b].Fix)
   })
   selected := make([]TextEdit, 0)
-  for _, index := range order {
-    group := dedupeTextEdits(groups[index])
+  flattenEnd := -1
+  for _, finding := range order {
+    // Two groups can each fit only because the other is broken (#2124).
+    // Flatten the earlier one first and remeasure the other next pass.
+    // An intervening newline keeps their columns independent. Breaking
+    // must stay parallel even for chains longer than the pass limit.
+    flatten := finding.Rule == (formatPrintWidth{}).Name() && len(finding.Fix) == 1 &&
+      !strings.ContainsAny(finding.Fix[0].Text, "\r\n\u2028\u2029")
+    if flatten && flattenEnd >= 0 && !sliceContainsNewline(source, flattenEnd, finding.Fix[0].Pos) {
+      continue
+    }
+    group := dedupeTextEdits(finding.Fix)
     candidate := make([]TextEdit, 0, len(selected)+len(group))
     candidate = append(candidate, selected...)
     candidate = append(candidate, group...)
-    kept := selectTextEdits(sourceLen, candidate)
+    kept := selectTextEdits(len(source), candidate)
     // Accept the group only if nothing was dropped: a shorter result means one
     // of its edits collided with an already-selected edit (or a sibling edit of
     // its own group), so the group cannot apply atomically here.
     if len(kept) == len(candidate) {
       selected = kept
+      if flatten {
+        flattenEnd = group[0].End
+      }
+      if rules != nil {
+        rules[finding.Rule] = struct{}{}
+      }
     }
   }
   return selected

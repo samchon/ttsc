@@ -25,7 +25,7 @@ func TestSelectTextEditGroupsDropsSelfOverlappingFinding(t *testing.T) {
     {Pos: 2, End: 6, Text: "FIRST"},
     {Pos: 4, End: 9, Text: "SECOND"},
   }
-  selected := selectTextEditGroups(20, [][]TextEdit{group})
+  selected := selectTextEditGroups("01234567890123456789", []*Finding{{Fix: group}}, nil)
   if len(selected) != 0 {
     t.Fatalf("self-overlapping finding applied %d edits: %+v", len(selected), selected)
   }

@@ -35,6 +35,14 @@ This is a deliberate decision, not an oversight. Abstaining here would mean reco
 
 Token spacing is a candidate for a future pass, not a promise. Until it lands, `ttsc format` is a complete formatter for code already written in Prettier's token shape and a partial one for code that is not, so keep Prettier in the loop when migrating a codebase that has never been through it.
 
+## When formatting fails to converge
+
+If the tenth pass still writes files, `ttsc format` exits with code 2 and leaves the edits on disk.
+
+Start with the paths in the error. Each lists the rules whose edits the formatter accepted on pass 10 and, if that file also changed, pass 9.
+
+`two-pass repeat` means the file returned to its content before pass 9. Other files may still be changing.
+
 ## The `format` block (canonical)
 
 The recommended way to configure formatting is a Prettier-style `format` block in `lint.config.ts`. Keys mirror `.prettierrc`:
