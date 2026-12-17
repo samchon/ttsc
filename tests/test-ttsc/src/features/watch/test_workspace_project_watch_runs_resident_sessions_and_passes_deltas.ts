@@ -132,6 +132,7 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   assert.equal((await cycle()).stdout, expected);
   assert.deepEqual(sessionsByConfig.get(a)!.changes[1], {
     changed: [aSource],
+    complete: true,
   });
   assert.equal(sessionsByConfig.get(b)!.changes.length, 1);
   await watch.settle();

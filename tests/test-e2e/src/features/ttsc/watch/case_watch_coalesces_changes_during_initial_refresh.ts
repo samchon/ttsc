@@ -118,7 +118,7 @@ if (args.includes("--listFilesOnly")) {
     ].map((match) => JSON.parse(match[1]!) as unknown);
     assert.deepEqual(
       cycles.at(-1),
-      { changed: [path.join(root, "src", "added.ts")] },
+      { changed: [path.join(root, "src", "added.ts")], complete: true },
       session.transcript(),
     );
   } finally {

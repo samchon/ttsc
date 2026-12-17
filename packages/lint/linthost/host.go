@@ -15,10 +15,8 @@ import (
   "fmt"
   "os"
   "path/filepath"
-  "runtime"
   "slices"
   "strings"
-  "sync"
   "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -59,6 +57,11 @@ type program struct {
   // observation; see consultedWorkspaceInputs.
   workspaceInputs  map[string]string
   discovery        *pnpmDiscovery
+  ownership        *workspaceOwnership
+  importTargets    *importTargets
+  // projectResults keeps the consumer's project rule results between the cycles
+  // of a resident host; nil elsewhere.
+  projectResults *projectResults
   siblingStates    map[string]*siblingLintState
   reachedSiblings  map[string]struct{}
   affectedFn       func() affectedFileSet
@@ -87,9 +90,9 @@ type program struct {
   // lazily under the same single-threaded assumption projectCycle already
   // makes, and read-only to its callers.
   projectRoots map[string]struct{}
-  // physicalPaths memoizes realProjectPath for imported source paths across
-  // resident cycles while the Program stays alive; cleared on close.
-  physicalPaths map[string]string
+  // physicalPaths resolves the Program's files across resident cycles while
+  // the Program stays alive; cleared on close.
+  physicalPaths *physicalPaths
   // fileCache optionally supplies per-file AST lint caching for resident
   // check-serve cycles; nil in one-shot and LSP invocations.
   fileCache *residentFileLintCache
@@ -104,12 +107,15 @@ type program struct {
   // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
   // load has no next generation to serve.
   retainIncremental bool
-  // incremental wraps the generation programDiagnostics last answered for and
-  // keeps that generation's Program reachable until the next answer replaces
-  // it; close drops it. A request that fails before answering, such as one
+  // incremental carries the generation programDiagnostics last answered for and
+  // keeps that generation's Program reachable until the next answer starts;
+  // close drops it. A request that fails before answering, such as one
   // whose lint config does not load, keeps it, so the next answer still reuses
   // what that generation checked.
-  incremental *shimcompiler.IncrementalProgram
+  incremental shimcompiler.ResidentDiagnostics
+  // checkedFiles counts the files the latest programDiagnostics call
+  // type-checked under retainIncremental; a repeated answer checks none.
+  checkedFiles int
   // diagnostics is the compiler's sorted whole-Program report for the
   // generation diagnosticsOf names. Upstream skips the semantic stage when
   // asked again after its checking found a global diagnostic, so a
@@ -466,7 +472,7 @@ func (p *program) runProjectCycle(engine *Engine) *projectCycle {
     return nil
   }
   if p.projectCycle == nil {
-    p.projectCycle = engine.evaluateProject(p.identity, p.userSourceFiles(), p.checker)
+    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.userSourceFiles(), nil))
   }
   return p.projectCycle
 }
@@ -489,7 +495,7 @@ func (p *program) runDocumentLintCycle(engine *Engine, target string) []*Finding
   }
   files := p.userSourceFiles()
   if p.projectCycle == nil {
-    p.projectCycle = engine.evaluateProject(p.identity, files, p.checker, p.projectInputReaders()...)
+    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, files, p.projectResults))
   }
   walkFiles := files
   if !engine.hasContributorFileRules || !p.projectCycle.hasActiveReporters() {
@@ -550,7 +556,7 @@ func (p *program) runDocumentWriteScopedCycle(engine *Engine, target *shimast.So
     return nil
   }
   if p.projectCycle == nil {
-    p.projectCycle = engine.evaluateProject(p.identity, p.projectSourceFiles(), p.checker, p.projectInputReaders()...)
+    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.projectSourceFiles(), p.projectResults))
   }
   fileFindings := p.runFileRules(engine, []*shimast.SourceFile{target})
   return append(p.projectCycle.finalize(), fileFindings...)
@@ -568,56 +574,145 @@ func (p *program) runCycleOver(engine *Engine, files []*shimast.SourceFile) []*F
   if p == nil || engine == nil {
     return nil
   }
+  run := p.consumerRun(engine, files)
+  p.runPackages([]*packageRun{run})
+  return run.findings
+}
+
+// packageRun is the project and file rules of one package in one cycle.
+type packageRun struct {
+  engine           *Engine
+  files            []*shimast.SourceFile
+  currentDirectory string
+  cache            *residentFileLintCache
+  affected         affectedFileSet
+  // project is the evaluated project cycle. The run evaluates a missing one
+  // from evaluation.
+  project    *projectCycle
+  evaluation *projectEvaluation
+  findings []*Finding
+  // unwatched reports findings that only another run can confirm.
+  unwatched bool
+}
+
+// consumerRun describes the checked project's own rules over files and
+// evaluates its project rules unless this cycle already did.
+func (p *program) consumerRun(engine *Engine, files []*shimast.SourceFile) *packageRun {
   if p.projectCycle == nil {
-    p.projectCycle = engine.evaluateProject(p.identity, files, p.checker, p.projectInputReaders()...)
+    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, files, p.projectResults))
   }
-  fileFindings := p.runFileRules(engine, files)
-  return append(p.projectCycle.finalize(), fileFindings...)
+  return &packageRun{
+    engine:           engine,
+    files:            files,
+    currentDirectory: p.cwd,
+    cache:            p.fileCache,
+    affected:         p.consumerAffected(engine),
+    project:          p.projectCycle,
+  }
+}
+
+// runPackages runs every package's project rules, then the file rules of all
+// packages over one set of workers, then finalizes the project results. A
+// package whose file rules can read project state runs on its own, so another
+// package's project rules cannot run between the two.
+func (p *program) runPackages(runs []*packageRun) {
+  batch := func(runs []*packageRun) {
+    lints := make([]*packageLint, len(runs))
+    for i, run := range runs {
+      if run.project == nil {
+        run.project = run.engine.evaluateProjectCycle(run.evaluation)
+      }
+      lints[i] = p.packageLint(run.engine, run.files, run.currentDirectory, run.project.results, run.cache, run.affected)
+    }
+    for i, findings := range lintPackages(lints, lintWorkers()) {
+      runs[i].findings = append(runs[i].project.finalize(), findings...)
+      runs[i].unwatched = lints[i].unwatched.Load()
+    }
+  }
+  shared := make([]*packageRun, 0, len(runs))
+  for _, run := range runs {
+    if run.engine.readsProjectState() {
+      batch([]*packageRun{run})
+    } else {
+      shared = append(shared, run)
+    }
+  }
+  batch(shared)
 }
 
 // runFileRules borrows the same checker that checks each source for semantic
 // diagnostics. The built-in rules consume types within the file walk. With
-// file contributor rules that need a checker, keep their serial walk and
-// shared standalone checker, including access to project-rule results.
+// file contributor rules that need a checker, the typed walks follow each other
+// on the shared standalone checker, and every walk does when a rule can also
+// read project-rule results.
 func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*Finding {
   var results publicrule.ProjectResultReader
   if p.projectCycle != nil {
     results = p.projectCycle.results
   }
-  affected := allFilesAffected()
-  if p.fileCache != nil && engine.hasTypeScopedRules {
-    affected = p.affectedFiles()
-  }
-  return p.runFileRulesFor(engine, files, p.cwd, results, p.fileCache, affected)
+  return lintPackages([]*packageLint{
+    p.packageLint(engine, files, p.cwd, results, p.fileCache, p.consumerAffected(engine)),
+  }, lintWorkers())[0]
 }
 
-// runFileRulesFor executes engine's file rules over files anchored at
+// consumerAffected returns the files whose cached type-scoped findings engine
+// must recompute.
+func (p *program) consumerAffected(engine *Engine) affectedFileSet {
+  if p.fileCache == nil || !engine.hasTypeScopedRules {
+    return allFilesAffected()
+  }
+  return p.affectedFiles()
+}
+
+// packageLint describes engine's file rules over files anchored at
 // currentDirectory with the supplied project results, optional per-file cache,
-// and incremental affected-file set. Used by both the consumer and in-process
-// sibling workspace packages on the same single Program.
-func (p *program) runFileRulesFor(
+// and incremental affected-file set. The consumer and in-process sibling
+// workspace packages use it on the same single Program.
+func (p *program) packageLint(
   engine *Engine,
   files []*shimast.SourceFile,
   currentDirectory string,
   results publicrule.ProjectResultReader,
   fileCache *residentFileLintCache,
   affected affectedFileSet,
-) []*Finding {
-  var borrow borrowFileChecker
+) *packageLint {
+  checkers := fileCheckers{shared: p.checker}
   if p.tsProgram != nil && !p.borrowedChecker && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
     ctx := context.Background()
-    borrow = func(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
+    checkers.borrow = func(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
       return p.tsProgram.GetTypeCheckerForFileExclusive(ctx, file)
     }
+    checkers.owner = func(file *shimast.SourceFile) *shimchecker.Checker {
+      checker, release := p.tsProgram.GetTypeCheckerForFile(ctx, file)
+      release()
+      return checker
+    }
   }
-  memo := p.cycleMemo
-  if memo == nil {
-    memo = &cycleMemo{}
+  checkers.inOrder = engine.serial ||
+    (p.tsProgram != nil && p.tsProgram.SingleThreaded()) ||
+    (checkers.borrow == nil && engine.needsTypeChecker && engine.readsProjectState())
+  cycle := p.cycleMemo
+  if cycle == nil {
+    cycle = &cycleMemo{targets: p.importTargets}
   }
-  serial := engine.serial || (p.tsProgram != nil && p.tsProgram.SingleThreaded()) || (borrow == nil && engine.needsTypeChecker)
-  return engine.runFiles(files, func(file *shimast.SourceFile) []*Finding {
-    return engine.runFileWithCache(file, p.checker, borrow, results, currentDirectory, fileCache, affected.contains(file), memo)
-  }, serial)
+  return &packageLint{
+    engine:           engine,
+    files:            files,
+    checkers:         checkers,
+    results:          results,
+    currentDirectory: currentDirectory,
+    cache:            fileCache,
+    affected:         affected,
+    cycle:            cycle,
+  }
+}
+
+// importTargetVersion is the version of the resident import target index.
+func (p *program) importTargetVersion() uint64 {
+  if p.importTargets == nil {
+    return 0
+  }
+  return p.importTargets.version
 }
 
 func (p *program) affectedFiles() affectedFileSet {
@@ -629,6 +724,15 @@ func (p *program) affectedFiles() affectedFileSet {
     p.affectedComputed = true
   }
   return p.affected
+}
+
+// checkerForFile lends a checker that can read file, with its release. A host
+// that borrowed its one checker lends that one.
+func (p *program) checkerForFile(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
+  if p.borrowedChecker {
+    return p.checker, nil
+  }
+  return p.tsProgram.GetTypeCheckerForFileExclusive(context.Background(), file)
 }
 
 // unknownRules returns the deduplicated, sorted union of consumer and
@@ -672,29 +776,30 @@ func (p *program) close() {
   p.checker = nil
   p.physicalPaths = nil
   p.fileCache = nil
-  p.incremental = nil
+  p.incremental = shimcompiler.ResidentDiagnostics{}
   p.diagnostics, p.diagnosticsOf = nil, nil
   _ = p.hosts.Close()
   p.hosts = nil
 }
 
-func (p *program) initPhysicalPaths(size int) {
-  p.physicalPaths = make(map[string]string, size)
+// physicalIndex returns the Program's path index. A cycle that created it can
+// also answer config matches from it.
+func (p *program) physicalIndex() *physicalPaths {
+  if p.physicalPaths == nil {
+    p.physicalPaths = newPhysicalPaths()
+    p.sharePhysicalPaths()
+  }
+  return p.physicalPaths
+}
+
+func (p *program) sharePhysicalPaths() {
   if p.cycleMemo != nil {
     p.cycleMemo.freshPhysicalPaths = p.physicalPaths
   }
 }
 
 func (p *program) resolvePhysicalPath(absolute string) string {
-  if p.physicalPaths == nil {
-    p.initPhysicalPaths(0)
-  }
-  if resolved, ok := p.physicalPaths[absolute]; ok {
-    return resolved
-  }
-  resolved := realProjectPath(absolute)
-  p.physicalPaths[absolute] = resolved
-  return resolved
+  return p.physicalIndex().resolve(absolute)
 }
 
 // sourceFileByPath looks up an absolute path in the Program's source index.
@@ -789,7 +894,7 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
   // would only re-parse the file and withdraw diagnostic reuse (#2011). The
   // read decodes the file as the host that parsed it did.
   if file := p.sourceFileByPath(absPath); file != nil {
-    if text, ok := osvfs.FS().ReadFile(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == file.Text() {
+    if text, ok := osvfs.FS().ReadFile(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == shimast.SourceFileInputText(file) {
       return true
     }
   }
@@ -816,11 +921,12 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
     p.tsProgram = newProg
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
-    if !reused {
-      p.physicalPaths = nil
-    } else if p.physicalPaths != nil {
-      delete(p.physicalPaths, absoluteProjectPath(p.cwd, absPath))
-      delete(p.physicalPaths, absoluteProjectPath(p.cwd, string(name)))
+    if p.physicalPaths != nil {
+      if !reused {
+        p.physicalPaths.advance()
+      }
+      p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
+      p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(name)))
     }
     if p.checker != nil {
       if rebuildChecker {
@@ -885,6 +991,7 @@ func rootedDirectory(absolute string) (shimtspath.RootedDirectoryPath, bool) {
 // A project that selects any of those explicitly keeps them. The workspace
 // check uses workspaceLintSourceFiles to apply its own package boundaries.
 func (p *program) userSourceFiles() []*shimast.SourceFile {
+  p.prepareWorkspacePaths()
   roots := p.projectSourceFileNames()
   out := make([]*shimast.SourceFile, 0)
   for _, file := range p.tsProgram.SourceFiles() {
@@ -900,43 +1007,28 @@ type workspaceSourcePartition struct {
   siblings map[string][]*shimast.SourceFile
 }
 
-// prepareWorkspacePaths overlaps independent filesystem walks only on a cold
-// partition. Each lane owns its result slots. The caller publishes the index
-// after the walks finish and still assigns ownership in Program order.
+// prepareWorkspacePaths resolves the files a new or rebuilt Program can lint
+// before the partition asks for them one by one.
 func (p *program) prepareWorkspacePaths() {
-  if p.physicalPaths != nil || p.tsProgram.SingleThreaded() {
+  index := p.physicalIndex()
+  if index.prepared && index.preparedGeneration == index.generation {
     return
   }
-  files := p.tsProgram.SourceFiles()
-  lanes := min(runtime.GOMAXPROCS(0), 8, len(files)/128)
-  if lanes < 2 {
-    return
-  }
-  paths := make([]struct{ absolute, physical string }, len(files))
-  var group sync.WaitGroup
-  for lane := range lanes {
-    group.Go(func() {
-      for i := lane; i < len(files); i += lanes {
-        if files[i] == nil {
-          continue
-        }
-        name := string(files[i].FileName())
-        if bundled.IsBundled(name) || !isLintSourceFileName(name) {
-          continue
-        }
-        absolute := absoluteProjectPath(p.cwd, name)
-        paths[i].absolute = absolute
-        paths[i].physical = realProjectPath(absolute)
-      }
-    })
-  }
-  group.Wait()
-  p.initPhysicalPaths(len(paths))
-  for _, entry := range paths {
-    if entry.absolute != "" {
-      p.physicalPaths[entry.absolute] = entry.physical
+  var files []string
+  for _, file := range p.tsProgram.SourceFiles() {
+    if file == nil {
+      continue
+    }
+    if name := string(file.FileName()); !bundled.IsBundled(name) && isLintSourceFileName(name) {
+      files = append(files, absoluteProjectPath(p.cwd, name))
     }
   }
+  workers := physicalPathWorkers()
+  if p.tsProgram.SingleThreaded() {
+    workers = 1
+  }
+  index.prepare(files, workers)
+  p.sharePhysicalPaths()
 }
 
 // partitionWorkspaceLintSources splits the Program's lintable sources into the
@@ -1179,6 +1271,7 @@ func (p *program) programDiagnostics() []*shimast.Diagnostic {
   if p == nil || p.tsProgram == nil {
     return nil
   }
+  p.checkedFiles = 0
   if p.diagnosticsOf != p.tsProgram {
     p.diagnostics = p.computeProgramDiagnostics()
     p.diagnosticsOf = p.tsProgram
@@ -1201,10 +1294,10 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
     )
     return shimcompiler.SortAndDeduplicateDiagnostics(raw)
   }
-  // An updated generation re-checks only what upstream marks affected,
-  // unless a reused diagnostic names a file this generation does not hold.
-  var raw []*shimast.Diagnostic
-  p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.tsProgram, p.incremental)
+  // An updated generation re-checks only what upstream marks affected and the
+  // files whose stored diagnostics name a replaced file.
+  raw := p.incremental.Diagnostics(ctx, p.tsProgram)
+  p.checkedFiles = p.incremental.Checked()
   return shimcompiler.SortAndDeduplicateDiagnostics(raw)
 }
 
@@ -1299,11 +1392,30 @@ func overrideOutDir(cwd shimtspath.RootedDirectoryPath, parsed *tsoptions.Parsed
   parsed.ParsedConfig.CompilerOptions.OutDir = shimtspath.ToRootedDirectoryPath(outDir, cwd)
 }
 
-// projectInputReaders exposes only this loaded generation's reader. Manual or
-// unobserved Programs keep the legacy nil-reader contributor behavior.
-func (p *program) projectInputReaders() []publicrule.ProjectInputReader {
-  if p == nil || p.inputReader == nil {
-    return nil
+// projectEvaluation describes the project rules of one package in this cycle.
+// Only an observed generation records their reads; nil results keeps none.
+func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files []*shimast.SourceFile, results *projectResults) *projectEvaluation {
+  evaluation := &projectEvaluation{
+    identity: identity,
+    files:    files,
+    checker:  p.checker,
+    reader:   p.inputReader,
+    results:  results,
+    memo:     p.cycleMemo,
   }
-  return []publicrule.ProjectInputReader{p.inputReader}
+  if p.tsProgram != nil {
+    evaluation.physical = p.physicalSource
+  }
+  return evaluation
+}
+
+// physicalSource resolves a file of the Program without links. The index answers
+// every lintable file from one preparation per generation.
+func (p *program) physicalSource(name string) string {
+  absolute := absoluteProjectPath(p.cwd, name)
+  if bundled.IsBundled(name) {
+    return absolute
+  }
+  p.prepareWorkspacePaths()
+  return p.resolvePhysicalPath(absolute)
 }

@@ -16,11 +16,13 @@ package compiler
 import (
   "context"
   "time"
+  "reflect"
   _ "unsafe"
 
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
   "github.com/microsoft/TypeScript/tsc/internal/collections"
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
+  "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
 
@@ -72,126 +74,6 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
     false,
   )
   return incrementalProgram.Emit(ctx, options)
-}
-
-// IncrementalProgram is upstream's incremental wrapper around one Program: the
-// per-file semantic diagnostics and reference map that `tsc --watch` carries
-// from one cycle's Program to the next.
-//
-// @evidence contracts/common.md#principled-implementation The alias names upstream's own incremental Program, so reuse semantics stay upstream's.
-// @evidence contracts/common.md#clear-and-simple-design One alias, produced only by NewIncrementalProgram.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts No wrapper type re-implements upstream state.
-// @evidence contracts/common.md#meaningful-documentation Native prose names what the wrapper carries between generations.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation A type alias performs no operation.
-// @evidenceExclude contracts/performance.md#efficient-algorithms A type alias performs no operation.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work NewIncrementalProgram owns reuse.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources NewIncrementalProgram documents what a wrapper retains.
-type IncrementalProgram = incremental.Program
-
-// NewIncrementalProgram wraps program for diagnostics, carrying previous's
-// per-file semantic diagnostics wherever upstream proves the file unaffected,
-// as `tsc --watch` does for each new Program (internal/execute/watcher.go).
-// A nil previous computes every file. A resident check host passes the wrapper
-// of its last cycle so an edit re-checks only the files the reference map and
-// declaration signatures mark affected (samchon/ttsc#2011). Upstream decides
-// which files are affected; where its engine reuses a diagnostic a cold check
-// would recompute, ttsc answers as `tsc --watch` does.
-//
-// Reuse requires that each SourceFile's text is what the compiler parsed: a
-// host whose plugins mutate ASTs before checking must pass a nil previous.
-//
-// A reused diagnostic keeps the SourceFile objects it was computed against,
-// related locations included. This constructor handles one case of that: a
-// generation that re-parsed a file whose text the immediately previous
-// generation parsed the same, as a host rebuilding its Program without
-// `tsc --watch`'s parse cache does, computes every file. It does not see a
-// diagnostic that names a file whose text changed: a file edited without
-// changing its declaration signature, such as lines added above a
-// declaration, which moves the position a reused related location names, or a
-// file that returned to an earlier generation's signature while its dependents
-// went unchecked. IncrementalDiagnostics checks the report for those.
-//
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files from file versions, references and declaration signatures, and discards previous state under changed options, as tsc --watch does. The adapter withholds the previous wrapper where a rebuild re-parsed a file the previous generation parsed with the same text; a reused diagnostic naming a file whose text changed is IncrementalDiagnostics' check.
-// @evidence contracts/common.md#clear-and-simple-design One constructor with the upstream host adapter that EmitFreshWithBuildInfo already uses.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result; AST-mutating hosts are documented to pass nil, which computes every file.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the watch semantics, the nil case, the parsed-text premise, the re-parse case this constructor handles with where the other stale-file cases are handled, and the issue that introduced the wrapper.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Construction runs no filesystem or process operation of its own; Program.Host owns native paths.
-// @evidence contracts/performance.md#efficient-algorithms The guard compares each file's SourceFile identity once and reads text only for a replaced file, stopping at the first unchanged re-parse. Construction hashes each file version and copies the previous snapshot's reusable entries; diagnostics then check only unhashed or affected files instead of the whole Program.
-// @evidence contracts/performance.md#reuse-equivalent-work Semantic diagnostics are reused per unaffected file under upstream's version, reference and signature proof, which equals what upstream tsc --watch reuses.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains program and a snapshot of per-file versions, references and diagnostics, and keeps no pointer to previous. A caller holding the latest wrapper keeps that wrapper's Program, checked checkers included, reachable until it builds the next wrapper.
-func NewIncrementalProgram(program *Program, previous *IncrementalProgram) *IncrementalProgram {
-  if previous != nil && reparsedUnchangedFile(program, previous) {
-    previous = nil
-  }
-  return incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
-}
-
-// reparsedUnchangedFile reports whether program holds a new SourceFile for a
-// file whose text the immediately previous generation parsed the same. A file
-// whose text changed is not its concern; IncrementalDiagnostics checks the
-// files a reused report names.
-func reparsedUnchangedFile(program *Program, previous *IncrementalProgram) bool {
-  prior := previous.GetProgram()
-  for _, file := range program.GetSourceFiles() {
-    if old := prior.GetSourceFileByPath(file.PathKey()); old != nil && old != file && old.Text() == file.Text() {
-      return true
-    }
-  }
-  return false
-}
-
-// IncrementalDiagnostics answers program's whole-Program diagnostics through
-// the wrapper NewIncrementalProgram builds over previous, and returns that
-// wrapper for the next generation with the raw report.
-//
-// Upstream copies an unaffected file's semantic diagnostics with only their
-// message chains repopulated: a related location keeps the SourceFile it was
-// computed against. A file's text can change while its declaration signature
-// holds, so its dependents are unaffected: lines added above a declaration
-// move it. A file can also leave and return to the same declaration signature
-// while its dependents stay unchecked, for example behind a syntax error that
-// stops the query before the semantic stage. Either way the dependents' reused
-// diagnostics name a SourceFile this generation does not hold, whose positions
-// this generation's text need not have. A report that names such a file is
-// computed again without previous, as a cold load computes it.
-// NewIncrementalProgram separately withholds previous when a file was
-// re-parsed with unchanged text.
-//
-// @evidence contracts/common.md#principled-implementation A reused report stands only when every SourceFile it names, related locations included, is program's own file at that path; otherwise the generation is computed from no previous state, which is a cold load's answer.
-// @evidence contracts/common.md#clear-and-simple-design One shim function owns wrapping, querying and the stale-file check, so every resident host answers by the same rule.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The check compares SourceFile identity from the compiler's own path index; no file, code or message is special-cased, and upstream's engine is not modified.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state the upstream copy behavior, the two sequences that expose it, the fallback and the case NewIncrementalProgram handles instead.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFile paths; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per named SourceFile across the report and its related locations; only a report naming a stale file pays for a second, whole-Program query.
-// @evidence contracts/performance.md#reuse-equivalent-work Diagnostics upstream proves unaffected are reused whenever they name current files, which is every generation outside the two stale sequences.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The returned wrapper retains what NewIncrementalProgram documents; a wrapper discarded by the fallback is dropped with its report.
-func IncrementalDiagnostics(ctx context.Context, program *Program, previous *IncrementalProgram) (*IncrementalProgram, []*innerast.Diagnostic) {
-  wrapper := NewIncrementalProgram(program, previous)
-  report := incrementalReport(ctx, wrapper)
-  if previous != nil && !namesCurrentFiles(program, report) {
-    wrapper = NewIncrementalProgram(program, nil)
-    report = incrementalReport(ctx, wrapper)
-  }
-  return wrapper, report
-}
-
-// incrementalReport is wrapper's whole-Program report.
-func incrementalReport(ctx context.Context, wrapper *IncrementalProgram) []*innerast.Diagnostic {
-  return GetDiagnosticsOfAnyProgram(ctx, wrapper, nil, false, wrapper.GetBindDiagnostics, wrapper.GetSemanticDiagnostics)
-}
-
-// namesCurrentFiles reports whether every SourceFile the diagnostics and their
-// related locations name, at any depth, is program's own file at that path.
-func namesCurrentFiles(program *Program, diagnostics []*innerast.Diagnostic) bool {
-  for _, diagnostic := range diagnostics {
-    if file := diagnostic.File(); file != nil && program.GetSourceFileByPath(file.PathKey()) != file {
-      return false
-    }
-    if !namesCurrentFiles(program, diagnostic.RelatedInformation()) {
-      return false
-    }
-  }
-  return true
 }
 
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles
@@ -254,6 +136,162 @@ func GetReferencedFilePaths(program *Program, file *innerast.SourceFile) []tspat
     out = append(out, path)
   }
   return out
+}
+
+// ProgramResolutions names the module and type-reference resolutions of one
+// Program generation. A generation that replaced files in place shares them
+// with its predecessor. Holding the value keeps the resolved names alive, not
+// the Program or its files.
+//
+// @evidence contracts/common.md#principled-implementation The maps are the Program's own resolution results, so equality between two generations is a comparison of what the compiler resolved.
+// @evidence contracts/common.md#clear-and-simple-design One value carries both resolution maps a reference can come from.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is resolved again and no path is guessed.
+// @evidence contracts/common.md#meaningful-documentation Native prose states sharing between generations and what the value keeps alive.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The compiler produced every name; the value performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type declares data; its methods own the comparison.
+// @evidence contracts/performance.md#reuse-equivalent-work Shared maps let a consumer keep everything it derived from unchanged resolutions.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A consumer holds one generation's maps and replaces them with the next.
+type ProgramResolutions struct {
+  modules        map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedModule]
+  typeReferences map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedTypeReferenceDirective]
+}
+
+// ResolutionsOf returns program's resolutions.
+//
+// @evidence contracts/common.md#principled-implementation Reads the resolutions the Program recorded while it loaded.
+// @evidence contracts/common.md#clear-and-simple-design One constructor pairs the two maps.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's accessors are used without copying or filtering.
+// @evidence contracts/common.md#meaningful-documentation Native prose names the result.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation runs here.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant accessor reads.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ProgramResolutions owns the retention statement.
+func ResolutionsOf(program *Program) ProgramResolutions {
+  return ProgramResolutions{modules: program.GetResolvedModules(), typeReferences: program.GetResolvedTypeReferenceDirectives()}
+}
+
+// Shared reports whether next is the same resolution result, as after an
+// in-place replacement of a file that kept its imports.
+//
+// @evidence contracts/common.md#principled-implementation Upstream hands the same maps to a Program that reuses the structure, so map identity is the proof of reuse.
+// @evidence contracts/common.md#clear-and-simple-design Two identities are compared.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Equal sizes are never taken for equal content.
+// @evidence contracts/common.md#meaningful-documentation Native prose names the update that shares the result.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation runs here.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant pointer comparison.
+// @evidence contracts/performance.md#reuse-equivalent-work A shared result needs no comparison per file.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
+func (r ProgramResolutions) Shared(next ProgramResolutions) bool {
+  return reflect.ValueOf(r.modules).UnsafePointer() == reflect.ValueOf(next.modules).UnsafePointer() &&
+    reflect.ValueOf(r.typeReferences).UnsafePointer() == reflect.ValueOf(next.typeReferences).UnsafePointer()
+}
+
+// Same reports whether the file filed under path asks for the same names in
+// next and each resolves to the same file name.
+//
+// @evidence contracts/common.md#principled-implementation Name, resolution mode and resolved file name decide which file an import reaches.
+// @evidence contracts/common.md#clear-and-simple-design One helper compares both maps.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A name missing on either side is a difference.
+// @evidence contracts/common.md#meaningful-documentation Native prose defines the comparison.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation File names are the compiler's own spellings and are compared exactly, so another spelling is a difference.
+// @evidence contracts/performance.md#efficient-algorithms One lookup per name the file asks for.
+// @evidence contracts/performance.md#reuse-equivalent-work An unchanged file with the same resolutions keeps its references.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
+func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) bool {
+  return len(r.modules[path]) == len(next.modules[path]) &&
+    len(r.typeReferences[path]) == len(next.typeReferences[path]) &&
+    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, true) &&
+    resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
+}
+
+// Agree reports whether each name the file filed under path asks for in both
+// generations resolves to the same file name. Names only one of them asks for
+// are not compared.
+//
+// @evidence contracts/common.md#principled-implementation A declaration text that names the same modules means the same thing only if those names still reach the same files.
+// @evidence contracts/common.md#clear-and-simple-design One helper compares both maps.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Unequal resolutions are never excused by an equal package name.
+// @evidence contracts/common.md#meaningful-documentation Native prose states which names are left out.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation File names are the compiler's own spellings and are compared exactly, so another spelling is a difference.
+// @evidence contracts/performance.md#efficient-algorithms One lookup per name the file asked for before.
+// @evidence contracts/performance.md#reuse-equivalent-work The answer lets an edit that only adds an import keep its importers' results.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
+func (r ProgramResolutions) Agree(next ProgramResolutions, path tspath.PathKey) bool {
+  return resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, false) &&
+    resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, false)
+}
+
+func resolutionsAgree[T any](previous, next module.ModeAwareCache[T], name func(T) string, all bool) bool {
+  for key, before := range previous {
+    after, kept := next[key]
+    if !kept && all || kept && name(before) != name(after) {
+      return false
+    }
+  }
+  return true
+}
+
+func resolvedModuleName(resolved *module.ResolvedModule) string {
+  if resolved == nil {
+    return ""
+  }
+  return string(resolved.ResolvedFileName)
+}
+
+func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) string {
+  if resolved == nil {
+    return ""
+  }
+  return string(resolved.ResolvedFileName)
+}
+
+// GetResolvedReferences returns the Program files that file's imports, module
+// augmentation names, type reference directives and path references resolve to,
+// and whether one of them resolved to a file the Program does not hold. A file
+// can appear more than once.
+//
+// Unlike GetReferencedFilePaths it asks no checker, so calls can run on any
+// number of goroutines at once. It leaves out what only a checker adds: files
+// that declare ambient modules and files that augment an imported module.
+// Those affect files that name no reference to them, so a consumer that
+// invalidates by reference has to treat them as program-wide anyway.
+//
+// @evidence contracts/common.md#principled-implementation Every edge is a resolution the Program recorded while loading, including the implicit JSX runtime and helper imports, with project-reference redirects followed by the compiler.
+// @evidence contracts/common.md#clear-and-simple-design Three recorded sources of references feed one list; ordering and deduplication belong to the consumer that stores it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The omitted program-wide files are stated rather than hidden, and no specifier is resolved by guessing.
+// @evidence contracts/common.md#meaningful-documentation Native prose defines the included and omitted references, the missing-file answer and concurrent use.
+// @evidence contracts/portability.md#os-neutral-implementation File lookup uses the Program's own path keys and redirects.
+// @evidence contracts/performance.md#efficient-algorithms One map lookup per resolved name and per path reference, without a checker lock or symbol lookup.
+// @evidence contracts/performance.md#reuse-equivalent-work Loaded resolutions are read; nothing is resolved again.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The returned slice belongs to the caller and names files the Program already holds.
+func GetResolvedReferences(program *Program, file *innerast.SourceFile) (references []*innerast.SourceFile, missing bool) {
+  add := func(target *innerast.SourceFile, name string) {
+    if target != nil {
+      references = append(references, target)
+    } else if name != "" {
+      missing = true
+    }
+  }
+  for _, resolved := range program.GetResolvedModules()[file.PathKey()] {
+    if name := resolvedModuleName(resolved); name != "" {
+      add(program.GetSourceFileForResolvedModule(resolved), name)
+    }
+  }
+  for _, resolved := range program.GetResolvedTypeReferenceDirectives()[file.PathKey()] {
+    if name := resolvedTypeReferenceName(resolved); name != "" {
+      target := program.GetSourceFile(resolved.ResolvedFileName)
+      if target == nil {
+        if redirect := program.GetParseFileRedirect(resolved.ResolvedFileName); redirect != "" {
+          target = program.GetSourceFile(redirect)
+        }
+      }
+      add(target, name)
+    }
+  }
+  for _, reference := range file.ReferencedFiles {
+    add(getSourceFileFromReference(program, file, reference), reference.FileName)
+  }
+  return references, missing
 }
 
 // getSourceFileFromReference extends TypeScript-Go's resident-file lookup with

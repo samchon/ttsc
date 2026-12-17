@@ -823,6 +823,8 @@ function runWatch(
       marker = status === 0 ? "watch build complete" : "watch build failed";
     } catch (error) {
       if (closed) return;
+      // The failed cycle may not have delivered the changes it took.
+      pendingChanges.push(undefined, true);
       // Same ordered-stream rule as the build path: the failure text goes on
       // the stream the marker uses, so a merged reader sees them in order
       // rather than racing two pipes.
@@ -848,6 +850,7 @@ function runWatch(
           // this build's report.
           await watch.refresh(true, programFiles, membershipRevision);
         } catch (error) {
+          pendingChanges.lose();
           process.stderr.write(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
           );
@@ -865,6 +868,7 @@ function runWatch(
             "reportFailed",
           );
         } catch (error) {
+          pendingChanges.lose();
           process.stderr.write(
             `[ttsc] watch error on ${watchMessagePath(cwd, root)}: ${formatError(error)}\n`,
           );
@@ -1128,11 +1132,15 @@ function runWatch(
       void finish();
     },
     onError: (location, error) => {
+      pendingChanges.lose();
       process.stderr.write(
         `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
       );
     },
-    onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
+    onProjectInputWatchUnavailable: (roots) => {
+      pendingChanges.lose();
+      reportUnobservedProjectInputRoots(roots);
+    },
     onInputChange: (change) => {
       debugWatchInputs(
         `change ${change.kind}${change.invalidate === true ? " invalidate" : ""} ${

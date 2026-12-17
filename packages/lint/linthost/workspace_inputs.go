@@ -6,6 +6,7 @@ import (
   "os"
   "path/filepath"
   "strings"
+  "sync"
 )
 
 // consultedWorkspaceInputs records what workspace ownership consulted, so a
@@ -17,9 +18,17 @@ import (
 // A wildcard parent stores "entries:<hex>" over its target and direct children.
 // A read outranks a stat of the same path. Reads use the generation's project
 // input reader when one exists, so a one-shot check keeps its cache observations.
+//
+// Sibling configurations load concurrently, so observations are locked.
 type consultedWorkspaceInputs struct {
   next     *projectInputReader
+  mu       sync.Mutex
   observed map[string]string
+  // ownership holds what the retained ownership index consulted, in this check
+  // or an earlier one it still stands for.
+  ownership *consultedWorkspaceInputs
+  // stats counts the paths whose kind was asked of the filesystem.
+  stats int
 }
 
 func newConsultedWorkspaceInputs(next *projectInputReader) *consultedWorkspaceInputs {
@@ -62,6 +71,9 @@ func (c *consultedWorkspaceInputs) Stat(name string) (os.FileInfo, error) {
       observation = "other"
     }
   }
+  c.mu.Lock()
+  c.stats++
+  c.mu.Unlock()
   c.record(name, observation, false)
   return info, err
 }
@@ -76,14 +88,16 @@ func (c *consultedWorkspaceInputs) recordWithPhysical(name, observation string, 
     return
   }
   key := filepath.Clean(absolute)
+  if read && physical == "" && strings.HasPrefix(observation, "sha256:") {
+    physical = realProjectPath(key)
+  }
+  c.mu.Lock()
+  defer c.mu.Unlock()
   if !read && (strings.HasPrefix(c.observed[key], "sha256:") || strings.HasPrefix(c.observed[key], "entries:")) {
     return
   }
   c.observed[key] = observation
   if read && strings.HasPrefix(observation, "sha256:") {
-    if physical == "" {
-      physical = realProjectPath(key)
-    }
     if physical != key {
       existing := c.observed[physical]
       if !strings.HasPrefix(existing, "entries:") && !strings.HasPrefix(existing, "realpath:") {
@@ -105,9 +119,25 @@ func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
   c.record(name, "realpath:"+physical, false)
 }
 
-// snapshot transfers the completed check's observations to its response.
+// snapshot transfers the completed check's observations, with those of the
+// ownership index it used, to its response and its input proof.
 func (c *consultedWorkspaceInputs) snapshot() map[string]string {
-  if c == nil || len(c.observed) == 0 {
+  if c == nil {
+    return nil
+  }
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  if c.ownership != nil {
+    if c.next != nil {
+      c.next.mergeFrom(c.ownership.next)
+    }
+    for name, observation := range c.ownership.observed {
+      if !strings.HasPrefix(c.observed[name], "sha256:") || strings.HasPrefix(observation, "entries:") {
+        c.observed[name] = observation
+      }
+    }
+  }
+  if len(c.observed) == 0 {
     return nil
   }
   return c.observed

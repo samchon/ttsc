@@ -41,8 +41,9 @@ type graphCorpus struct {
 // rebuild. The mutex owns only a set membership check; graph data remains
 // immutable.
 type graphCycleState struct {
-  Corpus      graphCorpus
-  Diagnostics programDiagnosticGate
+  Corpus       graphCorpus
+  Dependencies graphDependencies
+  Diagnostics  programDiagnosticGate
 }
 
 type programDiagnosticGate struct {

@@ -125,6 +125,21 @@ func SymbolParentOf(symbol *Symbol) *Symbol { return symbol.Parent }
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor acquires and retains nothing.
 func SymbolExportSymbolOf(symbol *Symbol) *Symbol { return symbol.ExportSymbol }
 
+// SourceFileInputText returns the text the compiler read file from. A content
+// mapper on TypeScript 7.1 replaces a file's text before parsing, so a host that
+// asks whether a file on disk still reads as parsed compares with this and not
+// with Text. TypeScript 7.0 has no content mappers.
+//
+// @evidence contracts/common.md#principled-implementation Returns SourceFile.Text, the only text a 7.0 file has.
+// @evidence contracts/common.md#clear-and-simple-design One call keeps the target difference inside the shim.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The text is the file's own record, not a second read.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the mapper case and the consumer's comparison.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The text is stored on the file; no native operation runs.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A stored value is returned.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The function coordinates no shared work.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
+func SourceFileInputText(file *SourceFile) string { return file.Text() }
+
 // SourceFilePathKey returns the key the Program files a source under: the
 // canonical form of its absolute path.
 //

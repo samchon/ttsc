@@ -255,6 +255,8 @@ type typeScriptSourcePaths struct {
   directories map[string]string
   settledDirs map[string]bool
   files       map[string]string
+  // physical answers a Program source's link-free path; nil asks the disk.
+  physical func(fileName string) (string, bool)
 }
 
 func (paths *typeScriptSourcePaths) resolve(name string) string {
@@ -318,27 +320,23 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
 }
 
 func (paths *typeScriptSourcePaths) resolveWithFile(name string, file *shimast.SourceFile) string {
+  if paths.physical != nil && file != nil {
+    if resolved, ok := paths.physical(name); ok {
+      return filepath.ToSlash(resolved)
+    }
+  }
   cleaned := filepath.Clean(filepath.FromSlash(name))
   if resolved, ok := paths.files[cleaned]; ok {
     return resolved
   }
   directory := filepath.Dir(cleaned)
   physical := paths.resolveDirectory(directory)
-  if paths.inputs.host == nil && file != nil {
-    if cached, hit := typeScriptInventories.lookupSourcePath(paths.project, file, directory, physical); hit {
-      paths.files[cleaned] = cached
-      return cached
-    }
-  }
   candidate := filepath.Join(filepath.FromSlash(physical), filepath.Base(cleaned))
   if evaluated, err := paths.inputs.EvalSymlinks(candidate); err == nil {
     candidate = evaluated
   }
   resolved := filepath.ToSlash(candidate)
   paths.files[cleaned] = resolved
-  if paths.inputs.host == nil && file != nil {
-    typeScriptInventories.storeSourcePath(paths.project, file, directory, physical, resolved)
-  }
   return resolved
 }
 

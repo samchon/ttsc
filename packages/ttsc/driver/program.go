@@ -9,6 +9,7 @@ import (
   "path/filepath"
   "slices"
   "strings"
+  "weak"
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -358,10 +359,13 @@ type Program struct {
 
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
   incrementalDiagnostics bool
-  // incremental wraps the generation whole-Program diagnostics last answered
-  // for, and keeps that generation's Program reachable until the next answer
-  // replaces it; Close drops it.
-  incremental *shimcompiler.IncrementalProgram
+  // incremental carries the generation whole-Program diagnostics last answered
+  // for. It keeps that generation's Program reachable until the next answer
+  // starts; Close drops it.
+  incremental shimcompiler.ResidentDiagnostics
+  // checkedFiles counts the files the latest whole-Program answer type-checked
+  // under incrementalDiagnostics; a repeated answer checks none.
+  checkedFiles int
   // wholeDiagnostics is the compiler's whole-Program report for the
   // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
   // when asked again after its checking found a global diagnostic, so a
@@ -371,6 +375,7 @@ type Program struct {
   // Linked checks also read external inputs outside the AST generation.
   linkedDiagnostics        []Diagnostic
   linkedDiagnosticsCurrent bool
+  reportedChanges          reportedChanges
   linkedWorkspaceChecks    linkedWorkspaceChecks
   linkedCheckInputProof    LinkedCheckInputProof
 }
@@ -557,7 +562,7 @@ func (p *Program) ReleaseContentMappers() error {
 // @evidence contracts/performance.md#reuse-equivalent-work Detaching publication ownership prevents repeated Close from overwriting a later stage; a clean snapshot avoids repeated serialization. This does not establish output-cache freshness.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program owns the checker lease, project hosts and one snapshot publication owner; Close detaches them once. The FS stack and caller aliases can still retain captured text and predicate maps until released; invocation storage cleanup belongs to the coordinator, and publication failure can leave staging for that cleanup.
 func (p *Program) Close() error {
-  p.incremental = nil
+  p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
@@ -1551,6 +1556,88 @@ func (p *Program) IncrementalDiagnostics() bool {
   return p != nil && p.incrementalDiagnostics && p.astsClean()
 }
 
+// CheckedFiles returns how many files the latest whole-Program Diagnostics call
+// type-checked under IncrementalDiagnostics. It is zero when the call repeated
+// its generation's answer, and when the Program is not on that path. Resident
+// hosts report it in their telemetry, so a cycle that checked more than its
+// edit affects is visible.
+//
+// @evidence contracts/common.md#principled-implementation The count comes from the resident diagnostic state that answered the call.
+// @evidence contracts/common.md#clear-and-simple-design One accessor over a recorded value.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The value is never estimated from changed paths.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the zero cases and the consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Reading a field performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant field read.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor retains nothing.
+func (p *Program) CheckedFiles() int {
+  if p == nil {
+    return 0
+  }
+  return p.checkedFiles
+}
+
+// reportedChanges accumulates what a host reported since the last linked check.
+type reportedChanges struct {
+  paths    []string
+  reported bool
+  partial  bool
+}
+
+// ReportChanges tells the next linked check which paths changed on disk since
+// the previous request. complete certifies that changed names all of them. The
+// reports of several requests add up until a linked check runs.
+//
+// @evidence contracts/common.md#principled-implementation Only the host that watches the filesystem knows the change set, and one partial report makes the sum partial.
+// @evidence contracts/common.md#clear-and-simple-design One append beside the Session's own source updates, which it does not replace.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is inferred from the changed source files.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the period, the certification and how reports add up.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are passed on as the caller spelled them.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One append.
+// @evidence contracts/performance.md#reuse-equivalent-work The report lets a linked check keep answers about files outside the Program.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The next whole-Program diagnostic query releases the paths.
+func (p *Program) ReportChanges(changed []string, complete bool) {
+  p.reportedChanges.paths = append(p.reportedChanges.paths, changed...)
+  p.reportedChanges.reported = true
+  p.reportedChanges.partial = p.reportedChanges.partial || !complete
+}
+
+// ReportedChanges returns the paths reported since the previous linked check,
+// and whether they name every change. Without a report the answer is unknown.
+//
+// @evidence contracts/common.md#principled-implementation Completeness requires at least one report and no partial one.
+// @evidence contracts/common.md#clear-and-simple-design One accessor over the recorded reports.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A missing report is unknown, never an empty change set.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the period and the unknown answer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The accessor performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant field reads.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The consumer decides what its answers allow it to keep.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result borrows the Program's slice until the linked check ends.
+func (p *Program) ReportedChanges() (changed []string, complete bool) {
+  return p.reportedChanges.paths, p.reportedChanges.reported && !p.reportedChanges.partial
+}
+
+// MovedDeclarations returns the files of this generation whose declaration
+// output differs from base's, and whether the latest whole-Program Diagnostics
+// call compared exactly these two generations. A linked check reads it to run
+// its type-aware rules on the files an edit affects. The caller must not modify
+// the result.
+//
+// @evidence contracts/common.md#principled-implementation The diagnostic stage compared the signatures; another path to the diagnostics or another base is reported as unknown.
+// @evidence contracts/common.md#clear-and-simple-design The Program forwards one decision of the state it owns.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown answer is never replaced by an empty set.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the pair of generations, the unknown answer, the consumer and the borrowed result.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Comparing generation identities performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant comparison over recorded state.
+// @evidence contracts/performance.md#reuse-equivalent-work No declaration is emitted again for the linked check.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The diagnostic state owns the set and replaces it with the next comparison.
+func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (map[tspath.PathKey]struct{}, bool) {
+  if !p.IncrementalDiagnostics() {
+    return nil, false
+  }
+  return p.incremental.MovedDeclarations(base)
+}
+
 // DiagnosticsForFiles selects native diagnostic queries for the supplied files,
 // including program/global findings when the native syntax/options stages reach
 // them. Type resolution can still inspect dependencies outside that selection.
@@ -1617,12 +1704,13 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     // Asking upstream again would skip the semantic stage once its checking
     // found a global diagnostic; the generation's answer has not moved.
     raw = slices.Clone(p.wholeDiagnostics)
+    p.checkedFiles = 0
   } else if files == nil && p.IncrementalDiagnostics() {
-    // An updated generation re-checks only what upstream marks affected,
-    // unless a reused diagnostic names a file this generation does not hold.
-    // Text versions are what upstream compares, so ASTs a linked plugin
-    // mutated never reuse.
-    p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.TSProgram, p.incremental)
+    // An updated generation re-checks only what upstream marks affected and
+    // the files whose stored diagnostics name a replaced file. Text versions
+    // are what upstream compares, so ASTs a linked plugin mutated never reuse.
+    raw = p.incremental.Diagnostics(ctx, p.TSProgram)
+    p.checkedFiles = p.incremental.Checked()
   } else if files == nil {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
@@ -1644,7 +1732,7 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
-      p.incremental = nil
+      p.incremental = shimcompiler.ResidentDiagnostics{}
     }
   }
   raw = filterDiagnostics(raw)
@@ -1656,6 +1744,7 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   if files == nil && !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
       p.linkedDiagnostics = p.plugins.diagnostics(p)
+      p.reportedChanges = reportedChanges{}
       p.linkedDiagnosticsCurrent = true
     }
     out = append(out, p.linkedDiagnostics...)

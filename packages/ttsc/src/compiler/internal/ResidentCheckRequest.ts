@@ -32,6 +32,14 @@ export interface ResidentCheckRequest {
   external?: readonly string[];
 
   /**
+   * Certifies that {@link changed} names every change since the previous
+   * request. The sidecar then keeps what it learned about files outside the
+   * Program, such as the manifests that decide workspace ownership. Without it
+   * the sidecar reads them again.
+   */
+  complete?: true;
+
+  /**
    * Drop the warm Program before this cycle. Sent for a change the launcher
    * cannot localize, so the request that carries it rebuilds from scratch.
    */

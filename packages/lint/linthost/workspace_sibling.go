@@ -8,11 +8,12 @@ import (
   "errors"
   "fmt"
   "iter"
+  "maps"
   "os"
   "path/filepath"
   "slices"
-  "sort"
   "strings"
+  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -33,11 +34,16 @@ func (s *siblingLintState) canReuseWholeSibling(
   engine *Engine,
   files []*shimast.SourceFile,
   affected affectedFileSet,
+  targets uint64,
+  projects func() bool,
 ) bool {
   if s == nil || !s.cachedValid || s.cachedEngine != engine {
     return false
   }
-  if engine.hasActiveProjectRules || engine.hasUncacheableRules {
+  if engine.hasUncacheableRules {
+    return false
+  }
+  if engine.hasObservedRules && s.cachedTargets != targets {
     return false
   }
   if !slices.Equal(s.cachedFiles, files) {
@@ -46,36 +52,46 @@ func (s *siblingLintState) canReuseWholeSibling(
   if engine.hasTypeScopedRules && affected.intersects(files) {
     return false
   }
-  return true
+  return !engine.hasActiveProjectRules || projects()
 }
 
-func (s *siblingLintState) acquireEngine(
+// loadSiblingRules returns the sibling's rules and their generation, which is 0
+// without a resident state or a proof. State may be nil.
+func (s *siblingLintState) loadSiblingRules(
   entry *PluginEntry,
-  siblingDir string,
   siblingConfig string,
-  serial bool,
   stat func(string) (os.FileInfo, error),
-) (RuleResolver, *Engine, error) {
-  rules, generation, err := s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat)
-  if err != nil {
-    s.resetEngine()
-    return nil, nil, err
+) (RuleResolver, uint64, error) {
+  siblingDir := filepath.Dir(siblingConfig)
+  if s == nil {
+    rules, err := loadRulesForEntry(entry, siblingDir, siblingConfig, false, stat)
+    return rules, 0, err
   }
-  if s.engine != nil &&
+  return s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat)
+}
+
+// acquireEngine returns the engine of rules, reusing the previous one while
+// their generation is unchanged. State may be nil.
+func (s *siblingLintState) acquireEngine(rules RuleResolver, generation uint64, siblingDir string, serial bool) (*Engine, error) {
+  if s != nil &&
+    s.engine != nil &&
     generation != 0 &&
     s.engineGeneration == generation &&
     s.engineSerial == serial &&
     s.engineCwd == siblingDir {
     s.engine.resetUnknownDirectives()
-    return rules, s.engine, nil
+    return s.engine, nil
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
     s.resetEngine()
-    return nil, nil, err
+    return nil, err
   }
   engine.SetSerial(serial)
   engine.SetCurrentDirectory(siblingDir)
+  if s == nil {
+    return engine, nil
+  }
   s.engineBuilds++
   if generation != 0 {
     s.engine = engine
@@ -86,169 +102,240 @@ func (s *siblingLintState) acquireEngine(
     s.resetEngine()
   }
   s.clearWholeCache()
-  return rules, engine, nil
+  return engine, nil
 }
 
-// runSiblingWorkspaceLint lints each reached sibling workspace package's files
-// directly on the consumer's single TypeScript-Go Program and Checker using
-// ONLY the sibling's own @ttsc/lint plugin configuration (never its
-// compilerOptions). A sibling requiring a Go contributor not compiled into this
-// binary falls back to WorkspaceConfigs delegation.
-func runSiblingWorkspaceLint(
+// siblingConfigLoads bounds the sibling configurations loaded at the same
+// time. A TypeScript configuration without a valid evaluation starts its own
+// compiler, which uses several threads.
+const siblingConfigLoads = 4
+
+// siblingLint is one reached sibling workspace package in one cycle.
+type siblingLint struct {
+  config string
+  files  []*shimast.SourceFile
+  entry  *PluginEntry
+  state  *siblingLintState
+
+  rules      RuleResolver
+  generation uint64
+
+  // run is nil when the package's previous result was reused.
+  run      *packageRun
+  findings []*Finding
+  unknown  []string
+}
+
+// loadSiblings resolves the lint entry and rules of every reached package that
+// enables @ttsc/lint, in config path order. With an error it returns the packages
+// before the first failing one, and it starts no further load after a failure.
+func loadSiblings(
   prog *program,
-  consumerEngine *Engine,
-  workspace *workspaceProjects,
   consulted *consultedWorkspaceInputs,
   siblings map[string][]*shimast.SourceFile,
-) ([]*Finding, []string, error) {
-  if len(siblings) == 0 {
-    return nil, nil, nil
-  }
-  configs := make([]string, 0, len(siblings))
-  for config := range siblings {
-    configs = append(configs, config)
-  }
-  sort.Strings(configs)
-
-  var allFindings []*Finding
-  var allUnknown []string
-  unknownSeen := make(map[string]struct{})
-  addUnknown := func(names []string) {
-    for _, name := range names {
-      if _, dup := unknownSeen[name]; dup {
-        continue
-      }
-      unknownSeen[name] = struct{}{}
-      allUnknown = append(allUnknown, name)
-    }
-  }
-
-  serial := consumerEngine != nil && consumerEngine.serial
-  tsconfigCache := make(map[string]tsconfigPluginsResult, len(configs))
-  for _, siblingConfig := range configs {
-    siblingFiles := siblings[siblingConfig]
-    if len(siblingFiles) == 0 {
+) ([]*siblingLint, error) {
+  var lints []*siblingLint
+  var entryErr error
+  tsconfigCache := make(map[string]tsconfigPluginsResult, len(siblings))
+  for _, config := range slices.Sorted(maps.Keys(siblings)) {
+    if len(siblings[config]) == 0 {
       continue
     }
-    entry, enabled, err := resolveSiblingLintPluginWithCache(siblingConfig, consulted, tsconfigCache)
+    entry, enabled, err := resolveSiblingLintPluginWithCache(config, consulted, tsconfigCache)
     if err != nil {
-      return nil, nil, err
+      entryErr = err
+      break
     }
     if !enabled {
       // Sibling does not have @ttsc/lint enabled: skip linting its files
       // without applying consumer rules and without delegating it.
       if prog.siblingStates != nil {
-        delete(prog.siblingStates, siblingConfig)
+        delete(prog.siblingStates, config)
       }
       continue
     }
-    siblingDir := filepath.Dir(siblingConfig)
-    var rules RuleResolver
-    var sibEngine *Engine
-    var sibState *siblingLintState
+    lint := &siblingLint{config: config, files: siblings[config], entry: entry}
     if prog.siblingStates != nil {
-      sibState = prog.siblingStates[siblingConfig]
-      if sibState == nil {
-        sibState = &siblingLintState{}
-        prog.siblingStates[siblingConfig] = sibState
-      }
-      rules, sibEngine, err = sibState.acquireEngine(entry, siblingDir, siblingConfig, serial, consulted.Stat)
-    } else {
-      rules, err = loadRulesForEntry(entry, siblingDir, siblingConfig, false, consulted.Stat)
-      if err == nil {
-        sibEngine = NewEngineWithResolver(rules)
-        if cfgErr := sibEngine.ConfigError(); cfgErr != nil {
-          err = cfgErr
-        } else {
-          sibEngine.SetSerial(serial)
-          sibEngine.SetCurrentDirectory(siblingDir)
-        }
+      if lint.state = prog.siblingStates[config]; lint.state == nil {
+        lint.state = &siblingLintState{}
+        prog.siblingStates[config] = lint.state
       }
     }
+    lints = append(lints, lint)
+  }
+  errs := make([]error, len(lints))
+  var failed atomic.Bool
+  runWorkers(siblingConfigLoads, len(lints), func(i int) {
+    if failed.Load() {
+      return
+    }
+    lint := lints[i]
+    lint.rules, lint.generation, errs[i] = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat)
+    if errs[i] != nil {
+      lint.state.resetEngine()
+      failed.Store(true)
+    }
+  })
+  for i, err := range errs {
+    if err != nil {
+      return lints[:i], err
+    }
+  }
+  return lints, entryErr
+}
+
+// runWorkspaceLint lints the consumer's files and each reached sibling
+// workspace package's files directly on the consumer's single TypeScript-Go
+// Program. A sibling uses ONLY its own @ttsc/lint plugin configuration (never
+// its compilerOptions). A sibling requiring a Go contributor not compiled into
+// this binary falls back to WorkspaceConfigs delegation.
+//
+// All packages share one set of workers. Findings keep the consumer first and
+// the siblings in config path order.
+func runWorkspaceLint(
+  prog *program,
+  consumerEngine *Engine,
+  consumerFiles []*shimast.SourceFile,
+  workspace *workspaceProjects,
+  consulted *consultedWorkspaceInputs,
+  siblings map[string][]*shimast.SourceFile,
+) ([]*Finding, []string, error) {
+  lints, loadErr := loadSiblings(prog, consulted, siblings)
+  serial := consumerEngine.serial
+  linted := lints[:0]
+  for _, lint := range lints {
+    delegated, err := lint.prepare(prog, consulted, serial)
     if err != nil {
       return nil, nil, err
     }
-
-    // Record all sibling lint.config.* dependencies into both checkObservations
-    // (persistent cache proofs) and consultedWorkspaceInputs (watch invalidation).
-    prog.appendRuleConfigInputs(rules)
-    recordRuleConfigWorkspaceInputs(consulted, rules)
-
-    // Only delegate if this sibling requires a Go contributor not compiled
-    // into the current binary.
-    if missingCompiledContributor(rules, sibEngine) {
-      workspace.recordDelegated(siblingConfig)
+    if delegated {
+      workspace.recordDelegated(lint.config)
       continue
     }
-
-    // Ensure a checker is available if the sibling's Engine requires one.
-    if sibEngine.needsStandalone && prog.checker == nil {
-      if prog.borrowedChecker {
-        return nil, nil, errors.New("@ttsc/lint: the loaded Program has no checker")
-      }
-      if prog.tsProgram != nil {
-        prog.checker, _ = shimchecker.NewChecker(prog.tsProgram, nil)
-      }
-    } else if sibEngine.needsTypeChecker && prog.borrowedChecker && prog.checker == nil {
-      return nil, nil, errors.New("@ttsc/lint: the loaded Program has no checker")
-    }
-
-    // Lazily compute the Program's affected file set only when a sibling
-    // actually enables type-scoped rules (AST-only siblings pay zero graph cost).
-    affected := allFilesAffected()
-    if sibEngine.hasTypeScopedRules && prog.affectedFn != nil {
-      affected = prog.affectedFiles()
-    }
-
-    // Whole-sibling O(1) fast path when the sibling is completely unaffected.
-    if sibState != nil && sibState.canReuseWholeSibling(sibEngine, siblingFiles, affected) {
-      sibState.wholeHits.Add(1)
-      allFindings = append(allFindings, sibState.cachedFindings...)
-      addUnknown(sibState.cachedUnknown)
-      continue
-    }
-
-    physicalConfig := prog.resolvePhysicalPath(siblingConfig)
-    physicalDir := filepath.Dir(physicalConfig)
-    siblingIdentity := normalizeProjectIdentity(publicrule.ProjectIdentity{
-      InvocationCwd:       siblingDir,
-      LogicalConfigPath:   siblingConfig,
-      LogicalProjectRoot:  siblingDir,
-      PhysicalConfigPath:  physicalConfig,
-      PhysicalProjectRoot: physicalDir,
-    }, siblingDir, siblingConfig)
-
-    var sibFileCache *residentFileLintCache
-    if sibState != nil {
-      sibState.fileCache.prepare(sibEngine, siblingDir)
-      sibFileCache = &sibState.fileCache
-    }
-
-    siblingCycle := sibEngine.evaluateProject(siblingIdentity, siblingFiles, prog.checker, prog.projectInputReaders()...)
-    fileFindings := prog.runFileRulesFor(sibEngine, siblingFiles, siblingDir, siblingCycle.results, sibFileCache, affected)
-    projectFindings := siblingCycle.finalize()
-    sibFindings := make([]*Finding, 0, len(projectFindings)+len(fileFindings))
-    sibFindings = append(sibFindings, projectFindings...)
-    sibFindings = append(sibFindings, fileFindings...)
-
-    sibUnknown := sibEngine.UnknownRules()
-    if sibState != nil {
-      if !sibEngine.hasActiveProjectRules && !sibEngine.hasUncacheableRules && !hasEngineFailure(sibFindings) {
-        sibState.cachedEngine = sibEngine
-        sibState.cachedFiles = append([]*shimast.SourceFile(nil), siblingFiles...)
-        sibState.cachedFindings = append([]*Finding(nil), sibFindings...)
-        sibState.cachedUnknown = append([]string(nil), sibUnknown...)
-        sibState.cachedValid = true
-      } else {
-        sibState.clearWholeCache()
-      }
-    }
-
-    allFindings = append(allFindings, sibFindings...)
-    addUnknown(sibUnknown)
+    linted = append(linted, lint)
   }
-  sort.Strings(allUnknown)
-  return allFindings, allUnknown, nil
+  // Packages before the failing one report their own errors first.
+  if loadErr != nil {
+    return nil, nil, loadErr
+  }
+
+  consumer := prog.consumerRun(consumerEngine, consumerFiles)
+  runs := []*packageRun{consumer}
+  for _, lint := range linted {
+    if lint.run != nil {
+      runs = append(runs, lint.run)
+    }
+  }
+  prog.runPackages(runs)
+
+  findings := consumer.findings
+  unknown := make(map[string]struct{})
+  for _, lint := range linted {
+    lint.finish(prog.importTargetVersion())
+    findings = append(findings, lint.findings...)
+    for _, name := range lint.unknown {
+      unknown[name] = struct{}{}
+    }
+  }
+  return findings, slices.Sorted(maps.Keys(unknown)), nil
+}
+
+// prepare builds the package's engine and decides what the cycle must run. It
+// reports whether the package needs another lint binary.
+func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs, serial bool) (delegated bool, err error) {
+  siblingDir := filepath.Dir(l.config)
+  engine, err := l.state.acquireEngine(l.rules, l.generation, siblingDir, serial)
+  if err != nil {
+    return false, err
+  }
+
+  // Record all sibling lint.config.* dependencies into both checkObservations
+  // (persistent cache proofs) and consultedWorkspaceInputs (watch invalidation).
+  prog.appendRuleConfigInputs(l.rules)
+  recordRuleConfigWorkspaceInputs(consulted, l.rules)
+
+  // Only delegate if this sibling requires a Go contributor not compiled
+  // into the current binary.
+  if missingCompiledContributor(l.rules, engine) {
+    return true, nil
+  }
+
+  // Ensure a checker is available if the sibling's Engine requires one.
+  if engine.needsStandalone && prog.checker == nil {
+    if prog.borrowedChecker {
+      return false, errors.New("@ttsc/lint: the loaded Program has no checker")
+    }
+    if prog.tsProgram != nil {
+      prog.checker, _ = shimchecker.NewChecker(prog.tsProgram, nil)
+    }
+  } else if engine.needsTypeChecker && prog.borrowedChecker && prog.checker == nil {
+    return false, errors.New("@ttsc/lint: the loaded Program has no checker")
+  }
+
+  // Lazily compute the Program's affected file set only when a sibling
+  // actually enables type-scoped rules (AST-only siblings pay zero graph cost).
+  affected := allFilesAffected()
+  if engine.hasTypeScopedRules && prog.affectedFn != nil {
+    affected = prog.affectedFiles()
+  }
+
+  physicalConfig := prog.resolvePhysicalPath(l.config)
+  var results *projectResults
+  if l.state != nil {
+    results = &l.state.projectResults
+  }
+  evaluation := prog.projectEvaluation(normalizeProjectIdentity(publicrule.ProjectIdentity{
+    InvocationCwd:       siblingDir,
+    LogicalConfigPath:   l.config,
+    LogicalProjectRoot:  siblingDir,
+    PhysicalConfigPath:  physicalConfig,
+    PhysicalProjectRoot: filepath.Dir(physicalConfig),
+  }, siblingDir, l.config), l.files, results)
+
+  // Whole-sibling O(1) fast path when the sibling is completely unaffected.
+  standing := func() bool { return engine.standingProjectResults(evaluation) }
+  if l.state != nil && l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), standing) {
+    l.state.wholeHits.Add(1)
+    l.findings = l.state.cachedFindings
+    l.unknown = l.state.cachedUnknown
+    return false, nil
+  }
+
+  l.run = &packageRun{
+    engine:           engine,
+    files:            l.files,
+    evaluation:       evaluation,
+    currentDirectory: siblingDir,
+    affected:         affected,
+  }
+  if l.state != nil {
+    l.state.fileCache.prepare(engine, siblingDir)
+    l.run.cache = &l.state.fileCache
+  }
+  return false, nil
+}
+
+// finish takes over the findings of the package's run and keeps them for the
+// next cycle when they depend on its files alone.
+func (l *siblingLint) finish(targets uint64) {
+  if l.run == nil {
+    return
+  }
+  engine := l.run.engine
+  l.findings, l.unknown = l.run.findings, engine.UnknownRules()
+  if l.state == nil {
+    return
+  }
+  if engine.hasUncacheableRules || !l.state.projectResults.keeps(engine) || l.run.unwatched || hasEngineFailure(l.findings) {
+    l.state.clearWholeCache()
+    return
+  }
+  l.state.cachedEngine = engine
+  l.state.cachedFiles = slices.Clone(l.files)
+  l.state.cachedFindings = slices.Clone(l.findings)
+  l.state.cachedUnknown = slices.Clone(l.unknown)
+  l.state.cachedValid = true
+  l.state.cachedTargets = targets
 }
 
 func hasEngineFailure(findings []*Finding) bool {

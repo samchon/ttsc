@@ -54,6 +54,24 @@ type LoadedProgramCheckObservations struct {
   InputProofFailures map[string]string
 }
 
+// LoadedProgramHistory answers what moved since the state's previous check. Each
+// nil function means that its answer is unknown.
+//
+// @evidence contracts/common.md#principled-implementation Both answers come from the owner of the generation, which applied the edits and ran the diagnostic pass.
+// @evidence contracts/common.md#clear-and-simple-design Two functions let the check ask only for what a rule needs.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown answer repeats the work; it never counts as unchanged.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the period each answer covers and the meaning of its absence.
+// @evidence contracts/portability.md#os-neutral-implementation Changed paths are native absolute paths, as the launcher's watcher spelled them.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type declares no processing.
+// @evidence contracts/performance.md#reuse-equivalent-work The answers let the check keep its type-aware findings and its workspace ownership index.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns what the functions close over.
+type LoadedProgramHistory struct {
+  // Declarations answers from the diagnostic pass the caller already ran.
+  Declarations DeclarationHistory
+  // Changes returns the paths that changed on disk, and whether it names all.
+  Changes func() (changed []string, complete bool)
+}
+
 // LoadedProgramCheckState belongs to one resident check registration. Its
 // zero value is ready for serial use. The owner discards it with its Program.
 //
@@ -67,6 +85,10 @@ type LoadedProgramCheckObservations struct {
 // @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
+  ownership        workspaceOwnership
+  importTargets    *importTargets
+  projectResults   projectResults
+  physicalPaths    *physicalPaths
   rules            residentRuleCache
   engine           *Engine
   engineGeneration uint64
@@ -78,7 +100,17 @@ type LoadedProgramCheckState struct {
   sourceCount      int
   siblings         map[string]*siblingLintState
   graph            *residentProgramGraph
-  lastParsed       *tsoptions.ParsedCommandLine
+  environment      *typeEnvironment
+}
+
+// followChanges applies the changes reported since the previous check to what
+// the state keeps beside the Program's own files.
+func (s *LoadedProgramCheckState) followChanges(complete bool, changed []string) {
+  s.ownership.follow(complete, changed)
+  s.projectResults.follow(complete, changed)
+  for _, sibling := range s.siblings {
+    sibling.projectResults.follow(complete, changed)
+  }
 }
 
 func (s *LoadedProgramCheckState) clearResidentLintState() {
@@ -92,7 +124,7 @@ func (s *LoadedProgramCheckState) clearResidentLintState() {
   if s.graph != nil {
     s.graph.reset()
   }
-  s.lastParsed = nil
+  s.environment = nil
 }
 
 func (s *LoadedProgramCheckState) invalidateTypeState() {
@@ -105,7 +137,29 @@ func (s *LoadedProgramCheckState) invalidateTypeState() {
   }
 }
 
-func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine, structureReused bool) {
+// admitTypeEnvironment withdraws every type-scoped result when prog was loaded
+// with other compiler options. Every other difference between two generations
+// is a file, a resolution or a module format, which the graph compares.
+func (s *LoadedProgramCheckState) admitTypeEnvironment(prog *program) {
+  next := typeEnvironmentOf(prog)
+  if s.environment != nil && !s.environment.equal(next) {
+    s.invalidateTypeState()
+  }
+  s.environment = next
+}
+
+// dropAffectedTypeFindings invalidates the stored type-scoped results an edit
+// reaches. The graph already describes the new generation, so a file this cycle
+// does not get to, as after another package's config error, must not keep a
+// result from the old one.
+func (s *LoadedProgramCheckState) dropAffectedTypeFindings(affected affectedFileSet) {
+  s.fileCache.invalidateAffectedTypeFindings(affected)
+  for _, sibling := range s.siblings {
+    sibling.invalidateAffectedTypeFindings(affected)
+  }
+}
+
+func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine, declarations DeclarationHistory) {
   if s.discovery == nil {
     s.discovery = &pnpmDiscovery{}
   }
@@ -116,14 +170,29 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
     s.graph = &residentProgramGraph{}
   }
   prog.discovery = s.discovery
+  prog.ownership = &s.ownership
+  if s.importTargets == nil {
+    s.importTargets = newImportTargets()
+  } else {
+    s.importTargets.refresh(physicalPathWorkers())
+  }
+  prog.importTargets = s.importTargets
+  prog.projectResults = &s.projectResults
   prog.siblingStates = s.siblings
   prog.reachedSiblings = nil
   s.fileCache.prepare(engine, prog.cwd)
   prog.fileCache = &s.fileCache
   prog.affectedComputed = false
   prog.affected = affectedFileSet{}
+  s.admitTypeEnvironment(prog)
   prog.affectedFn = func() affectedFileSet {
-    return s.graph.update(prog.tsProgram, structureReused)
+    affected := s.graph.update(programGeneration{
+      program:           prog.tsProgram,
+      movedDeclarations: declarations,
+      checker:           prog.checkerForFile,
+    })
+    s.dropAffectedTypeFindings(affected)
+    return affected
   }
 }
 
@@ -172,6 +241,18 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
   }
   prog.fileCache = nil
   prog.discovery = nil
+  prog.ownership = nil
+  prog.importTargets = nil
+  prog.projectResults = nil
+  clear(s.importTargets.listings)
+  if s.importTargets.crowded() {
+    live := map[*importTarget]struct{}{}
+    s.fileCache.collectTargets(live)
+    for _, sibling := range s.siblings {
+      sibling.fileCache.collectTargets(live)
+    }
+    s.importTargets.sweep(live)
+  }
   prog.siblingStates = nil
   prog.reachedSiblings = nil
   prog.affectedFn = nil
@@ -183,6 +264,8 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // The supplied checker belongs to native and is exclusively available for
 // these synchronous rules. The caller has already checked compiler options
 // and project identity and provides the same argv as the lint check command.
+// history says what moved since the previous call; without it every edited file
+// counts as changed for its importers, and workspace ownership is probed again.
 //
 // @evidence contracts/common.md#principled-implementation Rule loading and workspace scoping use the same code as ordinary lint. Checker queries stay on one borrowed lease and no compiler load or diagnostic pass runs here.
 // @evidence contracts/common.md#clear-and-simple-design The borrowed value enters the existing lint cycle while the host retains compiler and result ownership.
@@ -192,7 +275,7 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
 // @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated consumer and sibling engines, pure AST and unaffected type-scoped file results, whole-sibling results and workspace membership without extending the lease.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A fresh input reader records only the current call; unreached sibling states and dropped SourceFiles are pruned on return. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
-func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string) (LoadedProgramCheck, error) {
+func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string, history LoadedProgramHistory) (LoadedProgramCheck, error) {
   opts, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
   if err != nil {
     return LoadedProgramCheck{}, err
@@ -215,13 +298,14 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
   }
   prog.recordRuleConfigInputs(engine.config)
-  if s.lastParsed != nil && s.lastParsed != parsed {
-    // A new ParsedCommandLine may carry different CompilerOptions; keep
-    // pure-AST entries warm while refreshing type-scoped findings.
-    s.invalidateTypeState()
+  var changed []string
+  complete := false
+  if history.Changes != nil {
+    changed, complete = history.Changes()
   }
-  s.lastParsed = parsed
-  s.prepareLintCycle(prog, engine, false)
+  s.followChanges(complete, changed)
+  prog.physicalPaths = s.followPhysicalPaths(complete, changed)
+  s.prepareLintCycle(prog, engine, history.Declarations)
   defer s.finishLintCycle(prog)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
   return LoadedProgramCheck{
@@ -232,6 +316,28 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     WorkspaceInputs:  prog.workspaceInputs,
     Observations:     prog.loadedProgramCheckObservations(),
   }, err
+}
+
+// followPhysicalPaths returns the path index the borrowed generations share.
+// Only a report that names edited source files alone keeps its answers; after
+// any other one, the first use confirms each directory again.
+func (s *LoadedProgramCheckState) followPhysicalPaths(complete bool, changed []string) *physicalPaths {
+  if s.physicalPaths == nil {
+    s.physicalPaths = newPhysicalPaths()
+    return s.physicalPaths
+  }
+  for _, location := range changed {
+    path, ok := residentCheckPath(location)
+    // A name in a directory the index does not know can spell a known one.
+    if complete = complete && ok && isLintSourceFileName(path) && s.physicalPaths.directories[filepath.Dir(path)] != nil; !complete {
+      break
+    }
+    s.physicalPaths.forget(path)
+  }
+  if !complete {
+    s.physicalPaths.advance()
+  }
+  return s.physicalPaths
 }
 
 // loadedProgramCheckObservations projects the rule reader's observations.

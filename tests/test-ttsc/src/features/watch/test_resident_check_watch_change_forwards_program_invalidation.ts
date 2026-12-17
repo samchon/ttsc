@@ -16,10 +16,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Normalize relative aliases into independently specified wire paths.
  * 3. Exercise each reload trigger and prove draining starts a fresh batch.
  * 4. Keep a delegated project's change alone only while no root event joins.
+ * 5. Certify a batch only while every event named its path and no watcher failed.
  *
  * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
  * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.
- * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
+ * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event and after a watcher failure, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
  * @evidence contracts/testing.md#execution-ownership This matching src/features/watch entry calls the actual accumulator and wire adapter directly. Independent scenario failures aggregate; no topology, CLI scheduler, sidecar, native artifact build or consumer installation executes.
  */
 export const test_resident_check_watch_change_forwards_program_invalidation =
@@ -45,11 +46,13 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
         invalidate: true,
         changed: [json, markdown].sort(),
         external: [json, markdown].sort(),
+        complete: true,
       });
       assert.deepEqual(residentCheckRequest(topologyChange, root), {
         invalidate: true,
         changed: [json, markdown].sort(),
         external: [json, markdown].sort(),
+        complete: true,
       });
       assert.deepEqual(
         pending.take(),
@@ -60,7 +63,7 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
       pending.push({ kind: "project", path: json });
       assert.deepEqual(
         residentCheckRequest(pending.take(), root),
-        { changed: [json], external: [json] },
+        { changed: [json], external: [json], complete: true },
         "content-only JSON edits must remain warm external updates",
       );
 
@@ -94,14 +97,21 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
       batch.push({ kind: "compiler", path: markdown });
       batch.push({ kind: "compiler", path: json });
       batch.push({ kind: "compiler", path: json });
-      assert.deepEqual(batch.take(), { changed: [json, markdown] });
+      assert.deepEqual(batch.take(), {
+        changed: [json, markdown],
+        complete: true,
+      });
       batch.push({ kind: "compiler", path: json });
       batch.push({ kind: "project", path: json });
       batch.push({ kind: "project", path: json });
-      assert.deepEqual(batch.take(), { changed: [json], external: [json] });
+      assert.deepEqual(batch.take(), {
+        changed: [json],
+        external: [json],
+        complete: true,
+      });
       assert.deepEqual(batch.take(), {});
       batch.push({ kind: "compiler", path: markdown });
-      assert.deepEqual(batch.take(), { changed: [markdown] });
+      assert.deepEqual(batch.take(), { changed: [markdown], complete: true });
     });
 
     check("a delegated project's change stands alone", () => {
@@ -112,7 +122,7 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
       assert.deepEqual(batch.take(), {});
       batch.pushDelegated();
       batch.push({ kind: "compiler", path: json });
-      assert.deepEqual(batch.take(), { changed: [json] });
+      assert.deepEqual(batch.take(), { changed: [json], complete: true });
       batch.push(undefined);
       batch.pushDelegated();
       assert.deepEqual(batch.take(), {});
@@ -135,8 +145,30 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
         assert.deepEqual(batch.take(), {
           changed: [markdown],
           external: [markdown],
+          complete: true,
         });
       });
+
+    check("only fully named batches of a working watch are complete", () => {
+      const batch = new PendingResidentCheckWatchChanges();
+      batch.push({ kind: "compiler", path: json });
+      batch.push(undefined);
+      assert.deepEqual(batch.take(), { changed: [json] });
+      batch.push({ kind: "project" });
+      batch.push({ kind: "compiler", path: json });
+      assert.deepEqual(batch.take(), { changed: [json] });
+      batch.push({ kind: "compiler", path: json });
+      assert.deepEqual(batch.take(), { changed: [json], complete: true });
+      batch.lose();
+      for (let cycle = 0; cycle < 2; ++cycle) {
+        batch.push({ kind: "compiler", path: json });
+        assert.deepEqual(
+          batch.take(),
+          { changed: [json] },
+          "a failed watcher may stay silent for good",
+        );
+      }
+    });
 
     check("wire alias normalization and input preservation", () => {
       const changed = [

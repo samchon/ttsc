@@ -202,6 +202,7 @@ export class WorkspaceProjectWatch {
           } catch (error) {
             if (this.closed) return;
             unit.dirty = true;
+            unit.pending.lose();
             unit.pending.push(undefined, true);
             this.callbacks.onError(config, error);
           }
@@ -239,6 +240,7 @@ export class WorkspaceProjectWatch {
         // edits (including config edits) may have landed while unwatched, so
         // an empty resident delta must not reuse a stale Program.
         unit.dirty = true;
+        unit.pending.lose();
         unit.pending.push(undefined, true);
         this.callbacks.onError(config, error);
       }
@@ -446,6 +448,7 @@ export class WorkspaceProjectWatch {
       unit.listed = true;
       return "watched";
     } catch (error) {
+      unit.pending.lose();
       if (!this.closed) this.callbacks.onError(config, error);
       return "refused";
     }
@@ -667,11 +670,16 @@ export class WorkspaceProjectWatch {
 
   private topologyCallbacks(unit: Unit): WatchTopologyWorkerProtocol.Callbacks {
     return {
-      onError: (location, error) => this.callbacks.onError(location, error),
+      onError: (location, error) => {
+        unit.pending.lose();
+        this.callbacks.onError(location, error);
+      },
       onFailure: (error) => this.callbacks.onFailure(error),
       onInputChange: (change) => this.changed(unit, change, false),
-      onProjectInputWatchUnavailable: (roots) =>
-        this.callbacks.onProjectInputWatchUnavailable?.(roots),
+      onProjectInputWatchUnavailable: (roots) => {
+        unit.pending.lose();
+        this.callbacks.onProjectInputWatchUnavailable?.(roots);
+      },
       onTopologyChange: () => this.changed(unit, undefined, true),
     };
   }

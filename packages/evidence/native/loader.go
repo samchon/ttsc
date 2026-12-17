@@ -21,6 +21,10 @@ import (
 // that symbol is precisely the one an obligation needs to name — an evidence
 // graph exists to report the operation the frontend never called.
 type typeScriptLoader struct {
+  // physical answers a Program source's link-free path; nil asks the disk.
+  physical func(fileName string) (string, bool)
+  // modules records what the loader took from the Program.
+  modules           *loadedModules
   inputs            evidenceInputReader
   boundary          *populationBase
   root              string
@@ -57,6 +61,7 @@ func newTypeScriptLoaderWithSources(
   readers ...evidenceInputReader,
 ) *typeScriptLoader {
   return &typeScriptLoader{
+    modules:          &loadedModules{},
     inputs:           inputReader(readers),
     root:             strings.ReplaceAll(root, "\\", "/"),
     rawProgram:       program,
@@ -91,6 +96,7 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
     return
   }
   loader.programIndexed = true
+  loader.modules.indexed = true
   loader.ensureIdentityRoot()
   keys := make([]string, 0, len(loader.rawProgram))
   for key := range loader.rawProgram {
@@ -242,6 +248,14 @@ func (loader *typeScriptLoader) exists(relative string) bool {
 // Mixing them can mistake a sibling of a linked root for a different sibling
 // of the physical project. Identity lookup still recovers its editor snapshot.
 func (loader *typeScriptLoader) programInventory(module string) *artifactInventory {
+  inventory := loader.findProgramInventory(module)
+  if inventory != nil {
+    loader.modules.record(inventory, typeScriptModuleAddress(inventory.Path, inventory.Address))
+  }
+  return inventory
+}
+
+func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInventory {
   loader.ensureProgramIndexed()
   if inventory := loader.program[module]; inventory != nil {
     return inventory
@@ -376,6 +390,11 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
 // link component per file.
 func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   cleaned := filepath.Clean(absolute)
+  if loader.physical != nil {
+    if resolved, ok := loader.physical(filepath.ToSlash(cleaned)); ok {
+      return resolved, true
+    }
+  }
   dir := filepath.Dir(cleaned)
   if dir == cleaned {
     return physicalTypeScriptPath(cleaned, loader.inputs)

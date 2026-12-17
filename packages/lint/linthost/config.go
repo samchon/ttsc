@@ -1062,6 +1062,31 @@ func (s *ConfigStore) resolveRulesShared(fileName string, memo *cycleMemo) (Reso
   return folded.resolved, folded.hasEnabled
 }
 
+// globallyIgnored reports whether an ignore-only entry of the config matches
+// fileName. A resolver without entries answers with its complete resolution.
+func globallyIgnored(resolver RuleResolver, fileName string, memo *cycleMemo) bool {
+  if bound, ok := resolver.(boundProjectRuleResolver); ok {
+    resolver = bound.RuleResolver
+  }
+  if resolver == nil {
+    return false
+  }
+  store, ok := resolver.(*ConfigStore)
+  if !ok {
+    return resolver.ResolveRules(fileName).Ignored
+  }
+  if store == nil {
+    return false
+  }
+  matchCtx := configMatchContext{fileName: fileName, memo: memo}
+  for _, entry := range store.entries {
+    if entry.IgnoreOnly && entry.matchesIgnoresWith(fileName, &matchCtx) {
+      return true
+    }
+  }
+  return false
+}
+
 func (s *ConfigStore) foldMatchedEntries(matched []int, hasEntries bool) foldedRuleConfig {
   if len(matched) == 0 {
     return foldedRuleConfig{
@@ -2374,7 +2399,6 @@ func loadCachedConfigEvaluationWithPolicy(
     kind += "\x00" + cacheNamespace
   }
   key := configCacheKey(kind, abs, content)
-
   configEvalCacheMu.Lock()
   cached, ok := configEvalCache[key]
   configEvalCacheMu.Unlock()
@@ -6441,8 +6465,8 @@ func (c *configMatchContext) resolveFile(fileName string) string {
     file = abs
   }
   var resolved string
-  if current && c.memo != nil {
-    resolved = c.memo.freshPhysicalPaths[file]
+  if current && c.memo != nil && c.memo.freshPhysicalPaths != nil {
+    resolved, _ = c.memo.freshPhysicalPaths.known(file)
   }
   if resolved == "" {
     resolved = realProjectPath(file)

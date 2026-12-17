@@ -502,7 +502,11 @@ func runProject(opts *subcommandOpts) (code int) {
 
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, opts.workspaceProjects, prog.inputReader)
   if err != nil {
+    // Only lint failed; the collected TypeScript batch is still complete.
     fmt.Fprintln(opts.stderr, err)
+    opts.diagnosticReport.Report(opts.stderr, func(w io.Writer) {
+      shimdw.FormatMixedDiagnostics(w, astDiags, nil, opts.cwd)
+    })
     return 2
   }
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
@@ -968,7 +972,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
 
 func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
   prog.workspaceUnknownRules = nil
-  prog.cycleMemo = &cycleMemo{}
+  prog.cycleMemo = &cycleMemo{targets: prog.importTargets}
   defer func() { prog.cycleMemo = nil }()
   if !delegateWorkspace {
     return prog.runLintCycle(engine), nil
@@ -981,7 +985,7 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   partition := prog.partitionWorkspaceLintSources(func(physical string, caseSensitive bool) (string, bool) {
     if consulted == nil {
       consulted = newConsultedWorkspaceInputs(reader)
-      workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted, prog.discovery)
+      workspace, err = prog.ownership.acquire(prog.identity.LogicalConfigPath, consulted, prog.discovery)
     }
     return workspace.assignImplicitSource(physical, caseSensitive)
   })
@@ -995,26 +999,19 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
       prog.reachedSiblings[config] = struct{}{}
     }
   }
-  findings := prog.runCycleOver(engine, partition.consumer)
-  if len(partition.siblings) > 0 {
-    sibFindings, sibUnknown, sibErr := runSiblingWorkspaceLint(
-      prog,
-      engine,
-      workspace,
-      consulted,
-      partition.siblings,
-    )
+  if len(partition.siblings) == 0 {
+    findings := prog.runCycleOver(engine, partition.consumer)
     prog.workspaceInputs = consulted.snapshot()
-    if sibErr != nil {
-      return nil, sibErr
-    }
     prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
-    prog.workspaceUnknownRules = sibUnknown
-    findings = append(findings, sibFindings...)
     return findings, nil
   }
+  findings, unknown, err := runWorkspaceLint(prog, engine, partition.consumer, workspace, consulted, partition.siblings)
   prog.workspaceInputs = consulted.snapshot()
+  if err != nil {
+    return nil, err
+  }
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+  prog.workspaceUnknownRules = unknown
   return findings, nil
 }
 

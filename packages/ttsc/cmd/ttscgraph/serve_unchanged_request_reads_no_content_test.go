@@ -8,6 +8,7 @@ import (
   "testing"
   "time"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -132,7 +133,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   mutex.Unlock()
   complete(serveModeIncremental)
   source := compiler.Program().SourceFile(entry)
-  if source == nil || sourceInputText(source) != first {
+  if source == nil || shimast.SourceFileInputText(source) != first {
     t.Fatal("the first edited overlay was not retained through capture")
   }
   if reads[filepath.Base(entry)] != 2 {
@@ -146,7 +147,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   settle()
   complete(serveModeIncremental)
   source = compiler.Program().SourceFile(entry)
-  if source == nil || sourceInputText(source) != second {
+  if source == nil || shimast.SourceFileInputText(source) != second {
     t.Fatal("the next snapshot did not apply the second edit")
   }
   request(serveModeUnchanged)

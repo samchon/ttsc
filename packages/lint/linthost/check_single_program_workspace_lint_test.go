@@ -257,7 +257,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     var borrowedState LoadedProgramCheckState
     borrowed, err := borrowedState.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, osvfs.FS(), []string{
       "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
-    })
+    }, LoadedProgramHistory{})
     if err != nil {
       t.Fatalf("CheckLoadedProgram: %v", err)
     }

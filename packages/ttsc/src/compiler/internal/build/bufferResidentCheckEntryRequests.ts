@@ -6,6 +6,7 @@ import type { ResidentCheckEntryPlan } from "./ResidentCheckEntryPlan";
  * Duplicate entries may share a sidecar while still needing independent
  * delivery; an earlier failure must not consume a later entry's pending edits.
  * Existing path sets are merged and invalidation is sticky until consumption.
+ * The merged request certifies its changes only if both requests did.
  *
  * @evidence contracts/common.md#principled-implementation Entry-indexed buffers preserve delivery to every configured check even when process keys coincide; set union and boolean OR retain all pending changes.
  * @evidence contracts/common.md#clear-and-simple-design The outer loop selects resident entries and one private merger owns canonical request construction; process sharing remains separate from delivery ownership.
@@ -47,6 +48,10 @@ function mergeResidentCheckRequests(
     ...(external.length === 0 ? {} : { external }),
     ...(previous?.invalidate === true || current.invalidate === true
       ? { invalidate: true }
+      : {}),
+    ...((previous === undefined || previous.complete === true) &&
+    current.complete === true
+      ? { complete: true as const }
       : {}),
   };
 }

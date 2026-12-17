@@ -19,7 +19,7 @@ import (
  *     and paths, the edited file rescans, per-project retirement still drops
  *     stale entries, and the project cap evicts the oldest project.
  *
- * @evidence contracts/testing.md#behavioral-verification newTypeScriptInventoryCacheWithLimit drives beginProjectCycle, scanForProject, storeSourcePath and lookupSourcePath across five interleaved project roots; unchanged files across all five projects must return identical *artifactInventory pointers and cached source paths on cycle two, the edited file in project one must return a new inventory with its updated unit, retiring project one twice must drop only project one's entry, and inserting a third project into a limit-two cache must evict the least-recently-used project.
+ * @evidence contracts/testing.md#behavioral-verification newTypeScriptInventoryCacheWithLimit drives beginProjectCycle and scanForProject across five interleaved project roots; unchanged files across all five projects must return identical *artifactInventory pointers on cycle two, the edited file in project one must return a new inventory with its updated unit, retiring project one twice must drop only project one's entry, and inserting a third project into a limit-two cache must evict the least-recently-used project.
  * @evidence contracts/testing.md#independent-expectations Per-project isolation and two-generation retention are derived from the single-Program multi-project workspace contract: sibling projects must not evict each other during round-robin cycles while edited files and stale entries within a project must still invalidate and retire.
  * @evidence contracts/testing.md#distinguishing-cases Five interleaved projects (exceeding two global generations) separate per-project buckets from a global two-generation cache; an edited file distinguishes pointer-bound invalidation from stale reuse; two idle retirements on one project plus a limit-two LRU check verify bounded retention.
  * @evidence contracts/testing.md#execution-ownership TestInventoryCachePreservesInterleavedProjects is a Go unit entry in packages/evidence/native; it parses in-memory TypeScript sources through the shim parser and exercises typeScriptInventoryCache directly with no filesystem or product host.
@@ -43,34 +43,23 @@ func TestInventoryCachePreservesInterleavedProjects(t *testing.T) {
   cache.beginProjectCycle(projects[0])
   humanKeepFirst := cache.scanForProject(projects[0], keepAddr, humanKeep)
   humanEditFirst := cache.scanForProject(projects[0], editAddr, humanEditBefore)
-  cache.storeSourcePath(projects[0], humanKeep, "/ws/human/src", "/ws/human/src", "/ws/human/src/keep.ts")
 
   cache.beginProjectCycle(projects[1])
   renderFirst := cache.scanForProject(projects[1], mainAddr, renderFile)
-  cache.storeSourcePath(projects[1], renderFile, "/ws/render/src", "/ws/render/src", "/ws/render/src/main.ts")
 
   cache.beginProjectCycle(projects[2])
   ingestFirst := cache.scanForProject(projects[2], mainAddr, ingestFile)
-  cache.storeSourcePath(projects[2], ingestFile, "/ws/ingest/src", "/ws/ingest/src", "/ws/ingest/src/main.ts")
 
   cache.beginProjectCycle(projects[3])
   engineFirst := cache.scanForProject(projects[3], mainAddr, engineFile)
-  cache.storeSourcePath(projects[3], engineFile, "/ws/engine/src", "/ws/engine/src", "/ws/engine/src/main.ts")
 
   cache.beginProjectCycle(projects[4])
   ifaceFirst := cache.scanForProject(projects[4], mainAddr, ifaceFile)
-  cache.storeSourcePath(projects[4], ifaceFile, "/ws/interface/src", "/ws/interface/src", "/ws/interface/src/main.ts")
 
   // Cycle 2: edit one file in human, then check all five projects again.
   cache.beginProjectCycle(projects[0])
   if got := cache.scanForProject(projects[0], keepAddr, humanKeep); got != humanKeepFirst {
     t.Fatal("human unchanged file missed after four sibling projects ran")
-  }
-  if resolved, hit := cache.lookupSourcePath(projects[0], humanKeep, "/ws/human/src", "/ws/human/src"); !hit || resolved != "/ws/human/src/keep.ts" {
-    t.Fatalf("human unchanged source path missed: hit=%v resolved=%q", hit, resolved)
-  }
-  if _, hit := cache.lookupSourcePath(projects[0], humanKeep, "/ws/human/src", "/ws/human/retargeted"); hit {
-    t.Fatal("source path hit despite changed physical directory")
   }
   humanEditSecond := cache.scanForProject(projects[0], editAddr, humanEditAfter)
   if humanEditSecond == humanEditFirst {
@@ -83,9 +72,6 @@ func TestInventoryCachePreservesInterleavedProjects(t *testing.T) {
   cache.beginProjectCycle(projects[1])
   if got := cache.scanForProject(projects[1], mainAddr, renderFile); got != renderFirst {
     t.Fatal("render unchanged file missed after sibling project cycles")
-  }
-  if resolved, hit := cache.lookupSourcePath(projects[1], renderFile, "/ws/render/src", "/ws/render/src"); !hit || resolved != "/ws/render/src/main.ts" {
-    t.Fatalf("render cached source path missed: hit=%v resolved=%q", hit, resolved)
   }
 
   cache.beginProjectCycle(projects[2])

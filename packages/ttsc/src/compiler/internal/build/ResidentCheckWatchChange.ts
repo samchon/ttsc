@@ -7,7 +7,8 @@
  * Known source paths can update a warm Program incrementally. A declared
  * external path outside that Program remains data-only; an unknown undeclared
  * path invalidates the Program. An empty change requests another check without
- * reporting an edit; it does not certify unchanged files. A `delegated` change
+ * reporting an edit; it does not certify unchanged files. A `complete` change
+ * certifies that nothing but the named paths changed. A `delegated` change
  * does: only a delegated workspace project's own inputs moved, and nothing the
  * root project reads did.
  *
@@ -32,6 +33,9 @@ export type ResidentCheckWatchChange = {
 
   /** Subset of changed paths declared by ProjectRules as external inputs. */
   external?: readonly string[];
+
+  /** The changed paths are every change since the prior cycle. */
+  complete?: true;
 
   /**
    * Only a delegated workspace project changed; never set beside another field.

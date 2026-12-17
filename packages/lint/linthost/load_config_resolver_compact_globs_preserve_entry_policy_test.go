@@ -72,7 +72,7 @@ func TestLoadConfigResolverCompactGlobsPreserveEntryPolicy(t *testing.T) {
   local := parseTSFile(t, filepath.Join(root, "src", "local", "main.ts"), "export {};\n")
   ignored := parseTSFile(t, filepath.Join(root, "generated", "unit.ts"), "export {};\n")
   engine := NewEngineWithResolver(resolver)
-  sources := engine.projectSources([]*shimast.SourceFile{main, nil, local, ignored})
+  sources := engine.projectSources([]*shimast.SourceFile{main, nil, local, ignored}, nil)
   if len(sources) != 2 || sources[0] != main || sources[1] != local {
     t.Errorf("global ignores alone must filter project sources: %+v", sources)
   }
