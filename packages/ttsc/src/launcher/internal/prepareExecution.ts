@@ -32,6 +32,7 @@ import { systemRuntimeRunCanChange } from "./runtime/systemRuntimeRunCanChange";
 import { systemRuntimeRunTree } from "./runtime/systemRuntimeRunTree";
 import { withRuntimeDirectoryLock } from "./runtime/withRuntimeDirectoryLock";
 import { runtimeCompilerArgs } from "./runtimeCompilerArgs";
+import { runtimeDependencyArgs } from "./runtimeDependencyArgs";
 import { runtimeEmitProfile } from "./runtimeEmitProfile";
 
 /**
@@ -56,9 +57,9 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * @evidence contracts/common.md#clear-and-simple-design Context creation, project compilation, entry fallback and output selection have distinct helpers. After a context returns, one failure boundary attempts cleanup without replacing the original error; construction owns earlier acquisition failures.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or malformed provenance cannot authorize emitted bytes. An empty inventoried build serves nothing and selects the excluded-entry build, which inherits actual project settings and proves its own output rather than stripping source or fabricating an empty ledger.
  * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs explain discovery, cleanup and mandatory producer provenance; result members distinguish relative output-list paths from absolute output-to-source records without property acknowledgments.
- * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; the private output layout encodes distinct volume roots through native path operations rather than shell commands, and creates no link to or copy of a user file.
+ * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; ordinary output paths encode the volume root. The optional shared layout matches dependency depth below a private run. Neither layout links or copies user files.
  * @evidence contracts/performance.md#efficient-algorithms Delegated config discovery, effective-options preparation and compilation precede native output inventory and provenance-shape inspection. Each nonempty entry lookup builds an EmitOwnershipIndex with record/path/identity costs; an empty inventory or unowned entry selects the additional checked build. No user file is linked or copied into the private layout, so preparation adds no per-entry work over the project's own directories.
- * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation and recomputes the context profile.
+ * @evidence contracts/performance.md#reuse-equivalent-work The experimental plugin-free noCheck entry requests the dependency emit policy and still requires a successful result. A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation and recomputes the context profile.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A returned context owns one claimed generation at the resolved cache coordinate. Later failures attempt relinquishment and recursive removal under its cooperative lock; cleanup errors are swallowed to preserve the initiating failure and can retain storage. Success transfers cleanupDir and runtimeCacheDir to the caller, while delegated compilers, identity contexts and construction failures retain their own lifecycle responsibilities.
  */
 export function prepareExecution(
@@ -483,12 +484,29 @@ function createProjectContext(
     options.binary,
     effectiveOptions,
   );
-  const runtimePassthrough = runtimeCompilerArgs(
+  // #2127. Only the exact plugin-free noCheck request has no other
+  // forwarded options. The dependency producer supplies noCheck itself.
+  const persist =
+    options.runtimeCache !== false &&
+    env.TTSX_DISABLE_CACHE !== "1" &&
+    env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1";
+  const shareDependency =
+    persist &&
+    SidecarEnvironment.read(env, "TTSX_EXPERIMENTAL_SHARED_EMIT") === "1" &&
+    options.plugins === false &&
+    options.passthrough?.length === 1 &&
+    options.passthrough[0] === "--noCheck" &&
+    options.binary === undefined &&
+    effectiveOptions !== null;
+  const lowered = runtimeCompilerArgs(
     project,
-    options.passthrough,
+    shareDependency ? [] : options.passthrough,
     options.binary,
     effectiveOptions,
   );
+  const runtimePassthrough = shareDependency
+    ? runtimeDependencyArgs(lowered)
+    : lowered;
   const systemCache =
     cacheDirSpelling === undefined
       ? claimSystemRuntimeCacheDirectory(
@@ -515,12 +533,17 @@ function createProjectContext(
     systemCache?.processDir ??
     claimRuntimeProjectDirectory(cacheDir, runtimeCacheKey);
   const virtualRoot = path.join(processDir, "fs");
-  const emitDir = virtualPath(
-    virtualRoot,
-    project.compilerOptions.outDir || runtimeRootDir,
-  );
+  // Match deps/<key>/gen-<id> below the run directory. The cache still
+  // checks the actual relative path used by the compiler for source maps.
+  const emitDir = shareDependency
+    ? path.join(virtualRoot, "project", "emit")
+    : virtualPath(
+        virtualRoot,
+        project.compilerOptions.outDir || runtimeRootDir,
+      );
   return {
     project,
+    shareDependency,
     // Lowered argv is build input, not authority for another effective-options
     // or completed-emit provenance observation. The reader remains call-local.
     runtimePassthrough,
@@ -535,15 +558,9 @@ function createProjectContext(
       explicitCacheDir !== undefined || cacheDirSpelling === undefined
         ? cacheDir
         : undefined,
-    runtimeBuildCacheDir:
-      options.runtimeCache === false ||
-      env.TTSX_DISABLE_CACHE === "1" ||
-      env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
-        ? undefined
-        : path.join(
-            cacheRoot,
-            SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME,
-          ),
+    runtimeBuildCacheDir: persist
+      ? path.join(cacheRoot, SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME)
+      : undefined,
     orphanCacheDir: path.join(
       cacheRoot,
       SourceBuildCacheLayout.ORPHAN_CACHE_DIRNAME,
@@ -706,6 +723,7 @@ function buildProject(
     // the user's tree.
     isolateOutputsTo: context.emitDir,
     passthrough: context.runtimePassthrough,
+    skipDiagnosticsCheck: context.shareDependency,
     // `context.emitDir` is ttsx's own temp directory, not an output the project
     // asked for. A private ordinary volume-root layout permits the full input
     // graph without adding config-directory containment to a check-only
