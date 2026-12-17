@@ -88,6 +88,26 @@ export namespace ResidentTransformServeHosts {
 
     /** Generated utility hosts install the linked manifest from each command. */
     linkedProjects?: boolean;
+
+    /**
+     * Generation the caller still holds. Empty loads the project fresh.
+     */
+    generation?: string;
+
+    /** Certified filesystem transitions since `generation`. */
+    changed?: readonly string[];
+    external?: readonly string[];
+    invalidate?: boolean;
+    complete?: boolean;
+
+    /**
+     * When false, the host keeps the compilation snapshot in memory.
+     * Absent publishes, as a one-shot stage does.
+     */
+    publishSnapshot?: boolean;
+
+    /** A leased host is not retired by the idle timer or by MAX_HOSTS. */
+    lease?: boolean;
   }
 
   /**
@@ -179,17 +199,70 @@ export namespace ResidentTransformServeHosts {
     HOSTS.set(key, entry);
     if (entry.idle !== undefined) clearTimeout(entry.idle);
     entry.idle = undefined;
-    const answer = await entry.host.run(call.args, environment);
+    const answer = await entry.host.run(call.args, environment, {
+      generation: call.generation,
+      changed: call.changed,
+      external: call.external,
+      invalidate: call.invalidate,
+      complete: call.complete,
+      publishSnapshot: call.publishSnapshot,
+    });
     if (!entry.host.alive) {
       retire(key, entry);
       return undefined;
     }
     if (HOSTS.get(key) === entry) {
-      const settled = entry;
-      settled.idle = setTimeout(() => retire(key, settled), IDLE_MS);
-      settled.idle.unref();
+      entry.lease = entry.lease || call.lease === true || LEASED.has(key);
+      if (!entry.lease) {
+        const settled = entry;
+        settled.idle = setTimeout(() => retire(key, settled), IDLE_MS);
+        settled.idle.unref();
+      }
     }
     return answer;
+  }
+
+  /**
+   * Hold the host for this invocation until {@link endLease}. A leased host
+   * is not retired by the idle timer and does not count toward {@link MAX_HOSTS}
+   * (samchon/ttsc#2168).
+   */
+  export function lease(call: ICall): void {
+    const prepared = prepare(call);
+    if (!prepared) return;
+    LEASED.add(prepared.key);
+    const entry = HOSTS.get(prepared.key);
+    if (entry === undefined) return;
+    entry.lease = true;
+    if (entry.idle !== undefined) clearTimeout(entry.idle);
+    entry.idle = undefined;
+  }
+
+  /**
+   * End a lease. The host then uses the idle timer.
+   */
+  export function endLease(call: ICall): void {
+    const prepared = prepare(call);
+    if (!prepared) return;
+    LEASED.delete(prepared.key);
+    const entry = HOSTS.get(prepared.key);
+    if (entry === undefined) return;
+    entry.lease = false;
+    if (entry.idle !== undefined) clearTimeout(entry.idle);
+    entry.idle = setTimeout(() => retire(prepared.key, entry), IDLE_MS);
+    entry.idle.unref();
+  }
+
+  /**
+   * Run the idle retirement the timer would run. A leased host stays.
+   * Tests call it instead of waiting out {@link IDLE_MS}.
+   */
+  export function retireIdle(): void {
+    for (const [key, entry] of [...HOSTS]) {
+      if (entry.lease || LEASED.has(key)) continue;
+      if (entry.host.busy) continue;
+      retire(key, entry);
+    }
   }
 
   /**
@@ -206,6 +279,7 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every host and idle timer is released.
    */
   export function dispose(): void {
+    LEASED.clear();
     for (const [key, entry] of [...HOSTS]) retire(key, entry);
   }
 
@@ -216,10 +290,18 @@ export namespace ResidentTransformServeHosts {
    */
   function admit(): boolean {
     for (const [key, entry] of HOSTS) {
-      if (HOSTS.size < MAX_HOSTS) break;
-      if (!entry.host.busy) retire(key, entry);
+      if (unleased() < MAX_HOSTS) break;
+      if (entry.lease || LEASED.has(key) || entry.host.busy) continue;
+      retire(key, entry);
     }
-    return HOSTS.size < MAX_HOSTS;
+    return unleased() < MAX_HOSTS;
+  }
+
+  function unleased(): number {
+    let count = 0;
+    for (const [key, entry] of HOSTS)
+      if (!entry.lease && !LEASED.has(key)) count++;
+    return count;
   }
 
   function retire(key: string, entry: IEntry): void {
@@ -272,7 +354,9 @@ export namespace ResidentTransformServeHosts {
   interface IEntry {
     host: ResidentTransformServeHost;
     idle: NodeJS.Timeout | undefined;
+    lease?: boolean;
   }
 
   const HOSTS = new Map<string, IEntry>();
+  const LEASED = new Set<string>();
 }

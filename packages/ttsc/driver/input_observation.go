@@ -310,6 +310,21 @@ func (fs *inputObservationFS) readPaths() []string {
   return paths
 }
 
+// forget drops one path's recorded predicates so the next read replaces them.
+// A certified edit uses it for the files whose bytes changed (samchon/ttsc#2164).
+func (fs *inputObservationFS) forget(path string) {
+  if fs == nil {
+    return
+  }
+  key := fs.observationKey(path)
+  if key == "" {
+    return
+  }
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  delete(fs.observations, key)
+}
+
 func (fs *inputObservationFS) observationKey(path string) string {
   if !filepath.IsAbs(path) {
     return ""

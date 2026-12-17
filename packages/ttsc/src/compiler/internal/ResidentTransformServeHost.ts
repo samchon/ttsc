@@ -112,6 +112,7 @@ export class ResidentTransformServeHost {
   public run(
     args: readonly string[],
     environment: Readonly<Record<string, string | null>>,
+    reuse: ResidentTransformServeHost.IReuse = {},
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     const stdin = this.child.stdin;
     if (
@@ -135,7 +136,25 @@ export class ResidentTransformServeHost {
       };
       this.hold(true);
       stdin.write(
-        `${JSON.stringify({ nonce, args, environment })}\n`,
+        `${JSON.stringify({
+          nonce,
+          args,
+          environment,
+          ...(reuse.generation === undefined
+            ? {}
+            : { generation: reuse.generation }),
+          ...(reuse.changed === undefined ? {} : { changed: reuse.changed }),
+          ...(reuse.external === undefined
+            ? {}
+            : { external: reuse.external }),
+          ...(reuse.invalidate === undefined
+            ? {}
+            : { invalidate: reuse.invalidate }),
+          ...(reuse.complete === undefined ? {} : { complete: reuse.complete }),
+          ...(reuse.publishSnapshot === undefined
+            ? {}
+            : { publishSnapshot: reuse.publishSnapshot }),
+        })}\n`,
         (error) => {
           if (error) this.fail();
         },
@@ -245,6 +264,16 @@ export namespace ResidentTransformServeHost {
 
     /** Standard error as the command wrote it. */
     stderr: string;
+  }
+
+  /** Optional reuse fields on one transform-serve request. */
+  export interface IReuse {
+    generation?: string;
+    changed?: readonly string[];
+    external?: readonly string[];
+    invalidate?: boolean;
+    complete?: boolean;
+    publishSnapshot?: boolean;
   }
 }
 

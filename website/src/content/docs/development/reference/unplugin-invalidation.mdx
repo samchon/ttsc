@@ -4,6 +4,18 @@ This page is for maintainers of `@ttsc/unplugin`. It maps the adapter's invalida
 
 ## The one rule
 
+A resident request may name the generation it holds.
+
+It may also send `changed`, `external`, `invalidate` and `complete`.
+
+A matching generation applies that set. Any other request loads the project fresh.
+
+The response field `generation` is the identifier the next request sends back.
+
+`publishSnapshot: false` keeps the compilation snapshot in memory.
+
+A leased host is not retired by the idle timer.
+
 A coherent compiler verdict describes the source snapshot its Program read. Current delivery and permission to reuse that verdict are separate: a disk edit invalidates reuse without invalidating captured compiler text. Everything below exists to answer one question per module delivery, `transform/transformTtsc.ts`: is the generation the cache holds still that verdict, and if not, which inputs must the host hear about so it asks again.
 
 Five principles decide every case, and each names its owner:

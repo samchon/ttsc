@@ -341,9 +341,10 @@ type Program struct {
   // FS is the input-observing filesystem, including any source preamble layer.
   FS                  vfs.FS
   compilationSnapshot *compilationSnapshotFS
+  snapshotWrites      int
   inputObserver       *inputObservationFS
   sourceInputs        *inputObservationFS
-  sourceTransforms    []sourceTransformPlugin
+  sourceTransforms    []sourceTransformSlot
   projectedSources    []*ast.SourceFile
 
   // SourcePreamble is the injected text used when correcting authored positions.
@@ -543,7 +544,12 @@ func (p *Program) CanLend() bool {
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
-  p.projectedSources, p.sourceTransforms = nil, nil
+  // Drop the projected trees. Keep the transform factories so a resident
+  // generation can project the next edit without mutating the parsed program
+  // (samchon/ttsc#2161).
+  p.projectedSources = nil
+  p.pluginsApplied = false
+  p.pluginsApplyErr = nil
   hosts := p.hosts
   p.hosts = nil
   return hosts.Close()
@@ -597,7 +603,56 @@ func (p *Program) PublishCompilationSnapshot() error {
     return nil
   }
   p.compilationSnapshot = nil
-  return snapshot.save()
+  err := snapshot.save()
+  p.snapshotWrites = snapshot.Writes()
+  return err
+}
+
+// CompilationSnapshotWrites reports how many times this Program's document was
+// written. Zero means the stage kept its answers in memory (samchon/ttsc#2165).
+func (p *Program) CompilationSnapshotWrites() int {
+  if p == nil {
+    return 0
+  }
+  if p.compilationSnapshot != nil {
+    return p.compilationSnapshot.Writes()
+  }
+  return p.snapshotWrites
+}
+
+// ForgetSnapshotReads drops cached text for the named paths so the next read
+// observes the current file. A certified edit uses it for the files that
+// changed and leaves every other cached read in place (samchon/ttsc#2164).
+func (p *Program) ForgetSnapshotReads(paths []string) {
+  if p == nil || p.compilationSnapshot == nil {
+    return
+  }
+  for _, path := range paths {
+    p.compilationSnapshot.forget(path)
+  }
+}
+
+// ForgetObservedInputs drops recorded predicates for paths so the next read
+// stores the current bytes instead of reporting a contradiction.
+func (p *Program) ForgetObservedInputs(paths []string) {
+  if p == nil || p.inputObserver == nil {
+    return
+  }
+  for _, path := range paths {
+    p.inputObserver.forget(path)
+  }
+}
+
+// ResetSourceProjection lets the next ApplyLinkedPlugins project again. A
+// resident generation that moved the parsed trees forward still has the
+// previous projection latched (samchon/ttsc#2161).
+func (p *Program) ResetSourceProjection() {
+  if p == nil || p.sourceInputs == nil {
+    return
+  }
+  p.pluginsApplied = false
+  p.pluginsApplyErr = nil
+  p.projectedSources = nil
 }
 
 // ParseTSConfig parses a tsconfig.json file via tsgo's native JSONC parser.
@@ -849,15 +904,10 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     }
     fs = snapshot
     defer func() {
-      if err := snapshot.save(); err != nil {
-        if program != nil {
-          program.Close()
-          program = nil
-        }
-        loadError = errors.Join(loadError, fmt.Errorf("compilation snapshot publication: %w", err))
-      } else if program != nil && program.sourceInputs != nil {
-        // Transfer a reused compiler's backing store only after publication.
-        // A failed load leaves the lender on its previous snapshot.
+      // Publication waits until Close. A load that wrote here and again after
+      // the graph and the plugins encoded the whole document three times
+      // (samchon/ttsc#2165). The reused compiler still reads this snapshot.
+      if program != nil && program.sourceInputs != nil {
         program.sourceInputs.FS = snapshot
       }
     }()
@@ -954,18 +1004,28 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
-  var sourceTransforms []sourceTransformPlugin
-  if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil && options.SourcePreamble == "" && len(parsed.ProjectReferences()) == 0 {
+  var sourceTransforms []sourceTransformSlot
+  // Content mappers stay off this path. Their host replaces file text after
+  // the snapshot read, and a retained Program releases those processes, so a
+  // later generation cannot prove the mapped text from the snapshot
+  // (samchon/ttsc#2161). Project references are ordinary reads of this host,
+  // so an unchanged reference keeps the Program and a changed one fails the
+  // snapshot comparison.
+  if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil {
     sourceTransforms = pluginState.sourceTransforms()
   }
   var sourceInputs *inputObservationFS
   var tsProgram *shimcompiler.Program
   lender := options.LendFrom
   if len(sourceTransforms) != 0 {
-    if lender.reuseSourceProgram(cwd, parsed, snapshot) {
+    if lender.reuseSourceProgram(cwd, parsed, snapshot, options.SourcePreamble) {
       sourceInputs, tsProgram, host = lender.sourceInputs, lender.TSProgram, lender.Host
     } else {
-      sourceInputs = newInputObservationFS(snapshot)
+      var read vfs.FS = snapshot
+      if options.SourcePreamble != "" {
+        read = sourcePreambleFS{FS: snapshot, preamble: options.SourcePreamble}
+      }
+      sourceInputs = newInputObservationFS(read)
       host = DefaultHost(cwd, sourceInputs)
     }
   } else {

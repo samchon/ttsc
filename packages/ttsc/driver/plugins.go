@@ -181,6 +181,24 @@ type PluginContext struct {
   reportLinkedCheckInputProof    func(LinkedCheckInputProof)
   checkState                     *any
   linkedCheckFS                  vfs.FS
+  // program is the clean Program during SourceTransform, so a projection can
+  // read the checker without mutating parsed trees (samchon/ttsc#2161).
+  program *Program
+}
+
+// Program returns the clean Program while a SourceTransform factory is being
+// built, and nil for every other hook.
+//
+// @evidence contracts/common.md#principled-implementation The projection reads the Program that still holds the compiler's trees. The factory must return new trees and must not retain nodes.
+// @evidence contracts/common.md#clear-and-simple-design One pointer set for the duration of SourceTransform.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Other hooks do not receive the Program through this accessor.
+// @evidence contracts/common.md#meaningful-documentation The comment states when the pointer is present.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The accessor performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms One field read.
+// @evidence contracts/performance.md#reuse-equivalent-work The caller uses the checker of the Program it must not mutate.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor retains nothing.
+func (ctx PluginContext) Program() *Program {
+  return ctx.program
 }
 
 // CheckState returns storage for this linked diagnostic registration on the

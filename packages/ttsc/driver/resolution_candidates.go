@@ -88,12 +88,25 @@ type ProgramResolutionObservation struct {
 // @evidence contracts/performance.md#reuse-equivalent-work One observation transaction serves each resolution-owner group; selected graph targets retain content ownership while alias identity is kept without duplicating content responsibility.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary tasks, per-group observers and final input maps/slices grow with resolutions, native predicates, names and path bytes. Replay observations merge into the caller-owned current Program observer and the output transfers to its caller. No previous-generation observation cache is owned here, but neither merged/current data nor returned bytes have a population cap or disposal policy imposed by this function.
 func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObservation {
+  observed, _ := observeProgramResolutions(prog, cwd, nil)
+  return observed
+}
+
+// ObserveProgramResolutionSources replays module and type resolutions for the
+// named envelope keys only. sources nil replays every owner. The returned
+// count is how many source files were replayed (samchon/ttsc#2164).
+func ObserveProgramResolutionSources(prog *Program, cwd string, sources map[string]struct{}) (ProgramResolutionObservation, int) {
+  return observeProgramResolutions(prog, cwd, sources)
+}
+
+func observeProgramResolutions(prog *Program, cwd string, sources map[string]struct{}) (ProgramResolutionObservation, int) {
   output := ProgramResolutionObservation{
     Candidates: map[string][]string{},
     Failures:   map[string]string{},
   }
+  replayed := 0
   if prog == nil || prog.TSProgram == nil || prog.FS == nil || prog.inputObserver == nil {
-    return output
+    return output, 0
   }
   caseSensitivity := shimvfs.CaseSensitivityOf(prog.FS)
   tasks := shimcompiler.ProgramResolutionTasks(prog.TSProgram)
@@ -118,17 +131,19 @@ func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObser
   })
 
   if !prog.TSProgram.Options().NoResolve.IsTrue() {
-    observeProgramPathReferences(prog, cwd, caseSensitivity, &output)
+    observeProgramPathReferences(prog, cwd, caseSensitivity, &output, sources)
   }
 
   // Automatic type discovery is a separate compiler operation that enumerates
   // each effective type root before the individual directive resolutions.
   // Replaying it records directory membership itself, so adding a new @types
   // package invalidates a resident program without an importer edit.
-  automatic := newInputObservationFS(prog.FS)
-  shimcompiler.ReplayAutomaticTypeDirectiveDiscovery(prog.TSProgram, automatic)
-  output.Universal = appendResolutionPaths(output.Universal, cwd, automatic, nil, caseSensitivity, &output.Inputs)
-  prog.inputObserver.mergeFrom(automatic)
+  if sources == nil {
+    automatic := newInputObservationFS(prog.FS)
+    shimcompiler.ReplayAutomaticTypeDirectiveDiscovery(prog.TSProgram, automatic)
+    output.Universal = appendResolutionPaths(output.Universal, cwd, automatic, nil, caseSensitivity, &output.Inputs)
+    prog.inputObserver.mergeFrom(automatic)
+  }
 
   for first := 0; first < len(tasks); {
     last := first + 1
@@ -136,6 +151,19 @@ func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObser
       last++
     }
     group := tasks[first:last]
+    owner := group[0]
+    if sources != nil && (owner.Universal || owner.SourceFile == "") {
+      first = last
+      continue
+    }
+    if sources != nil {
+      sourceKey := TransformOutputKey(cwd, string(owner.SourceFile))
+      if _, wanted := sources[sourceKey]; !wanted {
+        first = last
+        continue
+      }
+      replayed++
+    }
     replay := newInputObservationFS(prog.FS)
     matches := shimcompiler.ReplayProgramResolutions(group, replay)
     selected := make([]string, 0, len(group))
@@ -148,7 +176,6 @@ func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObser
         selected = append(selected, string(task.TargetFile))
       }
     }
-    owner := group[0]
     if owner.Universal {
       output.Universal = appendResolutionPaths(output.Universal, cwd, replay, selected, caseSensitivity, &output.Inputs)
       if !matches {
@@ -176,7 +203,7 @@ func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObser
   output.Universal = compactStringsInOrder(output.Universal)
   sort.Strings(output.Universal)
   output.Inputs = compactResolutionInputs(output.Inputs)
-  return output
+  return output, replayed
 }
 
 func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) bool {
@@ -186,7 +213,7 @@ func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) boo
 // observeProgramPathReferences replays the file predicates for triple-slash
 // path references. These use the compiler's supported-extension list directly
 // rather than the module resolver cache covered by ProgramResolutionTasks.
-func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation) {
+func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[string]struct{}) {
   supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), nil)
   supported = shimtsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(prog.TSProgram.Options(), supported)
   for _, source := range prog.TSProgram.SourceFiles() {
@@ -194,6 +221,11 @@ func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shi
       continue
     }
     sourceKey := TransformOutputKey(cwd, string(source.FileName()))
+    if sources != nil {
+      if _, wanted := sources[sourceKey]; !wanted {
+        continue
+      }
+    }
     for _, reference := range source.ReferencedFiles {
       replay := newInputObservationFS(prog.FS)
       selected := []string(nil)
