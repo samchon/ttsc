@@ -627,6 +627,9 @@ function runNativeTransform(
         linkedProjects:
           plugin.kind === "linked" &&
           plugin.capabilities.residentTransformProjects === true,
+        // The transform is the last stage. It reports the snapshot identifier
+        // and does not write the document (samchon/ttsc#2165).
+        publishSnapshot: false,
       },
       identities,
     );
