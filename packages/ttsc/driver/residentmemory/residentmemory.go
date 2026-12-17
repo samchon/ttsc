@@ -186,11 +186,24 @@ func (r *Releaser) cancelLocked() {
 }
 
 // fire runs the release scheduled as generation unless an answer or a request
-// moved it since.
+// moved it since. A release that is already running began before this answer,
+// so it can keep this answer's garbage: the host waits out another idle period
+// and releases then, instead of dropping the schedule.
 func (r *Releaser) fire(generation uint64) {
   defer r.done.Done()
   r.mutex.Lock()
-  current := generation == r.generation && r.timer != nil && !r.releasing
+  current := generation == r.generation && r.timer != nil
+  if current && r.releasing {
+    current = false
+    // The callback that is running has already fired. Stop returns true only
+    // when a direct call replaces a timer that has not, and that share of Wait
+    // must be retired with it.
+    if r.timer.Stop() {
+      r.done.Done()
+    }
+    r.done.Add(1)
+    r.timer = time.AfterFunc(r.idle, func() { r.fire(generation) })
+  }
   if current {
     r.timer, r.releasing = nil, true
   }

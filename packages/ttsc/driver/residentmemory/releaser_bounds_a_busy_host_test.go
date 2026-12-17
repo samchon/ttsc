@@ -16,6 +16,8 @@ import (
 //     the last release, and count the releases.
 //  2. Repeat with a small heap, and with a large one that does not grow.
 //  3. Block a release and answer on: no second one starts, and no answer waits.
+//  4. Let the idle period of an answer end beside a running release: the
+//     answer's own release follows it.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual Releaser decides from a supplied heap size and calls a counted release.
 // @evidence contracts/testing.md#independent-expectations The counts follow from the bound on answers between two releases and the required growth.
@@ -102,6 +104,31 @@ func TestReleaserBoundsABusyHost(t *testing.T) {
   blocking.Wait()
   if got := blocked.Load(); got != 1 {
     t.Fatalf("releases beside a running one = %d, want 1", got)
+  }
+
+  // The first release runs past the idle period of a later answer.
+  started, finish := make(chan struct{}), make(chan struct{})
+  var idle atomic.Int32
+  overlapped := New(func() {
+    if idle.Add(1) == 1 {
+      close(started)
+      <-finish
+    }
+  }, time.Hour)
+  overlapped.AfterAnswer()
+  endIdlePeriod(overlapped)
+  <-started
+  overlapped.AfterAnswer()
+  overlapped.mutex.Lock()
+  overdue := overlapped.generation
+  overlapped.idle = time.Millisecond
+  overlapped.done.Add(1)
+  overlapped.mutex.Unlock()
+  overlapped.fire(overdue)
+  close(finish)
+  overlapped.Wait()
+  if got := idle.Load(); got != 2 {
+    t.Fatalf("releases after an answer beside a running release = %d, want 2", got)
   }
   if heldHeap() == 0 {
     t.Fatal("the runtime reports no held heap")
