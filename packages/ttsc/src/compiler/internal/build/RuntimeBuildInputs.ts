@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
@@ -61,7 +62,7 @@ export namespace RuntimeBuildInputs {
    * @evidence contracts/common.md#meaningful-documentation Native prose states current producer support and private-runtime scope, including why fresh transformation remains necessary.
    * @evidence contracts/portability.md#os-neutral-implementation Source and package observations use native paths and bracketed byte reads, and upstream probes use the original compiler working directory and argv without shell composition.
    * @evidence contracts/performance.md#efficient-algorithms Capture performs two upstream queries, executable proofs and one metadata request per selected path with one physical resolution per directory; a file whose proof moved adds its own byte hashing. Unique ancestor/path sets bound duplicate scope work, and admission replays recorded native inputs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal deterministic snapshots retain compiler arguments, versions, content, scope manifests, resolved native plugins and the environment variables their processes read (runtimeBuildEnvironment), never the whole environment. Descriptor reads are validated currently and captured with the fresh result for later admission, so discovery-cache temperature changes no execution key; graph and host witnesses separately gate reuse.
+   * @evidence contracts/performance.md#reuse-equivalent-work Snapshots compare compiler arguments, versions, content, manifests, plugin sources and observed environment inputs. Undeclared hosts keep the full environment. Experimental plugin-free unchecked builds compare the selected binary and restore launcher-recorded Node options only while the preload record matches. Descriptor reads are validated currently and captured with the fresh result for later admission, so discovery-cache temperature changes no execution key; graph and host witnesses separately gate reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The resolved context and closures belong to one build; each capture releases local source and native-output buffers on return, with no resident process or historical map retained.
    */
   export function create(
@@ -259,16 +260,30 @@ export namespace RuntimeBuildInputs {
           Array.isArray(declared.references) && declared.references.length !== 0
         );
       });
-    // A native host that has not declared its environment reads may read any
-    // variable with os.Getenv, so a project using one is keyed by the complete
-    // environment, as every project was. Hosts that declare them, and projects
-    // without plugins, are keyed by what their processes read
-    // (samchon/ttsc#1852).
+    // #2127. A plugin-free noCheck dependency inherits the launcher's
+    // preloads and resolved compiler. Compare the user's Node options and
+    // the actual selected binary in both roles. Keep the producer env intact.
+    let keyEnv = env;
+    if (
+      SidecarEnvironment.read(env, "TTSX_EXPERIMENTAL_SHARED_EMIT") === "1" &&
+      options.plugins === false &&
+      options.skipDiagnosticsCheck === true &&
+      execution.nativePlugins.length === 0
+    ) {
+      const helper = TtsxNodeOptions.forHelpers(env);
+      keyEnv = SidecarEnvironment.merge(helper, {
+        TTSC_TSGO_BINARY: execution.tsgo.binary,
+      });
+      if (helper !== env)
+        SidecarEnvironment.write(keyEnv, TtsxNodeOptions.RECORD, undefined);
+    }
+    // An undeclared native host can read any variable with os.Getenv.
+    // Keep its complete environment in the key (samchon/ttsc#1852).
     const environment = (): unknown =>
       execution.nativePlugins.every(
         (plugin) => plugin.capabilities?.environmentInputs === true,
       )
-        ? runtimeBuildEnvironment(env)
+        ? runtimeBuildEnvironment(keyEnv)
         : crypto
             .createHash("sha256")
             .update(

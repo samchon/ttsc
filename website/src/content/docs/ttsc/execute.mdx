@@ -101,6 +101,12 @@ Runtime layout preparation observes neighboring directory entries without retain
 
 For an external compiler that reports its source files, output ownership follows the sources reported by that compilation itself, and each written file belongs to the reported source whose output the effective layout places at that name. A file created after emission does not invalidate ownership of the completed output merely because a later configuration inspection discovers it. Response files and executable identity must still agree across the build. When a foreign plugin host cannot report its source files and its inspected root list changes, `ttsx` reinspects the source graph and refuses any existing output with conflicting possible owners. Newly discovered sources do not establish additional writes.
 
+### Try sharing a workspace package's build
+
+Set `TTSX_EXPERIMENTAL_SHARED_EMIT=1` for both runs. Use `ttsx --no-plugins --noCheck` with no other compiler flags. A package run directly can then reuse its own successful build from a run that imported it, in either order. The entry still stops on a compiler error. Leave the variable unset for the default behavior.
+
+The two runs must select the same package project, compiler, cache and inputs. Check `TTSC_EXPLAIN_CACHE=1` for a reused key under the package's tsconfig. A checked entry keeps its own build. Each importing project still compiles its own program.
+
 ## Files the program reaches at run time
 
 The up-front build covers what the compiler can see: the entry and everything it imports. A program can also reach TypeScript the compiler never saw. It can `require()` a file by path, load a file outside `include`, or write a `.ts` file and then import it. `ttsx` serves such a file through its own project: the nearest `tsconfig.json` above it, or, under a [solution-style config](#solution-style-configs), the referenced project that contains it. That project is built once per run, emit-only like any dependency, and serves every file it compiled. A file that build did not compile either is a root of its own. It is compiled alone through the project's options and plugins before it runs:
