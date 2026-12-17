@@ -97,7 +97,8 @@ export function test_managed_dependency_cache_refuses_linked_storage(): void {
     fs.writeFileSync(foreignHint, `${config}\n`);
     fs.linkSync(foreignHint, hint);
     const remember = {
-      runDir: run,
+      runDirs: [run],
+      completed: true,
       store,
       tsconfig: config,
       plugins: undefined,
