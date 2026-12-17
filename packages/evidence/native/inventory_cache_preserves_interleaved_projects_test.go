@@ -13,7 +13,7 @@ import (
  * every edit. Scoping generations per project preserves hits for every active
  * project while keeping each project's own retirement and LRU cap intact.
  *
- *  1. Scan files and store source paths across five sibling projects.
+ *  1. Scan files across five sibling projects.
  *  2. Edit one file in the first project and run a second cycle for all five.
  *  3. Assert untouched projects and unchanged files reuse cached inventories
  *     and paths, the edited file rescans, per-project retirement still drops

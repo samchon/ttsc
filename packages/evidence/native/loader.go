@@ -43,7 +43,10 @@ type typeScriptLoader struct {
   parseFailures     map[string]string
   identities        map[string]typeScriptModuleIdentity
   physicalDirs      map[string]typeScriptModuleIdentity
-  installs          map[string]installedPackageLocation
+  // hosted remembers PhysicalSource answers under every spelling this loader
+  // reconstructs, so a program file is not resolved from disk again.
+  hosted   map[string]string
+  installs map[string]installedPackageLocation
 }
 
 func newTypeScriptLoader(
@@ -85,7 +88,14 @@ func (loader *typeScriptLoader) ensureIdentityRoot() string {
     return ""
   }
   if !loader.identityRootReady {
-    loader.identityRoot, _ = physicalTypeScriptPath(filepath.FromSlash(loader.root), loader.inputs)
+    root := filepath.Clean(filepath.FromSlash(loader.root))
+    // A host that supplies physical paths has already resolved the project
+    // root. EvalSymlinks of that root walks every ancestor again on each Check.
+    if loader.physical != nil && !strings.Contains(root, "~") {
+      loader.identityRoot = filepath.ToSlash(root)
+    } else {
+      loader.identityRoot, _ = physicalTypeScriptPath(root, loader.inputs)
+    }
     loader.identityRootReady = true
   }
   return loader.identityRoot
@@ -126,7 +136,9 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
     if file == nil || !isTypeScriptPath(string(file.FileName())) {
       continue
     }
-    location := loader.projectPath(string(file.FileName()))
+    name := string(file.FileName())
+    loader.noteHosted(name)
+    location := loader.projectPath(name)
     if loader.program[location] == nil && loader.programSources[location] == nil {
       loader.programSources[location] = file
     }
@@ -388,8 +400,29 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
 // physicalPath memoizes resolved parent directories within one evaluation so
 // resolving many files under the same directory does not re-walk every ancestor
 // link component per file.
+// noteHosted records the host's physical path under the spellings a later
+// lookup reconstructs from the file name.
+func (loader *typeScriptLoader) noteHosted(fileName string) {
+  if loader == nil || loader.physical == nil || fileName == "" {
+    return
+  }
+  resolved, ok := loader.physical(fileName)
+  if !ok {
+    return
+  }
+  if loader.hosted == nil {
+    loader.hosted = map[string]string{}
+  }
+  loader.hosted[filepath.ToSlash(filepath.Clean(fileName))] = resolved
+  absolute := resolveProjectPath(loader.root, loader.projectPath(fileName))
+  loader.hosted[filepath.ToSlash(filepath.Clean(absolute))] = resolved
+}
+
 func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   cleaned := filepath.Clean(absolute)
+  if resolved, ok := loader.hosted[filepath.ToSlash(cleaned)]; ok {
+    return resolved, true
+  }
   if loader.physical != nil {
     if resolved, ok := loader.physical(filepath.ToSlash(cleaned)); ok {
       return resolved, true
@@ -410,6 +443,12 @@ func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   }
   candidate := filepath.Join(dirIdentity.Path, filepath.Base(cleaned))
   if info, err := loader.inputs.Lstat(candidate); err == nil && info.Mode().IsRegular() {
+    // The directory is already physical. A regular file is that directory
+    // plus its name; EvalSymlinks would walk the whole path again. A short
+    // name still needs the native expansion.
+    if !strings.Contains(candidate, "~") {
+      return candidate, true
+    }
     return expandTypeScriptPath(candidate, loader.inputs), true
   }
   return physicalTypeScriptPath(candidate, loader.inputs)

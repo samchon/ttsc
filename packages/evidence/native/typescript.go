@@ -294,12 +294,17 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
       // proves the leaf itself is a real directory with no link to follow.
       info, err := paths.inputs.Lstat(candidate)
       if err == nil && info.IsDir() {
-        if evaluated, evalErr := paths.inputs.EvalSymlinks(candidate); evalErr == nil {
-          resolved := filepath.ToSlash(evaluated)
-          paths.directories[cleaned] = resolved
-          paths.settledDirs[cleaned] = true
-          return resolved
+        // The parent is already physical and this leaf is a real directory.
+        // EvalSymlinks would walk every ancestor again for each directory.
+        resolved := filepath.ToSlash(candidate)
+        if strings.Contains(filepath.Base(cleaned), "~") {
+          if evaluated, evalErr := paths.inputs.EvalSymlinks(candidate); evalErr == nil {
+            resolved = filepath.ToSlash(evaluated)
+          }
         }
+        paths.directories[cleaned] = resolved
+        paths.settledDirs[cleaned] = true
+        return resolved
       } else if err != nil && os.IsNotExist(err) {
         // The leaf itself is absent (not a broken link, which Lstat returns with
         // err == nil). Because parentResolved is already settled and canonical,
