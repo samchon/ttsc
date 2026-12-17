@@ -21,8 +21,10 @@ func (r projectRuleTestDouble) Check(ctx *publicrule.ProjectContext) {
 }
 
 type projectResultFileRuleTestDouble struct {
-  name  string
-  check func(*publicrule.Context)
+  name             string
+  check            func(*publicrule.Context)
+  scope            publicrule.FileCacheScope
+  needsTypeChecker bool
 }
 
 func (r projectResultFileRuleTestDouble) Name() string { return r.name }
@@ -55,6 +57,8 @@ func installProjectResultFileRuleTestDouble(t *testing.T, fileRule projectResult
     name:                   fileRule.name,
     visits:                 fileRule.Visits(),
     visitsDeclarationFiles: true,
+    needsTypeChecker:       fileRule.needsTypeChecker,
+    cacheScope:             fileRule.scope,
   }
   previous, existed := registered.rules[fileRule.name]
   registered.rules[fileRule.name] = newContributorAdapter(metadata)

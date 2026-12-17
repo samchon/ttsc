@@ -17,6 +17,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
 )
 
@@ -33,8 +34,8 @@ const maxFixPasses = 10
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The pass cap detects a nonconverging fixer and reports failure instead of hiding repeated edits with retries or expected-source substitutions.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes applying fixes, remaining diagnostics and no JavaScript emission; cascade comments explain ownership and the convergence cap.
 // @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes source bytes through os.WriteFile. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
-// @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run with a fresh Program loaded after each modifying pass, followed by final compiler/lint diagnostics. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and all Program reload costs. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes, reloading Programs after writes so subsequent findings use updated source positions, and reuses the final converged pass's findings instead of repeating an identical file walk on the unmodified Program. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
+// @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run. A pass that writes files updates that one Program from those files and reparses only the files whose text changed. A path that is not a source file reloads the Program. Final compiler and lint diagnostics follow. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and any reload. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
+// @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes. Unwritten files keep their AST findings. Type findings stand for files the edit's dependency graph does not reach. Rules that declare no cache scope run again. A converged pass's findings are kept instead of repeating that walk. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
 func RunFix(args []string) int {
   return runFixWithIO(args, os.Stdout, os.Stderr)
@@ -86,7 +87,8 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   engine.SetCurrentDirectory(opts.cwd)
   needsRuleChecker := engine.needsStandalone
 
-  prog, code := loadFixProgram(opts, needsRuleChecker, stderr)
+  parsedFiles := shimcompiler.NewParsedFileCache()
+  prog, code := loadFixProgram(opts, needsRuleChecker, stderr, parsedFiles)
   if code != 0 {
     return code
   }
@@ -97,6 +99,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   }()
 
   totalFixes := 0
+  state := &LoadedProgramCheckState{}
 
   // `ttsc fix` applies edits from BOTH lint-class rules and
   // format-class rules. The dual `ttsc format` subcommand exists for
@@ -107,11 +110,13 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
     engine.resetUnknownDirectives()
+    state.prepareLintCycle(prog, engine, nil)
     // Fix reads the whole lint scope because it prints diagnostics once the
     // cascade settles, and writes only the project's own files: an imported
     // source reaches the report below, never the disk.
     findings := prog.runLintCycle(engine)
-    fixed, err := applyFindingFixes(
+    state.finishLintCycle(prog)
+    fixed, written, err := applyFindingFixesTracked(
       opts.cwd,
       prog.projectWritableFindings(findings),
     )
@@ -125,9 +130,15 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
       break
     }
     totalFixes += fixed
-    prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr)
-    if code != 0 {
-      return code
+    state.followChanges(true, written)
+    if _, refreshed := refreshCascadeProgram(prog, written); !refreshed {
+      prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr, parsedFiles)
+      if code != 0 {
+        return code
+      }
+      state.clearResidentLintState()
+      state.fileCache.clear()
+      state.projectResults.clear()
     }
   }
   if !cascadeConverged {
@@ -177,7 +188,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
 
 // loadFixProgram loads the TypeScript program for a fix/format pass with
 // NoEmit forced on. Returns (nil, 2) when loading or config parsing fails.
-func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer) (*program, int) {
+func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer, parsedFiles *shimcompiler.ParsedFileCache) (*program, int) {
   prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     forceNoEmit:        true,
     outDir:             opts.outDir,
@@ -188,6 +199,7 @@ func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Write
     tsgoArgs:           opts.tsgoArgs,
     tsgoArgsCwd:        opts.tsgoArgsCwd,
     projectIdentity:    opts.projectIdentity,
+    parsedFiles:        parsedFiles,
   })
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
@@ -203,11 +215,27 @@ func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Write
 // reloadFixProgram closes `current` and loads a fresh program from disk.
 // Used between cascade passes so the engine sees edits applied in the
 // previous pass rather than stale in-memory AST nodes.
-func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer) (*program, int) {
+func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer, parsedFiles *shimcompiler.ParsedFileCache) (*program, int) {
   if current != nil {
     current.close()
   }
-  return loadFixProgram(opts, needsRuleChecker, stderr)
+  return loadFixProgram(opts, needsRuleChecker, stderr, parsedFiles)
+}
+
+// refreshCascadeProgram moves prog to the files this pass wrote. Every write
+// has already reached disk, so one reconstruction reads the whole batch at its
+// new text, which is the batch order Session.ApplyAll uses for an overlay.
+// False means a written path is not a source file and the caller reloads.
+func refreshCascadeProgram(prog *program, written []string) (cascadePass, bool) {
+  if prog == nil || len(written) == 0 {
+    return cascadePass{}, true
+  }
+  updates, loads, ok := prog.applyChangedSources(written, nil)
+  pass := cascadePass{Parsed: prog.lastParsed, Loads: loads, Updates: updates}
+  if cascadeObserved != nil {
+    *cascadeObserved = append(*cascadeObserved, pass)
+  }
+  return pass, ok
 }
 
 // fileFixes groups all pending automatic TextEdit fixes for a single file,
@@ -225,6 +253,12 @@ type fileFixes struct {
 // deterministic order (sorted by path). Returns the total number of edits
 // written to disk.
 func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
+  fixed, _, err := applyFindingFixesTracked(cwd, findings)
+  return fixed, err
+}
+
+// applyFindingFixesTracked applies edits and returns the paths a pass wrote.
+func applyFindingFixesTracked(cwd string, findings []*Finding) (int, []string, error) {
   return applyFindingFixesWithTrace(cwd, findings, nil)
 }
 
@@ -235,7 +269,7 @@ type formatWrite struct {
   rules         []string
 }
 
-func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[string]formatWrite) (int, error) {
+func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
   byFile := map[string]*fileFixes{}
   for _, finding := range findings {
     if finding == nil || finding.File == nil || len(finding.Fix) == 0 {
@@ -265,15 +299,19 @@ func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[strin
   }
   sort.Strings(paths)
   total := 0
+  written := make([]string, 0, len(paths))
   for _, p := range paths {
     bucket := byFile[p]
     fixed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups, trace)
     if err != nil {
-      return total, err
+      return total, written, err
+    }
+    if fixed > 0 {
+      written = append(written, bucket.path)
     }
     total += fixed
   }
-  return total, nil
+  return total, written, nil
 }
 
 // applyTextEditsToFile selects a non-overlapping, per-finding-atomic set of
