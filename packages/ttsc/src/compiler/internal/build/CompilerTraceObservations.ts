@@ -9,6 +9,7 @@ import { listCompilerEntries } from "../input/listCompilerEntries";
 import { packageManifestProjection } from "../input/packageManifestProjection";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { readProjectConfig } from "../project/readProjectConfig";
+import { CompilerRootNames } from "./CompilerRootNames";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
@@ -239,7 +240,7 @@ export namespace CompilerTraceObservations {
     // Automatic type inclusion lists each type root and reads the manifest of
     // every package there, which can withdraw it.
     for (const root of project.typeRoots) {
-      list(root, undefined, at, props.contents);
+      list(root, undefined, at, props.contents, undefined);
       for (const name of at(root).accessibleEntries?.directories ?? [])
         read.add(path.join(root, name, "package.json"));
     }
@@ -275,19 +276,26 @@ export namespace CompilerTraceObservations {
       }
     }
 
-    // Root membership is a directory listing, for this project and every
-    // transitively referenced project whose membership participates in
-    // project-reference redirection.
+    // Root membership is the derived root set of this project. A referenced
+    // project's tree is not listed: its config chain and the redirect facts of
+    // files this program resolves are already recorded, and its derived source
+    // root is recorded when the config does not fix it (samchon/ttsc#2154).
+    const extensions = CompilerRootNames.extensions(
+      props.configPaths[props.configPaths.length - 1] ?? "",
+    );
     for (const { base, recursive } of project.includes)
-      list(base, recursive ? project.descends : undefined, at, props.contents);
-    for (const refProject of referenced.includeGroups)
-      for (const { base, recursive } of refProject.includes)
-        list(
-          base,
-          recursive ? refProject.descends : undefined,
-          at,
-          props.contents,
-        );
+      list(
+        base,
+        recursive ? project.descends : undefined,
+        at,
+        props.contents,
+        extensions,
+      );
+    for (const configPaths of referenced.configChains) {
+      const root = CompilerRootNames.sourceRoot(configPaths);
+      if (root !== undefined)
+        at(configPaths[configPaths.length - 1]!).sourceRoot = root;
+    }
     return observations;
   }
 
@@ -441,6 +449,7 @@ export namespace CompilerTraceObservations {
     descends: ((directory: string, name: string) => boolean) | undefined,
     at: (file: string) => ITtscCompilerTransformation.IInputObservation,
     contents: RuntimeInputContents.Session,
+    extensions: readonly string[] | undefined,
   ): void {
     const pending = [root];
     while (pending.length !== 0) {
@@ -451,7 +460,12 @@ export namespace CompilerTraceObservations {
         at(directory).directoryExists = false;
         continue;
       }
-      at(directory).accessibleEntries = entries;
+      const observation = at(directory);
+      observation.accessibleEntries = {
+        directories: entries.directories,
+        files: CompilerRootNames.select(entries.files, extensions),
+      };
+      if (extensions !== undefined) observation.rootExtensions = extensions;
       if (descends === undefined) continue;
       for (const name of entries.directories)
         if (descends(directory, name)) pending.push(path.join(directory, name));
@@ -470,17 +484,14 @@ export namespace CompilerTraceObservations {
         readFiles: string[];
         missingFiles: string[];
         missingDirectories: string[];
-        includeGroups: NonNullable<
-          ReturnType<typeof compilerIncludeDirectories>
-        >[];
+        /** Config chain of each referenced project, base configs first. */
+        configChains: string[][];
       }
     | undefined {
     const readFiles = new Set<string>();
     const missingFiles = new Set<string>();
     const missingDirectories = new Set<string>();
-    const includeGroups: NonNullable<
-      ReturnType<typeof compilerIncludeDirectories>
-    >[] = [];
+    const configChains: string[][] = [];
     const visited = new Set<string>([path.resolve(entryConfig)]);
     const queue = [path.resolve(entryConfig)];
 
@@ -549,40 +560,9 @@ export namespace CompilerTraceObservations {
         for (const file of refProject.configInputs ?? [])
           readFiles.add(path.resolve(file));
 
-        const includes = compilerIncludeDirectories(refProject.configPaths, []);
-        if (includes === undefined) return undefined;
-        includeGroups.push(includes);
-
-        // Explicit `files` entries in a referenced project define its redirect
-        // membership without an `include` directory walk, so record each path.
-        const refConfigDir = path.dirname(path.resolve(refProject.path));
-        for (const configFile of [...refProject.configPaths].reverse()) {
-          try {
-            const cfg = readJsoncFile(configFile) as { files?: unknown } | null;
-            if (cfg !== null && typeof cfg === "object" && "files" in cfg) {
-              if (Array.isArray(cfg.files)) {
-                const ownerDir = path.dirname(path.resolve(configFile));
-                for (const entry of cfg.files) {
-                  if (typeof entry === "string") {
-                    const resolved = entry
-                      .toLowerCase()
-                      .startsWith("${configdir}")
-                      ? path.resolve(
-                          refConfigDir,
-                          `./${entry.slice("${configDir}".length)}`,
-                        )
-                      : path.resolve(ownerDir, entry);
-                    readFiles.add(resolved);
-                  }
-                }
-              }
-              break;
-            }
-          } catch {
-            return undefined;
-          }
-        }
-
+        // The config chain is the proof. Unimported `files` entries and the
+        // include tree are not inputs of this program (samchon/ttsc#2154).
+        configChains.push([...refProject.configPaths]);
         queue.push(path.resolve(refProject.path));
       }
     }
@@ -591,7 +571,7 @@ export namespace CompilerTraceObservations {
       readFiles: [...readFiles],
       missingFiles: [...missingFiles],
       missingDirectories: [...missingDirectories],
-      includeGroups,
+      configChains,
     };
   }
 }

@@ -7,6 +7,8 @@ import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompi
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
+import { readProjectConfig } from "../project/readProjectConfig";
+import { CompilerRootNames } from "./CompilerRootNames";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
@@ -253,6 +255,48 @@ export namespace RuntimeInputProof {
   }
 
   /**
+   * The program sources whose text changed, when every other recorded predicate
+   * still holds. Undefined means the build cannot be updated from its previous
+   * outputs and must be compiled again (samchon/ttsc#2157).
+   */
+  export function sourceChanges(
+    observations: Readonly<
+      Record<string, ITtscCompilerTransformation.IInputObservation>
+    >,
+    excluded: string,
+    contents: RuntimeInputContents.Session,
+    manifests?: Readonly<Record<string, string>>,
+  ): string[] | undefined {
+    try {
+      const changed: string[] = [];
+      const masked: Record<string, ITtscCompilerTransformation.IInputObservation> =
+        { ...observations };
+      for (const [file, observed] of Object.entries(observations)) {
+        if (observed.readFile?.ok !== true) continue;
+        const relative = path.relative(excluded, file);
+        if (
+          relative === "" ||
+          (!path.isAbsolute(relative) &&
+            relative !== ".." &&
+            !relative.startsWith(".." + path.sep))
+        )
+          continue;
+        const row = contents.observe([file])[0]!;
+        if (row[2] === null || row[2] === observed.readFile.hash) continue;
+        if (manifestHolds(file, manifests?.[file])) continue;
+        changed.push(file);
+        masked[file] = { ...observed, readFile: { ok: true, hash: row[2] } };
+      }
+      if (changed.length === 0) return undefined;
+      return replay(masked, excluded, contents, [], manifests) === undefined
+        ? changed
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * {@link replay} in bounded steps: it yields after every 256 predicates, so a
    * launcher that proves a build while its program runs can stop between them
    * when the program ends (samchon/ttsc#1859).
@@ -359,7 +403,16 @@ export namespace RuntimeInputProof {
           }
           if (
             observed.accessibleEntries !== undefined &&
-            !entriesHold(file, observed.accessibleEntries)
+            !entriesHold(
+              file,
+              observed.accessibleEntries,
+              observed.rootExtensions,
+            )
+          )
+            return file;
+          if (
+            observed.sourceRoot !== undefined &&
+            currentSourceRoot(file) !== observed.sourceRoot
           )
             return file;
         }
@@ -401,11 +454,15 @@ export namespace RuntimeInputProof {
   function entriesHold(
     file: string,
     recorded: { directories: string[]; files: string[] },
+    extensions: readonly string[] | undefined,
   ): boolean {
     const current = listCompilerEntries(file) ?? { directories: [], files: [] };
     return (
       stringListsEqual(current.directories, recorded.directories) &&
-      stringListsEqual(current.files, recorded.files)
+      stringListsEqual(
+        CompilerRootNames.select(current.files, extensions),
+        recorded.files,
+      )
     );
   }
 
@@ -483,9 +540,29 @@ export namespace RuntimeInputProof {
         return false;
     }
     return (
-      observed.accessibleEntries === undefined ||
-      entriesHold(file, observed.accessibleEntries)
+      (observed.accessibleEntries === undefined ||
+        entriesHold(
+          file,
+          observed.accessibleEntries,
+          observed.rootExtensions,
+        )) &&
+      (observed.sourceRoot === undefined ||
+        currentSourceRoot(file) === observed.sourceRoot)
     );
+  }
+
+  /** The derived source root of `file`, using the config chain it extends. */
+  function currentSourceRoot(file: string): string | undefined {
+    try {
+      return CompilerRootNames.sourceRoot(
+        readProjectConfig({
+          cwd: path.dirname(file),
+          tsconfig: file,
+        }).configPaths,
+      );
+    } catch {
+      return undefined;
+    }
   }
 
   const nativeView = {
