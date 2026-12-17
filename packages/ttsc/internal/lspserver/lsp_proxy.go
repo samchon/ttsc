@@ -339,7 +339,37 @@ func NewProxy(opts ProxyOptions) *Proxy {
       go proxy.projectInputsRefreshed()
     })
   }
+  if overlays, ok := source.(documentOverlaySource); ok {
+    overlays.SetDocumentOverlayProvider(proxy.documentOverlays)
+  }
   return proxy
+}
+
+// documentOverlaySource is the resident daemon's dirty-buffer input.
+type documentOverlaySource interface {
+  SetDocumentOverlayProvider(func() []DocumentOverlay)
+}
+
+// documentOverlays lists buffers the editor has not saved. The daemon lints
+// those texts from an overlay and does not write them to disk.
+func (p *Proxy) documentOverlays() []DocumentOverlay {
+  if p == nil {
+    return nil
+  }
+  p.diagnosticsMu.Lock()
+  defer p.diagnosticsMu.Unlock()
+  if len(p.dirtyDocuments) == 0 || len(p.documentText) == 0 {
+    return nil
+  }
+  overlays := make([]DocumentOverlay, 0, len(p.dirtyDocuments))
+  for uri := range p.dirtyDocuments {
+    text, ok := p.documentText[uri]
+    if !ok {
+      continue
+    }
+    overlays = append(overlays, DocumentOverlay{URI: uri, Text: text})
+  }
+  return overlays
 }
 
 // Run waits for the two pump results, except that upstream completion after

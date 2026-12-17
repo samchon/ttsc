@@ -20,7 +20,9 @@ import (
 // Program.
 // lsp-command-ids / lsp-code-action-kinds run once at startup and never load one
 // (routing them would spawn the daemon on the initialize path);
-// lsp-execute-command is user-initiated and keeps its spawn-per-verb path.
+// lsp-execute-command is sent here as well. The daemon borrows its Program
+// for rules that declare a cache scope and falls back inside the daemon when
+// a rule does not.
 const (
   serveVerbDiagnostics        = "lsp-diagnostics"
   serveVerbProjectDiagnostics = "lsp-project-diagnostics"
@@ -37,7 +39,24 @@ type serveClientRequest struct {
   ContextJSON string   `json:"contextJson,omitempty"`
   Invalidate  bool     `json:"invalidate,omitempty"`
   Changed     []string `json:"changed,omitempty"`
-  External    []string `json:"external,omitempty"`
+  External      []string               `json:"external,omitempty"`
+  Command       string                 `json:"command,omitempty"`
+  ArgumentsJSON string                 `json:"argumentsJson,omitempty"`
+  Content       string                 `json:"content,omitempty"`
+  HasContent    bool                   `json:"hasContent,omitempty"`
+  Overlays      []serveDocumentOverlay `json:"overlays,omitempty"`
+}
+
+// serveDocumentOverlay is one dirty editor buffer sent to the resident daemon.
+type serveDocumentOverlay struct {
+  URI  string `json:"uri"`
+  Text string `json:"text"`
+}
+
+// DocumentOverlay is the proxy's view of a dirty buffer.
+type DocumentOverlay struct {
+  URI  string
+  Text string
 }
 
 // serveClientResponse mirrors linthost's serveLSPResponse: the verb's JSON
@@ -84,6 +103,11 @@ type residentSidecar struct {
 // an error mirrors a nonzero one-shot exit — the daemon answered and the verb
 // failed — so the caller logs and skips exactly as it does for exec.
 func (s *NativePluginSource) serveRun(plugin NativeLSPPluginEntry, verb string, args []string) ([]byte, bool, error) {
+  return s.servePrepared(plugin, serveRequestFromArgs(verb, args))
+}
+
+// servePrepared sends one already built request through the resident daemon.
+func (s *NativePluginSource) servePrepared(plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
   if s == nil || strings.TrimSpace(plugin.Binary) == "" {
     return nil, false, nil
   }
@@ -106,8 +130,17 @@ func (s *NativePluginSource) serveRun(plugin NativeLSPPluginEntry, verb string, 
     s.residents[key] = sc
   }
   s.residentMu.Unlock()
+  return s.finishServe(plugin, key, sc, req)
+}
 
-  body, code, err := sc.call(s, plugin, serveRequestFromArgs(verb, args))
+func (s *NativePluginSource) finishServe(
+  plugin NativeLSPPluginEntry,
+  key string,
+  sc *residentSidecar,
+  req serveClientRequest,
+) ([]byte, bool, error) {
+  s.attachOverlays(&req)
+  body, code, err := sc.call(s, plugin, req)
   if err != nil {
     // Could not talk to the daemon. If it never once answered, treat lsp-serve
     // as unsupported and stop trying — every sidecar built before this verb
@@ -125,7 +158,7 @@ func (s *NativePluginSource) serveRun(plugin NativeLSPPluginEntry, verb string, 
     s.residentMu.Unlock()
     return nil, false, nil
   }
-  return nativeResidentResult(plugin, verb, body, code)
+  return nativeResidentResult(plugin, req.Verb, body, code)
 }
 
 // call sends one request to the daemon and reads its reply, serializing access

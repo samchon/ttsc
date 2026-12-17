@@ -34,6 +34,9 @@ type packageLint struct {
   results          publicrule.ProjectResultReader
   currentDirectory string
   cache            *residentFileLintCache
+  // only, when nonzero, runs just those cache scopes. Document requests set it
+  // so sibling files run contributor rules that declare no cache scope (#2177).
+  only             ruleScopes
   affected         affectedFileSet
   cycle            *cycleMemo
   // unwatched reports a file whose rules read state nothing confirms between
@@ -167,6 +170,9 @@ func (f *fileLint) prepare() {
       if entry.hasUncacheableRules {
         f.scopes |= uncacheableScope
       }
+      if !f.applyOnly() {
+        return
+      }
       f.passes = engine.passesOf(f.scopes)
       f.complete(0)
       return
@@ -185,8 +191,21 @@ func (f *fileLint) prepare() {
     f.entry.astCache = &fileASTCache{}
   }
   f.scopes = everyScope
+  if !f.applyOnly() {
+    return
+  }
   // The syntax pass also parses the directives, which need no checker.
-  f.passes = engine.passesOf(everyScope) | syntaxPass
+  f.passes = engine.passesOf(f.scopes) | syntaxPass
+}
+
+// applyOnly intersects the selected scopes with the walk's limit. False means
+// this file has nothing left to run.
+func (f *fileLint) applyOnly() bool {
+  if f.lint.only == 0 {
+    return true
+  }
+  f.scopes &= f.lint.only
+  return f.scopes != 0
 }
 
 // observedStands reports whether what the file's observed rules read is as it

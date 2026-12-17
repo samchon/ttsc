@@ -1,0 +1,129 @@
+package linthost
+
+import (
+  "encoding/json"
+  "path/filepath"
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
+)
+
+// TestLSPEditorCommandParsesOneFile verifies a warm fix command copies no
+// project file, parses only the edited document on each pass, and restores
+// the resident program when the cascade fails.
+//
+//  1. Fix no-var and prefer-const in a project with twenty other files.
+//  2. Require zero copied files, zero full loads, and one parsed file per
+//     writing pass. The disk text stays the original var declaration.
+//  3. Run a rule that never stops editing. The command fails and the resident
+//     document is the original text again.
+//
+// @evidence contracts/testing.md#behavioral-verification Drives lsp-execute-command through the resident handler and counts copies, loads, and parsed files on the command work record.
+// @evidence contracts/testing.md#independent-expectations The authored const cascade and the original source bytes decide the edit and the restored program text.
+// @evidence contracts/testing.md#distinguishing-cases A converging two-pass fix is followed by a rule that edits on every pass. Twenty untouched files keep the parse count from tracking project size.
+// @evidence contracts/testing.md#execution-ownership Calls the resident command handler in process. No language-server process is started.
+func TestLSPEditorCommandParsesOneFile(t *testing.T) {
+  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
+  t.Setenv(pluginConfigDirEnv, "")
+  files := map[string]string{"main.ts": "var legacy = 1;\nexport {};\n"}
+  for i := range 20 {
+    files[filepath.Join("extra"+itoa(i)+".ts")] = "export const extra = " + itoa(i) + ";\n"
+  }
+  root := writeIncludedProject(t, files)
+  seedLintRules(t, root, map[string]string{"no-var": "error", "prefer-const": "error"})
+  installResidentEditor(t)
+  work := &lspCommandWork{}
+  previous := commandWork
+  commandWork = work
+  t.Cleanup(func() { commandWork = previous })
+
+  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  main := filepath.Join(root, "src", "main.ts")
+  uri := lintTestFileURI(t, main)
+  // Warm the checker-bearing Program before the command. The command then
+  // only updates the edited document.
+  warmed := sendEditorRequest(t, base, serveLSPRequest{Verb: "lsp-diagnostics", URI: uri})
+  if warmed.Code != 0 {
+    t.Fatalf("warmup diagnostics code %d", warmed.Code)
+  }
+  uriArg, _ := json.Marshal(uri)
+  args, _ := json.Marshal([]json.RawMessage{uriArg})
+  resp := sendEditorRequest(t, base, serveLSPRequest{
+    Verb:          "lsp-execute-command",
+    Command:       commandLintFixAll,
+    ArgumentsJSON: string(args),
+  })
+  if resp.Code != 0 {
+    t.Fatalf("fix command code %d", resp.Code)
+  }
+  var edit lspWorkspaceEdit
+  if err := json.Unmarshal(resp.Result, &edit); err != nil {
+    t.Fatal(err)
+  }
+  got := edit.Changes[uri]
+  if len(got) != 1 || !strings.Contains(got[0].NewText, "const legacy = 1;") {
+    t.Fatalf("edit = %#v, want const legacy", got)
+  }
+  if work.Copied != 0 || work.Loads != 0 {
+    t.Fatalf("copied=%d loads=%d, want 0 and 0", work.Copied, work.Loads)
+  }
+  if len(work.Parsed) == 0 {
+    t.Fatal("expected one parse count per writing pass")
+  }
+  for _, parsed := range work.Parsed {
+    if parsed != 1 {
+      t.Fatalf("parsed %v, want 1 per pass", work.Parsed)
+    }
+  }
+  assertFileText(t, main, "var legacy = 1;\nexport {};\n")
+
+  const looping = "editor-command/loop"
+  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+    name:  looping,
+    scope: publicrule.FileCacheAST,
+    check: func(ctx *publicrule.Context) {
+      ctx.ReportRangeFix(0, 0, "loop", publicrule.TextEdit{Pos: 0, End: 0, Text: " "})
+    },
+  })
+  seedLintRules(t, root, map[string]string{"no-var": "error", looping: "error"})
+  *work = lspCommandWork{}
+  failed := sendEditorRequest(t, base, serveLSPRequest{
+    Verb:          "lsp-execute-command",
+    Command:       commandLintFixAll,
+    ArgumentsJSON: string(args),
+  })
+  if failed.Code == 0 {
+    t.Fatal("a non-converging fix must fail")
+  }
+  acquired, _, _, err := acquireProgram(base, false)
+  if err != nil || acquired == nil {
+    t.Fatalf("resident program: %v", err)
+  }
+  file := acquired.findSourceFile(main)
+  if file == nil || shimast.SourceFileInputText(file) != "var legacy = 1;\nexport {};\n" {
+    t.Fatalf("resident text = %q, want the original var declaration", sourceText(file))
+  }
+}
+
+func itoa(n int) string {
+  if n == 0 {
+    return "0"
+  }
+  var digits [4]byte
+  i := len(digits)
+  for n > 0 {
+    i--
+    digits[i] = byte('0' + n%10)
+    n /= 10
+  }
+  return string(digits[i:])
+}
+
+func sourceText(file *shimast.SourceFile) string {
+  if file == nil {
+    return ""
+  }
+  return shimast.SourceFileInputText(file)
+}
