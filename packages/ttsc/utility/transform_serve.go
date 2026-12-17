@@ -9,6 +9,7 @@ import (
   "os"
   "strings"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
@@ -42,6 +43,36 @@ type transformServeRequest struct {
   // Release names projects whose kept Programs the host closes before the
   // generation runs, because their next generation will run elsewhere.
   Release []string `json:"release,omitempty"`
+
+  // Generation is the identifier the client still holds. Empty, or a value
+  // that is not the host's committed generation, loads the project fresh
+  // (samchon/ttsc#2162, samchon/ttsc#2164).
+  Generation string `json:"generation,omitempty"`
+
+  // Changed, External, Invalidate and Complete are the filesystem transitions
+  // since Generation. They apply only when Generation matches and Complete is
+  // set. Without them the host loads fresh, as a one-shot transform does.
+  Invalidate bool     `json:"invalidate,omitempty"`
+  Changed    []string `json:"changed,omitempty"`
+  External   []string `json:"external,omitempty"`
+  Complete   bool     `json:"complete,omitempty"`
+
+  // PublishSnapshot, when false, keeps the compilation snapshot in memory and
+  // does not write it. Absent publishes, as a one-shot stage does
+  // (samchon/ttsc#2165).
+  PublishSnapshot *bool `json:"publishSnapshot,omitempty"`
+}
+
+// transformServeTelemetry counts the work of one resident generation.
+type transformServeTelemetry struct {
+  ProgramLoads       int  `json:"programLoads"`
+  ProgramUpdates     int  `json:"programUpdates"`
+  SourceReads        int  `json:"sourceReads"`
+  ResolutionReplays  int  `json:"resolutionReplays"`
+  Prints             int  `json:"prints"`
+  SnapshotWrites     int  `json:"snapshotWrites"`
+  CheckedFiles       int  `json:"checkedFiles"`
+  ParsedFiles        int  `json:"parsedFiles"`
 }
 
 // transformServeResponse is a generation's answer on standard output. Stdout is
@@ -50,9 +81,11 @@ type transformServeRequest struct {
 // one-shot run. The generation's standard error ends with the line
 // transformServeStderrFrame names.
 type transformServeResponse struct {
-  Nonce  string `json:"ttscTransformServe"`
-  Status int    `json:"status"`
-  Stdout string `json:"stdout"`
+  Nonce      string                  `json:"ttscTransformServe"`
+  Status     int                     `json:"status"`
+  Stdout     string                  `json:"stdout"`
+  Generation string                  `json:"generation,omitempty"`
+  Telemetry  *transformServeTelemetry `json:"telemetry,omitempty"`
 }
 
 // transformServeStderrFrame returns the line that ends a generation's standard
@@ -157,12 +190,16 @@ type transformServeState struct {
   // committed is each project's last generation's Program, kept only when it
   // can lend.
   committed map[string]*driver.Program
+  // sessions move a certified generation forward without a new load.
+  sessions map[string]*transformGeneration
   // parsedFiles is allocated when the first explicit project loads.
   parsedFiles *shimcompiler.ParsedFileCache
   // directory is the working directory the host started in; current is the
   // one it is in.
   directory string
   current   string
+  // serial numbers generations. A mismatch with the client forces a full load.
+  serial int
 }
 
 // answer runs one generation under the request's environment and writes its
@@ -171,7 +208,7 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
   for _, project := range request.Release {
     s.release(project)
   }
-  status, envelope := 0, ""
+  status, envelope, generation, telemetry := 0, "", "", (*transformServeTelemetry)(nil)
   if request.Args != nil {
     directory, err := residentcwd.Resolve(s.directory, request.Cwd, func() error { return s.enter(s.directory) })
     // An explicit path can be redirected between requests even when its
@@ -189,14 +226,14 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
       if err != nil {
         return err
       }
-      status, envelope = s.transform(request.Project, request.Args, errOut)
+      status, envelope, generation, telemetry = s.transform(request, errOut)
       restore()
     }
   }
   if _, err := io.WriteString(errOut, transformServeStderrFrame(request.Nonce)); err != nil {
     return fmt.Errorf("write error: %w", err)
   }
-  if err := encoder.Encode(transformServeResponse{Nonce: request.Nonce, Status: status, Stdout: envelope}); err != nil {
+  if err := encoder.Encode(transformServeResponse{Nonce: request.Nonce, Status: status, Stdout: envelope, Generation: generation, Telemetry: telemetry}); err != nil {
     return fmt.Errorf("write error: %w", err)
   }
   return nil
@@ -213,33 +250,96 @@ func (s *transformServeState) enter(directory string) error {
 
 // transform runs `transform` with args, borrowing from the project's committed
 // Program and the shared parse cache, and commits the Program it loads.
-func (s *transformServeState) transform(project string, args []string, errOut io.Writer) (int, string) {
+func (s *transformServeState) transform(request transformServeRequest, errOut io.Writer) (int, string, string, *transformServeTelemetry) {
   var envelope bytes.Buffer
-  opts, ok := parseHostOptions("transform", args, &envelope, errOut)
+  opts, ok := parseHostOptions("transform", request.Args, &envelope, errOut)
   if !ok {
-    return 2, envelope.String()
+    return 2, envelope.String(), "", nil
   }
   opts.incrementalDiagnostics = true
   // The generated client carries this manifest once in --plugins-json.
   // Keep it visible to every hook, including those run after loading.
   opts.residentTransform = true
   defer setLinkedPluginManifest(opts.pluginsJSON)()
-  opts.lendFrom = s.committed[project]
+  project := request.Project
   if project != "" {
     if s.parsedFiles == nil {
       s.parsedFiles = shimcompiler.NewParsedFileCache()
     }
     opts.parsedFiles = s.parsedFiles
   }
+  telemetry := &transformServeTelemetry{}
+  opts.prints = &telemetry.Prints
+  opts.resolutionReplays = &telemetry.ResolutionReplays
+  opts.nextPrints = map[string]printedSource{}
+  var remembered *driver.TransformGraph
+  opts.rememberGraph = func(graph *driver.TransformGraph) { remembered = graph }
+  if opts.fs == nil {
+    opts.overlay = driver.NewOverlayFS(driver.DefaultFS())
+    opts.fs = opts.overlay
+  }
+  restorePublish := setSnapshotPublish(request.PublishSnapshot)
+  defer restorePublish()
+  generation := s.sessions[project]
+  if generation != nil {
+    opts.keptPrints = generation.prints
+    opts.previousGraph = generation.graph
+  }
+  advanced := false
+  if generation != nil && request.Generation != "" && request.Generation == generation.id && request.Complete && !request.Invalidate {
+    advanced = s.advance(generation, request, &opts, telemetry)
+  }
+  if !advanced {
+    opts.lendFrom = s.committed[project]
+    opts.resolutionSources = nil
+    opts.envelopeDelta = false
+  } else {
+    opts.envelopeDelta = request.Generation != ""
+  }
   status, prog := transformProject(opts)
   if prog != nil {
+    if !advanced {
+      telemetry.ProgramLoads++
+      telemetry.ParsedFiles = parsedFileCount(generation, prog)
+      telemetry.CheckedFiles = prog.CheckedFiles()
+    } else {
+      telemetry.CheckedFiles = prog.CheckedFiles()
+      telemetry.ParsedFiles = parsedFileCount(generation, prog)
+    }
     // The invocation ends with this answer and its coordinator removes the
     // document. A publication failure is not part of the answer, as a one-shot
     // run discards the same failure from Close.
     _ = prog.PublishCompilationSnapshot()
-    s.commit(project, prog)
+    telemetry.SnapshotWrites = snapshotWrites(prog)
+    s.commit(project, prog, opts.nextPrints, opts, remembered)
   }
-  return status, envelope.String()
+  id := ""
+  if kept := s.sessions[project]; kept != nil {
+    id = kept.id
+  }
+  return status, envelope.String(), id, telemetry
+}
+
+// setSnapshotPublish applies the request's publication choice for the load
+// and restores the previous value. A nil choice leaves the environment alone.
+func setSnapshotPublish(publish *bool) func() {
+  if publish == nil {
+    return func() {}
+  }
+  const name = "TTSC_COMPILATION_SNAPSHOT_PUBLISH"
+  previous, existed := os.LookupEnv(name)
+  if *publish {
+    _ = os.Setenv(name, "1")
+  } else {
+    _ = os.Setenv(name, "0")
+  }
+  return func() {
+    if existed {
+      _ = os.Setenv(name, previous)
+    } else {
+      _ = os.Unsetenv(name)
+    }
+  }
 }
 
 // commit makes prog the Program the project's next request borrows from, or
@@ -247,14 +347,53 @@ func (s *transformServeState) transform(project string, args []string, errOut io
 // last one, whose files are still lent only where their text is unchanged. A
 // kept Program's content mappers stop before the answer, as a one-shot run's
 // Close stops them before it exits: the next load opens its own.
-func (s *transformServeState) commit(project string, prog *driver.Program) {
-  s.release(project)
+func (s *transformServeState) commit(project string, prog *driver.Program, prints map[string]printedSource, opts hostOptions, graph *driver.TransformGraph) {
+  previous := s.sessions[project]
+  if old := s.committed[project]; old != nil && old != prog {
+    _ = old.Close()
+  }
+  delete(s.committed, project)
+  if s.sessions != nil {
+    delete(s.sessions, project)
+  }
   if prog.CanLend() {
     _ = prog.ReleaseContentMappers()
     if s.committed == nil {
       s.committed = make(map[string]*driver.Program)
     }
     s.committed[project] = prog
+    if s.sessions == nil {
+      s.sessions = map[string]*transformGeneration{}
+    }
+    s.serial++
+    overlay := opts.overlay
+    if overlay == nil && previous != nil {
+      overlay = previous.overlay
+    }
+    var session *driver.Session
+    if overlay != nil {
+      session = driver.NewSessionFromProgram(opts.cwd, overlay, prog)
+    }
+    parsed := map[*shimast.SourceFile]struct{}{}
+    if prog.TSProgram != nil {
+      for _, file := range prog.TSProgram.SourceFiles() {
+        parsed[file] = struct{}{}
+      }
+    }
+    if previous != nil && previous.session != nil && previous.session.Program() == prog {
+      session = previous.session
+      if overlay == nil {
+        overlay = previous.overlay
+      }
+    }
+    s.sessions[project] = &transformGeneration{
+      id:      fmt.Sprintf("g%d", s.serial),
+      session: session,
+      overlay: overlay,
+      prints:  prints,
+      parsed:  parsed,
+      graph:   graph,
+    }
     return
   }
   _ = prog.Close()
@@ -262,6 +401,9 @@ func (s *transformServeState) commit(project string, prog *driver.Program) {
 
 // release closes the project's committed Program.
 func (s *transformServeState) release(project string) {
+  if s.sessions != nil {
+    delete(s.sessions, project)
+  }
   if prog, ok := s.committed[project]; ok {
     _ = prog.Close()
     delete(s.committed, project)

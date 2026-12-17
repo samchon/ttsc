@@ -19,9 +19,16 @@ import (
 // TypeScript of a file, or an update request (Update set) that applies new
 // in-memory content for a file and re-transforms the project.
 type serveRequest struct {
-  Content string `json:"content"`
+  Content string           `json:"content"`
+  File    string           `json:"file"`
+  Update  string           `json:"update"`
+  Updates []serveFileEdit  `json:"updates,omitempty"`
+}
+
+// serveFileEdit is one file in an updateFiles batch.
+type serveFileEdit struct {
   File    string `json:"file"`
-  Update  string `json:"update"`
+  Content string `json:"content"`
 }
 
 // serveResponse is the reply to a transform request: the transformed TypeScript
@@ -45,6 +52,12 @@ type serveUpdateResponse struct {
   // ObservationsComplete describes the committed generation, including the
   // retained generation when an update fails. Only explicit false is emitted.
   ObservationsComplete *bool `json:"observationsComplete,omitempty"`
+
+  // CheckedFiles, ProgramLoads and Prints count the work of this update
+  // (samchon/ttsc#2166).
+  CheckedFiles int `json:"checkedFiles,omitempty"`
+  ProgramLoads int `json:"programLoads,omitempty"`
+  Prints       int `json:"prints,omitempty"`
 }
 
 // RunServe is the resident transform host. It transforms the whole project once
@@ -85,6 +98,7 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   if !ok {
     return 2
   }
+  opts.incrementalDiagnostics = true
   overlay := driver.NewOverlayFS(driver.DefaultFS())
   opts.fs = overlay
   observationsIncomplete := false
@@ -130,7 +144,10 @@ type serveState struct {
   cache   map[string]string
   // lender is the committed generation's Program, closed once a later
   // generation commits or the stream ends.
-  lender *driver.Program
+  lender  *driver.Program
+  loads   int
+  checked int
+  prints  int
 }
 
 // handle answers one request line. A successful update commits a rebuilt
@@ -141,31 +158,82 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
   if err := json.Unmarshal([]byte(line), &req); err != nil {
     return encoder.Encode(serveResponse{})
   }
-  if req.Update != "" {
-    abs := resolveServePath(s.opts.cwd, req.Update)
-    prev, had := s.overlay.Get(abs)
-    s.overlay.Set(abs, req.Content)
-    if s.build() {
+  if req.Update != "" || len(req.Updates) != 0 {
+    edits := req.Updates
+    if req.Update != "" {
+      edits = append(edits, serveFileEdit{File: req.Update, Content: req.Content})
+    }
+    previous := map[string]struct {
+      text string
+      had  bool
+    }{}
+    unchanged := true
+    for _, edit := range edits {
+      abs := resolveServePath(s.opts.cwd, edit.File)
+      prev, had := s.overlay.Get(abs)
+      previous[abs] = struct {
+        text string
+        had  bool
+      }{prev, had}
+      if !had || prev != edit.Content {
+        unchanged = false
+      }
+      s.overlay.Set(abs, edit.Content)
+    }
+    if unchanged && s.lender != nil {
       return encoder.Encode(serveUpdateResponse{
         Updated: true, ObservationsComplete: serveObservationCompleteness(s.opts),
       })
     }
-    // Roll the failed edit back so a file that does not compile does not poison
-    // every later rebuild; the previous transform stays in effect.
-    if had {
-      s.overlay.Set(abs, prev)
-    } else {
-      s.overlay.Unset(abs)
+    beforeLoads := s.loads
+    beforePrints := s.prints
+    if s.build() {
+      return encoder.Encode(serveUpdateResponse{
+        Updated: true, ObservationsComplete: serveObservationCompleteness(s.opts),
+        CheckedFiles: s.checked, ProgramLoads: s.loads - beforeLoads, Prints: s.prints - beforePrints,
+      })
+    }
+    for abs, saved := range previous {
+      if saved.had {
+        s.overlay.Set(abs, saved.text)
+      } else {
+        s.overlay.Unset(abs)
+      }
     }
     return encoder.Encode(serveUpdateResponse{
       Updated: false, ObservationsComplete: serveObservationCompleteness(s.opts),
     })
   }
   key := apiOutputKey(s.opts.cwd, resolveServePath(s.opts.cwd, req.File))
-  text, found := s.cache[key]
+  text, found := s.printed(key)
   return encoder.Encode(serveResponse{
     TypeScript: text, Found: found, ObservationsComplete: serveObservationCompleteness(s.opts),
   })
+}
+
+// printed returns one file's transformed text, printing it the first time it
+// is requested in this generation (samchon/ttsc#2166).
+func (s *serveState) printed(key string) (string, bool) {
+  if text, found := s.cache[key]; found {
+    return text, true
+  }
+  if s.lender == nil {
+    return "", false
+  }
+  printer := shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil)
+  for _, file := range s.lender.SourceFiles() {
+    if apiOutputKey(s.opts.cwd, string(file.FileName())) != key {
+      continue
+    }
+    text := shimprinter.EmitSourceFile(printer, file)
+    if s.cache == nil {
+      s.cache = map[string]string{}
+    }
+    s.cache[key] = text
+    s.prints++
+    return text, true
+  }
+  return "", false
 }
 
 // build transforms the whole project over the current overlay state, lending
@@ -178,9 +246,9 @@ func (s *serveState) build() bool {
   if !ok {
     return false
   }
+  s.loads++
+  s.checked = prog.CheckedFiles()
   s.close()
-  // The Program stays only to lend, and the next rebuild opens its own content
-  // mappers, so this one's stop with the build that started them.
   _ = prog.ReleaseContentMappers()
   s.cache, s.lender = cache, prog
   return true
@@ -218,11 +286,7 @@ func buildServeCache(opts hostOptions) (map[string]string, *driver.Program, bool
     _ = prog.Close()
     return nil, nil, false
   }
-  printer := shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil)
   cache := map[string]string{}
-  for _, file := range prog.SourceFiles() {
-    cache[apiOutputKey(opts.cwd, string(file.FileName()))] = shimprinter.EmitSourceFile(printer, file)
-  }
   if opts.observationsIncomplete != nil {
     *opts.observationsIncomplete = prog.PluginObservationsIncomplete()
   }
