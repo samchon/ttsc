@@ -2212,6 +2212,10 @@ type SourceFile = tscast.SourceFile
 
 type SourceFileDataKey[T any] = tscast.SourceFileDataKey[T]
 
+func SourceFileInputText(p0 *tscast.SourceFile) string {
+  return tscast.SourceFileInputText(p0)
+}
+
 type SourceFileLike = tscast.SourceFileLike
 
 type SourceFileMetaData = tscast.SourceFileMetaData

@@ -89,6 +89,10 @@ func GetReferencedFilePaths(p0 *tsccompiler.Program, p1 *tscast.SourceFile) []ts
   return tsccompiler.GetReferencedFilePaths(p0, p1)
 }
 
+func GetResolvedReferences(p0 *tsccompiler.Program, p1 *tscast.SourceFile) ([]*tscast.SourceFile, bool) {
+  return tsccompiler.GetResolvedReferences(p0, p1)
+}
+
 func GetScriptTransformers(p0 tscprinter.EmitResolver, p1 tscprinter.EmitHost, p2 *tscast.SourceFile) []*tsctransformers.Transformer {
   return tsccompiler.GetScriptTransformers(p0, p1, p2)
 }
@@ -100,12 +104,6 @@ func GetSourceFilesToEmit(p0 tsccompiler.SourceFileMayBeEmittedHost, p1 []*tscas
 func HandleNoEmitOptions(p0 context.Context, p1 tsccompiler.ProgramLike, p2 []*tscast.SourceFile, p3 func() *tsccompiler.EmitResult) *tsccompiler.EmitResult {
   return tsccompiler.HandleNoEmitOptions(p0, p1, p2, p3)
 }
-
-func IncrementalDiagnostics(p0 context.Context, p1 *tsccompiler.Program, p2 *tsccompiler.IncrementalProgram) (*tsccompiler.IncrementalProgram, []*tscast.Diagnostic) {
-  return tsccompiler.IncrementalDiagnostics(p0, p1, p2)
-}
-
-type IncrementalProgram = tsccompiler.IncrementalProgram
 
 func LendParsedFiles(p0 *tsccompiler.Program, p1 tsccompiler.CompilerHost) (tsccompiler.CompilerHost, func()) {
   return tsccompiler.LendParsedFiles(p0, p1)
@@ -123,10 +121,6 @@ var NewCompilerHost = tsccompiler.NewCompilerHost
 
 func NewHost(p0 tsctspath.RootedDirectoryPath, p1 tscvfs.FS, p2 tsctspath.RootedDirectoryPath) tsccompiler.CompilerHost {
   return tsccompiler.NewHost(p0, p1, p2)
-}
-
-func NewIncrementalProgram(p0 *tsccompiler.Program, p1 *tsccompiler.IncrementalProgram) *tsccompiler.IncrementalProgram {
-  return tsccompiler.NewIncrementalProgram(p0, p1)
 }
 
 func NewParsedFileCache() *tsccompiler.ParsedFileCache {
@@ -191,6 +185,8 @@ func ProgramResolutionTasks(p0 *tsccompiler.Program) []tsccompiler.ProgramResolu
   return tsccompiler.ProgramResolutionTasks(p0)
 }
 
+type ProgramResolutions = tsccompiler.ProgramResolutions
+
 type ProjectHosts = tsccompiler.ProjectHosts
 
 func ReplayAutomaticTypeDirectiveDiscovery(p0 *tsccompiler.Program, p1 tscvfs.FS) {
@@ -199,6 +195,12 @@ func ReplayAutomaticTypeDirectiveDiscovery(p0 *tsccompiler.Program, p1 tscvfs.FS
 
 func ReplayProgramResolutions(p0 []tsccompiler.ProgramResolutionTask, p1 tscvfs.FS) bool {
   return tsccompiler.ReplayProgramResolutions(p0, p1)
+}
+
+type ResidentDiagnostics = tsccompiler.ResidentDiagnostics
+
+func ResolutionsOf(p0 *tsccompiler.Program) tsccompiler.ProgramResolutions {
+  return tsccompiler.ResolutionsOf(p0)
 }
 
 // ResolveModuleName holds the bridge function: its signature uses a type no bridge
@@ -237,6 +239,10 @@ func TargetedEmitOptions(p0 *tscast.SourceFile, p1 tsccompiler.WriteFile) tsccom
 
 func UpdateProgram(p0 *tsccompiler.Program, p1 tsctspath.PathKey, p2 tsccompiler.CompilerHost) (*tsccompiler.Program, *tscast.SourceFile, bool) {
   return tsccompiler.UpdateProgram(p0, p1, p2)
+}
+
+func WithInternalDeclarations(p0 *tsccompiler.Program, p1 func()) {
+  tsccompiler.WithInternalDeclarations(p0, p1)
 }
 
 type WriteFile = tsccompiler.WriteFile
