@@ -29,6 +29,11 @@ type compilationSnapshotFS struct {
   path            string
   data            compilationSnapshotData
   dirty           bool
+  // publish is false when no later stage will read the document. The
+  // in-memory answers and their identifier stay; save writes nothing
+  // (samchon/ttsc#2165).
+  publish bool
+  writes  int
 }
 
 type compilationSnapshotData struct {
@@ -119,7 +124,35 @@ func openCompilationSnapshot(inner vfs.FS, path string) (*compilationSnapshotFS,
     caseSensitivity: vfs.CaseSensitivityOf(inner),
     path:            path,
     data:            data,
+    publish:         os.Getenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH") != "0",
   }, nil
+}
+
+// Writes reports how many times this document was written. A stage that
+// retains its answers writes none (samchon/ttsc#2165).
+func (s *compilationSnapshotFS) Writes() int {
+  if s == nil {
+    return 0
+  }
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  return s.writes
+}
+
+// forget drops cached text for path so the next read reaches the inner
+// filesystem. A certified edit uses it to replace one file without discarding
+// the rest of the stage's answers.
+func (s *compilationSnapshotFS) forget(path string) {
+  if s == nil {
+    return
+  }
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  key := s.key(path)
+  if _, ok := s.data.Reads[key]; ok {
+    delete(s.data.Reads, key)
+    s.dirty = true
+  }
 }
 
 func (s *compilationSnapshotFS) key(path string) string {
@@ -145,25 +178,47 @@ func (s *compilationSnapshotFS) Realpath(path shimtspath.RootedPath) shimtspath.
 
 func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
   s.mu.Lock()
-  defer s.mu.Unlock()
   key := s.key(string(path))
   if value, ok := s.data.Reads[key]; ok {
+    s.mu.Unlock()
     return value.Text, value.OK
   }
-  physical := s.realpath(shimtspath.RootedPath(path))
+  if cached, ok := s.data.Realpaths[key]; ok {
+    physicalKey := s.key(cached)
+    if value, found := s.data.Reads[physicalKey]; found {
+      s.data.Reads[key] = value
+      s.dirty = true
+      s.mu.Unlock()
+      return value.Text, value.OK
+    }
+  }
+  s.mu.Unlock()
+  // The disk read stays outside the lock so two files do not wait for each
+  // other. The first store wins if they race on one path (samchon/ttsc#2165).
+  physical := s.FS.Realpath(shimtspath.RootedPath(path))
+  text, ok := s.FS.ReadFile(path)
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  if value, found := s.data.Reads[key]; found {
+    return value.Text, value.OK
+  }
   physicalKey := s.key(string(physical))
-  if value, ok := s.data.Reads[physicalKey]; ok {
+  if value, found := s.data.Reads[physicalKey]; found {
     s.data.Reads[key] = value
     s.dirty = true
+    if _, seen := s.data.Realpaths[key]; !seen {
+      s.data.Realpaths[key] = string(physical)
+    }
     return value.Text, value.OK
   }
-  text, ok := s.FS.ReadFile(path)
   value := compilationSnapshotRead{Text: text, OK: ok}
   s.data.Reads[key] = value
   s.dirty = true
+  if _, seen := s.data.Realpaths[key]; !seen {
+    s.data.Realpaths[key] = string(physical)
+  }
   if ok && filepath.IsAbs(string(physical)) {
     s.data.Reads[physicalKey] = value
-    s.dirty = true
   }
   return text, ok
 }
@@ -254,7 +309,7 @@ func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirec
 func (s *compilationSnapshotFS) save() error {
   s.mu.Lock()
   defer s.mu.Unlock()
-  if !s.dirty {
+  if !s.dirty || !s.publish {
     return nil
   }
   bytes, err := json.Marshal(s.data)
@@ -269,5 +324,6 @@ func (s *compilationSnapshotFS) save() error {
     return err
   }
   s.dirty = false
+  s.writes++
   return nil
 }

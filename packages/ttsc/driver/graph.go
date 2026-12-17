@@ -193,7 +193,7 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
     // pre/post project snapshots for A.
     graph.Edges[key] = referenceTargets(prog, cwd, file)
   }
-  graph.Globals = globalinputs.Closure(graph.Globals, graph.Edges)
+  graph.Globals = narrowGlobalEdges(prog, graph.Globals, graph.Edges, cwd)
   // A new resolution winner can change a global without changing its owner.
   for _, owner := range graph.Globals {
     graph.ResolutionInputs = append(graph.ResolutionInputs, graph.Candidates[owner]...)
@@ -214,7 +214,10 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
     slices.Sort(graph.ResolutionInputs)
     graph.ResolutionInputs = slices.Compact(graph.ResolutionInputs)
   }
-  if snapshot := prog.compilationSnapshot; snapshot != nil && snapshot.save() == nil {
+  // The identifier is the document's own. Writing it here encoded every read
+  // again; Close publishes once, and a stage that retains the document still
+  // reports the identifier (samchon/ttsc#2165).
+  if snapshot := prog.compilationSnapshot; snapshot != nil {
     graph.CompilationSnapshot = snapshot.data.ID
   }
   return graph
@@ -351,6 +354,76 @@ func referenceTargets(prog *Program, cwd string, file *ast.SourceFile) []string 
   }
   sort.Strings(targets)
   return targets
+}
+
+// narrowGlobalEdges keeps a global provider's import closure only where a
+// declaration's type cannot be named. An intrinsic global adds nothing beyond
+// its own file (samchon/ttsc#2167).
+func narrowGlobalEdges(prog *Program, providers []string, edges map[string][]string, cwd string) []string {
+  files := map[string]*ast.SourceFile{}
+  if prog != nil && prog.TSProgram != nil {
+    for _, file := range prog.TSProgram.SourceFiles() {
+      if strings.HasPrefix(string(file.FileName()), bundledScheme) {
+        continue
+      }
+      files[TransformOutputKey(cwd, string(file.FileName()))] = file
+    }
+  }
+  if prog == nil {
+    return globalinputs.Narrow(providers, edges, files, nil)
+  }
+  return globalinputs.Narrow(providers, edges, files, prog.Checker)
+}
+
+// RefreshTransformGraph rebuilds edges from the current Program and replays
+// resolutions only for sources. Unchanged candidates and universal inputs come
+// from previous (samchon/ttsc#2164).
+func RefreshTransformGraph(prog *Program, cwd string, sources map[string]struct{}, previous *TransformGraph) (*TransformGraph, int) {
+  if prog == nil || prog.TSProgram == nil || previous == nil {
+    graph := NewTransformGraph(prog, cwd)
+    if graph == nil {
+      return nil, 0
+    }
+    return graph, len(graph.Edges)
+  }
+  partial, replayed := ObserveProgramResolutionSources(prog, cwd, sources)
+  graph := &TransformGraph{
+    Membership:                programRootMembership(prog),
+    Edges:                     map[string][]string{},
+    Globals:                   []string{},
+    Configs:                   configChain(prog, cwd),
+    Candidates:                map[string][]string{},
+    ResolutionInputs:          append([]string{}, previous.ResolutionInputs...),
+    UseCaseSensitiveFileNames: prog.TSProgram.UseCaseSensitiveFileNames(),
+    ContentMapperInputs:       append([]string{}, previous.ContentMapperInputs...),
+  }
+  for source, candidates := range previous.Candidates {
+    if _, fresh := sources[source]; fresh {
+      continue
+    }
+    copied := append([]string{}, candidates...)
+    graph.Candidates[source] = copied
+  }
+  for source, candidates := range partial.Candidates {
+    graph.Candidates[source] = append([]string{}, candidates...)
+  }
+  for _, file := range prog.TSProgram.SourceFiles() {
+    fileName := file.FileName()
+    if strings.HasPrefix(string(fileName), bundledScheme) {
+      continue
+    }
+    key := TransformOutputKey(cwd, string(fileName))
+    if globalinputs.Provides(file) {
+      graph.Globals = append(graph.Globals, key)
+    }
+    graph.Edges[key] = referenceTargets(prog, cwd, file)
+  }
+  graph.Globals = narrowGlobalEdges(prog, graph.Globals, graph.Edges, cwd)
+  if snapshot := prog.compilationSnapshot; snapshot != nil {
+    graph.CompilationSnapshot = snapshot.data.ID
+  }
+  graph.attachInputProof(prog, cwd)
+  return graph, replayed
 }
 
 // configChain returns the project tsconfig followed by its `extends` ancestry

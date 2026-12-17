@@ -19,7 +19,7 @@ import (
 // 1. Compare text and maps with fresh in-place transforms for two policies.
 // 2. Change a plugin input and require fresh output from the same Program.
 // 3. Change a dependency, resolution and root membership and require new Programs.
-// 4. Add a project reference and verify the ordinary mutating path takes over.
+// 4. Add a project reference and require the clean projection to stay lendable.
 //
 // @evidence contracts/testing.md#behavioral-verification The native Program pointer, source text, source map and plugin inputs expose compiler reuse and per-owner output independently.
 // @evidence contracts/testing.md#independent-expectations Ordinary in-place strip supplies the text and map oracle. Literal calls verify that each policy removes only its own statements.
@@ -110,7 +110,7 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
   shared.WriteFile(t, filepath.Join(root, "extra.json"), `{"compilerOptions":{"composite":true},"files":["extra.ts"]}`)
   shared.WriteFile(t, filepath.Join(root, "b.json"), strings.TrimSuffix(config, "}")+`,"references":[{"path":"./extra.json"}]}`)
   check("b", "console.warn", false)
-  if prior.CanLend() {
-    t.Fatal("the ordinary transform for a referenced project lent its rewritten trees")
+  if !prior.CanLend() {
+    t.Fatal("a referenced project left the clean projection")
   }
 }
