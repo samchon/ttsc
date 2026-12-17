@@ -232,6 +232,9 @@ type NativePluginSource struct {
   residents        map[string]*residentSidecar
   serveUnsupported map[string]bool
 
+  // overlayProvider reads the editor's dirty buffers at request time.
+  overlayProvider func() []DocumentOverlay
+
   processContext  context.Context
   cancelProcesses context.CancelFunc
   closed          bool
@@ -554,6 +557,55 @@ func (s *NativePluginSource) ExecuteCommand(command string, args []json.RawMessa
   return s.ExecuteCommandWithContent(command, args, "", false)
 }
 
+// SetDocumentOverlayProvider installs the callback that supplies dirty editor
+// buffers to the resident daemon. A nil provider sends no overlays.
+func (s *NativePluginSource) SetDocumentOverlayProvider(provider func() []DocumentOverlay) {
+  if s == nil {
+    return
+  }
+  s.overlayProvider = provider
+}
+
+func (s *NativePluginSource) runExecuteCommand(
+  plugin NativeLSPPluginEntry,
+  command string,
+  args []json.RawMessage,
+  content string,
+  hasContent bool,
+  stdin io.Reader,
+  cmdArgs []string,
+) ([]byte, error) {
+  raw, err := json.Marshal(args)
+  if err != nil {
+    return nil, err
+  }
+  req := serveClientRequest{
+    Verb:          "lsp-execute-command",
+    Command:       command,
+    ArgumentsJSON: string(raw),
+    Content:       content,
+    HasContent:    hasContent,
+  }
+  if body, served, serveErr := s.servePrepared(plugin, req); served {
+    return body, serveErr
+  }
+  return s.runWithStdin(plugin, "lsp-execute-command", stdin, cmdArgs...)
+}
+
+func (s *NativePluginSource) attachOverlays(req *serveClientRequest) {
+  if s == nil || s.overlayProvider == nil || req == nil {
+    return
+  }
+  buffers := s.overlayProvider()
+  if len(buffers) == 0 {
+    return
+  }
+  req.Overlays = make([]serveDocumentOverlay, 0, len(buffers))
+  for _, buffer := range buffers {
+    req.Overlays = append(req.Overlays, serveDocumentOverlay{URI: buffer.URI, Text: buffer.Text})
+  }
+}
+
 // ExecuteCommandWithContent runs a ttsc-owned workspace command like
 // ExecuteCommand, but when hasContent is true it asks the sidecar to format the
 // supplied buffer text instead of the on-disk file. The buffer is passed by
@@ -584,7 +636,7 @@ func (s *NativePluginSource) ExecuteCommandWithContent(command string, args []js
   if encodeErr != nil {
     return nil, encodeErr
   }
-  body, err := s.runWithStdin(plugin, "lsp-execute-command", stdin, cmdArgs...)
+  body, err := s.runExecuteCommand(plugin, command, args, content, hasContent, stdin, cmdArgs)
   if err != nil {
     return nil, err
   }
