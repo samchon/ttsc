@@ -282,8 +282,8 @@ type TaggedRule interface {
 // receives a live checker.
 //
 // Being treated as type-aware makes the host create a standalone checker
-// spanning every source file. The engine walks files serially when a file
-// callback uses that checker.
+// spanning every source file. Files that share that checker are walked one
+// at a time. Syntax rules that need no checker still run beside them.
 //
 // A contributor whose rule is AST-only can implement this with
 // `NeedsTypeChecker() bool { return false }` to opt out of the checker path,
@@ -377,11 +377,11 @@ const (
   // return false; an inconsistent type-aware declaration falls back to
   // FileCacheNone.
   FileCacheAST
-  // FileCacheTypes declares that findings depend solely on the visited
-  // SourceFile AST, its transitive TypeScript type environment via Checker,
-  // Severity and Options, with no external filesystem or project-rule state.
-  // Unchanged SourceFile pointers outside the affected dependency closure
-  // reuse cached findings across incremental updates.
+  // FileCacheTypes declares that findings depend on the visited SourceFile
+  // AST, the types that file can see, Severity and Options, and on no
+  // external filesystem or project-rule state. A program-wide declaration
+  // the file does not import can still move the finding. Unchanged files
+  // outside that affected set reuse cached findings.
   FileCacheTypes
 )
 

@@ -27,6 +27,7 @@ import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequ
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
+import { residentCheckNeedsRecovery } from "./residentCheckNeedsRecovery";
 import { residentCheckRequest } from "./residentCheckRequest";
 import { shouldRefreshProjectInputTopology } from "./shouldRefreshProjectInputTopology";
 import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
@@ -363,7 +364,12 @@ export class ResidentCheckWatchSession {
       this.assertOpen(generation);
       let analyzed = checked;
       if (checked.status !== 0) {
-        if (checked.typeScriptDiagnosticsReported !== true) {
+        if (
+          residentCheckNeedsRecovery(
+            checked.status,
+            checked.typeScriptDiagnosticsReported,
+          )
+        ) {
           if (process.env.TTSC_WATCH_DEBUG_INPUTS)
             process.stdout.write(`[ttsc:debug] recovery check\n`);
           analyzed =
@@ -488,12 +494,20 @@ export class ResidentCheckWatchSession {
     this.assertOpen(generation);
     if (
       checked.status !== 0 &&
-      checked.typeScriptDiagnosticsReported === true
+      !residentCheckNeedsRecovery(
+        checked.status,
+        checked.typeScriptDiagnosticsReported,
+      )
     ) {
       // The failing resident host acknowledged its loaded Program's complete
       // report, so a recovery check would only re-derive it (#1869).
       result = checked;
-    } else if (checked.status !== 0) {
+    } else if (
+      residentCheckNeedsRecovery(
+        checked.status,
+        checked.typeScriptDiagnosticsReported,
+      )
+    ) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         process.stdout.write(`[ttsc:debug] recovery check\n`);
       result = BuildExecution.appendTypeScriptDiagnosticsAfterPluginFailure(

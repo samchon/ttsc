@@ -13,8 +13,9 @@
 //
 // Rules are stateless across files: each file/rule pair gets a fresh Context
 // and may not retain references to the previous file. This keeps the
-// file walks independent. A file can use its compiler pool checker while
-// other files run. A checker shared by contributor rules requires a serial walk.
+// file walks independent. Syntax rules run without a checker, beside the
+// type-aware lanes. A checker shared by contributor rules walks those files
+// one at a time.
 package linthost
 
 import (
