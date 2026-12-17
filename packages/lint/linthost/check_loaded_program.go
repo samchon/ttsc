@@ -319,25 +319,34 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
 }
 
 // followPhysicalPaths returns the path index the borrowed generations share.
-// Only a report that names edited source files alone keeps its answers; after
-// any other one, the first use confirms each directory again.
+// A report that names every change keeps it: a source file in a directory the
+// index knows loses its own answer, and any other name, which can be a link or a
+// directory, makes the next use confirm each directory again. An incomplete
+// report, or a source named through an unknown directory, can hide a known file
+// that became a link, so the index starts over.
 func (s *LoadedProgramCheckState) followPhysicalPaths(complete bool, changed []string) *physicalPaths {
-  if s.physicalPaths == nil {
+  index := s.physicalPaths
+  if index == nil || !complete {
     s.physicalPaths = newPhysicalPaths()
     return s.physicalPaths
   }
+  confirm := false
   for _, location := range changed {
     path, ok := residentCheckPath(location)
-    // A name in a directory the index does not know can spell a known one.
-    if complete = complete && ok && isLintSourceFileName(path) && s.physicalPaths.directories[filepath.Dir(path)] != nil; !complete {
-      break
+    switch {
+    case ok && !isLintSourceFileName(path):
+      confirm = true
+    case ok && index.directories[filepath.Dir(path)] != nil:
+      index.forget(path)
+    default:
+      s.physicalPaths = newPhysicalPaths()
+      return s.physicalPaths
     }
-    s.physicalPaths.forget(path)
   }
-  if !complete {
-    s.physicalPaths.advance()
+  if confirm {
+    index.advance()
   }
-  return s.physicalPaths
+  return index
 }
 
 // loadedProgramCheckObservations projects the rule reader's observations.
