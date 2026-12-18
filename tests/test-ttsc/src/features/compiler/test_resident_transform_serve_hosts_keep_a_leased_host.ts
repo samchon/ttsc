@@ -24,6 +24,8 @@ import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/co
  *    the moved one keeps its process.
  * 4. Release the second owner, retire idle hosts, and require a new process id for
  *    the moved invocation.
+ * 5. Lease the first invocation again, then an invocation no host can answer,
+ *    retire idle hosts, and require a new process id for the first invocation.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls ResidentTransformServeHosts.run, lease, release and retireIdle against a Node peer. Process ids come from the peer.
  * @evidence contracts/testing.md#independent-expectations The peer reports its own pid. The same pid is reuse. A different pid is a new process.
@@ -65,6 +67,19 @@ export async function test_resident_transform_serve_hosts_keep_a_leased_host(): 
     assert.notEqual(
       parse(await ResidentTransformServeHosts.run(call(true))).pid,
       moved.pid,
+    );
+
+    const current = parse(await ResidentTransformServeHosts.run(call())).pid;
+    ResidentTransformServeHosts.lease(call(), owners[0]);
+    ResidentTransformServeHosts.lease(
+      { ...call(), binary: path.join(root, "missing.cjs") },
+      owners[0],
+    );
+    ResidentTransformServeHosts.retireIdle();
+    assert.notEqual(
+      parse(await ResidentTransformServeHosts.run(call())).pid,
+      current,
+      "an owner whose invocation reaches no host holds none",
     );
   } finally {
     ResidentTransformServeHosts.dispose();

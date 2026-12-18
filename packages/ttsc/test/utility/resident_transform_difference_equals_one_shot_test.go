@@ -95,7 +95,8 @@ func TestResidentTransformDifferenceEqualsOneShot(t *testing.T) {
     t.Fatalf("a type error answered %d %v", failed.Status, failed.raw["delta"])
   }
   repaired := edit("repair", write("a.ts", "export const a = 4;\n"))
-  counts("repair", repaired, map[string]int{"programLoads": 0})
+  // The repaired file is both named and moved; it is read once.
+  counts("repair", repaired, map[string]int{"programLoads": 0, "sourceReads": 1})
   // A failed edit that is undone leaves the client's file as its answer saw
   // it, so the next certificate omits that file; the host must read it again.
   if failed := edit("type error again", write("a.ts", "export const a: string = 5;\n")); failed.Status != 2 {

@@ -236,7 +236,9 @@ export namespace ResidentTransformServeHosts {
    */
   export function lease(call: ICall, owner: object): void {
     const prepared = prepare(call);
-    if (!prepared) return;
+    // An invocation no resident host can answer reaches none, so the owner
+    // stops holding the one it reached before.
+    if (!prepared) return release(owner);
     const held = HELD.get(owner);
     if (held === prepared.key) return;
     if (held !== undefined) unhold(owner, held);

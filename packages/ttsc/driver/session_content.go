@@ -40,13 +40,20 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   if (snapshot == nil) != (document == "") {
     return nil, 0, 0, 0, false
   }
-  files := make([]tspath.RootedFilePath, len(paths))
-  for index, path := range paths {
+  // Two spellings of one member, as a client path and the Program's name for
+  // it, advance it once.
+  files := make([]tspath.RootedFilePath, 0, len(paths))
+  seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
+  for _, path := range paths {
     member := s.sourceFile(path)
     if member == nil || !filepath.IsAbs(path) {
       return nil, 0, 0, 0, false
     }
-    files[index] = member.FileName()
+    if _, ok := seen[member.FileName()]; ok {
+      continue
+    }
+    seen[member.FileName()] = struct{}{}
+    files = append(files, member.FileName())
   }
   disk := DefaultFS()
   var texts []string
