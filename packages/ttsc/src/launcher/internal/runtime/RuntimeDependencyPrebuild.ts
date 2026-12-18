@@ -245,8 +245,8 @@ export namespace RuntimeDependencyPrebuild {
   }
 
   /**
-   * Start building the projects the last run of this entry served — or, when
-   * no valid list is recorded, the transitive workspace `references` exposing
+   * Start building the projects the last run of this entry served — or, when no
+   * valid list is recorded, the transitive workspace `references` exposing
    * TypeScript under the active Node conditions — or return a no-op when none
    * apply. A recorded empty list is the answer that the entry serves none, so
    * it starts nothing (samchon/ttsc#2158). Called before the entry project

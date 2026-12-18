@@ -9,13 +9,13 @@ import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/int
  * Verifies a runtime build's directory proof keeps selectable names and the
  * derived source root, and ignores a file the compiler would not select.
  *
- * Recording every directory name rebuilt a project when a note was added
- * beside a source (samchon/ttsc#2154).
+ * Recording every directory name rebuilt a project when a note was added beside
+ * a source (samchon/ttsc#2154).
  *
- * 1. Filter a listing and assert a markdown file drops out while a TypeScript
- *    file stays.
- * 2. Add that markdown file under a project with no rootDir and assert the
- *    derived source root is unchanged.
+ * 1. Filter a listing and assert a markdown file drops out while a TypeScript file
+ *    stays.
+ * 2. Add that markdown file under a project with no rootDir and assert the derived
+ *    source root is unchanged.
  * 3. Add a TypeScript file in a new directory and assert the root moves.
  *
  * @evidence contracts/testing.md#behavioral-verification The production filter and root walk read a real temporary project.
@@ -32,7 +32,10 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
       config,
       JSON.stringify({ compilerOptions: {}, include: ["src"] }),
     );
-    fs.writeFileSync(path.join(root, "src", "main.ts"), "export const value = 1;\n");
+    fs.writeFileSync(
+      path.join(root, "src", "main.ts"),
+      "export const value = 1;\n",
+    );
     const extensions = CompilerRootNames.extensions(config);
     assert.deepEqual(
       CompilerRootNames.select(["main.ts", "notes.md", "main.js"], extensions),

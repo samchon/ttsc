@@ -6,8 +6,8 @@ import path from "node:path";
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
 
 /**
- * Verifies a completed run that served no dependency records an empty list,
- * and the next run starts no prebuild worker.
+ * Verifies a completed run that served no dependency records an empty list, and
+ * the next run starts no prebuild worker.
  *
  * A missing list and an empty list used to mean the same thing, so every run
  * seeded every project reference (samchon/ttsc#2158).
@@ -39,7 +39,10 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     );
     fs.writeFileSync(
       dependency,
-      JSON.stringify({ compilerOptions: { composite: true }, include: ["src"] }),
+      JSON.stringify({
+        compilerOptions: { composite: true },
+        include: ["src"],
+      }),
     );
     fs.writeFileSync(
       entry,

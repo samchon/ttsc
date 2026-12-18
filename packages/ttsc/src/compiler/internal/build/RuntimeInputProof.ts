@@ -7,12 +7,12 @@ import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompi
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { listCompilerEntries } from "../input/listCompilerEntries";
-import { readProjectConfig } from "../project/readProjectConfig";
-import { CompilerRootNames } from "./CompilerRootNames";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
+import { readProjectConfig } from "../project/readProjectConfig";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
+import { CompilerRootNames } from "./CompilerRootNames";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
@@ -251,48 +251,6 @@ export namespace RuntimeInputProof {
     for (;;) {
       const next = steps.next();
       if (next.done === true) return next.value;
-    }
-  }
-
-  /**
-   * The program sources whose text changed, when every other recorded predicate
-   * still holds. Undefined means the build cannot be updated from its previous
-   * outputs and must be compiled again (samchon/ttsc#2157).
-   */
-  export function sourceChanges(
-    observations: Readonly<
-      Record<string, ITtscCompilerTransformation.IInputObservation>
-    >,
-    excluded: string,
-    contents: RuntimeInputContents.Session,
-    manifests?: Readonly<Record<string, string>>,
-  ): string[] | undefined {
-    try {
-      const changed: string[] = [];
-      const masked: Record<string, ITtscCompilerTransformation.IInputObservation> =
-        { ...observations };
-      for (const [file, observed] of Object.entries(observations)) {
-        if (observed.readFile?.ok !== true) continue;
-        const relative = path.relative(excluded, file);
-        if (
-          relative === "" ||
-          (!path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(".." + path.sep))
-        )
-          continue;
-        const row = contents.observe([file])[0]!;
-        if (row[2] === null || row[2] === observed.readFile.hash) continue;
-        if (manifestHolds(file, manifests?.[file])) continue;
-        changed.push(file);
-        masked[file] = { ...observed, readFile: { ok: true, hash: row[2] } };
-      }
-      if (changed.length === 0) return undefined;
-      return replay(masked, excluded, contents, [], manifests) === undefined
-        ? changed
-        : undefined;
-    } catch {
-      return undefined;
     }
   }
 
