@@ -18,21 +18,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * many projects evicted results its workers still requested
  * (samchon/ttsc#2143).
  *
- * 1. Under injected budgets of two publications and 4 KiB, have three concurrent
- *    workers ask for one project state whose module is 8 KiB: require one
- *    compile and the same text for the two adopters.
- * 2. Compile four more projects and ask for each again: require four compiles.
- * 3. Publish a second state that changes one of two modules: require one new
- *    payload and one use marker for the identity, whose earlier state the
- *    budgets then prune.
- * 4. Corrupt one payload: require a compile instead of an adoption. Corrupt a
- *    shared one and publish a state naming it: require it left unread, then
- *    replaced once an adopter refuses it.
- * 5. End the session and publish once more: require the store within its budgets,
- *    every kept manifest adoptable, and an unchanged state adopted without a
- *    compile.
- * 6. Leave two payloads no manifest names, one touched just now: require only the
- *    untouched one removed by the next prune.
+ * 1. Share an oversized result and keep live projects beyond both budgets.
+ * 2. Change one module, then corrupt a payload and verify recovery.
+ * 3. End the session and verify budgets and adoption of retained results.
+ * 4. Keep a concurrently touched payload and remove an older orphan.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production claimSharedCompile publish and adopt over one real store; compiles are counted where a claim returns the compile kind, and the store is measured on disk.
  * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the injected byte budget; the counts follow from which states were published; the adopted texts are the authored ones.
@@ -91,7 +80,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   assert.equal(compiles, 1, "three workers compile a large state once");
   for (const answer of answers) assert.equal(answer["large.ts"], large);
 
-  // 2. More projects than the count budget, each compiled once.
+  // More projects than the count budget, each compiled once.
   for (const round of [0, 1])
     for (const digit of ["b", "c", "d", "e"])
       await worker(
@@ -101,7 +90,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
       );
   assert.equal(compiles, 5, "a live session's results are not evicted");
 
-  // 3. An edit stores only the module it changed.
+  // 2. An edit stores only the module it changed.
   const before = { manifests: manifests().length, payloads: payloads().length };
   await worker(
     id("f"),
@@ -142,7 +131,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     "the state it left is pruned within the budgets",
   );
 
-  // 4. An altered payload is compiled again.
+  // An altered payload is compiled again.
   const manifest = JSON.parse(
     fs.readFileSync(path.join(store, `${id("f")}-${id("2")}.json`), "utf8"),
   );
@@ -180,7 +169,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   assert.equal(compiles, 10, "an adopter refuses the altered payload");
   assert.equal(fs.readFileSync(shared, "utf8"), "export const b = 1;\n");
 
-  // 5. The session ends; the next publication brings the store within budget.
+  // 3. The session ends; the next publication brings the store within budget.
   const exited = spawnSync(process.execPath, ["-e", ""]);
   assert.equal(exited.status, 0);
   const uses = path.join(store, "uses");
@@ -210,13 +199,16 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   }
   assert.equal(compiles, compiled, "every kept result is adopted unchanged");
 
-  // 6. A payload a writer touched since the prune began is kept; a time
+  // 4. A payload a writer touched since the prune began is kept; a time
   // ahead of the prune stands for a writer touching it while the prune runs.
   const touched = path.join(store, "payloads", "1".repeat(64));
   const untouched = path.join(store, "payloads", "2".repeat(64));
   fs.writeFileSync(touched, "touched");
   fs.writeFileSync(untouched, "untouched");
   const ahead = new Date(Date.now() + 60_000);
+  // File creation can fall in the same timestamp tick as the prune.
+  const expired = new Date(Date.now() - 60_000);
+  fs.utimesSync(untouched, expired, expired);
   fs.utimesSync(touched, ahead, ahead);
   await worker(id("8"), id("1"), publication({ "y.ts": "export {};\n" }));
   assert.equal(fs.existsSync(touched), true, "a touched payload is kept");
