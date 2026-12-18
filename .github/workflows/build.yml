@@ -49,8 +49,7 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
-      # Every compiler target's shims must cover its compiler's exported API,
-      # and both targets must declare the same version-neutral API.
+      # Check the public compiler surface against the pinned 7.1 release.
       - run: pnpm --filter ttsc shim:audit
       # Generated flag tables and the flags reference must match the launcher
       # schema and the pinned compiler declarations.

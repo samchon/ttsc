@@ -697,9 +697,7 @@ export namespace loadProjectPlugins {
     let overlayDirs: readonly string[];
     try {
       overlayDirs = SourcePluginWorkspace.withCompilerSource(
-        SourcePluginWorkspace.findTtscOverlayDirs(
-          CompilerTarget.ofEnv(effectiveEnv),
-        ),
+        SourcePluginWorkspace.findTtscOverlayDirs(),
         effectiveEnv,
       );
     } catch (error) {
@@ -1321,7 +1319,7 @@ export namespace loadProjectPlugins {
       discoveryInputsComplete: project.configInputsComplete === true,
       ...(identities === undefined ? {} : { identities }),
       nativePlugins,
-      compilerTarget: CompilerTarget.ofEnv(effectiveEnv),
+      compilerTarget: CompilerTarget.NEWEST,
       ...(options.workspaceOwner && transformHosts.length === 0
         ? {
             workspace: {

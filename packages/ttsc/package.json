@@ -152,7 +152,7 @@
     "lib",
     "shim",
     "src",
-    "targets",
+    "bridge",
     "tools",
     "utility",
     "!**/*_test.go"

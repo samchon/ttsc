@@ -6,7 +6,13 @@
 package transformers
 
 import (
+  tscast "github.com/microsoft/TypeScript/tsc/shim/ast"
+  tscprinter "github.com/microsoft/TypeScript/tsc/shim/printer"
   tsctransformers "github.com/microsoft/TypeScript/tsc/shim/transformers"
 )
+
+func IsGeneratedIdentifier(p0 *tscprinter.EmitContext, p1 *tscast.Node) bool {
+  return tsctransformers.IsGeneratedIdentifier(p0, p1)
+}
 
 type Transformer = tsctransformers.Transformer

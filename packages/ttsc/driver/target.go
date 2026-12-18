@@ -18,16 +18,9 @@ func programRootMembership(prog *Program) *TransformMembership {
     return nil
   }
   options := prog.ParsedConfig.CompilerOptions()
-  groups := shimtsoptions.GetSupportedExtensions(options, prog.TSProgram.ContentMapperExtensions())
+  groups := shimtsoptions.GetSupportedExtensions(options, prog.ParsedConfig.ContentMapperExtensions())
   return transformMembership(prog, shimtsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(options, groups))
 }
-
-// TypeScript 7.1 compiler target.
-//
-// The driver's emit and diagnostic glue calls compiler APIs whose signatures
-// and semantics differ between the 7.0 and 7.1 compilers. Each function here
-// makes the 7.1 call; target_ts70.go declares the same functions over the 7.0
-// compiler. The ttsc_typescript_7_1 build tag selects this file.
 
 // CaseSensitivity is the 7.1 EmitHost case policy.
 func (h *pluginEmitHost) CaseSensitivity() shimtspath.CaseSensitivity {
@@ -39,9 +32,9 @@ func (h *pluginEmitHost) BaseDirectory() shimtspath.RootedDirectoryPath {
   return h.program.BaseDirectory()
 }
 
-// ContentMapperExtensions is the 7.1 EmitHost list of content-mapper extensions.
-func (h *pluginEmitHost) ContentMapperExtensions() []string {
-  return h.program.ContentMapperExtensions()
+// ContentMapperExtensionForFileName resolves the mapper for this source file.
+func (h *pluginEmitHost) ContentMapperExtensionForFileName(fileName shimtspath.RootedFilePath) string {
+  return h.program.ContentMapperExtensionForFileName(fileName)
 }
 
 // ContentMapperExtensionRewrites is the 7.1 EmitHost list of content-mapper

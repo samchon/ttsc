@@ -1,11 +1,9 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 
 import { runExternalEmitProvenance } from "../../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
-import { CompilerTarget } from "../../../../../../packages/ttsc/src/plugin/internal/source/CompilerTarget";
 import { FixtureFiles } from "../../../internal/FixtureFiles";
 
 /**
@@ -28,17 +26,6 @@ export function test_external_response_provenance_preserves_the_actual_producer(
   );
   const source = fs.realpathSync.native(path.join(root, "src/main.ts"));
   const configText = fs.readFileSync(path.join(root, "tsconfig.json"), "utf8");
-  // TypeScript 7.0's response-file parser panics on an option that ends at
-  // EOF; 7.1 parses it and compiles, so its emission is owned like any other.
-  // Either way ttsc must relay the producer's own result.
-  const eofPanics =
-    CompilerTarget.lineOf(
-      (
-        createRequire(path.join(TestProject.WORKSPACE_ROOT, "package.json"))(
-          "typescript/package.json",
-        ) as { version: string }
-      ).version,
-    ).line === "7.0";
   const utf16be = (text: string): Buffer => {
     const bytes = Buffer.from(text, "utf16le");
     for (let i = 0; i < bytes.length; i += 2)
@@ -158,8 +145,8 @@ export function test_external_response_provenance_preserves_the_actual_producer(
       files: FixtureFiles.read(
         "ttsc/external_response_provenance_preserves_the_actual_producer/inputs-6",
       ),
-      proof: !eofPanics,
-      ...(eofPanics ? {} : { status: 0 }),
+      proof: true,
+      status: 0,
     },
     { name: "missing", args: ["@missing.txt"], proof: false },
     {
@@ -266,12 +253,8 @@ export function test_external_response_provenance_preserves_the_actual_producer(
         ["missing", /TS5083/],
         ["malformed", /TS6045/],
         ["unknown", /TS5023/],
-        ["native-eof-failure", /panic: runtime error: index out of range/],
       ] as const)
-        if (
-          scenario.name === label &&
-          (label !== "native-eof-failure" || eofPanics)
-        )
+        if (scenario.name === label)
           assert.match(result.stdout + result.stderr, diagnostic);
       const output = path.join(
         root,

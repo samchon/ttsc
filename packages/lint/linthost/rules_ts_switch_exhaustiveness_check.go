@@ -211,7 +211,7 @@ func switchExhaustivenessCheckCollectMetadata(
     if clause.Kind != shimast.KindCaseClause {
       continue
     }
-    caseClause := clause.AsCaseOrDefaultClause()
+    caseClause := clause.AsCaseClause()
     if caseClause == nil || caseClause.Expression == nil {
       continue
     }

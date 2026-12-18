@@ -128,3 +128,7 @@ func UndefinedTextRange() tsccore.TextRange {
 func Version() string {
   return tsccore.Version()
 }
+
+func WorkGroupConcurrency(p0 bool) int {
+  return tsccore.WorkGroupConcurrency(p0)
+}

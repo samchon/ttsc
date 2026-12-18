@@ -7,10 +7,7 @@
 // without the graph downloads none of it. Both build from packages/ttsc with
 // the same flags and the same version stamp.
 //
-// ttscgraph links the compiler, so the graph package carries one producer per
-// compiler target: `ttscgraph` against TypeScript 7.0 and `ttscgraph-7.1`
-// against TypeScript 7.1, built through the repository's 7.1 workspace with the
-// 7.1 build tag. `@ttsc/graph` spawns the one of the project's TypeScript line.
+// The graph package ships the 7.1 producer under its existing versioned name.
 //
 // Every 32-bit arm executable is built with GOARM=6: the arm package bundles the
 // armv6l SDK, and without it Go defaults to ARMv7, which that baseline cannot run.
@@ -37,15 +34,8 @@ const [, graphPrefix, npmOs, npmArch] =
 if (!npmOs) throw new Error(`unsupported platform package ${manifest.name}`);
 const graph = graphPrefix !== undefined;
 const root = path.resolve(cwd, "../..");
-const typescript71 = {
-  GOWORK: path.join(root, "go.7.1.work"),
-  GOFLAGS: "-tags=ttsc_typescript_7_1",
-};
 const commands = graph
-  ? [
-      ["ttscgraph", "./cmd/ttscgraph", {}],
-      ["ttscgraph-7.1", "./cmd/ttscgraph", typescript71],
-    ]
+  ? [["ttscgraph-7.1", "./cmd/ttscgraph", {}]]
   : [
       ["ttsc", "./cmd/platform", {}],
       ["ttscserver", "./cmd/ttscserver", {}],

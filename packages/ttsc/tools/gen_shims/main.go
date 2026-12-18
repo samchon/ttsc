@@ -15,7 +15,7 @@
 //  go run -modfile=tools/gen_shims/go.mod ./tools/gen_shims/main.go -check
 //
 // -shim and -internal select a compiler target: the shim root and the
-// compiler's internal import prefix. The defaults are the TypeScript 7.0 target.
+// compiler's internal import prefix. The defaults are the TypeScript 7.1 target.
 // -check writes nothing and fails when a committed file differs from the output.
 //
 // Each shim directory (`<shim root>/<name>`) may contain an
@@ -44,8 +44,8 @@ import (
   "golang.org/x/tools/go/packages"
 )
 
-// defaultInternalPrefix is the TypeScript 7.0 compiler's internal tree.
-const defaultInternalPrefix = "github.com/microsoft/typescript-go/internal/"
+// defaultInternalPrefix is the TypeScript 7.1 compiler's internal tree.
+const defaultInternalPrefix = "github.com/microsoft/TypeScript/tsc/internal/"
 
 // tsgoInternalPrefix is the internal tree of the target being generated.
 var tsgoInternalPrefix = defaultInternalPrefix
@@ -118,7 +118,7 @@ type generatedFile struct {
 }
 
 func main() {
-  shimRoot := flag.String("shim", "./shim", "shim root of the compiler target")
+  shimRoot := flag.String("shim", "./bridge", "shim root of the compiler target")
   internal := flag.String("internal", defaultInternalPrefix, "internal import prefix of the compiler target")
   check := flag.Bool("check", false, "report stale generated files without writing them")
   flag.Parse()

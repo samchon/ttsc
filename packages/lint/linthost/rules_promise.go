@@ -3516,7 +3516,7 @@ func switchStatementReturnsOrThrows(stmt *shimast.Node) bool {
 
 func switchClauseEntryReturnsOrThrows(clauses []*shimast.Node) bool {
   for _, clauseNode := range clauses {
-    clause := clauseNode.AsCaseOrDefaultClause()
+    clause := clauseNode.CaseOrDefaultClauseData()
     if clause == nil || clause.Statements == nil {
       return false
     }

@@ -292,7 +292,7 @@ func noParamReassignParameterSymbol(
   }
   if parameterNode.Parent != nil && parameterNode.Parent.Kind == shimast.KindConstructor &&
     isParameterProperty(parameterNode) {
-    return parameterNode.Parent.Locals()[name]
+    return parameterNode.Parent.Locals().Get(name)
   }
   return ctx.Checker.GetSymbolAtLocation(nameNode)
 }

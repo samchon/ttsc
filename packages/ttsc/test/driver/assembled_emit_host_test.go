@@ -13,8 +13,8 @@ func (h *assembledEmitHost) CaseSensitivity() shimtspath.CaseSensitivity {
 func (h *assembledEmitHost) BaseDirectory() shimtspath.RootedDirectoryPath {
   return h.program.BaseDirectory()
 }
-func (h *assembledEmitHost) ContentMapperExtensions() []string {
-  return h.program.ContentMapperExtensions()
+func (h *assembledEmitHost) ContentMapperExtensionForFileName(fileName shimtspath.RootedFilePath) string {
+  return h.program.ContentMapperExtensionForFileName(fileName)
 }
 func (h *assembledEmitHost) ContentMapperExtensionRewrites() []shimtspath.ExtensionRewrite {
   return h.program.ContentMapperExtensionRewrites()

@@ -138,6 +138,8 @@ type CaseBlock = tscast.CaseBlock
 
 type CaseBlockNode = tscast.CaseBlockNode
 
+type CaseClause = tscast.CaseClause
+
 type CaseClauseNode = tscast.CaseClauseNode
 
 type CaseClausesList = tscast.CaseClausesList
@@ -145,6 +147,8 @@ type CaseClausesList = tscast.CaseClausesList
 type CaseKeyword = tscast.CaseKeyword
 
 type CaseOrDefaultClause = tscast.CaseOrDefaultClause
+
+type CaseOrDefaultClauseBase = tscast.CaseOrDefaultClauseBase
 
 type CatchClause = tscast.CatchClause
 
@@ -241,6 +245,8 @@ type DeclareKeyword = tscast.DeclareKeyword
 type Decorator = tscast.Decorator
 
 type DecoratorNode = tscast.DecoratorNode
+
+type DefaultClause = tscast.DefaultClause
 
 type DefaultClauseNode = tscast.DefaultClauseNode
 
@@ -2355,6 +2361,8 @@ const SymbolFlagsModule = tscast.SymbolFlagsModule
 const SymbolFlagsModuleExports = tscast.SymbolFlagsModuleExports
 
 const SymbolFlagsModuleMember = tscast.SymbolFlagsModuleMember
+
+const SymbolFlagsNameProxy = tscast.SymbolFlagsNameProxy
 
 const SymbolFlagsNamespace = tscast.SymbolFlagsNamespace
 

@@ -127,13 +127,3 @@ jobs:
         env:
           npm_config_cache: ${{ runner.temp }}/nestia-distribution-npm
           NODE_OPTIONS: --no-experimental-strip-types --no-experimental-detect-module
-
-  # nestia's native code compiles against the TypeScript 7.0 target only, so
-  # this consumer stays on the 7.0 lane until nestia ships native code that
-  # compiles on both targets (samchon/ttsc#1804).
-  nestia-typescript-7-1:
-    name: nestia (TypeScript 7.1, skipped)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Skip until nestia's native code compiles on the TypeScript 7.1 target
-        run: echo "nestia runs on the TypeScript 7.0 lane only; see samchon/ttsc#1804."

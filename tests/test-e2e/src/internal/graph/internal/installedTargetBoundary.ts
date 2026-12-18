@@ -95,7 +95,7 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
           ) as { version: string }
         ).version,
       ).line;
-  const producer = line === "7.0" ? "ttscgraph" : "ttscgraph-7.1";
+  const producer = `ttscgraph-${line}`;
   const executable =
     process.platform === "win32" ? `${producer}.exe` : producer;
   if (packed) assert.equal(path.basename(packed.binary), executable);

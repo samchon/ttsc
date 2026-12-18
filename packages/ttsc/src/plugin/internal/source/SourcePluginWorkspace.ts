@@ -7,7 +7,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
-import type { CompilerTarget } from "./CompilerTarget";
+import { CompilerTarget } from "./CompilerTarget";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
@@ -213,22 +213,11 @@ export namespace SourcePluginWorkspace {
       );
     validateSourceReplacements(scratchDir, useDirs, goModReader, pluginName);
     const sourceInfo = goModReader.read(scratchDir);
-    // A TypeScript 7.1 target overlays bridges and facades. Each facade shares
-    // its module path with a 7.0 shim that the ttsc module's own go.mod
-    // replaces, so the shims become workspace replacements, which override
-    // module replacements, rather than workspace modules.
-    const bridged = useDirs.some((dir) =>
-      (goModReader.read(dir).modulePath ?? "").startsWith(
-        SourcePluginAdmission.BRIDGE_MODULE_PREFIX,
-      ),
-    );
     // A project's own compiler source (`TTSC_TSGO_SOURCE`) is the module the
     // bridges, shims and the ttsc module require at ttsc's pinned version. It
     // becomes a workspace replacement as well, which overrides that version in
     // every module of the build, the ttsc root's included.
-    const compilerModule = bridged
-      ? SourcePluginAdmission.COMPILER_MODULE_7_1
-      : SourcePluginAdmission.COMPILER_MODULE_7_0;
+    const compilerModule = SourcePluginAdmission.COMPILER_MODULE_7_1;
     // Go reads the directory the build compiles, a proven copy in a build;
     // the refusal names the directory the project declared.
     if (compilerSource !== undefined)
@@ -236,7 +225,7 @@ export namespace SourcePluginWorkspace {
         SourcePluginWorkspace.compilerSource(env) ?? compilerSource,
         goModReader.read(compilerSource).modulePath,
         compilerModule,
-        bridged ? "7.1" : "7.0",
+        CompilerTarget.NEWEST,
       );
     const shimReplaceLines: string[] = [];
     const effectiveUseDirs = useDirs.filter((dir) => {
@@ -244,8 +233,7 @@ export namespace SourcePluginWorkspace {
       const modulePath = goModReader.read(dir).modulePath;
       if (
         modulePath === compilerModule ||
-        (bridged &&
-          modulePath !== null &&
+        (modulePath !== null &&
           SourcePluginAdmission.isManagedShimModule(modulePath))
       ) {
         shimReplaceLines.push(
@@ -964,7 +952,7 @@ export namespace SourcePluginWorkspace {
    * the installed package. Without a declared source this is base itself.
    *
    * @evidence contracts/common.md#principled-implementation Overlays are the existing class of source outside the plugin that the builder keys, copies into the scratch tree and proves against its key, and writeGoWork replaces the compiler module with the declared overlay. Reporting among pluginSources and watching do not come from the overlay list because ttsc's own overlays are omitted from both; loadProjectPlugins adds the declared source to its watch interests and build directories because it lies outside the installed package. The premise is that every consumer of the overlay list calls this with the same environment, which the load's shared reading and the selection's helper provide.
-   * @evidence contracts/common.md#clear-and-simple-design The caller keeps its own base list, including the compiler host's empty 7.0 list, and this adds at most one directory to it.
+   * @evidence contracts/common.md#clear-and-simple-design The caller keeps its own base list, and this adds at most one directory to it.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a declared source the caller's list is returned itself, so no existing key, copy or watch changes.
    * @evidence contracts/common.md#meaningful-documentation States what joining the overlays buys, who replaces the module, and the undeclared result.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates the variable and path reading to compilerSource; the sort is the code-unit order the other overlay lists use.
@@ -982,8 +970,7 @@ export namespace SourcePluginWorkspace {
 
   /**
    * Discover the installed native compiler/shim module overlays of a compiler
-   * target: the ttsc module and, for 7.0, the shim tree, or for 7.1 its bridges
-   * and facades. Omitting line selects 7.0.
+   * target. Include the ttsc module, its bridges and their public facades.
    *
    * @evidence contracts/common.md#principled-implementation Existing ttsc and target shim go.mod files enter overlay selection under shared directory pruning policy; each line's tree is a separate directory, so one target's modules never enter another's workspace.
    * @evidence contracts/common.md#clear-and-simple-design One recursive walker gathers modules and one sort stabilizes ordering.
@@ -994,20 +981,15 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/performance.md#reuse-equivalent-work Each call observes installed layout afresh; contextual module readers separately reuse manifest content observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Directory arrays/path strings live only for this call/result; synchronous fs calls retain no open handle.
    */
-  export function findTtscOverlayDirs(
-    line: CompilerTarget.Line = "7.0",
-  ): readonly string[] {
+  export function findTtscOverlayDirs(): readonly string[] {
     const ttscRoot = path.resolve(__dirname, "..", "..", "..", "..");
     const dirs: string[] = [];
     if (fs.existsSync(path.join(ttscRoot, "go.mod"))) {
       dirs.push(ttscRoot);
     }
-    const shimRoot =
-      line === "7.0"
-        ? path.join(ttscRoot, "shim")
-        : path.join(ttscRoot, "targets", line);
-    if (fs.existsSync(shimRoot)) {
-      walkForGoMod(shimRoot, dirs);
+    for (const tree of ["shim", "bridge"]) {
+      const root = path.join(ttscRoot, tree);
+      if (fs.existsSync(root)) walkForGoMod(root, dirs);
     }
     dirs.sort();
     return dirs;

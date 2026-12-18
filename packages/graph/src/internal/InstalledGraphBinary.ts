@@ -12,11 +12,8 @@ import { CompilerTarget } from "ttsc/plugin-source";
  * release, and the directory a launcher starts in does not affect which binary
  * runs.
  *
- * The producer links the compiler, so each platform package carries one per
- * compiler target: `ttscgraph` against TypeScript 7.0 and `ttscgraph-7.1`
- * against TypeScript 7.1. The graphed project's installed TypeScript line picks
- * one, under the same selection ttsc's source builds use, so the graph is
- * computed by the checker the project's own `tsc` runs.
+ * Each platform package ships the TypeScript 7.1 producer. Source builds and
+ * graph sessions check the same minimum compiler version.
  *
  * @evidence contracts/common.md#principled-implementation Node module resolution from a file inside the installed package finds the optional platform dependency wherever the package manager placed it; an explicit absolute override keeps precedence. The project's TypeScript line selects among that release's producers through ttsc's CompilerTarget, the owner of line selection.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds the resolution order and the two remedies every launcher, loader and session reports, so their wording cannot drift.
@@ -67,21 +64,19 @@ export namespace InstalledGraphBinary {
   }
 
   /**
-   * The executable name of a compiler target's producer, without the Windows
-   * suffix: `ttscgraph` for TypeScript 7.0, which every earlier release shipped
-   * under that name, and `ttscgraph-<line>` for a later line.
+   * The versioned binary name before the platform adds its suffix.
    *
-   * @evidence contracts/common.md#principled-implementation The 7.0 producer keeps the name earlier releases shipped; each later line is named after itself, as the platform package build writes them.
+   * @evidence contracts/common.md#principled-implementation The versioned name matches the platform build output.
    * @evidence contracts/common.md#clear-and-simple-design One mapping serves resolution and its tests.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Names follow the target line, not a fixture or installed version.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states both name forms and why 7.0 has no suffix.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states where the platform suffix is applied.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The Windows suffix is added by resolve; this returns the platform-neutral stem.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Builds a string and holds nothing.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms One comparison and concatenation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One interpolation.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant-time string needs no sharing.
    */
   export function producerName(line: CompilerTarget.Line): string {
-    return line === "7.0" ? "ttscgraph" : `ttscgraph-${line}`;
+    return `ttscgraph-${line}`;
   }
 
   /**

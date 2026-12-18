@@ -63,7 +63,8 @@ function verify(label, rows, start, pass, action, identify) {
   };
 }
 
-for (const target of ["7.0", "7.1"]) {
+{
+  const target = "7.1";
   const go = new Map();
   for (const row of readRows(path.join(root, `go-${target}.jsonl`))) {
     if (!row.Test || !["run", "pass", "fail", "skip"].includes(row.Action))

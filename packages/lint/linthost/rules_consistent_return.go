@@ -322,7 +322,7 @@ func getterSwitchCompletion(stmt *shimast.Node) getterCompletion {
     if node == nil {
       return getterNormal
     }
-    clause := node.AsCaseOrDefaultClause()
+    clause := node.CaseOrDefaultClauseData()
     if clause == nil {
       return getterNormal
     }
@@ -363,7 +363,7 @@ func switchCannotComplete(stmt *shimast.Node, valueOnly bool) bool {
     if clause.Kind == shimast.KindDefaultClause {
       hasDefault = true
     }
-    entry := clause.AsCaseOrDefaultClause()
+    entry := clause.CaseOrDefaultClauseData()
     if entry == nil {
       return false
     }
@@ -378,7 +378,7 @@ func switchCannotComplete(stmt *shimast.Node, valueOnly bool) bool {
   if !hasDefault {
     return false
   }
-  last := block.Clauses.Nodes[len(block.Clauses.Nodes)-1].AsCaseOrDefaultClause()
+  last := block.Clauses.Nodes[len(block.Clauses.Nodes)-1].CaseOrDefaultClauseData()
   if last == nil || last.Statements == nil {
     return false
   }

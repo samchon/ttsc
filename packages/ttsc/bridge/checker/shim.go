@@ -1421,3 +1421,17 @@ func Checker_combineTypeMappers(recv *innerchecker.Checker, m1 *innerchecker.Typ
   }
   return checkerCombineTypeMappers(recv, m1, m2)
 }
+
+// NewIndexInfo creates an index signature with the supplied declaration and read-only flag.
+//
+// @evidence contracts/common.md#principled-implementation The upstream checker package owns the result for these exact inputs.
+// @evidence contracts/common.md#clear-and-simple-design The bridge forwards every argument directly to NewIndexInfo.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Every caller follows the same compiler operation.
+// @evidence contracts/common.md#meaningful-documentation The summary describes the result in compiler terms.
+// @evidence contracts/performance.md#efficient-algorithms One call adds no traversal or intermediate collection.
+// @evidence contracts/performance.md#reuse-equivalent-work The bridge passes the original inputs without rebuilding them.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The bridge retains no input or result after returning.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This call handles no paths, files or processes.
+func NewIndexInfo(keyType, valueType *Type, isReadonly bool, declaration *innerast.Node) *IndexInfo {
+  return innerchecker.NewIndexInfo(keyType, valueType, isReadonly, declaration)
+}

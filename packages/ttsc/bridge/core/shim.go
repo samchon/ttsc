@@ -270,3 +270,17 @@ func NewTextRange(pos, end int) TextRange { return innercore.NewTextRange(pos, e
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The sentinel adapter coordinates no completed/in-flight work producer or cache; it supplies scalar absence metadata for caller-owned AST operations.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation UndefinedTextRange computes from its arguments only; it opens no file, builds no path and calls no platform or process API.
 func UndefinedTextRange() TextRange { return innercore.UndefinedTextRange() }
+
+// WorkGroupConcurrency reports how many workers the compiler allows for this threading mode.
+//
+// @evidence contracts/common.md#principled-implementation The upstream core package owns the result for these exact inputs.
+// @evidence contracts/common.md#clear-and-simple-design The bridge forwards every argument directly to WorkGroupConcurrency.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Every caller follows the same compiler operation.
+// @evidence contracts/common.md#meaningful-documentation The summary describes the result in compiler terms.
+// @evidence contracts/performance.md#efficient-algorithms One call adds no traversal or intermediate collection.
+// @evidence contracts/performance.md#reuse-equivalent-work The bridge passes the original inputs without rebuilding them.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The bridge retains no input or result after returning.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This call handles no paths, files or processes.
+func WorkGroupConcurrency(singleThreaded bool) int {
+  return innercore.WorkGroupConcurrency(singleThreaded)
+}

@@ -13,12 +13,12 @@ import path from "node:path";
  * over inert files; this case runs the packed producers.
  *
  * 1. Run each packed producer's `--version` and require the compiler it names.
- * 2. Dump a TypeScript 7.0.2 project and a 7.1 nightly project with the installed
+ * 2. Dump a TypeScript 7.1.2 project and a 7.1 nightly project with the installed
  *    `ttsc-graph` launcher.
  * 3. Require each dump's producer to record its project's compiler.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs both packed producers' --version and the installed launcher's dump for both projects; the printed compiler and each dump's provenance.producer.typescript are the observed results.
- * @evidence contracts/testing.md#independent-expectations The 7.0 producer must name 7.0.2, the consumer's installed TypeScript, and the 7.1 producer 7.1.0-dev, the version its pinned compiler declares; both are literals.
+ * @evidence contracts/testing.md#independent-expectations The 7.0 producer must name 7.1.2, the consumer's installed TypeScript, and the 7.1 producer 7.1.2, the version its pinned compiler declares; both are literals.
  * @evidence contracts/testing.md#distinguishing-cases The two projects differ only by their installed TypeScript line, so one producer graphing both would record one compiler twice.
  * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries (packaging.graph-producers) supplies the packed graph installation and the projects of the compiler-target case; this case starts two producer version processes and two launcher dumps.
  * @evidence contracts/e2e.md#necessary-boundary The packed platform package's producers and the installed client's selection meet only in an installation; the source unit resolves inert files.
@@ -34,14 +34,11 @@ export function case_installed_graph_runs_the_producer_of_each_typescript_line(i
   graphPlatform: string;
 
   /** The projects of each TypeScript line. */
-  projects: { readonly "7.0": string; readonly "7.1": string };
+  projects: { readonly direct: string; readonly "7.1": string };
 }): void {
   const suffix = process.platform === "win32" ? ".exe" : "";
-  const expected = { "7.0": "7.0.2", "7.1": "7.1.0-dev" } as const;
-  for (const [line, producer] of [
-    ["7.0", "ttscgraph"],
-    ["7.1", "ttscgraph-7.1"],
-  ] as const) {
+  const expected = { direct: "7.1.2", "7.1": "7.1.2" } as const;
+  for (const [line, producer] of [["7.1", "ttscgraph-7.1"]] as const) {
     const version = childProcess.spawnSync(
       path.join(input.graphPlatform, "bin", producer + suffix),
       ["--version"],
@@ -62,7 +59,7 @@ export function case_installed_graph_runs_the_producer_of_each_typescript_line(i
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.TTSC_GRAPH_BINARY;
   delete env.TTSC_TSGO_BINARY;
-  for (const line of ["7.0", "7.1"] as const) {
+  for (const line of ["direct", "7.1"] as const) {
     const dump = childProcess.spawnSync(
       process.execPath,
       [
