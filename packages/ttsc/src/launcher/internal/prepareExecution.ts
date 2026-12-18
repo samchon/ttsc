@@ -287,6 +287,24 @@ function buildForEntry(
   buildProject(context, options);
   const emitted = emittedEntryOf(context, entry);
   if (emitted !== null) return emitted;
+  // Only the entry-alone manifest survives. Release the unused project now
+  // so the next registered root can adopt it after replaying its inputs.
+  if (options.parkRuntimeBuilds && context.runtimeBuildCacheDir !== undefined) {
+    const release = () =>
+      RuntimeBuildCache.parkRequested(
+        context.processDir,
+        context.runtimeBuildCacheDir,
+        context.canChangeRuntimeRun,
+        context.emitDir,
+      );
+    if (context.canChangeRuntimeRun === undefined) release();
+    else if (context.canChangeRuntimeRun(context.processDir))
+      withRuntimeDirectoryLock(
+        context.cacheDir,
+        release,
+        context.systemProjectRoots,
+      );
+  }
   buildEntryProject(context, options, entry);
   return emittedEntryOf(context, entry);
 }

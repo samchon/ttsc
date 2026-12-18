@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { RuntimeBuildCache } from "./compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "./compiler/internal/build/RuntimeEmitBundle";
+import { runtimeBuildEnvironment } from "./compiler/internal/build/runtimeBuildEnvironment";
 import { SidecarEnvironment } from "./compiler/internal/sharedHost/SidecarEnvironment";
 import { prepareExecution } from "./launcher/internal/prepareExecution";
 import { RuntimeDependencyPrebuild } from "./launcher/internal/runtime/RuntimeDependencyPrebuild";
@@ -24,6 +25,9 @@ const cleanupDirectories = new Map<
     rememberDependencies?: (completed: boolean) => void;
   }
 >();
+// The first run owns the workers and collects all served-project notes
+// before cleanup removes any of the later runs in insertion order.
+const prebuildRuns = new Map<string, string[]>();
 let runtimeSequence = 0;
 let hostInterrupted = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -47,15 +51,17 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
  *
  * The program runs in this process, so nothing here advances a build's
  * publication while it runs. Each fresh build is instead saved to be parked
- * when the host exits, which lets another run needing the same build go on at
- * once instead of waiting for this host to end. Parallel dependency prebuild
- * workers start beside the entry build (seeded from prior runs or referenced
- * workspace packages exporting TypeScript under the active Node conditions) and
- * are unref'd so short-lived processes exit immediately.
+ * when its last reader finishes. Excluded entries release the unused project
+ * immediately. This lets another run needing the same build go on at once
+ * instead of waiting for this host to end. Parallel dependency prebuild workers
+ * start beside the entry build (seeded from prior runs or referenced workspace
+ * packages exporting TypeScript under the active Node conditions) and are
+ * unref'd so short-lived processes exit immediately.
  */
 function prepareEntry(filename: string): RuntimeManifest {
   let stopDependencies: RuntimeDependencyPrebuild.StopHandle | undefined;
   let rememberDependencies: ((completed: boolean) => void) | undefined;
+  let selection: string | undefined;
   let execution: ReturnType<typeof prepareExecution>;
   try {
     execution = prepareExecution(filename, {
@@ -70,6 +76,14 @@ function prepareEntry(filename: string): RuntimeManifest {
           run.canChangeRuntimeRun?.(store) === false
         )
           return;
+        selection = JSON.stringify([
+          store,
+          run.tsconfig,
+          run.projectRoot,
+          run.systemProjectRoots,
+          runtimeBuildEnvironment(process.env),
+        ]);
+        if (prebuildRuns.has(selection)) return;
         stopDependencies = RuntimeDependencyPrebuild.start({
           runDir: run.processDir,
           store,
@@ -85,7 +99,7 @@ function prepareEntry(filename: string): RuntimeManifest {
         rememberDependencies = (completed) => {
           if (run.canChangeRuntimeRun?.(store) === false) return;
           RuntimeDependencyPrebuild.remember({
-            runDirs: [run.processDir],
+            runDirs: prebuildRuns.get(selection!) ?? [run.processDir],
             completed,
             store,
             tsconfig: run.tsconfig,
@@ -98,6 +112,11 @@ function prepareEntry(filename: string): RuntimeManifest {
   } catch (error) {
     stopDependencies?.sync();
     throw error;
+  }
+  if (selection !== undefined) {
+    const runs = prebuildRuns.get(selection);
+    if (runs === undefined) prebuildRuns.set(selection, [execution.cleanupDir]);
+    else runs.push(execution.cleanupDir);
   }
   const manifest: RuntimeManifest = {
     depCacheDir: path.join(execution.cleanupDir, "deps"),
@@ -205,6 +224,7 @@ function cleanupRuntimeOutputs(): void {
     }
   }
   cleanupDirectories.clear();
+  prebuildRuns.clear();
 }
 
 process.once("exit", cleanupRuntimeOutputs);

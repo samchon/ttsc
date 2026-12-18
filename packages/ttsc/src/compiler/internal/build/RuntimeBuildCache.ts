@@ -1602,10 +1602,10 @@ export namespace RuntimeBuildCache {
   }
 
   /**
-   * Perform every park request the processes of a run left in it. The run's
-   * owner calls this once no process of the run remains, before the run's
-   * directory goes.
+   * Park a discarded project emit during registration, or all remaining
+   * requests after the last reader exits.
    *
+   * @param discarded Only move this unused project output while the host runs.
    * @param runDir The run's directory.
    * @param store The run's qualified persistent build store.
    * @param canChange Current project and path ownership for a system cache.
@@ -1622,6 +1622,7 @@ export namespace RuntimeBuildCache {
     runDir: string,
     store?: string,
     canChange?: (directory: string) => boolean,
+    discarded?: string,
   ): void {
     const parks = path.join(runDir, PARKS_DIRNAME);
     if (canChange?.(parks) === false) return;
@@ -1642,9 +1643,18 @@ export namespace RuntimeBuildCache {
           typeof request.outputs === "string" &&
           typeof request.parked === "string" &&
           path.isAbsolute(request.outputs) &&
-          path.isAbsolute(request.parked)
-        )
-          park(request as ParkRequest, runDir, store, canChange, true);
+          path.isAbsolute(request.parked) &&
+          (discarded === undefined || request.outputs === discarded)
+        ) {
+          const moved = park(
+            request as ParkRequest,
+            runDir,
+            store,
+            canChange,
+            true,
+          );
+          if (moved && discarded !== undefined) fs.unlinkSync(file);
+        }
       } catch {
         /* A torn request leaves its outputs to the run. */
       }
