@@ -82,6 +82,37 @@ export function captureWatchInputBaselines(
   return after;
 }
 
+/**
+ * One endpoint for callers comparing two complete project observations. A walk
+ * can supply the bytes it just read. Only codec facts survive the callback, so
+ * a project observation never retains a second source tree.
+ */
+export function createWatchInputObservation(
+  filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
+) {
+  const identities = createHostPathIdentityContext(filesystem);
+  return {
+    identities,
+    filesystem,
+    baseline(
+      file: string,
+      options: Parameters<typeof capture>[3],
+      bytes?: Buffer,
+    ) {
+      return capture(file, filesystem, identities, options, bytes);
+    },
+    candidate(file: string) {
+      let fileExists = false;
+      try {
+        fileExists = filesystem.stat(file).isFile();
+      } catch {
+        // Discovery requires positive evidence for a candidate file.
+      }
+      return { fileExists, identity: pathIdentityKey(file, identities) };
+    },
+  };
+}
+
 /** Capture one path's codec facts from this phase's fresh namespace view. */
 function capture(
   file: string,
@@ -96,12 +127,13 @@ function capture(
     /** Project whose plugin cache records prove a plugin tree (#1725). */
     projectRoot?: string;
   },
+  supplied?: Buffer,
 ): TtscWatchInputBaseline {
   const stat = compilerStatKind(file, filesystem);
   let bytes: Buffer | undefined;
   let readError: unknown;
   try {
-    bytes = filesystem.readFile(file);
+    bytes = supplied ?? filesystem.readFile(file);
   } catch (error) {
     readError = error;
     // Failed reads keep their explicit codec fallbacks.

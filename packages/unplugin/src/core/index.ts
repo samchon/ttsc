@@ -29,6 +29,7 @@ export type { TtscProjectInputHashSnapshot } from "./transform/project/TtscProje
 export { transformTtsc } from "./transform/transformTtsc";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";
 export { resolveCompilerEnvironment } from "./transform/tsconfig/resolveCompilerEnvironment";
+export { createWatchInputObservation } from "./transform/watch/captureWatchInputBaselines";
 export { captureWatchInputBaseline } from "./transform/watch/captureWatchInputBaseline";
 export { captureWatchInputFileBaseline } from "./transform/watch/captureWatchInputFileBaseline";
 export { isWatchInputKeyBaseline } from "./transform/watch/isWatchInputKeyBaseline";

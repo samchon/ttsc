@@ -67,6 +67,7 @@ import {
   captureWatchInputBaseline,
   captureWatchInputFileBaseline,
   collectProjectInputHashSnapshot,
+  createWatchInputObservation,
   discoverNearestProjectTsconfig,
   findNearestProjectTsconfig,
   findProjectTsconfigs,
@@ -81,6 +82,7 @@ import {
 import type {
   TtscProjectDiscoveryFilesystem,
   TtscProjectTreeDiscoveryFilesystem,
+  TtscTransformFilesystemOperations,
   TtscWatchInput,
   TtscWatchInputBaseline,
   TtscWatchInputKeyBaseline,
@@ -656,25 +658,25 @@ function fingerprintProjectViews(props: {
   // A solution config routes its files to the projects it references, and the
   // worker compiles those (samchon/ttsc#1397), so their configs and inputs
   // key the cache as well. The solution's own snapshot covers its list.
-  for (const project of [...projects]) {
-    for (const referenced of searchedReferencedProjects(project.tsconfig)) {
-      const key = snapshotPathKey(referenced);
-      if (!fs.existsSync(referenced) || seenProjects.has(key)) {
-        continue;
-      }
-      seenProjects.add(key);
-      projects.push(
-        stableFingerprintProjectView(
-          createProjectView({
-            base: primary.base,
-            compilerOptions: props.compilerOptions,
-            explicitProject: undefined,
-            tsconfig: referenced,
-          }),
-          props.compilerOptions,
-        ),
-      );
+  for (const referenced of searchedReferencedProjects(
+    projects.map((project) => project.tsconfig),
+  )) {
+    const key = snapshotPathKey(referenced);
+    if (!fs.existsSync(referenced) || seenProjects.has(key)) {
+      continue;
     }
+    seenProjects.add(key);
+    projects.push(
+      stableFingerprintProjectView(
+        createProjectView({
+          base: primary.base,
+          compilerOptions: props.compilerOptions,
+          explicitProject: undefined,
+          tsconfig: referenced,
+        }),
+        props.compilerOptions,
+      ),
+    );
   }
   // A worker compiles every delivered file under its nearest config, wherever
   // that lies, and the compiler does not report the include expansion that
@@ -893,6 +895,7 @@ export function computeProjectFingerprint(props: {
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
 
   projectRoot?: string;
+  inputFilesystem?: TtscTransformFilesystemOperations;
 
   /** Private identity transported from `withTtsc` to this Metro run. */
   runId?: string;
@@ -938,6 +941,7 @@ function observeProjectFingerprint(props: {
   explicitProject?: string;
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
+  inputFilesystem?: TtscTransformFilesystemOperations;
 }): ProjectFingerprintObservation {
   const base = resolveFingerprintBase(props.projectRoot);
   const snapshot = readSnapshotState(base);
@@ -951,6 +955,34 @@ function observeProjectFingerprint(props: {
     ...props,
     recordedProjects: snapshot.projects,
   });
+  const observation = createWatchInputObservation(props.inputFilesystem);
+  const trees = new Set(snapshot.trees);
+  const accessibleEntries = new Set(snapshot.accessibleEntries);
+  const observed = new Map<string, TtscWatchInputBaseline>();
+  const baselineFor = (file: string, bytes?: Buffer) => {
+    const prior = observed.get(file);
+    if (prior !== undefined) return prior;
+    const baseline = observation.baseline(
+      file,
+      {
+        tree: trees.has(file),
+        accessibleEntries: accessibleEntries.has(file),
+        nativePredicates: snapshot.nativePredicates[file],
+        projectRoot: base,
+      },
+      bytes,
+    );
+    observed.set(file, baseline);
+    return baseline;
+  };
+  const walkFilesystem = {
+    ...observation.filesystem,
+    readFile(file: string) {
+      const bytes = observation.filesystem.readFile(file);
+      baselineFor(file, bytes);
+      return bytes;
+    },
+  };
   const inputs: Record<string, TtscWatchInputKeyBaseline> = {};
   const staticInputs = new Set<string>();
   const configSources = new Map<
@@ -959,7 +991,12 @@ function observeProjectFingerprint(props: {
   >();
   const projectFingerprints: unknown[] = [];
   for (const candidate of projectMap.discoveryInputs) {
-    addDiscoveryBaselineInput(inputs, candidate, staticInputs);
+    addDiscoveryBaselineInput(
+      inputs,
+      candidate,
+      staticInputs,
+      observation.candidate(candidate),
+    );
   }
   for (const project of projectMap.projects) {
     for (const source of project.configSources) {
@@ -967,7 +1004,12 @@ function observeProjectFingerprint(props: {
       if (existing !== undefined && existing.contents !== source.contents) {
         throw new Error("A TypeScript config changed during fingerprinting.");
       }
-      const baseline = addBaselineInput(inputs, source.path, staticInputs);
+      const baseline = addBaselineInput(
+        inputs,
+        source.path,
+        baselineFor(source.path),
+        staticInputs,
+      );
       configSources.set(source.path, {
         contents: source.contents!,
         identity: baseline.identity,
@@ -976,8 +1018,8 @@ function observeProjectFingerprint(props: {
     for (const root of project.roots) {
       const snapshot = collectProjectInputHashSnapshot(
         root,
-        undefined,
-        undefined,
+        observation.identities,
+        walkFilesystem,
         project.walkPolicy,
       );
       if (!snapshot.complete) {
@@ -989,7 +1031,12 @@ function observeProjectFingerprint(props: {
       > = {};
       for (const [key, expected] of Object.entries(snapshot.hashes)) {
         const file = path.resolve(root, key);
-        const baseline = addBaselineInput(inputs, file, staticInputs);
+        const baseline = addBaselineInput(
+          inputs,
+          file,
+          baselineFor(file),
+          staticInputs,
+        );
         if (baseline.hostHash !== expected) {
           throw new Error("A Metro project input changed while fingerprinted.");
         }
@@ -1012,8 +1059,6 @@ function observeProjectFingerprint(props: {
   // A plugin's Go source is a recorded input like any other, but no one
   // path's state stands for the files below it, so the key carries its state
   // (samchon/ttsc#1487).
-  const trees = new Set(snapshot.trees);
-  const accessibleEntries = new Set(snapshot.accessibleEntries);
   const recorded: Record<
     string,
     {
@@ -1027,15 +1072,7 @@ function observeProjectFingerprint(props: {
   for (const file of snapshot.files) {
     // The project's plugin cache records prove a plugin tree, so a Metro
     // worker does not read its sources and the SDK again (samchon/ttsc#1725).
-    const baseline = addBaselineInput(
-      inputs,
-      file,
-      undefined,
-      trees.has(file),
-      accessibleEntries.has(file),
-      snapshot.nativePredicates[file],
-      base,
-    );
+    const baseline = addBaselineInput(inputs, file, baselineFor(file));
     recorded[snapshotPathKey(file)] = {
       hash: baseline.hostHash,
       identity: baseline.identity,
@@ -1147,22 +1184,10 @@ function isEnvironmentDigests(value: unknown): value is Record<string, string> {
 function addBaselineInput(
   inputs: Record<string, TtscWatchInputKeyBaseline>,
   file: string,
+  observed: TtscWatchInputBaseline,
   staticInputs?: Set<string>,
-  tree = false,
-  accessibleEntries = false,
-  nativePredicates?: readonly NativeInputKind[],
-  projectRoot?: string,
 ): TtscWatchInputBaseline {
   const key = snapshotPathKey(file);
-  const observed = captureWatchInputBaseline(file, undefined, {
-    tree,
-    accessibleEntries,
-    nativePredicates,
-    projectRoot,
-  });
-  if (observed === undefined) {
-    throw new Error("Unable to read a stable Metro input baseline.");
-  }
   const existing = inputs[key];
   let baseline = observed;
   if (existing !== undefined) {
@@ -1221,9 +1246,9 @@ function addDiscoveryBaselineInput(
   inputs: Record<string, TtscWatchInputKeyBaseline>,
   file: string,
   staticInputs: Set<string>,
+  observed: ReturnType<typeof captureWatchInputFileBaseline>,
 ): void {
   const key = snapshotPathKey(file);
-  const observed = captureWatchInputFileBaseline(file);
   if (observed === undefined) {
     throw new Error("Unable to read a stable Metro project candidate.");
   }
