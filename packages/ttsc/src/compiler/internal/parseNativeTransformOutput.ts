@@ -2,6 +2,7 @@ import path from "node:path";
 
 import type { ITtscCompilerDiagnostic } from "../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../structures/ITtscCompilerTransformation";
+import type { ResidentTransformDelta } from "./ResidentTransformDelta";
 import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
 
 /**
@@ -50,6 +51,8 @@ export function parseNativeTransformOutput(
   dependencies?: Record<string, string[]>;
   /** Files the producer declares dependency-complete. */
   dependenciesComplete?: string[];
+  /** Present when the answer lists only differences from a held one. */
+  delta?: ResidentTransformDelta;
   /** Diagnostic entries reported by the native response. */
   diagnostics: ITtscCompilerDiagnostic[];
   /** Environment variables the plugins read, with the value or null. */
@@ -77,6 +80,7 @@ export function parseNativeTransformOutput(
     const parsed = JSON.parse(stdout) as {
       dependencies?: Record<string, string[]>;
       dependenciesComplete?: string[];
+      delta?: unknown;
       diagnostics?: ITtscCompilerDiagnostic[];
       environmentInputs?: unknown;
       graph?: ITtscCompilerTransformation.IReferenceGraph;
@@ -119,7 +123,9 @@ export function parseNativeTransformOutput(
     const hostInputs = parseFileList(parsed.hostInputs);
     const sourceMaps = parseSourceMaps(parsed.sourceMaps, parsed.typescript);
     const volatile = parseFileList(parsed.volatile);
+    const delta = parseDelta(parsed.delta);
     return {
+      ...(delta === undefined ? {} : { delta }),
       ...(dependencies === undefined ? {} : { dependencies }),
       ...(dependenciesComplete === undefined ? {} : { dependenciesComplete }),
       ...(environmentInputs === undefined ? {} : { environmentInputs }),
@@ -147,6 +153,39 @@ export function parseNativeTransformOutput(
         "ttsc: native transform host returned no output",
     );
   }
+}
+
+/**
+ * Decode a resident answer's difference marker. A malformed marker fails, since
+ * reading a partial answer as a whole one would drop every unchanged file.
+ */
+function parseDelta(value: unknown): ResidentTransformDelta | undefined {
+  if (value === undefined) return undefined;
+  const record = value as Partial<
+    Record<keyof ResidentTransformDelta, unknown>
+  >;
+  const lists = (entries: unknown): entries is string[] =>
+    Array.isArray(entries) &&
+    entries.every((entry) => typeof entry === "string");
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof record.base !== "string" ||
+    (record.same !== undefined && !lists(record.same)) ||
+    (record.removed !== undefined &&
+      (typeof record.removed !== "object" ||
+        record.removed === null ||
+        !Object.values(record.removed).every(lists)))
+  ) {
+    throw new Error("ttsc: invalid resident transform difference");
+  }
+  return {
+    base: record.base,
+    ...(record.removed === undefined
+      ? {}
+      : { removed: record.removed as Record<string, string[]> }),
+    ...(record.same === undefined ? {} : { same: record.same as string[] }),
+  };
 }
 
 /**

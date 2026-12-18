@@ -18,6 +18,7 @@ import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscPa
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { CompilationSnapshot } from "./CompilationSnapshot";
 import { ResidentTransformChannel } from "./ResidentTransformChannel";
+import type { ResidentTransformDelta } from "./ResidentTransformDelta";
 import { NativePluginArguments } from "./build/NativePluginArguments";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
@@ -146,6 +147,8 @@ export function transformProjectInMemory(
 
   /** Sources the producer identifies as unsuitable for stable reuse. */
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const loaded = loadProjectPlugins({
@@ -284,6 +287,8 @@ function transformProjectWithNativeHost(
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   typescript: Record<string, string>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   // Capture the project inputs before the native host observes them. Pairing a
   // post-build hash with an earlier result can bless a torn generation when a
@@ -401,6 +406,8 @@ function transformProjectWithPlugins(
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   typescript: Record<string, string>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   const { project } = loaded;
   const { checks, executable, multipleExecutables, transformers } =
@@ -710,12 +717,16 @@ function envelopeSideChannels(output: {
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 }): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   return {
     ...(output.dependencies === undefined
@@ -729,6 +740,7 @@ function envelopeSideChannels(output: {
       ? {}
       : { sourceMaps: output.sourceMaps }),
     ...(output.volatile === undefined ? {} : { volatile: output.volatile }),
+    ...(output.delta === undefined ? {} : { delta: output.delta }),
   };
 }
 

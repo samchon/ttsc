@@ -9,7 +9,9 @@ import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPoli
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../cache/TRANSFORM_RESULT_FILESYSTEM";
 import { TRANSFORM_RESULT_MEMBERSHIP } from "../cache/TRANSFORM_RESULT_MEMBERSHIP";
+import { TransformOutputSpill } from "../cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { TtscTransformPredecessors } from "../cache/TtscTransformPredecessors";
 import { refreshFilesystemClockReference } from "../clock/refreshFilesystemClockReference";
 import { reportDivergentDelivery } from "../diagnostics/reportDivergentDelivery";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
@@ -197,6 +199,19 @@ export async function captureTransformGeneration(props: {
    * (samchon/ttsc#1541).
    */
   witnessedDependencies?: readonly string[];
+
+  /**
+   * The project's last accepted generation and the owner that leases the
+   * resident hosts, for a persistent cache. The compile names the generation's
+   * result to the resident transform host; `certify` also sends the files
+   * changed since, which the first attempt does and a retry, whose earlier
+   * answer failed its proof, does not (samchon/ttsc#2164).
+   */
+  predecessor?: {
+    cached: TtscCachedProjectTransform;
+    certify: boolean;
+    lease?: object;
+  };
 
   /**
    * The case policy an earlier compile of this project reported
@@ -447,7 +462,27 @@ export async function captureTransformGeneration(props: {
           projectRoot,
           tsconfig: configured.path,
           env: compilerEnvironment,
-        }).transformAsync();
+        }).transformAsync(
+          props.predecessor === undefined
+            ? undefined
+            : props.predecessor.certify
+              ? TtscTransformPredecessors.certify(
+                  props.predecessor.cached,
+                  before,
+                  projectRoot,
+                  props.predecessor.lease,
+                )
+              : {
+                  previous: props.predecessor.cached.result,
+                  invalidate: true,
+                  ...(props.predecessor.lease === undefined
+                    ? {}
+                    : { lease: props.predecessor.lease }),
+                },
+        );
+        // Modules joined from the predecessor read from its spill file, which
+        // must stay open while this result can be delivered.
+        TransformOutputSpill.adopt(result);
         compileTrace?.("bridge-result", {
           pid: process.pid,
           data: {

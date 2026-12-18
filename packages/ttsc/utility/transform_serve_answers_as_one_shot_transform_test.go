@@ -74,23 +74,11 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
     if serveSnapshot != "" {
       environment["TTSC_COMPILATION_SNAPSHOT"] = &serveSnapshot
     }
-    var out, errOut bytes.Buffer
     request := transformServeRequest{Nonce: "n-" + label, Args: args, Environment: environment}
-    if err := state.answer(request, json.NewEncoder(&out), &errOut); err != nil {
-      t.Fatalf("%s: answer: %v", label, err)
-    }
-    var response transformServeResponse
-    if err := json.Unmarshal(out.Bytes(), &response); err != nil || response.Nonce != request.Nonce {
-      t.Fatalf("%s: response %q: %v", label, out.String(), err)
-    }
+    response, stderr := askTransformServe(t, state, request)
     if value, ok := os.LookupEnv("TMPDIR"); ok != hadTemporary || value != temporary {
       t.Fatalf("%s: the request environment outlived the request: %q", label, value)
     }
-    stderr, framed := strings.CutSuffix(errOut.String(), transformServeStderrFrame(request.Nonce))
-    if !framed {
-      t.Fatalf("%s: standard error is not framed: %q", label, errOut.String())
-    }
-
     // The one-shot oracle runs under the same invocation environment.
     variables := []string{"TMPDIR=" + scratch}
     if coldSnapshot != "" {
@@ -174,6 +162,8 @@ func committedLibrary(t *testing.T, state *transformServeState) any {
 const (
   transformServeOracleAnswer = "TTSC_TRANSFORM_SERVE_ORACLE_ANSWER"
   transformServeOracleRoot   = "TTSC_TRANSFORM_SERVE_ORACLE_ROOT"
+  // transformServeOraclePlugins is the linked plugin manifest, when there is one.
+  transformServeOraclePlugins = "TTSC_TRANSFORM_SERVE_ORACLE_PLUGINS"
 )
 
 // transformServeOneShot is one `transform` run's status and output.
@@ -211,7 +201,11 @@ func transformServeOracle(t *testing.T, root string, variables []string) transfo
 // run under the environment it was started with, written to answer.
 func runTransformServeOracle(t *testing.T, answer string) {
   var out, errOut bytes.Buffer
-  status := RunTransformWithIO([]string{"--cwd", os.Getenv(transformServeOracleRoot), "--tsconfig", "tsconfig.json"}, &out, &errOut)
+  args := []string{"--cwd", os.Getenv(transformServeOracleRoot), "--tsconfig", "tsconfig.json"}
+  if plugins := os.Getenv(transformServeOraclePlugins); plugins != "" {
+    args = append(args, "--plugins-json", plugins)
+  }
+  status := RunTransformWithIO(args, &out, &errOut)
   text, err := json.Marshal(transformServeOneShot{Status: status, Stdout: out.String(), Stderr: errOut.String()})
   if err == nil {
     err = os.WriteFile(answer, text, 0o644)

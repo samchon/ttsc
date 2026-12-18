@@ -75,22 +75,56 @@ func (state linkedPluginState) sourceTransforms() []sourceTransformSlot {
   return transforms
 }
 
+// sourceProjection is one projecting plugin's work on a resident Program.
+//
+// A plugin that declared every file complete and named no other file computes
+// each output from that file and the host inputs. Its transform and the trees
+// it produced therefore stay valid for every file an edit did not replace; a
+// changed host input loads a new Program, which starts without them. Any other
+// plugin projects every file again.
+type sourceProjection struct {
+  plugin  sourceTransformPlugin
+  context PluginContext
+  project func(*ast.SourceFile) *ast.SourceFile
+  settled bool
+  results map[*ast.SourceFile]*ast.SourceFile
+}
+
 func (p *Program) projectSources() error {
+  if p.sourceProjections == nil {
+    for _, slot := range p.sourceTransforms {
+      p.sourceProjections = append(p.sourceProjections, &sourceProjection{
+        plugin:  slot.plugin,
+        context: p.plugins.contextAt(slot.index, p.plugins.entries[slot.index]),
+      })
+    }
+  }
   files := p.sourceFilesRaw()
-  for _, slot := range p.sourceTransforms {
-    context := p.plugins.contextAt(slot.index, p.plugins.entries[slot.index])
-    // The projection may read the clean Program's checker. It must not keep
-    // a node from it (samchon/ttsc#2161).
-    context.program = p
-    project, err := slot.plugin.SourceTransform(context)
-    if err != nil {
-      return err
+  for index, projection := range p.sourceProjections {
+    if !projection.settled {
+      // The projection may read the clean Program's checker. It must not keep
+      // a node from it (samchon/ttsc#2161).
+      projection.context.program = p
+      project, err := projection.plugin.SourceTransform(projection.context)
+      if err != nil {
+        return err
+      }
+      projection.project = project
     }
-    if project == nil {
-      continue
+    results := map[*ast.SourceFile]*ast.SourceFile{}
+    if projection.project != nil {
+      for i, source := range files {
+        result, kept := projection.results[source]
+        if !kept {
+          result = projection.project(source)
+        }
+        results[source] = result
+        files[i] = result
+      }
     }
-    for i, source := range files {
-      files[i] = project(source)
+    projection.settled = p.plugins.declarations.lookup(p.sourceTransforms[index].index).coversEveryFile()
+    if projection.settled {
+      projection.results = results
     }
   }
   p.projectedSources = files

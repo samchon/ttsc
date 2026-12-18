@@ -162,6 +162,12 @@ export async function transformProject(props: {
    * (`TRANSFORM_CACHE_CASE_POLICIES`, samchon/ttsc#1545).
    */
   useCaseSensitiveFileNames?: boolean;
+
+  /**
+   * The project's last accepted generation and the lease owner of a persistent
+   * cache; only the first attempt certifies the changes since it.
+   */
+  predecessor?: { cached: TtscCachedProjectTransform; lease?: object };
 }): Promise<TtscCachedProjectTransform> {
   const attemptTrace = traceInvocation();
   const attempts: TtscGenerationProofFailures[] = [];
@@ -173,6 +179,10 @@ export async function transformProject(props: {
   for (let attempt = 0; ; attempt += 1) {
     const cached = await captureTransformGeneration({
       ...props,
+      predecessor:
+        props.predecessor === undefined
+          ? undefined
+          : { ...props.predecessor, certify: attempt === 0 },
       compilerMembership,
       rejected,
       useCaseSensitiveFileNames,

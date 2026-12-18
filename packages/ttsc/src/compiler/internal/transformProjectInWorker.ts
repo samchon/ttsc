@@ -49,6 +49,8 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
  * workers without a concurrency cap or implicit deadline.
  *
  * @param context Compiler context of the requesting {@link TtscCompiler}.
+ * @param reuse The answer the caller holds and the changes since, sent to a
+ *   resident host; the result then names its own answer as `generation`.
  * @returns A promise for the cloned transform result or its serialized failure
  *   description. Worker error/death and postMessage clone failures also
  *   reject.
@@ -65,7 +67,10 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
  */
 export function transformProjectInWorker(
   context: ITtscCompilerContext,
-): Promise<ReturnType<typeof transformProjectInMemory>> {
+  reuse?: ResidentTransformChannel.IReuse,
+): Promise<
+  ReturnType<typeof transformProjectInMemory> & { generation?: string }
+> {
   const env = SidecarEnvironment.merge(process.env, context.env);
   const serializedPlugins = CompilerContextSnapshot.serializePlugins(context);
   const worker =
@@ -82,7 +87,7 @@ export function transformProjectInWorker(
   // Opened once the worker exists: the channel's listener keeps this thread
   // alive until release closes it, so a worker that cannot start must not
   // leave one behind.
-  const resident = ResidentTransformChannel.open();
+  const resident = ResidentTransformChannel.open(reuse);
   const request: TransformProjectWorkerRequest = {
     context,
     env,
@@ -108,7 +113,12 @@ export function transformProjectInWorker(
     const onMessage = (reply: TransformProjectWorkerReply): void => {
       if (!release(true)) return;
       if ("output" in reply) {
-        resolve(reply.output);
+        const generation = resident.generation();
+        resolve(
+          generation === undefined
+            ? reply.output
+            : { ...reply.output, generation },
+        );
         return;
       }
       reject(reply.thrown);

@@ -6,6 +6,7 @@ import (
   "fmt"
   "os"
   "path/filepath"
+  "slices"
   "sync"
   "time"
   "unicode/utf8"
@@ -139,20 +140,85 @@ func (s *compilationSnapshotFS) Writes() int {
   return s.writes
 }
 
-// forget drops cached text for path so the next read reaches the inner
-// filesystem. A certified edit uses it to replace one file without discarding
-// the rest of the stage's answers.
-func (s *compilationSnapshotFS) forget(path string) {
-  if s == nil {
-    return
+// advance makes this view the one a new invocation's document describes, with
+// the current text of the files at paths. It returns those texts.
+//
+// An earlier stage of the invocation may have recorded answers. They join this
+// view only if every one agrees with the answer already held, so one
+// identifier never names two states; otherwise advance reports false and
+// changes nothing. A document that would be published is refused too: its
+// reader needs every answer, and this stage adds only the moved files.
+func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.RootedFilePath, disk vfs.FS) ([]string, bool) {
+  next, err := openCompilationSnapshot(disk, document)
+  if err != nil || next.publish {
+    return nil, false
   }
   s.mu.Lock()
   defer s.mu.Unlock()
-  key := s.key(path)
-  if _, ok := s.data.Reads[key]; ok {
-    delete(s.data.Reads, key)
-    s.dirty = true
+  moved := map[string]struct{}{}
+  texts := make([]string, len(paths))
+  for index, path := range paths {
+    text, ok := next.ReadFile(path)
+    if !ok || string(next.realpath(shimtspath.RootedPath(path))) != string(s.realpath(shimtspath.RootedPath(path))) {
+      return nil, false
+    }
+    texts[index] = text
+    moved[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = struct{}{}
   }
+  if !s.agrees(next, moved) {
+    return nil, false
+  }
+  // Every spelling of a moved file holds its text, so all of them go.
+  for key := range s.data.Reads {
+    if _, stale := moved[s.physicalKey(key)]; stale {
+      delete(s.data.Reads, key)
+    }
+  }
+  for index, path := range paths {
+    value := compilationSnapshotRead{Text: texts[index], OK: true}
+    s.data.Reads[s.key(string(path))] = value
+    s.data.Reads[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = value
+  }
+  s.path, s.publish, s.data.ID, s.writes = next.path, next.publish, next.data.ID, 0
+  return texts, true
+}
+
+// agrees reports whether every answer next holds about something this view
+// answered is the same answer, except the text of the moved files.
+func (s *compilationSnapshotFS) agrees(next *compilationSnapshotFS, moved map[string]struct{}) bool {
+  for key, value := range next.data.Reads {
+    if _, changed := moved[s.physicalKey(key)]; changed {
+      continue
+    }
+    if held, found := s.data.Reads[key]; found && held != value {
+      return false
+    }
+  }
+  return sharedEntriesEqual(s.data.Files, next.data.Files, equalValue[bool]) &&
+    sharedEntriesEqual(s.data.Directories, next.data.Directories, equalValue[bool]) &&
+    sharedEntriesEqual(s.data.Realpaths, next.data.Realpaths, equalValue[string]) &&
+    sharedEntriesEqual(s.data.Entries, next.data.Entries, func(left, right vfs.Entries) bool {
+      return slices.Equal(left.Files, right.Files) && slices.Equal(left.Directories, right.Directories)
+    })
+}
+
+func equalValue[T comparable](left, right T) bool { return left == right }
+
+func sharedEntriesEqual[T any](held, next map[string]T, equal func(T, T) bool) bool {
+  for key, value := range next {
+    if known, found := held[key]; found && !equal(known, value) {
+      return false
+    }
+  }
+  return true
+}
+
+// physicalKey names the file a recorded key was resolved to, or key itself.
+func (s *compilationSnapshotFS) physicalKey(key string) string {
+  if physical, found := s.data.Realpaths[key]; found {
+    return s.key(physical)
+  }
+  return key
 }
 
 func (s *compilationSnapshotFS) key(path string) string {

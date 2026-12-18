@@ -7,188 +7,94 @@ import (
   "github.com/microsoft/typescript-go/shim/checker"
 )
 
-// Narrow replaces the import closure of each global provider with the files
-// its global declarations name. A declaration whose type is inferred, uses
-// typeof, or cannot be resolved keeps that provider's import closure
-// (samchon/ttsc#2167). files maps envelope keys to the bound source files.
-// checker resolves aliases. The result is sorted and contains each provider.
-func Narrow(providers []string, edges map[string][]string, files map[string]*ast.SourceFile, checker *checker.Checker) []string {
-  if len(providers) == 0 {
-    return providers
-  }
-  seen := map[string]bool{}
-  out := make([]string, 0, len(providers))
+// Narrow returns the unique provider keys with the files their program-wide
+// declarations depend on, sorted. It reuses the caller's slice.
+//
+// files maps every key of edges to its bound source file and check belongs to
+// their Program. A provider counts with its whole import closure instead when
+// check is nil, and when that closure holds declaration files alone: those are
+// rarely edited, so following every name of a type package would cost more
+// than the narrower list saves.
+//
+// @evidence contracts/common.md#principled-implementation Every file a declaration's type passes through is listed, and an inferred or unresolved type lists the closure of its own file.
+// @evidence contracts/common.md#clear-and-simple-design Dependencies decides what a declaration reads; this function turns the answers into keys.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No provider is narrowed without a checker, and a file outside the graph brings in the provider's closure.
+// @evidence contracts/common.md#meaningful-documentation Native prose defines the inputs and both cases that keep the closure.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Keys are supplied by the caller and compared exactly.
+// @evidence contracts/performance.md#efficient-algorithms One traversal of the edges finds the providers worth a walk, and all walks share one visited set.
+// @evidence contracts/performance.md#reuse-equivalent-work A declaration several providers name is followed once.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The sets grow with the keys reached and only the returned slice leaves the call.
+func Narrow(providers []string, edges map[string][]string, files map[string]*ast.SourceFile, check *checker.Checker) []string {
+  included := make(map[string]bool, len(providers))
   add := func(key string) {
-    if key == "" || seen[key] {
+    if !included[key] {
+      included[key] = true
+      providers = append(providers, key)
+    }
+  }
+  owned := len(providers)
+  for _, provider := range providers {
+    included[provider] = true
+  }
+  closed := map[string]bool{}
+  closure := func(key string) {
+    if closed[key] {
       return
     }
-    seen[key] = true
-    out = append(out, key)
+    for _, reached := range Closure([]string{key}, edges) {
+      add(reached)
+      closed[reached] = true
+    }
   }
-  byFile := map[*ast.SourceFile]string{}
-  for key, file := range files {
-    byFile[file] = key
-  }
-  for _, provider := range providers {
-    add(provider)
-    file := files[provider]
-    if file == nil || checker == nil {
-      for _, target := range Closure([]string{provider}, edges) {
-        add(target)
-      }
+  var keys map[*ast.SourceFile]string
+  walk := Dependencies{Checker: check}
+  for _, provider := range providers[:owned] {
+    if check == nil || files[provider] == nil || !reachesSource(provider, edges, files) {
+      closure(provider)
       continue
     }
-    extra, precise := declarationFiles(file, checker)
-    if !precise {
-      for _, target := range Closure([]string{provider}, edges) {
-        add(target)
-      }
-      continue
-    }
-    for _, reached := range extra {
-      if key, ok := byFile[reached]; ok {
-        add(key)
+    if keys == nil {
+      keys = make(map[*ast.SourceFile]string, len(files))
+      for key, file := range files {
+        keys[file] = key
       }
     }
-  }
-  slices.Sort(out)
-  return out
-}
-
-func declarationFiles(file *ast.SourceFile, check *checker.Checker) ([]*ast.SourceFile, bool) {
-  regions := globalRegions(file)
-  if regions == nil {
-    return nil, false
-  }
-  var found []*ast.SourceFile
-  precise := true
-  var walk func(*ast.Node) bool
-  walk = func(node *ast.Node) bool {
-    if node == nil || !precise {
-      return false
-    }
-    switch node.Kind {
-    case ast.KindInferType, ast.KindTypeQuery, ast.KindImportType:
-      precise = false
-      return false
-    case ast.KindVariableDeclaration, ast.KindPropertyDeclaration, ast.KindPropertySignature:
-      if inferred(node) {
-        precise = false
+    // A name can reach a file the graph leaves out, as a redirected package.
+    // Nothing describes that file, so its provider keeps the closure.
+    report := func(include func(string)) func(*ast.SourceFile) bool {
+      return func(file *ast.SourceFile) bool {
+        if key, known := keys[file]; known {
+          include(key)
+        } else if file == nil || !isBundled(file) {
+          closure(provider)
+        }
         return false
       }
     }
-    if symbol := node.Symbol(); symbol != nil && typePosition(node) {
-      if ast.SymbolFlagsOf(symbol)&ast.SymbolFlagsAlias != 0 {
-        if aliased := check.GetAliasedSymbol(symbol); aliased != nil {
-          symbol = aliased
-        } else {
-          precise = false
-          return false
-        }
-      }
-      for _, declaration := range ast.SymbolDeclarationsOf(symbol) {
-        owner := ast.GetSourceFileOfNode(declaration)
-        if owner == nil || owner == file {
-          continue
-        }
-        name := string(owner.FileName())
-        if len(name) >= 11 && name[:11] == "bundled:///" {
-          continue
-        }
-        found = append(found, owner)
-      }
-    }
-    node.ForEachChild(walk)
-    return false
+    walk.Names, walk.Closure, walk.Unknown = report(add), report(closure), report(closure)
+    walk.Of(files[provider])
   }
-  for _, region := range regions {
-    walk(region)
-  }
-  return found, precise
+  slices.Sort(providers)
+  return providers
 }
 
-// globalRegions returns the nodes whose types contribute globals. A nil slice
-// means the contribution could not be isolated.
-func globalRegions(file *ast.SourceFile) []*ast.Node {
-  if file == nil || file.Statements == nil {
-    return nil
-  }
-  var regions []*ast.Node
-  script := file.ExternalModuleIndicator == nil
-  for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
-    if script {
-      if statement.Kind == ast.KindImportDeclaration || statement.Kind == ast.KindImportEqualsDeclaration {
+// reachesSource reports whether provider references a file that is not a
+// declaration file, directly or transitively.
+func reachesSource(provider string, edges map[string][]string, files map[string]*ast.SourceFile) bool {
+  seen := map[string]bool{provider: true}
+  for queue := []string{provider}; len(queue) != 0; {
+    key := queue[len(queue)-1]
+    queue = queue[:len(queue)-1]
+    for _, target := range edges[key] {
+      if seen[target] {
         continue
       }
-      regions = append(regions, statement)
-      continue
-    }
-    if statement.Kind == ast.KindModuleDeclaration && isGlobalModule(statement) {
-      regions = append(regions, statement)
-    }
-    if statement.Kind == ast.KindNamespaceExportDeclaration {
-      // A UMD global publishes the module's exports. Their types are the
-      // contribution; the export clauses themselves are not walked as values.
-      regions = append(regions, statement)
-    }
-  }
-  if !script {
-    for _, statement := range file.Statements.Nodes {
-      if statement != nil && statement.Kind == ast.KindExportDeclaration {
-        regions = append(regions, statement)
+      if file := files[target]; file == nil || !file.IsDeclarationFile {
+        return true
       }
+      seen[target] = true
+      queue = append(queue, target)
     }
   }
-  if len(regions) == 0 {
-    return nil
-  }
-  return regions
-}
-
-func isGlobalModule(node *ast.Node) bool {
-  name := node.Name()
-  return name != nil && name.Kind == ast.KindIdentifier && name.Text() == "global"
-}
-
-func inferred(node *ast.Node) bool {
-  switch node.Kind {
-  case ast.KindVariableDeclaration:
-    declaration := node.AsVariableDeclaration()
-    return declaration != nil && declaration.Type == nil && declaration.Initializer != nil && !literal(declaration.Initializer)
-  case ast.KindPropertyDeclaration:
-    declaration := node.AsPropertyDeclaration()
-    return declaration != nil && declaration.Type == nil && declaration.Initializer != nil && !literal(declaration.Initializer)
-  case ast.KindPropertySignature:
-    return false
-  default:
-    return false
-  }
-}
-
-func literal(node *ast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case ast.KindNumericLiteral, ast.KindBigIntLiteral, ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral, ast.KindTrueKeyword, ast.KindFalseKeyword, ast.KindNullKeyword:
-    return true
-  default:
-    return false
-  }
-}
-
-func typePosition(node *ast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case ast.KindTypeReference, ast.KindExpressionWithTypeArguments, ast.KindTypeQuery, ast.KindImportType, ast.KindHeritageClause:
-    return true
-  default:
-    return node.Kind == ast.KindTypeReference || node.Kind == ast.KindExpressionWithTypeArguments
-  }
+  return false
 }

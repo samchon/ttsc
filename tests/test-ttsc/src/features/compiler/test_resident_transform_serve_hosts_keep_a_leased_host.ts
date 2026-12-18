@@ -7,19 +7,22 @@ import type { ResidentTransformServeHost } from "../../../../../packages/ttsc/sr
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
 
 /**
- * Verifies a leased transform host survives idle retirement.
+ * Verifies a leased transform host survives idle retirement until its last
+ * owner releases it.
  *
- * The idle timer drops an unleased host. A dev server holds a lease so the
- * next edit still finds the same process. Ending the lease lets retirement
- * drop it.
+ * The idle timer drops an unleased host. A dev server holds a lease so the next
+ * edit still finds the same process, and two overlapping dev servers can hold
+ * the same host (samchon/ttsc#2168). One owner's release must not end the
+ * other's lease.
  *
- * 1. Answer once, lease the host, and retire idle hosts.
- * 2. Answer again and require the same process id.
- * 3. End the lease, retire idle hosts, and require a new process id.
+ * 1. Answer once, have two owners lease the host, and retire idle hosts.
+ * 2. Release the first owner, retire idle hosts, answer again and require the same
+ *    process id.
+ * 3. Release the second owner, retire idle hosts, and require a new process id.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls ResidentTransformServeHosts.run, lease, endLease and retireIdle against a Node peer. Process ids come from the peer.
+ * @evidence contracts/testing.md#behavioral-verification Calls ResidentTransformServeHosts.run, lease, release and retireIdle against a Node peer. Process ids come from the peer.
  * @evidence contracts/testing.md#independent-expectations The peer reports its own pid. The same pid is reuse. A different pid is a new process.
- * @evidence contracts/testing.md#distinguishing-cases The leased retirement keeps the process. The unleased retirement replaces it.
+ * @evidence contracts/testing.md#distinguishing-cases A retirement while one owner holds the host keeps the process. The retirement after the last release replaces it.
  * @evidence contracts/testing.md#execution-ownership The case starts Node peers and no Go build. dispose stops them.
  */
 export async function test_resident_transform_serve_hosts_keep_a_leased_host(): Promise<void> {
@@ -34,11 +37,15 @@ export async function test_resident_transform_serve_hosts_keep_a_leased_host(): 
   });
   try {
     const first = parse(await ResidentTransformServeHosts.run(call()));
-    ResidentTransformServeHosts.lease(call());
+    const owners = [{}, {}] as const;
+    for (const owner of owners)
+      ResidentTransformServeHosts.lease(call(), owner);
+    ResidentTransformServeHosts.retireIdle();
+    ResidentTransformServeHosts.release(owners[0]);
     ResidentTransformServeHosts.retireIdle();
     const leased = parse(await ResidentTransformServeHosts.run(call()));
     assert.equal(leased.pid, first.pid);
-    ResidentTransformServeHosts.endLease(call());
+    ResidentTransformServeHosts.release(owners[1]);
     ResidentTransformServeHosts.retireIdle();
     const replaced = parse(await ResidentTransformServeHosts.run(call()));
     assert.notEqual(replaced.pid, first.pid);
@@ -48,9 +55,9 @@ export async function test_resident_transform_serve_hosts_keep_a_leased_host(): 
   }
 }
 
-function parse(
-  answer: ResidentTransformServeHost.IAnswer | undefined,
-): { pid: number } {
+function parse(answer: ResidentTransformServeHost.IAnswer | undefined): {
+  pid: number;
+} {
   assert.ok(answer);
   assert.equal(answer.status, 0);
   return JSON.parse(answer.stdout);

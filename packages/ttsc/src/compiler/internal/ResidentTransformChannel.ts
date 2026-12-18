@@ -52,10 +52,43 @@ export namespace ResidentTransformChannel {
   }
 
   /**
+   * What the caller of a transform knows about its last answer: the answer a
+   * resident host named, and the inputs changed since. It joins the request's
+   * call to a resident host.
+   *
+   * @evidence contracts/common.md#principled-implementation The host answers in difference only from a name it gave and a complete certificate its Program can follow; otherwise it answers in full.
+   * @evidence contracts/common.md#clear-and-simple-design One record carries the caller's knowledge to the call.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is assumed when a field is absent: the host answers in full.
+   * @evidence contracts/common.md#meaningful-documentation Members state their meaning.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation A record performs no operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record runs no algorithm.
+   * @evidence contracts/performance.md#reuse-equivalent-work A named answer lets the host send only what changed.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the values.
+   */
+  export interface IReuse {
+    /** Name of the answer the caller holds. */
+    generation?: string;
+
+    /** Certificate of the changes since that answer. */
+    changed?: readonly string[];
+    complete?: boolean;
+    invalidate?: boolean;
+
+    /**
+     * The owner that holds each host this request reaches until it calls
+     * {@link ResidentTransformServeHosts.release}, for a caller that will edit
+     * again.
+     */
+    lease?: object;
+  }
+
+  /**
    * Serve one request's calls on the calling thread.
    *
-   * @returns The worker's end, to transfer with the request, and the function
-   *   that closes the line once the request settles.
+   * @param reuse What the caller holds; it joins the request's calls.
+   * @returns The worker's end, to transfer with the request, the function that
+   *   closes the line once the request settles, and the name the host gave its
+   *   last answer, if it gave one.
    * @evidence contracts/common.md#principled-implementation Each call is answered by the registry and acknowledged by the flag even when the registry fails.
    * @evidence contracts/common.md#clear-and-simple-design One listener per request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed call is answered undefined, never left waiting.
@@ -65,13 +98,31 @@ export namespace ResidentTransformChannel {
    * @evidence contracts/performance.md#reuse-equivalent-work Calls share this process's hosts.
    * @evidence contracts/performance.md#bound-retention-and-release-resources close removes the listener and closes both ends.
    */
-  export function open(): { end: IEnd; close(): void } {
+  export function open(reuse?: IReuse): {
+    end: IEnd;
+    close(): void;
+    generation(): string | undefined;
+  } {
     const { port1, port2 } = new MessageChannel();
     const flag = new Int32Array(new SharedArrayBuffer(4));
+    let generation: string | undefined;
     port1.on("message", (call: ResidentTransformServeHosts.ICall) => {
-      void ResidentTransformServeHosts.run(call)
+      generation = undefined;
+      const { lease, ...certificate } = reuse ?? {};
+      if (lease !== undefined) ResidentTransformServeHosts.lease(call, lease);
+      void ResidentTransformServeHosts.run(
+        reuse === undefined
+          ? call
+          : {
+              ...call,
+              ...certificate,
+              // The worker joins the graph with other stages' graphs.
+              wholeGraph: true,
+            },
+      )
         .catch(() => undefined)
         .then((answer) => {
+          generation = answer?.generation;
           port1.postMessage(answer ?? null);
           Atomics.store(flag, 0, 1);
           Atomics.notify(flag, 0);
@@ -80,6 +131,7 @@ export namespace ResidentTransformChannel {
     return {
       end: { port: port2, flag },
       close: () => port1.close(),
+      generation: () => generation,
     };
   }
 

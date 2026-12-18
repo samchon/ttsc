@@ -1,90 +1,215 @@
 package utility
 
 import (
+  "crypto/sha256"
+  "encoding/json"
   "os"
-  "path/filepath"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// transformGeneration is one project's committed answer: the session that can
-// move it forward, the prints it produced, and the graph it published.
+// transformGeneration is one project's committed state in a resident host: the
+// Program a certified edit moves forward, and the answer its client holds.
+//
+// They differ after a failed generation. The Program then already has the
+// failed edit, while the client still holds the answer named id, so its next
+// change set covers both edits and the answer is compared with the older one.
 type transformGeneration struct {
-  id      string
   session *driver.Session
-  overlay *driver.OverlayFS
-  prints  map[string]printedSource
-  parsed  map[*shimast.SourceFile]struct{}
-  graph   *driver.TransformGraph
+  args    []string
+  cwd     string
+  // graph describes the session's Program.
+  graph *driver.TransformGraph
+
+  // id names answer. It is empty until a generation succeeds.
+  id     string
+  answer transformAnswer
 }
 
-// advance applies a certified change set to generation. It reports false when
-// the set is not a content edit of resident files, so the caller loads fresh.
-func (s *transformServeState) advance(generation *transformGeneration, request transformServeRequest, opts *hostOptions, telemetry *transformServeTelemetry) bool {
-  if generation == nil || generation.session == nil || len(request.External) != 0 {
-    return false
+// transformAnswer is what the host remembers of an answer it delivered: enough
+// to tell which entries of the next one differ, without the printed text.
+type transformAnswer struct {
+  prints       map[string]printedSource
+  dependencies map[string][]string
+  complete     []string
+  graph        *driver.TransformGraph
+}
+
+// printedSource is the tree one output was printed from and a digest of its
+// text and source map.
+type printedSource struct {
+  file   *shimast.SourceFile
+  digest [sha256.Size]byte
+}
+
+// transformRun carries one resident generation through transformProject.
+type transformRun struct {
+  // program is the Program an edit moved forward. Nil loads one.
+  program *driver.Program
+  // changed names the moved files by envelope key, and graph describes the
+  // Program before them.
+  changed map[string]struct{}
+  graph   *driver.TransformGraph
+  // base is the answer the client holds, and wholeGraph keeps the graph out
+  // of the difference. A nil base answers in full.
+  base       *transformAnswer
+  baseID     string
+  wholeGraph bool
+
+  // next and nextGraph receive this generation's answer and graph.
+  next      transformAnswer
+  nextGraph *driver.TransformGraph
+  telemetry transformServeTelemetry
+}
+
+// transformDelta marks an envelope that lists only differences from the answer
+// named Base.
+//
+// The sections of one entry per file (`typescript`, `sourceMaps`,
+// `dependencies`, and the graph's `edges`, `candidates`, `inputObservations`,
+// `inputHashes` and `inputRealpaths`) hold the entries that are new or
+// different, and Removed lists the keys that left each section. A `typescript`
+// entry replaces its file's source map too, so a missing map means the file has
+// none. Same lists the list sections that equal Base's and were left out. Every
+// other section is complete.
+type transformDelta struct {
+  Base    string              `json:"base"`
+  Removed map[string][]string `json:"removed,omitempty"`
+  Same    []string            `json:"same,omitempty"`
+}
+
+// printSource prints file, or reports that the client already holds its output.
+// The printer is a function of the tree, so a tree that was printed before, one
+// a source projection kept included, needs no print; any other output is left
+// out when its digest is the held one (samchon/ttsc#2162).
+func (run *transformRun) printSource(prog *driver.Program, key string, file *shimast.SourceFile) (text string, sourceMap json.RawMessage, publish bool) {
+  var held printedSource
+  known := false
+  if run != nil && run.base != nil {
+    if held, known = run.base.prints[key]; known && held.file == file {
+      run.next.prints[key] = held
+      return "", nil, false
+    }
+  }
+  text, sourceMap = printTransformedSource(prog, file)
+  if run == nil {
+    return text, sourceMap, true
+  }
+  run.telemetry.Prints++
+  digest := sha256.New()
+  // JSON holds no NUL byte, so the separator keeps the pair unambiguous.
+  digest.Write(sourceMap)
+  digest.Write([]byte{0})
+  digest.Write([]byte(text))
+  printed := printedSource{file: file}
+  digest.Sum(printed.digest[:0])
+  run.next.prints[key] = printed
+  return text, sourceMap, !known || printed.digest != held.digest
+}
+
+// settle records the answer out holds and, when the client holds an earlier
+// one, reduces out to the difference.
+func (run *transformRun) settle(out *transformResult) {
+  run.next.dependencies = out.Dependencies
+  run.next.complete = out.DependenciesComplete
+  run.next.graph = out.Graph
+  base := run.base
+  if base == nil {
+    return
+  }
+  delta := &transformDelta{Base: run.baseID, Removed: map[string][]string{}}
+  removedKeys(delta, "typescript", base.prints, run.next.prints)
+  out.Dependencies = changedEntries(delta, "dependencies", base.dependencies, out.Dependencies, slices.Equal)
+  out.DependenciesComplete = changedList(delta, "dependenciesComplete", base.complete, out.DependenciesComplete)
+  if base.graph != nil && out.Graph != nil && !run.wholeGraph {
+    graph := *out.Graph
+    graph.Edges = changedEntries(delta, "graph.edges", base.graph.Edges, graph.Edges, slices.Equal)
+    graph.Candidates = changedEntries(delta, "graph.candidates", base.graph.Candidates, graph.Candidates, slices.Equal)
+    graph.InputObservations = changedEntries(delta, "graph.inputObservations", base.graph.InputObservations, graph.InputObservations, driver.TransformInputObservation.Equal)
+    graph.InputHashes = changedEntries(delta, "graph.inputHashes", base.graph.InputHashes, graph.InputHashes, equalOptional)
+    graph.InputRealpaths = changedEntries(delta, "graph.inputRealpaths", base.graph.InputRealpaths, graph.InputRealpaths, equalOptional)
+    graph.Globals = changedList(delta, "graph.globals", base.graph.Globals, graph.Globals)
+    graph.ResolutionInputs = changedList(delta, "graph.resolutionInputs", base.graph.ResolutionInputs, graph.ResolutionInputs)
+    out.Graph = &graph
+  }
+  out.Delta = delta
+}
+
+// changedEntries returns next's entries that base lacks or holds differently,
+// and records the keys that left.
+func changedEntries[T any, M ~map[string]T](delta *transformDelta, section string, base, next M, equal func(T, T) bool) M {
+  changed := M{}
+  for key, value := range next {
+    if held, found := base[key]; !found || !equal(held, value) {
+      changed[key] = value
+    }
+  }
+  removedKeys(delta, section, base, next)
+  return changed
+}
+
+func removedKeys[T any](delta *transformDelta, section string, base, next map[string]T) {
+  var removed []string
+  for key := range base {
+    if _, found := next[key]; !found {
+      removed = append(removed, key)
+    }
+  }
+  if len(removed) != 0 {
+    slices.Sort(removed)
+    delta.Removed[section] = removed
+  }
+}
+
+func changedList(delta *transformDelta, section string, base, next []string) []string {
+  if !slices.Equal(base, next) {
+    return next
+  }
+  delta.Same = append(delta.Same, section)
+  return nil
+}
+
+func equalOptional(left, right *string) bool {
+  return left == right || left != nil && right != nil && *left == *right
+}
+
+// advance moves generation's Program to the change set request certifies. It
+// returns nil when the request certifies none or the Program cannot follow it,
+// and the caller loads a Program.
+func (s *transformServeState) advance(generation *transformGeneration, request transformServeRequest, opts hostOptions) *transformRun {
+  if generation == nil || request.Generation == "" || request.Generation != generation.id ||
+    !request.Complete || request.Invalidate || len(request.External) != 0 ||
+    generation.cwd != s.current || !slices.Equal(generation.args, request.Args) {
+    return nil
   }
   prog := generation.session.Program()
-  if prog == nil {
-    return false
+  before := prog.TSProgram
+  updates, loads, reads, ok := generation.session.AdvanceContent(request.Changed, os.Getenv("TTSC_COMPILATION_SNAPSHOT"))
+  if !ok {
+    return nil
   }
-  edits := make([]driver.SessionEdit, 0, len(request.Changed))
-  changedKeys := map[string]struct{}{}
+  run := &transformRun{program: prog, changed: map[string]struct{}{}, graph: generation.graph}
   for _, location := range request.Changed {
-    resolved, err := filepath.Abs(location)
-    if err != nil {
-      return false
-    }
-    resolved = filepath.Clean(resolved)
-    if !generation.session.Contains(resolved) {
-      return false
-    }
-    content, err := os.ReadFile(resolved)
-    if err != nil {
-      return false
-    }
-    telemetry.SourceReads++
-    prog.ForgetSnapshotReads([]string{resolved})
-    prog.ForgetObservedInputs([]string{resolved})
-    edits = append(edits, driver.SessionEdit{Path: resolved, Content: string(content)})
-    changedKeys[apiOutputKey(opts.cwd, resolved)] = struct{}{}
+    run.changed[apiOutputKey(opts.cwd, location)] = struct{}{}
   }
-  updates, loads := generation.session.ApplyAll(edits)
-  telemetry.ProgramUpdates += updates
-  telemetry.ProgramLoads += loads
-  prog.ResetSourceProjection()
-  opts.residentProgram = prog
-  opts.resolutionSources = changedKeys
-  if len(changedKeys) == 0 {
-    opts.resolutionSources = map[string]struct{}{}
+  run.telemetry = transformServeTelemetry{
+    ProgramLoads: loads, ProgramUpdates: updates, SourceReads: reads,
+    ParsedFiles: parsedFileCount(before, prog),
   }
-  return true
+  return run
 }
 
-func parsedFileCount(generation *transformGeneration, prog *driver.Program) int {
-  if prog == nil || prog.TSProgram == nil {
-    return 0
-  }
+// parsedFileCount counts the files prog holds that before did not parse.
+func parsedFileCount(before *shimcompiler.Program, prog *driver.Program) int {
   count := 0
   for _, file := range prog.TSProgram.SourceFiles() {
-    if generation != nil && generation.parsed != nil {
-      if _, kept := generation.parsed[file]; kept {
-        continue
-      }
+    if before == nil || before.GetSourceFile(file.FileName()) != file {
+      count++
     }
-    count++
   }
   return count
-}
-
-func snapshotWrites(prog *driver.Program) int {
-  if prog == nil {
-    return 0
-  }
-  // PublishCompilationSnapshot detaches the document, so the count is read
-  // from the value saved beside the program before that call. The program
-  // method reads the live document; callers invoke this before publish.
-  return prog.CompilationSnapshotWrites()
 }

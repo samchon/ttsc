@@ -1,0 +1,93 @@
+package driver
+
+import (
+  "path/filepath"
+
+  "github.com/microsoft/typescript-go/shim/tspath"
+)
+
+// AdvanceContent moves the resident Program to the current disk text of paths,
+// under the compilation-snapshot document of a new invocation. An empty
+// document means the invocation has none. It returns the edits' Program
+// updates and reconstructions and how many files it read.
+//
+// The caller certifies that nothing else the Program read has changed since
+// its last load or advance: no other file, directory entry, link, config,
+// package manifest or plugin input. ok is false, and the Program unmoved, when
+// the Program cannot follow such an edit: a path is not one of its files or
+// is unreadable, a content mapper parsed it, a plugin recorded inputs per file,
+// or an earlier stage of the invocation saw another state. The caller then
+// loads a Program.
+//
+// @evidence contracts/common.md#principled-implementation The Program moves only by the certified files and refuses every edit it cannot follow, so the caller loads instead.
+// @evidence contracts/common.md#clear-and-simple-design One function reads, overlays and reapplies; the snapshot and observers own their own updates.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A non-member, unreadable, mapped or per-file-input case returns false with the Program unmoved.
+// @evidence contracts/common.md#meaningful-documentation The comment states the certificate and every refusal.
+// @evidence contracts/portability.md#os-neutral-implementation Only absolute paths are accepted, and each is looked up and re-read under the Program's own file name.
+// @evidence contracts/performance.md#efficient-algorithms Linear in the certified files and the Program's update.
+// @evidence contracts/performance.md#reuse-equivalent-work Unchanged files keep their parsed trees, observations and projections.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The overlay replaces the old texts, which are released with the previous update.
+func (s *Session) AdvanceContent(paths []string, document string) (updates, loads, reads int, ok bool) {
+  p := s.prog
+  if p == nil || p.TSProgram == nil || p.mapped || !p.astsClean() || !p.projectionsCanAdvance() {
+    return 0, 0, 0, false
+  }
+  var snapshot *compilationSnapshotFS
+  if p.inputObserver != nil {
+    snapshot, _ = p.inputObserver.FS.(*compilationSnapshotFS)
+  }
+  if (snapshot == nil) != (document == "") {
+    return 0, 0, 0, false
+  }
+  files := make([]tspath.RootedFilePath, len(paths))
+  for index, path := range paths {
+    member := s.sourceFile(path)
+    if member == nil || !filepath.IsAbs(path) {
+      return 0, 0, 0, false
+    }
+    files[index] = member.FileName()
+  }
+  disk := DefaultFS()
+  var texts []string
+  if snapshot != nil {
+    if texts, ok = snapshot.advance(document, files, disk); !ok {
+      return 0, 0, 0, false
+    }
+    p.compilationSnapshot = snapshot
+  } else {
+    texts = make([]string, len(files))
+    for index, file := range files {
+      if texts[index], ok = disk.ReadFile(file); !ok {
+        return 0, 0, 0, false
+      }
+    }
+  }
+  edits := make([]SessionEdit, len(files))
+  for index, file := range files {
+    edits[index] = SessionEdit{Path: string(file), Content: texts[index]}
+    s.overlay.Set(string(file), texts[index])
+  }
+  // The recorded digests follow the text before the compiler reads it, so its
+  // reads repeat them instead of contradicting them.
+  if p.inputObserver != nil {
+    p.inputObserver.reread(files)
+  }
+  if p.sourceInputs != nil {
+    p.sourceInputs.reread(files)
+  }
+  p.ResetSourceProjection()
+  updates, loads = s.ApplyAll(edits)
+  return updates, loads, len(files), true
+}
+
+// projectionsCanAdvance reports whether each projecting plugin's declarations
+// stay exact when some files are projected again. One recorded for a single
+// file would be joined by the new projection's, not replaced.
+func (p *Program) projectionsCanAdvance() bool {
+  for _, slot := range p.sourceTransforms {
+    if p.plugins.declarations.lookup(slot.index).namesFiles() {
+      return false
+    }
+  }
+  return true
+}

@@ -8,6 +8,7 @@ import (
   "os"
   "strings"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
@@ -16,13 +17,13 @@ import (
 
 // serveRequest is one newline-delimited request the resident host reads from its
 // input stream. It is either a transform request (File set) for the transformed
-// TypeScript of a file, or an update request (Update set) that applies new
-// in-memory content for a file and re-transforms the project.
+// TypeScript of a file, or an update request (Update or Updates set) that
+// applies new in-memory content and re-transforms the project once.
 type serveRequest struct {
-  Content string           `json:"content"`
-  File    string           `json:"file"`
-  Update  string           `json:"update"`
-  Updates []serveFileEdit  `json:"updates,omitempty"`
+  Content string          `json:"content"`
+  File    string          `json:"file"`
+  Update  string          `json:"update"`
+  Updates []serveFileEdit `json:"updates,omitempty"`
 }
 
 // serveFileEdit is one file in an updateFiles batch.
@@ -62,12 +63,15 @@ type serveUpdateResponse struct {
 
 // RunServe is the resident transform host. It transforms the whole project once
 // (the expensive compile plus linked-plugin pass) over an in-memory overlay,
-// caches every file's transformed text, then answers nonblank newline-delimited
-// request lines with one JSON reply to out, until in reaches EOF:
+// then answers nonblank newline-delimited request lines with one JSON reply to
+// out, until in reaches EOF:
 //
-//   - {"file":"<path>"} returns that file's transformed TypeScript.
+//   - {"file":"<path>"} returns that file's transformed TypeScript, printed
+//     on its first request in a generation.
 //   - {"update":"<path>","content":"<text>"} applies new content for the file
 //     and re-transforms, so subsequent transform requests reflect the edit.
+//   - {"updates":[{"file":"<path>","content":"<text>"}]} applies several files
+//     as one generation, accepted or rejected as a whole.
 //
 // One resident process answers a request stream without recompiling the project
 // per call and reflects edits without respawning the host. Each rebuild loads a
@@ -90,8 +94,8 @@ type serveUpdateResponse struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Mutated ASTs are not reused as clean compiler input: a Program whose linked ProgramPlugins ran or whose check plugins mutate lends nothing, through the driver's own LendFrom rule. Failed responses do not return success, and failed edits do not leave poisoned overlay state.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain request forms, committed caching, updates, stream termination and the observation limitation's meaning following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Overlay keys use the compiler's native cwd resolution and actual filesystem case policy; input and output are explicit stream boundaries.
-// @evidence contracts/performance.md#efficient-algorithms File requests use one current-text map lookup after request-line reading, JSON decoding and lexical path/key processing; response encoding and stream work grow with returned text bytes. Updates load and diagnose a fresh whole program, parsing only files whose text no lending Program holds, apply generation-latched hooks and print all resident source files, including upstream trivia/handler work, because program hooks can mutate resident ASTs. This is not constant request work or compilation limited to the edited file.
-// @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed cache until an update replaces it. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
+// @evidence contracts/performance.md#efficient-algorithms A file request is one lookup by key and, the first time in a generation, one print; a generation's first request also indexes its sources. An update builds one Program for its whole batch, parses only files whose text no lending Program holds, checks the files upstream finds affected and applies the linked hooks to every file. A batch that changes nothing replays the recorded inputs instead.
+// @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed text until an update replaces it, and an update proven to change no input keeps the generation. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory.
 func RunServe(in io.Reader, out io.Writer, args []string) int {
   opts, ok := parseHostOptions("serve", args, out, os.Stderr)
@@ -132,22 +136,23 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   }
 }
 
-// serveState is the resident host's committed generation: the transformed text
-// of every source, and the Program that produced it. That Program stays open
-// only so the next rebuild can take the files it parsed that still read the
-// same text (driver.LoadProgramOptions.LendFrom), as tsc's watch builds its next
-// Program; a Program whose linked plugins may have changed its ASTs lends
-// nothing, so such a rebuild parses every file, as it did before.
+// serveState is the resident host's committed generation: the transformed
+// Program and the texts requested from it so far. The Program stays open so a
+// request can print a file and the next rebuild can take the files it parsed
+// that still read the same text (driver.LoadProgramOptions.LendFrom), as tsc's
+// watch builds its next Program; a Program whose linked plugins may have changed
+// its ASTs lends nothing, so such a rebuild parses every file.
 type serveState struct {
   opts    hostOptions
   overlay *driver.OverlayFS
+  // cache holds the printed texts and sources the transformed trees by key.
   cache   map[string]string
+  sources map[string]*shimast.SourceFile
   // lender is the committed generation's Program, closed once a later
   // generation commits or the stream ends.
-  lender  *driver.Program
-  loads   int
-  checked int
-  prints  int
+  lender *driver.Program
+  loads  int
+  prints int
 }
 
 // handle answers one request line. A successful update commits a rebuilt
@@ -158,51 +163,11 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
   if err := json.Unmarshal([]byte(line), &req); err != nil {
     return encoder.Encode(serveResponse{})
   }
-  if req.Update != "" || len(req.Updates) != 0 {
-    edits := req.Updates
-    if req.Update != "" {
-      edits = append(edits, serveFileEdit{File: req.Update, Content: req.Content})
-    }
-    previous := map[string]struct {
-      text string
-      had  bool
-    }{}
-    unchanged := true
-    for _, edit := range edits {
-      abs := resolveServePath(s.opts.cwd, edit.File)
-      prev, had := s.overlay.Get(abs)
-      previous[abs] = struct {
-        text string
-        had  bool
-      }{prev, had}
-      if !had || prev != edit.Content {
-        unchanged = false
-      }
-      s.overlay.Set(abs, edit.Content)
-    }
-    if unchanged && s.lender != nil {
-      return encoder.Encode(serveUpdateResponse{
-        Updated: true, ObservationsComplete: serveObservationCompleteness(s.opts),
-      })
-    }
-    beforeLoads := s.loads
-    beforePrints := s.prints
-    if s.build() {
-      return encoder.Encode(serveUpdateResponse{
-        Updated: true, ObservationsComplete: serveObservationCompleteness(s.opts),
-        CheckedFiles: s.checked, ProgramLoads: s.loads - beforeLoads, Prints: s.prints - beforePrints,
-      })
-    }
-    for abs, saved := range previous {
-      if saved.had {
-        s.overlay.Set(abs, saved.text)
-      } else {
-        s.overlay.Unset(abs)
-      }
-    }
-    return encoder.Encode(serveUpdateResponse{
-      Updated: false, ObservationsComplete: serveObservationCompleteness(s.opts),
-    })
+  if req.Update != "" {
+    req.Updates = append(req.Updates, serveFileEdit{File: req.Update, Content: req.Content})
+  }
+  if len(req.Updates) != 0 {
+    return encoder.Encode(s.update(req.Updates))
   }
   key := apiOutputKey(s.opts.cwd, resolveServePath(s.opts.cwd, req.File))
   text, found := s.printed(key)
@@ -211,29 +176,69 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
   })
 }
 
+// update applies edits as one generation: every text is in the overlay before
+// the single rebuild, and a rejected batch restores all of them, so files that
+// compile only together are accepted together (samchon/ttsc#2166).
+//
+// A batch that gives every file the text the committed Program already holds
+// keeps that generation when nothing else it read has changed on disk either.
+func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
+  type saved struct {
+    text string
+    had  bool
+  }
+  previous := map[string]saved{}
+  for _, edit := range edits {
+    path := resolveServePath(s.opts.cwd, edit.File)
+    if _, recorded := previous[path]; !recorded {
+      text, had := s.overlay.Get(path)
+      previous[path] = saved{text, had}
+    }
+    s.overlay.Set(path, edit.Content)
+  }
+  loads, prints := s.loads, s.prints
+  checked := 0
+  updated := s.lender != nil && s.lender.InputsAreCurrent(s.overlay)
+  if !updated {
+    if updated = s.build(); updated {
+      checked = s.lender.CheckedFiles()
+    }
+  }
+  if !updated {
+    for path, value := range previous {
+      if value.had {
+        s.overlay.Set(path, value.text)
+      } else {
+        s.overlay.Unset(path)
+      }
+    }
+  }
+  return serveUpdateResponse{
+    Updated: updated, ObservationsComplete: serveObservationCompleteness(s.opts),
+    CheckedFiles: checked, ProgramLoads: s.loads - loads, Prints: s.prints - prints,
+  }
+}
+
 // printed returns one file's transformed text, printing it the first time it
 // is requested in this generation (samchon/ttsc#2166).
 func (s *serveState) printed(key string) (string, bool) {
   if text, found := s.cache[key]; found {
     return text, true
   }
-  if s.lender == nil {
+  if s.sources == nil {
+    s.sources = map[string]*shimast.SourceFile{}
+    for _, file := range s.lender.SourceFiles() {
+      s.sources[apiOutputKey(s.opts.cwd, string(file.FileName()))] = file
+    }
+  }
+  file, found := s.sources[key]
+  if !found {
     return "", false
   }
-  printer := shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil)
-  for _, file := range s.lender.SourceFiles() {
-    if apiOutputKey(s.opts.cwd, string(file.FileName())) != key {
-      continue
-    }
-    text := shimprinter.EmitSourceFile(printer, file)
-    if s.cache == nil {
-      s.cache = map[string]string{}
-    }
-    s.cache[key] = text
-    s.prints++
-    return text, true
-  }
-  return "", false
+  text := shimprinter.EmitSourceFile(shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil), file)
+  s.cache[key] = text
+  s.prints++
+  return text, true
 }
 
 // build transforms the whole project over the current overlay state, lending
@@ -242,15 +247,14 @@ func (s *serveState) printed(key string) (string, bool) {
 func (s *serveState) build() bool {
   opts := s.opts
   opts.lendFrom = s.lender
-  cache, prog, ok := buildServeCache(opts)
+  prog, ok := transformServeProgram(opts)
   if !ok {
     return false
   }
   s.loads++
-  s.checked = prog.CheckedFiles()
   s.close()
   _ = prog.ReleaseContentMappers()
-  s.cache, s.lender = cache, prog
+  s.cache, s.sources, s.lender = map[string]string{}, nil, prog
   return true
 }
 
@@ -272,25 +276,23 @@ func serveObservationCompleteness(opts hostOptions) *bool {
   return &complete
 }
 
-// buildServeCache runs the whole-project transform once over the current overlay
-// state and returns the transformed text keyed exactly like the transform
-// subcommand's JSON envelope, with the Program that produced it, which the
-// caller owns. A failed transform closes its Program and returns none.
-func buildServeCache(opts hostOptions) (map[string]string, *driver.Program, bool) {
+// transformServeProgram loads, checks and transforms the project over the
+// current overlay. The caller owns the Program. A failed transform closes it
+// and returns none.
+func transformServeProgram(opts hostOptions) (*driver.Program, bool) {
   prog, _, ok := loadUtilityProgram(opts)
   if !ok {
-    return nil, nil, false
+    return nil, false
   }
   if err := prog.ApplyLinkedPlugins(); err != nil {
     fmt.Fprintln(os.Stderr, err)
     _ = prog.Close()
-    return nil, nil, false
+    return nil, false
   }
-  cache := map[string]string{}
   if opts.observationsIncomplete != nil {
     *opts.observationsIncomplete = prog.PluginObservationsIncomplete()
   }
-  return cache, prog, true
+  return prog, true
 }
 
 // resolveServePath turns a request's file into a normalized absolute path, the

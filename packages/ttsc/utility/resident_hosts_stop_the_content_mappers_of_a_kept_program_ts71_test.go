@@ -85,14 +85,9 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
     if index == 1 {
       write("index.ts", "import { query } from \"./query.sql\";\nexport const value: string = query.name + \"!\";\n")
     }
-    var out, errOut bytes.Buffer
-    request := transformServeRequest{Nonce: "n" + label, Args: args}
-    if err := state.answer(request, json.NewEncoder(&out), &errOut); err != nil {
-      t.Fatalf("%s: answer: %v", label, err)
-    }
-    var response transformServeResponse
-    if err := json.Unmarshal(out.Bytes(), &response); err != nil || response.Status != 0 {
-      t.Fatalf("%s: response %q %q: %v", label, out.String(), errOut.String(), err)
+    response, stderr := askTransformServe(t, state, transformServeRequest{Nonce: "n" + label, Args: args})
+    if response.Status != 0 {
+      t.Fatalf("%s: response %q %q", label, response.Stdout, stderr)
     }
     requireClosed(label, index+1)
     if state.committed[""] == nil {

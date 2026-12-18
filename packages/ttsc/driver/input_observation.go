@@ -4,6 +4,7 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "path/filepath"
+  "reflect"
   "slices"
   "sync"
 
@@ -132,6 +133,33 @@ type TransformInputObservation struct {
 
   // Stat records "missing" for a null adapter result, otherwise directory/file.
   Stat *string `json:"stat,omitempty"`
+}
+
+// Equal reports whether both values record the same predicates with the same
+// answers.
+//
+// @evidence contracts/common.md#principled-implementation The comparison covers every predicate the observation records.
+// @evidence contracts/common.md#clear-and-simple-design One function per predicate kind through a shared helper.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A predicate one side lacks is a difference, never assumed equal.
+// @evidence contracts/common.md#meaningful-documentation The comment states what equality means.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Values are compared as recorded.
+// @evidence contracts/performance.md#efficient-algorithms Constant work per predicate.
+// @evidence contracts/performance.md#reuse-equivalent-work An equal entry is left out of a difference.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+func (observation TransformInputObservation) Equal(other TransformInputObservation) bool {
+  return samePredicate(observation.FileExists, other.FileExists, equalValue) &&
+    samePredicate(observation.DirectoryExists, other.DirectoryExists, equalValue) &&
+    samePredicate(observation.Stat, other.Stat, equalValue) &&
+    samePredicate(observation.ReadFile, other.ReadFile, equalValue) &&
+    samePredicate(observation.Realpath, other.Realpath, equalValue) &&
+    samePredicate(observation.AccessibleEntries, other.AccessibleEntries, func(left, right TransformInputEntriesObservation) bool {
+      return sameEntriesObservation(&left, &right)
+    }) &&
+    reflect.DeepEqual(observation.NativePredicates, other.NativePredicates)
+}
+
+func samePredicate[T any](left, right *T, equal func(T, T) bool) bool {
+  return left == right || left != nil && right != nil && equal(*left, *right)
 }
 
 // NativeInputPredicate is a versioned input witness captured by a rule or
@@ -310,19 +338,44 @@ func (fs *inputObservationFS) readPaths() []string {
   return paths
 }
 
-// forget drops one path's recorded predicates so the next read replaces them.
-// A certified edit uses it for the files whose bytes changed (samchon/ttsc#2164).
-func (fs *inputObservationFS) forget(path string) {
-  if fs == nil {
-    return
+// reread replaces the recorded text of files whose content changed, under
+// every spelling it was recorded for. Their other predicates, and every other
+// path's, still hold.
+func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
+  moved := map[string]struct{}{}
+  for _, file := range files {
+    moved[fs.observationKey(string(fs.FS.Realpath(shimtspath.RootedPath(file))))] = struct{}{}
+    moved[fs.observationKey(string(file))] = struct{}{}
   }
-  key := fs.observationKey(path)
-  if key == "" {
-    return
-  }
+  var spellings []shimtspath.RootedFilePath
   fs.mu.Lock()
-  defer fs.mu.Unlock()
-  delete(fs.observations, key)
+  for key, observed := range fs.observations {
+    if observed.proof.ReadFile == nil {
+      continue
+    }
+    physical := key
+    if realpath := observed.proof.Realpath; realpath != nil && realpath.OK {
+      physical = fs.observationKey(realpath.Path)
+    }
+    if _, changed := moved[physical]; !changed {
+      if _, changed = moved[key]; !changed {
+        continue
+      }
+    }
+    observed.proof.ReadFile = nil
+    fs.observations[key] = observed
+    spelling, spelled := fs.observationSpellings[key]
+    if !spelled {
+      spelling = key
+    }
+    if file, ok := shimtspath.TryRootedFilePathFromAbsolute(shimtspath.NormalizePath(spelling)); ok {
+      spellings = append(spellings, file)
+    }
+  }
+  fs.mu.Unlock()
+  for _, file := range spellings {
+    fs.ReadFile(file)
+  }
 }
 
 func (fs *inputObservationFS) observationKey(path string) string {

@@ -332,7 +332,10 @@ type Program struct {
   Host shimcompiler.CompilerHost
   // hosts builds every generation's Host and owns the content-mapper processes
   // those hosts share; Close releases it.
-  hosts                  *shimcompiler.ProjectHosts
+  hosts *shimcompiler.ProjectHosts
+  // mapped records that content mappers parsed this Program, also after their
+  // processes stopped.
+  mapped                 bool
   mapperDependencies     []string
   mapperDependencyError  error
   compilerArgumentInputs []string
@@ -345,6 +348,7 @@ type Program struct {
   inputObserver       *inputObservationFS
   sourceInputs        *inputObservationFS
   sourceTransforms    []sourceTransformSlot
+  sourceProjections   []*sourceProjection
   projectedSources    []*ast.SourceFile
 
   // SourcePreamble is the injected text used when correcting authored positions.
@@ -544,12 +548,6 @@ func (p *Program) CanLend() bool {
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
-  // Drop the projected trees. Keep the transform factories so a resident
-  // generation can project the next edit without mutating the parsed program
-  // (samchon/ttsc#2161).
-  p.projectedSources = nil
-  p.pluginsApplied = false
-  p.pluginsApplyErr = nil
   hosts := p.hosts
   p.hosts = nil
   return hosts.Close()
@@ -610,6 +608,15 @@ func (p *Program) PublishCompilationSnapshot() error {
 
 // CompilationSnapshotWrites reports how many times this Program's document was
 // written. Zero means the stage kept its answers in memory (samchon/ttsc#2165).
+//
+// @evidence contracts/common.md#principled-implementation It reports the counter of the document, attached or published.
+// @evidence contracts/common.md#clear-and-simple-design One accessor.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A nil Program reports zero rather than failing.
+// @evidence contracts/common.md#meaningful-documentation The comment states what zero means.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No path is involved.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant work.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The count shares no work.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
 func (p *Program) CompilationSnapshotWrites() int {
   if p == nil {
     return 0
@@ -620,32 +627,19 @@ func (p *Program) CompilationSnapshotWrites() int {
   return p.snapshotWrites
 }
 
-// ForgetSnapshotReads drops cached text for the named paths so the next read
-// observes the current file. A certified edit uses it for the files that
-// changed and leaves every other cached read in place (samchon/ttsc#2164).
-func (p *Program) ForgetSnapshotReads(paths []string) {
-  if p == nil || p.compilationSnapshot == nil {
-    return
-  }
-  for _, path := range paths {
-    p.compilationSnapshot.forget(path)
-  }
-}
-
-// ForgetObservedInputs drops recorded predicates for paths so the next read
-// stores the current bytes instead of reporting a contradiction.
-func (p *Program) ForgetObservedInputs(paths []string) {
-  if p == nil || p.inputObserver == nil {
-    return
-  }
-  for _, path := range paths {
-    p.inputObserver.forget(path)
-  }
-}
-
-// ResetSourceProjection lets the next ApplyLinkedPlugins project again. A
-// resident generation that moved the parsed trees forward still has the
-// previous projection latched (samchon/ttsc#2161).
+// ResetSourceProjection drops the projected trees, so the next
+// ApplyLinkedPlugins projects again and an idle Program keeps only what a
+// later projection can reuse. A Program whose plugins apply in place is left
+// alone: its hooks must not run twice over one set of trees.
+//
+// @evidence contracts/common.md#principled-implementation Only projected trees are dropped; a Program that applied its plugins in place keeps its state, so no hook runs twice.
+// @evidence contracts/common.md#clear-and-simple-design One reset of the projection fields.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An in-place Program is left alone rather than re-applied.
+// @evidence contracts/common.md#meaningful-documentation The comment states which Programs it acts on.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No path is involved.
+// @evidence contracts/performance.md#efficient-algorithms Constant work.
+// @evidence contracts/performance.md#reuse-equivalent-work A settled projection keeps its factory and results for the next projection.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The projected trees are released until the next projection.
 func (p *Program) ResetSourceProjection() {
   if p == nil || p.sourceInputs == nil {
     return
@@ -653,6 +647,23 @@ func (p *Program) ResetSourceProjection() {
   p.pluginsApplied = false
   p.pluginsApplyErr = nil
   p.projectedSources = nil
+}
+
+// compilerFS is the filesystem this generation's compiler host reads through.
+func (p *Program) compilerFS() vfs.FS {
+  if p.sourceInputs != nil {
+    return projectionFS(p.sourceInputs, p.SourcePreamble)
+  }
+  return p.FS
+}
+
+// projectionFS adds the source preamble outside inputs, so the recorded digest
+// is of the authored text a consumer can hash, as it is without a projection.
+func projectionFS(inputs *inputObservationFS, preamble string) vfs.FS {
+  if preamble == "" {
+    return inputs
+  }
+  return sourcePreambleFS{FS: inputs, preamble: preamble}
 }
 
 // ParseTSConfig parses a tsconfig.json file via tsgo's native JSONC parser.
@@ -1021,12 +1032,8 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     if lender.reuseSourceProgram(cwd, parsed, snapshot, options.SourcePreamble) {
       sourceInputs, tsProgram, host = lender.sourceInputs, lender.TSProgram, lender.Host
     } else {
-      var read vfs.FS = snapshot
-      if options.SourcePreamble != "" {
-        read = sourcePreambleFS{FS: snapshot, preamble: options.SourcePreamble}
-      }
-      sourceInputs = newInputObservationFS(read)
-      host = DefaultHost(cwd, sourceInputs)
+      sourceInputs = newInputObservationFS(snapshot)
+      host = DefaultHost(cwd, projectionFS(sourceInputs, options.SourcePreamble))
     }
   } else {
     host = projectHost(hosts, cwd, fs)
@@ -1069,6 +1076,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     pooled:                 pooled,
     Host:                   host,
     hosts:                  hosts,
+    mapped:                 hosts != nil,
     mapperDependencies:     mapperDependencies,
     mapperDependencyError:  mapperDependencyError,
     compilerArgumentInputs: compilerArgumentInputs,

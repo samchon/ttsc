@@ -1,5 +1,6 @@
 import { TRANSFORM_CACHE_EPOCHS } from "./TRANSFORM_CACHE_EPOCHS";
 import type { TtscTransformCache } from "./TtscTransformCache";
+import { TtscTransformPredecessors } from "./TtscTransformPredecessors";
 import { withdrawTtscTransformGenerations } from "./withdrawTtscTransformGenerations";
 
 /**
@@ -36,5 +37,6 @@ export function resetTtscTransformCache(
   cache: TtscTransformCache,
 ): void {
   withdrawTtscTransformGenerations(cache);
+  TtscTransformPredecessors.release(cache);
   TRANSFORM_CACHE_EPOCHS.delete(cache);
 }

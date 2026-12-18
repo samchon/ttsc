@@ -200,7 +200,7 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
 // (#2011). The disk read that parsed it dropped a UTF-8 byte order mark the
 // buffer may keep.
 func (s *Session) parsedCurrentText(file *ast.SourceFile) bool {
-  text, ok := s.prog.FS.ReadFile(file.FileName())
+  text, ok := s.prog.compilerFS().ReadFile(file.FileName())
   return ok && strings.TrimPrefix(ast.SourceFileInputText(file), sourcePreambleBOM) == strings.TrimPrefix(text, sourcePreambleBOM)
 }
 
@@ -211,7 +211,7 @@ func (s *Session) update(name string) (built, reused bool) {
   changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
-  newHost := projectHost(s.prog.hosts, s.cwd, s.prog.FS)
+  newHost := projectHost(s.prog.hosts, s.cwd, s.prog.compilerFS())
   // An edit that moves imports reconstructs the Program; it takes every file
   // this generation parsed that still reads the same, as tsc's watch does,
   // rather than parsing the whole Program again. The second result is the

@@ -12,6 +12,7 @@ import { TRANSFORM_RESULT_FILESYSTEM } from "./cache/TRANSFORM_RESULT_FILESYSTEM
 import { TransformOutputSpill } from "./cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "./cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "./cache/TtscTransformCache";
+import { TtscTransformPredecessors } from "./cache/TtscTransformPredecessors";
 import { awaitOrEvict } from "./cache/awaitOrEvict";
 import { createTransformCacheKey } from "./cache/createTransformCacheKey";
 import { evictGeneration } from "./cache/evictGeneration";
@@ -361,6 +362,20 @@ async function runTransformTtsc(
           cache === undefined
             ? undefined
             : TRANSFORM_CACHE_CASE_POLICIES.get(cache)?.get(key),
+        // The resident host answers the project's next compile with what
+        // differs from its last accepted one (samchon/ttsc#2162), and a
+        // persistent session leases it past its idle time (samchon/ttsc#2168).
+        predecessor: (() => {
+          const cached = TtscTransformPredecessors.get(cache, key);
+          return cached === undefined
+            ? undefined
+            : {
+                cached,
+                ...(cache !== undefined && epoch === undefined
+                  ? { lease: cache }
+                  : {}),
+              };
+        })(),
         // A cache without a list of its own takes the names the project's
         // record carries from an earlier process (samchon/ttsc#1743).
         witnessedDependencies:
@@ -412,6 +427,7 @@ async function runTransformTtsc(
         TRANSFORM_CACHE_DEPENDENCY_WITNESSES.set(cache, witnesses);
       }
       witnesses.set(key, cached.externalDependencyInputs ?? []);
+      TtscTransformPredecessors.record(cache, key, cached);
       const membership = cached.compilerMembership;
       if (membership !== undefined) {
         let policies = TRANSFORM_CACHE_MEMBERSHIP_POLICIES.get(cache);

@@ -92,19 +92,15 @@ func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObser
   return observed
 }
 
-// ObserveProgramResolutionSources replays module and type resolutions for the
-// named envelope keys only. sources nil replays every owner. The returned
-// count is how many source files were replayed (samchon/ttsc#2164).
-func ObserveProgramResolutionSources(prog *Program, cwd string, sources map[string]struct{}) (ProgramResolutionObservation, int) {
-  return observeProgramResolutions(prog, cwd, sources)
-}
-
+// observeProgramResolutions replays the resolutions of the files sources names,
+// or with nil sources of every file and of the project as a whole. The count is
+// the number of files replayed.
 func observeProgramResolutions(prog *Program, cwd string, sources map[string]struct{}) (ProgramResolutionObservation, int) {
   output := ProgramResolutionObservation{
     Candidates: map[string][]string{},
     Failures:   map[string]string{},
   }
-  replayed := 0
+  owners := map[string]struct{}{}
   if prog == nil || prog.TSProgram == nil || prog.FS == nil || prog.inputObserver == nil {
     return output, 0
   }
@@ -162,7 +158,9 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
         first = last
         continue
       }
-      replayed++
+    }
+    if owner.SourceFile != "" && !owner.Universal {
+      owners[string(owner.SourceFile)] = struct{}{}
     }
     replay := newInputObservationFS(prog.FS)
     matches := shimcompiler.ReplayProgramResolutions(group, replay)
@@ -203,7 +201,7 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
   output.Universal = compactStringsInOrder(output.Universal)
   sort.Strings(output.Universal)
   output.Inputs = compactResolutionInputs(output.Inputs)
-  return output, replayed
+  return output, len(owners)
 }
 
 func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) bool {

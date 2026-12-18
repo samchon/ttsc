@@ -36,7 +36,7 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment handles native names and Windows spawn inheritance. The executable identity includes physical path and file metadata.
  * @evidence contracts/performance.md#efficient-algorithms One executable fingerprint, one environment sort and one registry lookup serve a call. The worker uses the plugin load's digest store.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching invocation reuses the host process and, through it, the previous generation's parsed files and per-file diagnostics.
- * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS hosts live, busy ones included, because a host starts only after admission makes room for it; each idle one lives at most IDLE_MS behind an unreferenced timer, and none keeps the process alive.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS unleased hosts live, busy ones included, because a host starts only after admission makes room for it; each idle unleased one lives at most IDLE_MS behind an unreferenced timer, a leased one until its last owner releases it, and none keeps the process alive.
  */
 export namespace ResidentTransformServeHosts {
   /** Variables each invocation allocates for itself, sent with its request. */
@@ -89,9 +89,7 @@ export namespace ResidentTransformServeHosts {
     /** Generated utility hosts install the linked manifest from each command. */
     linkedProjects?: boolean;
 
-    /**
-     * Generation the caller still holds. Empty loads the project fresh.
-     */
+    /** Generation the caller still holds. Empty loads the project fresh. */
     generation?: string;
 
     /** Certified filesystem transitions since `generation`. */
@@ -100,14 +98,14 @@ export namespace ResidentTransformServeHosts {
     invalidate?: boolean;
     complete?: boolean;
 
+    /** Keep the graph section complete in an answer of differences. */
+    wholeGraph?: boolean;
+
     /**
-     * When false, the host keeps the compilation snapshot in memory.
-     * Absent publishes, as a one-shot stage does.
+     * When false, the host keeps the compilation snapshot in memory. Absent
+     * publishes, as a one-shot stage does.
      */
     publishSnapshot?: boolean;
-
-    /** A leased host is not retired by the idle timer or by MAX_HOSTS. */
-    lease?: boolean;
   }
 
   /**
@@ -205,64 +203,96 @@ export namespace ResidentTransformServeHosts {
       external: call.external,
       invalidate: call.invalidate,
       complete: call.complete,
+      wholeGraph: call.wholeGraph,
       publishSnapshot: call.publishSnapshot,
     });
     if (!entry.host.alive) {
       retire(key, entry);
       return undefined;
     }
-    if (HOSTS.get(key) === entry) {
-      entry.lease = entry.lease || call.lease === true || LEASED.has(key);
-      if (!entry.lease) {
-        const settled = entry;
-        settled.idle = setTimeout(() => retire(key, settled), IDLE_MS);
-        settled.idle.unref();
-      }
-    }
+    if (HOSTS.get(key) === entry && !LEASED.has(key)) idle(key, entry);
     return answer;
   }
 
   /**
-   * Hold the host for this invocation until {@link endLease}. A leased host
-   * is not retired by the idle timer and does not count toward {@link MAX_HOSTS}
-   * (samchon/ttsc#2168).
+   * Have `owner` hold the host that answers `call` until {@link release}. A held
+   * host is not retired by the idle timer and does not count toward
+   * {@link MAX_HOSTS}, so the next edit of a long pause still finds its Program
+   * (samchon/ttsc#2168). Several owners can hold one host; it waits for the
+   * last of them.
+   *
+   * @param call The invocation whose host is held, before or after it starts.
+   * @param owner The holder, such as one bundler session.
+   * @evidence contracts/common.md#principled-implementation A host is held by its invocation key, so a rebuilt plugin, which changes the key, is a different host the old lease does not keep.
+   * @evidence contracts/common.md#clear-and-simple-design One set of owners per key.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Owners are counted, so one owner's release never ends another's lease.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what a lease exempts the host from and when it ends.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The key is prepared by the shared invocation preparation.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work after the key is prepared.
+   * @evidence contracts/performance.md#reuse-equivalent-work The held host keeps its Program across pauses.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A lease lasts only until its owner calls release; an owner that never releases keeps the host for the process's life, behind an unreferenced process.
    */
-  export function lease(call: ICall): void {
+  export function lease(call: ICall, owner: object): void {
     const prepared = prepare(call);
     if (!prepared) return;
-    LEASED.add(prepared.key);
+    const owners = LEASED.get(prepared.key) ?? new Set<object>();
+    owners.add(owner);
+    LEASED.set(prepared.key, owners);
     const entry = HOSTS.get(prepared.key);
-    if (entry === undefined) return;
-    entry.lease = true;
-    if (entry.idle !== undefined) clearTimeout(entry.idle);
+    if (entry?.idle === undefined) return;
+    clearTimeout(entry.idle);
     entry.idle = undefined;
   }
 
   /**
-   * End a lease. The host then uses the idle timer.
+   * End every lease `owner` holds. A host no other owner holds then starts its
+   * idle timer, unless it is answering, which starts the timer when it ends.
+   *
+   * @param owner The holder given to {@link lease}.
+   * @evidence contracts/common.md#principled-implementation Only the owner's own leases end.
+   * @evidence contracts/common.md#clear-and-simple-design One pass over the leased keys.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host is not stopped at once: it keeps the idle time any caller without a lease gets.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what happens to the released hosts.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the leased keys.
+   * @evidence contracts/performance.md#reuse-equivalent-work A released host can still answer an unleased caller during its idle time.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Empty owner sets are removed and every released idle host gets an unreferenced timer.
    */
-  export function endLease(call: ICall): void {
-    const prepared = prepare(call);
-    if (!prepared) return;
-    LEASED.delete(prepared.key);
-    const entry = HOSTS.get(prepared.key);
-    if (entry === undefined) return;
-    entry.lease = false;
-    if (entry.idle !== undefined) clearTimeout(entry.idle);
-    entry.idle = setTimeout(() => retire(prepared.key, entry), IDLE_MS);
-    entry.idle.unref();
+  export function release(owner: object): void {
+    for (const [key, owners] of [...LEASED]) {
+      if (!owners.delete(owner) || owners.size !== 0) continue;
+      LEASED.delete(key);
+      const entry = HOSTS.get(key);
+      if (entry !== undefined && !entry.host.busy) idle(key, entry);
+    }
   }
 
   /**
-   * Run the idle retirement the timer would run. A leased host stays.
-   * Tests call it instead of waiting out {@link IDLE_MS}.
+   * Run the idle retirement the timer would run. A leased host stays. Tests
+   * call it instead of waiting out {@link IDLE_MS}.
+   *
+   * @evidence contracts/common.md#principled-implementation It retires exactly the hosts the idle timer would: not leased and not busy.
+   * @evidence contracts/common.md#clear-and-simple-design One loop over the registry.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A busy or leased host is never retired early.
+   * @evidence contracts/common.md#meaningful-documentation The summary states its purpose for tests.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Process termination belongs to the host client.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over at most MAX_HOSTS entries plus leased ones.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Retirement shares no work.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Every retired host and its timer are released.
    */
   export function retireIdle(): void {
     for (const [key, entry] of [...HOSTS]) {
-      if (entry.lease || LEASED.has(key)) continue;
+      if (LEASED.has(key)) continue;
       if (entry.host.busy) continue;
       retire(key, entry);
     }
+  }
+
+  /** Start the timer that retires an idle host. */
+  function idle(key: string, entry: IEntry): void {
+    if (entry.idle !== undefined) clearTimeout(entry.idle);
+    entry.idle = setTimeout(() => retire(key, entry), IDLE_MS);
+    entry.idle.unref();
   }
 
   /**
@@ -291,7 +321,7 @@ export namespace ResidentTransformServeHosts {
   function admit(): boolean {
     for (const [key, entry] of HOSTS) {
       if (unleased() < MAX_HOSTS) break;
-      if (entry.lease || LEASED.has(key) || entry.host.busy) continue;
+      if (LEASED.has(key) || entry.host.busy) continue;
       retire(key, entry);
     }
     return unleased() < MAX_HOSTS;
@@ -299,8 +329,7 @@ export namespace ResidentTransformServeHosts {
 
   function unleased(): number {
     let count = 0;
-    for (const [key, entry] of HOSTS)
-      if (!entry.lease && !LEASED.has(key)) count++;
+    for (const [key, entry] of HOSTS) if (!LEASED.has(key)) count++;
     return count;
   }
 
@@ -354,9 +383,9 @@ export namespace ResidentTransformServeHosts {
   interface IEntry {
     host: ResidentTransformServeHost;
     idle: NodeJS.Timeout | undefined;
-    lease?: boolean;
   }
 
   const HOSTS = new Map<string, IEntry>();
-  const LEASED = new Set<string>();
+  /** The owners holding each invocation key's host. */
+  const LEASED = new Map<string, Set<object>>();
 }

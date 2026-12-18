@@ -71,35 +71,9 @@ type hostOptions struct {
   // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
   // resident transform-serve shares among the projects it serves.
   parsedFiles *shimcompiler.ParsedFileCache
-  // keptPrints are the previous generation's printed trees. An unchanged
-  // tree is not printed again (samchon/ttsc#2162).
-  keptPrints map[string]printedSource
-  // nextPrints receives this generation's prints.
-  nextPrints map[string]printedSource
-  // prints counts files the printer actually rendered.
-  prints *int
-  // envelopeDelta omits typescript and sourceMaps entries whose text matches
-  // the previous generation.
-  envelopeDelta bool
-  // residentProgram skips the load. The caller already moved it forward.
-  residentProgram *driver.Program
-  // resolutionSources limits resolution replay to these envelope keys.
-  // Nil replays every file. previousGraph supplies the entries that are not replayed.
-  resolutionSources map[string]struct{}
-  previousGraph     *driver.TransformGraph
-  // rememberGraph receives the graph written into the envelope.
-  rememberGraph func(*driver.TransformGraph)
-  // overlay is the filesystem a resident session updates.
-  overlay *driver.OverlayFS
-  // resolutionReplays receives how many source files were replayed.
-  resolutionReplays *int
-}
-
-// printedSource is one file's printed text and the tree it came from.
-type printedSource struct {
-  file      *shimast.SourceFile
-  text      string
-  sourceMap json.RawMessage
+  // run is the resident generation this transform answers. A one-shot command
+  // has none.
+  run *transformRun
 }
 
 // transformResult is the JSON envelope written to stdout by RunTransform.
@@ -133,6 +107,9 @@ type transformResult struct {
   // ObservationsComplete is present only as false when a linked hook explicitly
   // could not observe its input population. Absence is not completeness proof.
   ObservationsComplete *bool `json:"observationsComplete,omitempty"`
+
+  // Delta marks a resident answer that lists only differences.
+  Delta *transformDelta `json:"delta,omitempty"`
 
   SourceMaps map[string]json.RawMessage `json:"sourceMaps,omitempty"`
   TypeScript map[string]string          `json:"typescript"`
@@ -456,8 +433,9 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   var prog *driver.Program
   var diags []driver.Diagnostic
   var ok bool
-  if opts.residentProgram != nil {
-    prog = opts.residentProgram
+  run := opts.run
+  if run != nil && run.program != nil {
+    prog = run.program
     diags = prog.Diagnostics()
     ok = true
   } else {
@@ -469,20 +447,11 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   if prog != nil {
     // The same failed Program owns the missing resolution candidates needed
     // for recovery. Capture them before closing it or applying mutations.
-    if opts.resolutionSources != nil {
-      graph, replays := driver.RefreshTransformGraph(prog, opts.cwd, opts.resolutionSources, opts.previousGraph)
-      out.Graph = graph
-      if opts.resolutionReplays != nil {
-        *opts.resolutionReplays = replays
-      }
-    } else {
+    if run == nil {
       out.Graph = driver.NewTransformGraph(prog, opts.cwd)
-      if opts.resolutionReplays != nil && out.Graph != nil {
-        *opts.resolutionReplays = len(out.Graph.Edges)
-      }
-    }
-    if opts.rememberGraph != nil {
-      opts.rememberGraph(out.Graph)
+    } else {
+      out.Graph, run.telemetry.ResolutionReplays = driver.UpdateTransformGraph(prog, opts.cwd, run.changed, run.graph)
+      run.nextGraph = out.Graph
     }
   } else {
     unavailable := false
@@ -501,53 +470,21 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       out.SourceMaps = map[string]json.RawMessage{}
       for _, file := range prog.SourceFiles() {
         key := apiOutputKey(opts.cwd, string(file.FileName()))
-        // The printer is a function of the tree. The same tree, including one
-        // a source projection returned unchanged, prints the same text
-        // (samchon/ttsc#2162).
-        if kept, ok := opts.keptPrints[key]; ok && kept.file == file {
-          if opts.nextPrints != nil {
-            opts.nextPrints[key] = kept
-          }
-          if !opts.envelopeDelta {
-            out.TypeScript[key] = kept.text
-            if len(kept.sourceMap) != 0 {
-              out.SourceMaps[key] = kept.sourceMap
-            }
-          }
+        text, sourceMap, publish := run.printSource(prog, key, file)
+        if !publish {
           continue
         }
-        text, sourceMap := shimprinter.EmitSourceFileWithSourceMap(
-          shimprinter.PrinterOptions{InlineSources: true},
-          shimprinter.PrintHandlers{},
-          nil,
-          file,
-        )
-        if opts.prints != nil {
-          *opts.prints++
-        }
-        // A source preamble sits in the parsed text, not in the author's
-        // file, so both the comparison and the map use the authored text.
-        authored, corrected, mapOK := prog.AuthoredSourceMap(file, sourceMap)
-        var published json.RawMessage
-        if mapOK && text != authored {
-          published = json.RawMessage(corrected)
-        }
-        if opts.nextPrints != nil {
-          opts.nextPrints[key] = printedSource{file: file, text: text, sourceMap: published}
-        }
-        if opts.envelopeDelta {
-          if kept, ok := opts.keptPrints[key]; ok && kept.text == text && string(kept.sourceMap) == string(published) {
-            continue
-          }
-        }
         out.TypeScript[key] = text
-        if len(published) != 0 {
-          out.SourceMaps[key] = published
+        if len(sourceMap) != 0 {
+          out.SourceMaps[key] = sourceMap
         }
       }
       dependencies := prog.TransformDependenciesFor(opts.cwd)
       out.Dependencies = dependencies.Dependencies
       out.DependenciesComplete = dependencies.Complete
+      if run != nil {
+        run.settle(&out)
+      }
     }
   }
   if prog != nil {
@@ -589,6 +526,25 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
     return 2, prog
   }
   return 0, prog
+}
+
+// printTransformedSource prints file's tree and, when the text differs from the
+// authored text, the source map back to it.
+//
+// A source preamble sits in the parsed text, not in the author's file, so both
+// the comparison and the map use the authored text.
+func printTransformedSource(prog *driver.Program, file *shimast.SourceFile) (string, json.RawMessage) {
+  text, sourceMap := shimprinter.EmitSourceFileWithSourceMap(
+    shimprinter.PrinterOptions{InlineSources: true},
+    shimprinter.PrintHandlers{},
+    nil,
+    file,
+  )
+  authored, corrected, ok := prog.AuthoredSourceMap(file, sourceMap)
+  if !ok || text == authored {
+    return text, nil
+  }
+  return text, json.RawMessage(corrected)
 }
 
 // parseHostOptions parses the standard flag set for the given subcommand name.

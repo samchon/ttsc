@@ -301,6 +301,27 @@ func (declaration *pluginFileDeclaration) completeEveryFile() {
   declaration.completeAll = true
 }
 
+// namesFiles reports whether this plugin declared anything about one file.
+func (declaration *pluginFileDeclaration) namesFiles() bool {
+  if declaration == nil {
+    return false
+  }
+  declaration.mu.Lock()
+  defer declaration.mu.Unlock()
+  return len(declaration.complete)+len(declaration.dependencies)+len(declaration.rejected) != 0
+}
+
+// coversEveryFile reports whether this plugin declared all files complete and
+// named no file another one depends on.
+func (declaration *pluginFileDeclaration) coversEveryFile() bool {
+  if declaration == nil {
+    return false
+  }
+  declaration.mu.Lock()
+  defer declaration.mu.Unlock()
+  return declaration.completeAll && len(declaration.dependencies) == 0 && len(declaration.rejected) == 0
+}
+
 func (declaration *pluginFileDeclaration) dependenciesOf(file string) []string {
   if declaration == nil {
     return nil

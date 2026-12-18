@@ -144,13 +144,14 @@ export class ResidentTransformServeHost {
             ? {}
             : { generation: reuse.generation }),
           ...(reuse.changed === undefined ? {} : { changed: reuse.changed }),
-          ...(reuse.external === undefined
-            ? {}
-            : { external: reuse.external }),
+          ...(reuse.external === undefined ? {} : { external: reuse.external }),
           ...(reuse.invalidate === undefined
             ? {}
             : { invalidate: reuse.invalidate }),
           ...(reuse.complete === undefined ? {} : { complete: reuse.complete }),
+          ...(reuse.wholeGraph === undefined
+            ? {}
+            : { wholeGraph: reuse.wholeGraph }),
           ...(reuse.publishSnapshot === undefined
             ? {}
             : { publishSnapshot: reuse.publishSnapshot }),
@@ -187,20 +188,30 @@ export class ResidentTransformServeHost {
     const [markerAt, lineEnd] = pending.stdout.positions as [number, number];
     const errorEnd = pending.stderr.positions[0]!;
     const stdout = pending.stdout.bytes();
-    let reply: { status?: unknown; stdout?: unknown };
+    let reply: { status?: unknown; stdout?: unknown; generation?: unknown };
     try {
       reply = JSON.parse(stdout.subarray(markerAt, lineEnd).toString("utf8"));
     } catch {
       this.fail();
       return;
     }
-    if (typeof reply.status !== "number" || typeof reply.stdout !== "string") {
+    if (
+      typeof reply.status !== "number" ||
+      (reply.stdout !== undefined && typeof reply.stdout !== "string") ||
+      (reply.generation !== undefined && typeof reply.generation !== "string")
+    ) {
       this.fail();
       return;
     }
     const answer: ResidentTransformServeHost.IAnswer = {
       status: reply.status,
-      stdout: stdout.subarray(0, markerAt).toString("utf8") + reply.stdout,
+      // A host may write the envelope before the line, as the command would,
+      // or inside it.
+      stdout:
+        stdout.subarray(0, markerAt).toString("utf8") + (reply.stdout ?? ""),
+      ...(reply.generation === undefined || reply.generation === ""
+        ? {}
+        : { generation: reply.generation as string }),
       stderr: pending.stderr.bytes().subarray(0, errorEnd).toString("utf8"),
     };
     this.pending = undefined;
@@ -264,15 +275,38 @@ export namespace ResidentTransformServeHost {
 
     /** Standard error as the command wrote it. */
     stderr: string;
+
+    /**
+     * The name of this answer, for a later request to name as the one it holds.
+     * Absent for a failed generation and a host that names none.
+     */
+    generation?: string;
   }
 
-  /** Optional reuse fields on one transform-serve request. */
+  /**
+   * Optional reuse fields on one transform-serve request. `generation` names
+   * the answer the caller holds, and the host then lists only differences from
+   * it. With `complete`, `changed` and `external` list every input that changed
+   * since that answer; `invalidate` says the changes are unknown. `wholeGraph`
+   * keeps the graph section complete. `publishSnapshot: false` keeps the
+   * compilation snapshot in memory.
+   *
+   * @evidence contracts/common.md#principled-implementation The fields are sent to the host as they are; the host decides from them.
+   * @evidence contracts/common.md#clear-and-simple-design One record carries the request's reuse fields.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Absent fields leave the host answering in full.
+   * @evidence contracts/common.md#meaningful-documentation The comment states each field's meaning.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation A record performs no operation; paths keep the caller's spelling.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record runs no algorithm.
+   * @evidence contracts/performance.md#reuse-equivalent-work A named answer lets the host send only what changed.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the values.
+   */
   export interface IReuse {
     generation?: string;
     changed?: readonly string[];
     external?: readonly string[];
     invalidate?: boolean;
     complete?: boolean;
+    wholeGraph?: boolean;
     publishSnapshot?: boolean;
   }
 }
