@@ -26,13 +26,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    since a process keeps only its latest state of an identity live.
  * 3. Require dead lock/write removal and preservation of live lock/old write.
  * 4. Publish two distinguishable states of one identity; refuse adoption of one
- *    while adopting the other state's exact serialized consumer data.
- * 5. Adopt both states of that identity at once: require this process to keep
- *    exactly one use marker of the identity.
+ *    while adopting the other state's exact serialized consumer data; then
+ *    adopt both states at once and require this process to keep exactly one use
+ *    marker of the identity.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual claimSharedCompile publish/adopt against one native temporary store. Exact JSON-name sets distinguish per-identity/global LRU retention and live-session protection; native PID inputs distinguish departed lock/partial writes from a live lock and one-hour-old live partial write. Two distinct publications of one identity additionally prove adopt false returns compile despite an existing publication, while adopt true returns the other state's exact consumer payload without confusing state keys.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual claimSharedCompile publish/adopt against one native temporary store. Exact JSON-name sets distinguish per-identity/global LRU retention and live-session protection; native PID inputs distinguish departed lock/partial writes from a live lock and one-hour-old live partial write. Two distinct publications of one identity additionally prove adopt false returns compile despite an existing publication, while adopt true returns the other state's exact consumer payload without confusing state keys. Concurrent adoptions of both states are observed through the store's use markers, of which this process keeps exactly one for the identity.
  * @evidence contracts/testing.md#independent-expectations Literal four/32 limits are the supported store policy, and a use marker naming a gone process is an ended session. Authored monotonic old timestamps and actual adoption fix independent recency; expected survivor names use authored identities/states, not a product sorting result. Child spawn success/status zero plus independent ESRCH and current-PID success establish the liveness contrast before cleanup.
- * @evidence contracts/testing.md#distinguishing-cases Fifth-state and thirty-third-publication boundaries retain the oldest freshly adopted state over unused older states, and the same 33 publications are kept while used and trimmed once their session ends. Dead and live writers differ by observed PID liveness; old age alone cannot erase the live partial write. Every compile claim releases in finally even after publication/assertion failure; the synchronous child is already exited before its PID is used.
+ * @evidence contracts/testing.md#distinguishing-cases Fifth-state and thirty-third-publication boundaries retain the oldest freshly adopted state over unused older states, and the same 33 publications are kept while used and trimmed once their session ends. Dead and live writers differ by observed PID liveness; old age alone cannot erase the live partial write. Sequential adoption replaces a marker after it was written, while concurrent adoption can remove a marker another use has yet to write. Every compile claim releases in finally even after publication/assertion failure; the synchronous child is already exited before its PID is used.
  * @evidence contracts/testing.md#execution-ownership This discoverable direct unit owns the LRU and reclamation rows over literal empty publication data. It uses one exited Node child solely as native PID input, without executing a compiler/plugin build, installed consumer or product host/protocol. TestProject owns the temporary store; no E2E native transport is replaced or certified.
  */
 export async function test_shared_compile_store_bounds_itself(): Promise<void> {
@@ -235,7 +235,7 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
       "export const publicationState = 2;\n",
     );
 
-  // 5. Concurrent uses of one identity leave one live state.
+  // 4. Concurrent uses of one identity leave one live state.
   const concurrent = await Promise.all(
     [states[0]!, states[1]!].map((state) =>
       claimSharedCompile(store, identity, state, {

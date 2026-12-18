@@ -19,12 +19,12 @@ import { pathIdentityKey } from "../../../../../packages/unplugin/src/core/trans
  * A worker compiles a sibling package under that package's own config, so a
  * global declaration joining it by root selection alone must move the key.
  *
- * 1. Deliver an app module and an unreferenced sibling package's module.
- * 2. Require the next key to walk the sibling and only the sibling.
- * 3. Add, remove, rename, nest and exclude declarations in the sibling.
- * 4. Taint a run whose compile reads a declaration its key never saw.
- * 5. Record nothing for a referenced package the key already walks.
- * 6. Under an ancestor config and no app config, record a sibling: require an app
+ * 1. Deliver an app module and an unreferenced sibling package's module, and
+ *    require the next key to walk the sibling and only the sibling.
+ * 2. Add, remove, rename, nest and exclude declarations in the sibling.
+ * 3. Taint a run whose compile reads a declaration its key never saw.
+ * 4. Record nothing for a referenced package the key already walks; under an
+ *    ancestor config and no app config, record a sibling and require an app
  *    declaration to move the key still.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, compactor and key owner run over a real monorepo layout; keys and the persisted snapshot are the observed results.
@@ -68,7 +68,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   firstWorker.recordMany({ inputs: [], project: uiView });
   assert.deepEqual(readSnapshotState(app)?.projects, [uiView.tsconfig]);
 
-  // 2. The next key walks the sibling and is stable while nothing changes.
+  // 1. The next key walks the sibling and is stable while nothing changes.
   const secondRun = prepareSnapshot(app);
   const walked = key(secondRun);
   assert.notEqual(walked, unwalked, "the recorded sibling joins the key");
@@ -78,7 +78,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   assert.deepEqual(readSnapshotState(app)?.projects, [uiView.tsconfig]);
   assert.equal(readSnapshotState(app)?.tainted, false);
 
-  // 3. Membership edits in the sibling move the key; excluded ones do not.
+  // 2. Membership edits in the sibling move the key; excluded ones do not.
   const extra = path.join(ui, "src", "extra.d.ts");
   fs.writeFileSync(extra, "declare global { interface Theme { x: 1 } }\n");
   const added = key();
@@ -104,7 +104,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   });
   assert.equal(key(), walked, "files the sibling does not admit keep the key");
 
-  // 4. A declaration the compile reads after its key was computed taints.
+  // 3. A declaration the compile reads after its key was computed taints.
   const thirdRun = prepareSnapshot(app);
   assert.equal(key(thirdRun), walked);
   const observed = (file: string) => ({
@@ -146,7 +146,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   fs.writeFileSync(uiView.tsconfig, uiConfig);
   assert.equal(key(), recovered);
 
-  // 5. A referenced sibling is walked by the key, so nothing is recorded.
+  // 4. A referenced sibling is walked by the key, so nothing is recorded.
   const referencing = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-metro-referenced-"),
   );
@@ -203,7 +203,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
     "the referenced package's delivery leaves the key unchanged",
   );
 
-  // 6. A recorded sibling does not carve the app out of an ancestor's walk.
+  // 4. A recorded sibling does not carve the app out of an ancestor's walk.
   const monorepo = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-metro-ancestor-"),
   );

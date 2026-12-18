@@ -12,7 +12,7 @@ import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
 import { provesProjectWalk } from "./provesProjectWalk";
 import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
 import {
-  quietTrackerCoverage,
+  silentTrackerCoverage,
   uncoveredWatchInputs,
 } from "./uncoveredWatchInputs";
 
@@ -57,8 +57,9 @@ import {
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Immutable envelope selections, universal manifests and currently qualified
  *   per-input signatures serve sibling deliveries. Universal validation is
- *   invoked on each call. Quiet authoritative scopes let sibling deliveries
- *   share the exact coverage decision. A candidate watcher only proves a
+ *   invoked on each call. The silent coverage of authoritative scopes lets
+ *   sibling deliveries share the exact coverage decision, and a heard event
+ *   withdraws only the inputs it overlaps. A candidate watcher only proves a
  *   recorded file-unavailability predicate. The native gate has already
  *   replayed direct external inputs. Other unproven inputs need the module's
  *   own selection. Members of one watcher drain round skip inputs another
@@ -115,9 +116,9 @@ export function matchesNarrowPersistentInputs(
     proof.locations !== undefined;
   const coverage = verified
     ? {
-        project: quietTrackerCoverage(cached.projectMutationTracker),
-        host: quietTrackerCoverage(cached.hostInputMutationTracker),
-        candidate: quietTrackerCoverage(cached.candidateMutationTracker),
+        project: silentTrackerCoverage(cached.projectMutationTracker),
+        host: silentTrackerCoverage(cached.hostInputMutationTracker),
+        candidate: silentTrackerCoverage(cached.candidateMutationTracker),
       }
     : undefined;
   if (
