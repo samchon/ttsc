@@ -187,11 +187,11 @@ export async function assertCacheKeyStableAcrossRunsForUnchangedProject(): Promi
 }
 
 /**
- * Asserts editing any project source between runs changes the cache key, even
- * though Metro never re-keys unchanged files itself: the project walk is the
- * fingerprint half that covers in-project type dependencies and configs.
+ * Asserts editing project source content leaves the static cache key stable,
+ * leaving per-module dependency validation to result evidence and its cache
+ * store wrapper.
  */
-export async function assertCacheKeyChangesWhenProjectSourceChanges(): Promise<void> {
+export async function assertCacheKeyIgnoresProjectSourceContentChanges(): Promise<void> {
   const root = createBareProject();
   await prepareSnapshot(root);
   const before = await cacheKeyForRun(root);
@@ -201,7 +201,7 @@ export async function assertCacheKeyChangesWhenProjectSourceChanges(): Promise<v
     "utf8",
   );
   const after = await cacheKeyForRun(root);
-  assert.notEqual(before, after);
+  assert.equal(before, after, "content edits stay out of the static key");
 }
 
 /**
@@ -247,7 +247,7 @@ export async function assertCacheKeyCoversRootSpecsUnderTheCompilerCaseRule(): P
     await prepareSnapshot(root);
     const before = await cacheKeyForRun(root);
     fs.writeFileSync(
-      path.join(root, "Lib", "extra.ts"),
+      path.join(root, "Lib", "extra2.ts"),
       "export const extra = 2;\n",
       "utf8",
     );
@@ -1881,10 +1881,10 @@ export async function assertCacheKeyCoversOverlayAdmittedSources(): Promise<void
   };
   const before = await cacheKeyForRun(root, overlay);
   fs.writeFileSync(legacy, "export const legacy = 2;\n", "utf8");
-  assert.notEqual(
+  assert.equal(
     before,
     await cacheKeyForRun(root, overlay),
-    "under allowJs the walk must hash .js sources, so editing one re-keys the run",
+    "editing a source's content leaves the static key stable; per-result evidence validates it",
   );
 
   // The criterion's own wording is a *new* `.js` file rather than an edited
@@ -1926,10 +1926,10 @@ export async function assertCacheKeyCoversOverlayAdmittedSources(): Promise<void
   );
   fs.writeFileSync(admitted, "export const late: number = 2;\n", "utf8");
   const afterEdit = await cacheKeyForRun(root, overlay);
-  assert.notEqual(
+  assert.equal(
     afterCreation,
     afterEdit,
-    "editing a source under the replaced inherited declarationDir must re-key Metro",
+    "editing source content leaves the static membership key stable",
   );
   fs.rmSync(admitted);
   const afterRemoval = await cacheKeyForRun(root, overlay);
@@ -2049,7 +2049,11 @@ export async function assertCacheKeyFollowsSolutionReferences(): Promise<void> {
     "utf8",
   );
   const edited = await cacheKeyForRun(root);
-  assert.notEqual(edited, first, "a referenced project's source keys the run");
+  assert.equal(
+    edited,
+    first,
+    "a referenced project's source content is validated per result, not in the static key",
+  );
 
   fs.writeFileSync(
     path.join(root, "tsconfig.app.json"),

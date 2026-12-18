@@ -11,9 +11,12 @@
  * The ttsc pass reuses `@ttsc/unplugin`'s `transformTtsc`, so the plugin
  * contract and tsconfig discovery are identical to the bundler integrations.
  * Its per-worker cache has no build-start signal and therefore validates every
- * generation hit. Cross-file invalidation also rides the project fingerprint
- * {@link getCacheKey} folds into Metro's static transformer key (see
- * `core/fingerprint.ts`).
+ * generation hit. Project-wide inputs (config sources, root-file membership and
+ * the snapshot epoch) ride the static transformer key {@link getCacheKey}
+ * computes (see `core/fingerprint.ts`), while each delivery records the exact
+ * derived inputs and environment reads as per-result evidence in the worker's
+ * async context; the worker wrapper attaches it to the result and wrapped cache
+ * stores validate it before reusing output (samchon/ttsc#2138).
  *
  * The adapter passes no `watching` declaration in its hooks, so a project whose
  * plugin observations are unavailable (a generation the core can only serve
@@ -21,6 +24,7 @@
  * core refuses fresh-only output unless the host states it is not watching.
  */
 import {
+  type TtscWatchInput,
   compilerEnvironmentIdentity,
   createTtscTransformCache,
   isTransformTarget,
@@ -43,6 +47,10 @@ import {
 } from "./core/fingerprint";
 import { resolveOptionsFromEnv } from "./core/options";
 import { remapAstLocations } from "./core/remapAstLocations";
+import {
+  buildTransformEvidence,
+  recordTransformEvidence,
+} from "./core/transformEvidence";
 import { resolveUpstreamTransformer } from "./core/upstream";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -69,7 +77,11 @@ function options(): ResolvedTtscMetroOptions {
 /** The recorder bound to the private run identity inherited by this worker. */
 function recorder(): ReturnType<typeof createSnapshotRecorder> {
   const opts = options();
-  return (snapshotRecorder ??= createSnapshotRecorder(opts.snapshotRunId));
+  return (snapshotRecorder ??= createSnapshotRecorder(
+    opts.snapshotRunId,
+    undefined,
+    { evidenceKey: true },
+  ));
 }
 
 /**
@@ -207,12 +219,18 @@ export async function transform(params: {
   // collide with an absolute ancestor directory name. The absolute path is used
   // only to address the file inside the compiled program.
   if (!shouldTransform(params.filename, opts)) {
+    recordTransformEvidence(
+      buildTransformEvidence(undefined, undefined, false),
+    );
     return upstream.transform(params);
   }
 
   let transformedSrc = params.src;
   let transformedMap: { mappings: string; sources: string[] } | undefined;
   let absoluteFilename = params.filename;
+  let capturedInputs: TtscWatchInput[] | undefined;
+  let capturedEnvironment: Record<string, string | null> | undefined;
+  let capturedVolatile = false;
   {
     unpluginOptions ??= resolveOptions(opts.ttsc);
     const projectRoot =
@@ -246,9 +264,10 @@ export async function transform(params: {
         projectSelection: project.tsconfig,
         // Metro offers no per-file dependency registration, so the derived
         // watch inputs (plugin-reported dependencies unioned with the
-        // reference graph's reach, globals, and configs) feed the snapshot
-        // that the next run's getCacheKey re-hashes instead. Fires on cache
-        // hits too, so a worker that never recompiled still records the
+        // reference graph's reach, globals, and configs) feed both the
+        // snapshot bookkeeping and the per-result evidence the worker wrapper
+        // attaches and wrapped cache stores validate on later reads. Fires on
+        // cache hits too, so a worker that never recompiled still records the
         // inputs backing the outputs it serves.
         // The project view is resolved once for this file and handed to every
         // one of its watch inputs. `record` runs per input, and validating the
@@ -256,18 +275,42 @@ export async function transform(params: {
         // that cannot change between two inputs of one file
         // (samchon/ttsc#1316).
         reuseWatchInputs: true,
-        addWatchFiles: (inputs, _failed, environmentInputs) =>
+        addWatchFiles: (inputs, failed, environmentInputs) => {
+          if (failed === true) capturedVolatile = true;
+          const batch = [...project.discoveryInputs, ...inputs];
+          capturedInputs =
+            capturedInputs === undefined
+              ? batch
+              : [...capturedInputs, ...batch];
+          if (environmentInputs !== undefined) {
+            capturedEnvironment = {
+              ...capturedEnvironment,
+              ...environmentInputs,
+            };
+          }
           recorder().recordMany({
             environmentInputs,
-            inputs: [...project.discoveryInputs, ...inputs],
+            inputs: batch,
             project,
-          }),
+          });
+        },
         // A volatile declaration means the output depends on non-file inputs
         // that no file fingerprint can represent; the snapshot marks it and
-        // getCacheKey degrades to a per-run nonce (no cross-run reuse).
-        markVolatile: () => recorder().recordVolatile({ project }),
+        // getCacheKey degrades to a per-run nonce (no cross-run reuse), while
+        // the result evidence also marks this delivery uncacheable.
+        markVolatile: () => {
+          capturedVolatile = true;
+          recorder().recordVolatile({ project });
+        },
         workspaceReplayUsesVolatility: true,
       },
+    );
+    recordTransformEvidence(
+      buildTransformEvidence(
+        capturedInputs,
+        capturedEnvironment,
+        capturedVolatile,
+      ),
     );
     // A file the program does not contain comes back as `undefined` from the
     // shared transform, exactly as an unchanged one does, so it passes through
@@ -297,27 +340,28 @@ export async function transform(params: {
  *
  * Metro calls this once per run (dev-server start or cold `metro bundle`), on
  * the main process, and folds the result into every file's per-content cache
- * key. It must therefore incorporate every input that can influence a
- * transform's output beyond the file's own content:
+ * key. This adapter hashes the project-wide inputs that affect every module:
  *
  * - The transformer identity: package version + resolved options + the upstream
  *   transformer's own key (forwarded Metro's args, e.g. `projectRoot`, so a
  *   `babel.config.js` change still busts the cache);
- * - The project fingerprint (see `core/fingerprint.ts`): every input file under
- *   the routed project walks, every effective config source, the previous
- *   transforms' derived inputs, and the epoch that isolates a worker state
- *   differing from this run's exact main-process baseline.
+ * - The static project fingerprint (see `core/fingerprint.ts`): every effective
+ *   config source, the routed project walks' root-file membership and
+ *   identities, and the snapshot epoch. Source contents, recorded external
+ *   inputs and recorded environment values are validated per result by the
+ *   worker-attached evidence and wrapped cache stores instead, so editing one
+ *   source invalidates only its own entry and modules whose evidence records it
+ *   (samchon/ttsc#2138).
  *
- * A change to any fingerprinted input re-keys every transformed file at
- * project-level granularity, forced by Metro's single static key, replacing the
- * former manual `--reset-cache` step. Resolving the upstream is deliberately
- * non-fatal here: a missing peer must not crash cache-key computation, but a
- * failed upstream key withdraws reuse with a nonce. See the README "Caveats"
- * and samchon/ttsc#721.
+ * Adding or removing an included root file or editing a config source still
+ * re-keys every transformed file, because either can affect any module.
+ * Resolving the upstream is deliberately non-fatal here: a missing peer must
+ * not crash cache-key computation, but a failed upstream key withdraws reuse
+ * with a nonce. See the README "Caveats" and samchon/ttsc#721.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Node sha256 combines package identity, stable resolved options, forwarded
- *   upstream key and the project fingerprint required by Metro's
+ *   upstream key and the static project fingerprint required by Metro's
  *   one-static-key contract. Failed upstream loads or callbacks contribute a
  *   nonce; an absent optional callback contributes no additional key.
  *   Forwarded compiler and plugin records retain their JSON property order
@@ -326,9 +370,11 @@ export async function transform(params: {
  *   than fabricating a proven generation.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One hash assembly combines options, upstream contribution and the project
- *   fingerprint. The fingerprint owner handles persistence and validity;
- *   cacheKeyProjectRoot extracts Metro's argument without duplicating discovery.
+ *   One hash assembly combines options, upstream contribution and the static
+ *   project fingerprint. The fingerprint owner handles persistence and
+ *   validity; cacheKeyProjectRoot extracts Metro's argument without duplicating
+ *   discovery; per-result evidence validation belongs to the worker and cache
+ *   store wrappers.
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   One static key per Metro run hashes encoded options, the upstream key
@@ -336,10 +382,12 @@ export async function transform(params: {
  *   the fingerprint owner accounts for project scans and config traversal.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Options, adapter version, upstream key and exact project state contribute
- *   to the shared key. Project observation failures withdraw reuse through a
- *   nonce. A failing upstream load or key uses a nonce too, preserving the
- *   nonfatal keying boundary without pretending its external state is known.
+ *   Options, adapter version, upstream key, config contents, root membership
+ *   and the snapshot epoch authorize cross-run result reuse together with each
+ *   result's current module evidence. Project observation failures withdraw
+ *   reuse through a nonce. A failing upstream load or key uses a nonce too,
+ *   preserving the nonfatal keying boundary without pretending its external
+ *   state is known.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   The hash is local to this call. Worker singletons are owned by transform
@@ -357,17 +405,16 @@ export async function transform(params: {
  *   deliberately host-specific.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   The native JSDoc explains one key per run, all contributions,
- *   project-wide invalidation and nonfatal upstream key policy. Checked
- *   against the documentation skill: separate paragraphs state the contract
- *   and why its nonobvious boundary matters; field comments retain their own
- *   useful facts.
+ *   The native JSDoc explains one key per run, project-wide and per-result
+ *   contributions, and nonfatal upstream key policy. Checked against the
+ *   documentation skill: separate paragraphs state the contract and why its
+ *   nonobvious boundary matters; field comments retain their own useful facts.
  */
 export function getCacheKey(...args: unknown[]): string {
   const opts = options();
   const environment = resolveCompilerEnvironment(opts.ttsc.runExternalCode);
   const hash = createHash("sha256");
-  hash.update(`@ttsc/metro:${packageVersion()}`);
+  hash.update(`@ttsc/metro:evidence-v1:${packageVersion()}`);
   hash.update(
     stableStringify({
       ttsc: JSON.stringify(opts.ttsc),
@@ -390,6 +437,7 @@ export function getCacheKey(...args: unknown[]): string {
         typeof opts.ttsc.project === "string" ? opts.ttsc.project : undefined,
       projectRoot: cacheKeyProjectRoot(args),
       runId: opts.snapshotRunId,
+      staticKey: true,
     }),
   );
   return hash.digest("hex");

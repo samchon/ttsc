@@ -58,7 +58,7 @@ The selected config and target participate in the static project key. ES2022 and
 
 ### `case_metro_cache_key_rekeys_a_dependent_transform_when_its_input_file_changes`
 
-An unchanged epoch reuses a stable key. An edit changes both the key and delivery from FIRST to SECOND. The direct project-source edit remains in `test_cache_key_changes_when_a_project_source_file_changes`. `metro.worker-session-records` supplies the actual upstream delivery and rekey using a recorded sibling dependency.
+An unchanged epoch reuses a stable key. An edit changes both the key and delivery from FIRST to SECOND. The direct project-source edit now stays out of the static key in `test_cache_key_ignores_project_source_content_changes`; result evidence invalidates affected modules. `metro.worker-session-records` supplies the actual upstream delivery and rekey using a recorded sibling dependency.
 
 ### `case_metro_prepare_snapshot_compacts_worker_files_into_the_main_snapshot`
 

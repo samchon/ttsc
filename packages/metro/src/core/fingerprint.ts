@@ -5,30 +5,39 @@
  * transformer key computed once per run (`getCacheKey`, called on the main
  * process at `Transformer` construction). A ttsc transform's output can depend
  * on inputs Metro never keys: other project sources reached through type-only
- * edges, `node_modules` declarations, monorepo sibling sources, and the
- * tsconfig `extends` ancestry. This module folds all of them into the static
- * key so the cache key incorporates every input that can influence a
- * transform's output:
+ * edges, `node_modules` declarations, monorepo sibling sources, recorded
+ * external files and environment reads, and the tsconfig `extends` ancestry.
+ *
+ * Production `getCacheKey` requests `staticKey: true` (samchon/ttsc#2138): the
+ * hash covers effective config sources, the routed project walks' root-file
+ * membership and identities, and the snapshot epoch, while each transform
+ * result carries its own derived inputs and environment value digests for
+ * validation by wrapped Metro cache stores (`core/transformEvidence.ts`).
+ * Adding or removing an included root file or editing a config source still
+ * re-keys every module; source contents and per-module recorded inputs are
+ * validated per result. The default full-fingerprint mode used by direct
+ * callers and snapshot/diagnostic tests still hashes the complete observation:
  *
  * - **Project walk.** Every input file under the fingerprint roots (Metro's
  *   `projectRoot` plus the resolved tsconfig's directory when it lies outside),
- *   hashed with the exact walk universe the `@ttsc/unplugin` transform core
+ *   observed with the exact walk universe the `@ttsc/unplugin` transform core
  *   validates its own cache against.
  * - **Recorded transform inputs.** The host-owned reference graph
  *   (samchon/ttsc#718) reports each transform's derived inputs. Workers retain
  *   them under `node_modules/.cache/ttsc-metro`, compare their generation state
  *   with the exact main-process key baseline, and batch one durable write per
  *   delivered module. Directory-listing predicates retain their paths
- *   separately so the next static key captures the exact compiler-accessible
- *   files and directories, rather than reconstructing an earlier baseline after
- *   workers have run.
+ *   separately so the next full fingerprint captures the exact
+ *   compiler-accessible files and directories, rather than reconstructing an
+ *   earlier baseline after workers have run.
  *
  * Native contributor codecs retain separate per-path kind requests; their raw
- * byte, entry and directory facts are captured anew for the next key. Schema
- * four snapshots cannot establish those requests and restart with a fresh
- * epoch. Schema six also records environment names. The static key hashes their
- * current values and its private baseline retains those digests; workers
- * compare recorded reads against that baseline before authorizing reuse.
+ * byte, entry and directory facts are captured anew for the next observation.
+ * Schema four snapshots cannot establish those requests and restart with a
+ * fresh epoch. Schema six also records environment names. A full fingerprint
+ * hashes their current values and its private baseline retains those digests;
+ * production per-result evidence stores environment value digests only with the
+ * module that recorded the read.
  *
  * Snapshot layout: one main file carrying a random epoch id plus per-worker
  * files with unique names, so concurrent workers never race a shared write.
@@ -59,9 +68,12 @@
  *   until a later run records the volatile declaration gone.
  * - A recorded input that disappears hashes as a stable `missing` marker, so
  *   deletion and reappearance both move the key.
- * - A worker state that differs from the static key's run baseline taints the
- *   observation; compaction rotates the epoch so even A -> B -> A cannot reuse
- *   output stored under the earlier A key.
+ * - In the default full-fingerprint mode a worker state that differs from the
+ *   static key's run baseline taints the observation; compaction rotates the
+ *   epoch so even A -> B -> A cannot reuse output stored under the earlier A
+ *   key. An evidence-key recorder leaves the snapshot untainted because the
+ *   per-result evidence records the exact generation state and cache stores
+ *   revalidate it against current facts on every read.
  */
 import {
   captureWatchInputBaseline,
@@ -169,14 +181,18 @@ interface SnapshotState {
 
   /**
    * The recorded inputs that are plugin source directories, each also in
-   * `files`, whose state the static key carries (samchon/ttsc#1487).
+   * `files`, whose state a full fingerprint or per-result tree evidence carries
+   * (samchon/ttsc#1487).
    */
   trees: string[];
 
   /** Whether any recorded transform declared volatile output. */
   volatile: boolean;
 
-  /** Whether a transform observed state different from its run's static key. */
+  /**
+   * Whether a full-key transform observed state different from its run
+   * baseline.
+   */
   tainted: boolean;
 }
 
@@ -825,6 +841,12 @@ function pathIsWithin(child: string, parent: string): boolean {
  * key. Never throws: any failure degrades to a nonce, which soundly disables
  * cross-run cache reuse for this run instead of serving stale output.
  *
+ * `staticKey: true` hashes the project-wide static shape (config sources, root
+ * membership and snapshot epoch) that production Metro uses, leaving module
+ * source dependencies to per-result evidence. The default full mode hashes the
+ * complete observation of routed projects, config sources and recorded inputs,
+ * and retains the full baseline consumed by full-key snapshot comparisons.
+ *
  * A successful call makes two complete observations of the routed projects,
  * config sources and recorded inputs. Work scales with their files and bytes;
  * it is paid at Metro's static-key boundary, not once per delivered module. The
@@ -852,13 +874,16 @@ function pathIsWithin(child: string, parent: string): boolean {
  *   content observations are necessary because timestamps do not prove state.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   The static key shares transforms only for equal options, config contents,
- *   file hashes, identities, recorded generation state and requested exact
- *   compiler-accessible entry listings. Volatile, tainted
- *   or unstable observations take a fresh nonce; a run baseline must be
- *   immutable before workers can claim its coverage.
- *   Recorded environment names contribute digests of their current values;
- *   the first observation sorts the native environment keys when names exist.
+ *   The full fingerprint shares transforms only for equal options, config
+ *   contents, file hashes, identities, recorded generation state and requested
+ *   exact compiler-accessible entry listings. The static-key mode shares the
+ *   project-wide prefix for equal config contents, root membership, identities
+ *   and snapshot epoch; per-result evidence later validates each module's
+ *   source, recorded input and environment facts. Volatile, tainted or
+ *   unstable observations take a fresh nonce; a run baseline must be immutable
+ *   before workers can claim its coverage. Recorded environment names
+ *   contribute digests of their current values in full mode; the first
+ *   observation sorts the native environment keys when names exist.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Observation maps are local to key computation and are released on return.
@@ -899,6 +924,13 @@ export function computeProjectFingerprint(props: {
 
   /** Private identity transported from `withTtsc` to this Metro run. */
   runId?: string;
+
+  /**
+   * Hash only project-wide inputs (config sources, root membership, snapshot
+   * epoch) for Metro's static transformer key, leaving per-file source contents
+   * and recorded module inputs to result evidence validation in cache stores.
+   */
+  staticKey?: boolean;
 }): string {
   try {
     const base = resolveFingerprintBase(props.projectRoot);
@@ -942,6 +974,7 @@ function observeProjectFingerprint(props: {
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
   inputFilesystem?: TtscTransformFilesystemOperations;
+  staticKey?: boolean;
 }): ProjectFingerprintObservation {
   const base = resolveFingerprintBase(props.projectRoot);
   const snapshot = readSnapshotState(base);
@@ -989,7 +1022,11 @@ function observeProjectFingerprint(props: {
     string,
     { contents: string; identity: string }
   >();
-  const projectFingerprints: unknown[] = [];
+  const projectFingerprints: Array<{
+    inputs: Record<string, { hash: string; identity: string }>;
+    root: string;
+    tsconfig: string;
+  }> = [];
   const observedFiles =
     projectMap.projects.length > 1
       ? new Map<string, { signature: string; hash: string }>()
@@ -1090,14 +1127,31 @@ function observeProjectFingerprint(props: {
         : { nativePredicates: baseline.nativePredicates }),
     };
   }
-  return {
-    fingerprint: {
-      configSources: [...configSources].sort(([a], [b]) =>
-        a < b ? -1 : a > b ? 1 : 0,
+  const sortedConfigSources = [...configSources].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  const staticFingerprint = {
+    configSources: sortedConfigSources,
+    projects: projectFingerprints.map((project) => ({
+      root: project.root,
+      tsconfig: project.tsconfig,
+      membership: Object.fromEntries(
+        Object.entries(project.inputs)
+          .map(([key, input]) => [key, input.identity] as const)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       ),
-      projects: projectFingerprints,
-      snapshot: { id: snapshot.id, inputs: recorded, environment },
-    },
+    })),
+    snapshot: { id: snapshot.id },
+  };
+  return {
+    fingerprint:
+      props.staticKey === true
+        ? staticFingerprint
+        : {
+            configSources: sortedConfigSources,
+            projects: projectFingerprints,
+            snapshot: { id: snapshot.id, inputs: recorded, environment },
+          },
     environment,
     inputs,
     projects: [
@@ -1877,16 +1931,21 @@ function readSnapshotStateOnce(
  * accepts a module's generation evidence and recorded environment reads;
  * `recordVolatile` withdraws the file proof for non-file inputs. Without a run
  * identity every input is retained; production passes the identity whose
- * immutable baseline was keyed in the main process. An unknown or mismatching
- * baseline marks the snapshot tainted, and since `record` carries no evidence,
- * a run identity always reads it as a mismatch. Listing predicates retain their
- * paths for the next run's key observation; native kind requests survive the
- * same persistence path without becoming compiler listings or gaining watch
- * scope. The worker never adds a new disk read to its earlier immutable
- * baseline. Recorded environment names also survive compaction. Their value
- * digests must match the run baseline; a new name or a changed value taints the
- * run. Worker documents retain names only, and private baselines retain digests
- * rather than plaintext values.
+ * immutable baseline was keyed in the main process. In the default full-key
+ * mode an unknown or mismatching baseline marks the snapshot tainted, and since
+ * `record` carries no evidence, a run identity always reads it as a mismatch.
+ * With `evidenceKey: true` (Metro's per-result evidence mode,
+ * samchon/ttsc#2138) generation inputs and environment names are still recorded
+ * for snapshot and baseline bookkeeping, but a temporal mismatch does not taint
+ * the run: each result carries its own exact input and environment evidence for
+ * cache-store validation. Listing predicates retain their paths for the next
+ * full-key observation; native kind requests survive the same persistence path
+ * without becoming compiler listings or gaining watch scope. The worker never
+ * adds a new disk read to its earlier immutable baseline. Recorded environment
+ * names also survive compaction. Their value digests must match the run
+ * baseline in full mode; a new name or a changed value taints that run. Worker
+ * documents retain names only, and private baselines retain digests rather than
+ * plaintext values.
  *
  * Sets and baseline maps live for the recorder's worker lifetime and grow with
  * observed projects and distinct inputs. A flushing delivery serializes the
@@ -1899,7 +1958,8 @@ function readSnapshotStateOnce(
  *   One worker closure retains derived inputs and compares their
  *   compiler-generation evidence and environment-value digests with its
  *   immutable run baseline. Static coverage is omitted only after a matching
- *   proof; unknown/volatile inputs persist taint.
+ *   proof; unknown/volatile inputs persist taint in the default full-key mode
+ *   and keep snapshot bookkeeping without taint in evidence-key mode.
  *   Listing and plugin-tree paths stay in the retained file universe even
  *   when a static proof already covers them, so optional payloads survive
  *   subsequent compaction and key capture.
@@ -1924,7 +1984,8 @@ function readSnapshotStateOnce(
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Each base loads its immutable run baseline once and shares it across
  *   module batches. Only matching generation evidence authorizes omission of
- *   static paths; missing or differing evidence records taint instead.
+ *   static paths; missing or differing evidence records taint in the default
+ *   mode and keeps the input without rotating the epoch in evidence-key mode.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   The worker owns maps of bases, baseline bytes and distinct recorded paths
@@ -1943,15 +2004,23 @@ function readSnapshotStateOnce(
  *   withdrawal contract. No foreign filesystem or process method is replaced.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   The native JSDoc explains record, batch and volatile operations,
- *   run-baseline matching, cumulative persistence and failure ownership.
- *   Checked against the documentation skill: separate paragraphs state the
- *   contract and why its nonobvious boundary matters; field comments retain
- *   their own useful facts.
+ *   The native JSDoc explains record, batch, volatile and evidence-key
+ *   operations, run-baseline matching, cumulative persistence and failure
+ *   ownership. Checked against the documentation skill: separate paragraphs
+ *   state the contract and why its nonobvious boundary matters; field comments
+ *   retain their own useful facts.
  */
 export function createSnapshotRecorder(
   runId?: string,
   compare = watchInputEvidenceMatchesBaseline,
+  options?: {
+    /**
+     * Validate module inputs through per-result evidence instead of shared-key
+     * taint; temporal baseline mismatches are recorded without tainting the
+     * snapshot.
+     */
+    evidenceKey?: boolean;
+  },
 ): {
   /** Record one lexical input without claiming compiler-generation evidence. */
   record: (props: {
@@ -2151,9 +2220,12 @@ export function createSnapshotRecorder(
         state.environment.add(identity);
         state.dirty = true;
       }
-      // An unknown read was absent from the main process's key. Refute that
-      // baseline as well as a read whose value changed before delivery.
+      // An unknown read was absent from the main process's baseline. Refute it
+      // in full-key mode as well as a read whose value changed before delivery;
+      // evidence-key mode validates the result's own environment digest at
+      // cache-read time instead.
       if (
+        options?.evidenceKey !== true &&
         state.taint === "clean" &&
         baselineFor(base)?.environment[identity] !==
           environmentValueDigest(value)
@@ -2169,7 +2241,14 @@ export function createSnapshotRecorder(
       }
       const file = path.resolve(input.file);
       const coverage = keyBaselineCoverage({ ...input, file }, base);
-      if (!coverage.matches && state.taint === "clean") state.taint = "pending";
+      // Evidence-key mode leaves temporal mismatch to per-result cache-read
+      // validation, so only the snapshot's retained input set uses coverage.
+      if (
+        options?.evidenceKey !== true &&
+        !coverage.matches &&
+        state.taint === "clean"
+      )
+        state.taint = "pending";
       if (!coverage.static && !state.files.has(file)) {
         state.files.add(file);
         state.dirty = true;
