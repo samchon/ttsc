@@ -809,6 +809,8 @@ async function readPublication(
     if (
       !isPublicationRecord(value) ||
       !isPublicationResult(value.result) ||
+      (value.programGeneration !== undefined &&
+        typeof value.programGeneration !== "string") ||
       !isPublicationRecord(value.externalInputHashes) ||
       !Object.values(value.externalInputHashes).every(
         (hash) => typeof hash === "string",

@@ -49,6 +49,10 @@ type transformServeRequest struct {
   // in full (samchon/ttsc#2162).
   Generation string `json:"generation,omitempty"`
 
+  // ProgramGeneration names the certified base when another worker holds
+  // the previous output. The requester needs the complete answer.
+  ProgramGeneration string `json:"programGeneration,omitempty"`
+
   // Complete certifies that Changed and External list every input that changed
   // since Generation: files whose content changed, and everything else. A host
   // holding Generation then moves its Program to the Changed files instead of

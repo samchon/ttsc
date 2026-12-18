@@ -110,12 +110,13 @@ type residentTransform struct {
 
 // residentTransformRequest is the part of a request a test chooses.
 type residentTransformRequest struct {
-  Changed    []string `json:"changed,omitempty"`
-  External   []string `json:"external,omitempty"`
-  Invalidate bool     `json:"invalidate,omitempty"`
-  Complete   bool     `json:"complete,omitempty"`
-  Generation string   `json:"generation,omitempty"`
-  WholeGraph bool     `json:"wholeGraph,omitempty"`
+  Changed           []string `json:"changed,omitempty"`
+  External          []string `json:"external,omitempty"`
+  Invalidate        bool     `json:"invalidate,omitempty"`
+  Complete          bool     `json:"complete,omitempty"`
+  Generation        string   `json:"generation,omitempty"`
+  ProgramGeneration string   `json:"programGeneration,omitempty"`
+  WholeGraph        bool     `json:"wholeGraph,omitempty"`
 
   Nonce           string             `json:"nonce"`
   Args            []string           `json:"args"`

@@ -382,7 +382,11 @@ export class TtscCompiler {
         reuse === undefined
           ? undefined
           : {
-              ...(held === undefined ? {} : { generation: held.generation }),
+              ...(held !== undefined
+                ? { generation: held.generation }
+                : reuse.programGeneration === undefined
+                  ? {}
+                  : { programGeneration: reuse.programGeneration }),
               ...(reuse.changed === undefined
                 ? {}
                 : { changed: reuse.changed }),
@@ -446,6 +450,25 @@ export class TtscCompiler {
    */
   public static openTransformPool(directory: string): void {
     ResidentTransformServeHosts.openPool(directory);
+  }
+
+  /**
+   * Return the native generation for publication alongside a verified result. A
+   * peer may certify edits against it but must request a complete answer.
+   *
+   * @evidence contracts/common.md#principled-implementation Only a successful result named by its host has a generation.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup returns the opaque name.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing lineage stays absent.
+   * @evidence contracts/common.md#meaningful-documentation The summary describes how peers may use the name.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No paths or environment inputs are involved.
+   * @evidence contracts/performance.md#efficient-algorithms The weak map lookup takes constant expected time.
+   * @evidence contracts/performance.md#reuse-equivalent-work A peer can advance the same native Program.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Reading the name retains no result.
+   */
+  public static transformGeneration(
+    result: ITtscCompilerTransformation,
+  ): string | undefined {
+    return LINEAGE.get(result)?.generation;
   }
 
   private compilerContext(): ITtscCompilerContext {

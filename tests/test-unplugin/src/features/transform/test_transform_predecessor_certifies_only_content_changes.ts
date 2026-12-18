@@ -64,6 +64,20 @@ export function test_transform_predecessor_certifies_only_content_changes(): voi
     changed: [],
     complete: true,
   });
+  assert.deepEqual(
+    TtscTransformPredecessors.certify(
+      { ...predecessor, programGeneration: "host-1" },
+      walk({ "a.ts": "a2", "b.ts": "b1" }),
+      root,
+      undefined,
+    ),
+    {
+      previous: result,
+      programGeneration: "host-1",
+      changed: [path.join(root, "a.ts")],
+      complete: true,
+    },
+  );
   const owner = {};
   assert.deepEqual(certify(walk({ "a.ts": "a2", "b.ts": "b1" }), root, owner), {
     previous: result,

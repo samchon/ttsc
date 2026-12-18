@@ -34,6 +34,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   const publication = (
     typescript: Record<string, string>,
   ): TtscSharedCompilePublication => ({
+    programGeneration: "host-1",
     externalInputHashes: {},
     externalInputRealpaths: {},
     result: { type: "success", typescript },
@@ -53,6 +54,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     });
     assert.ok(claim);
     if (claim.kind === "adopt") {
+      assert.equal(claim.publication.programGeneration, "host-1");
       assert.ok(claim.publication.result.type === "success");
       return claim.publication.result.typescript;
     }

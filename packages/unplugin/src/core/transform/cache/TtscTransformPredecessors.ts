@@ -176,6 +176,9 @@ export namespace TtscTransformPredecessors {
   ): ITtscCompilerTransformReuse {
     const reuse = {
       previous: predecessor.result,
+      ...(predecessor.programGeneration === undefined
+        ? {}
+        : { programGeneration: predecessor.programGeneration }),
       ...(lease === undefined ? {} : { lease }),
     };
     if (

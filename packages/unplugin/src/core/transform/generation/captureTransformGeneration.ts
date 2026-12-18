@@ -776,7 +776,12 @@ export async function captureTransformGeneration(props: {
       ? inputSnapshot.hashes[currentFileKey]
       : undefined;
     const projectInputHashes = { ...inputSnapshot.hashes };
+    const programGeneration =
+      adopted?.programGeneration ?? TtscCompiler.transformGeneration(result);
+    const nativeBase =
+      programGeneration === undefined ? {} : { programGeneration };
     const cached: TtscCachedProjectTransform = {
+      ...nativeBase,
       compilerArguments: captureCompilerArguments(
         compilerEnvironment,
         props.runExternalCode,
@@ -1084,6 +1089,7 @@ export async function captureTransformGeneration(props: {
           data: { action: "publish-attempt", state, resultType: result.type },
         });
         await sharedClaim.publish({
+          ...nativeBase,
           externalInputHashes: externalInputSnapshot.hashes,
           externalInputRealpaths: externalInputSnapshot.realpaths,
           result,

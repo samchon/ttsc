@@ -143,6 +143,9 @@ export class ResidentTransformServeHost {
           ...(reuse.generation === undefined
             ? {}
             : { generation: reuse.generation }),
+          ...(reuse.programGeneration === undefined
+            ? {}
+            : { programGeneration: reuse.programGeneration }),
           ...(reuse.changed === undefined ? {} : { changed: reuse.changed }),
           ...(reuse.external === undefined ? {} : { external: reuse.external }),
           ...(reuse.invalidate === undefined
@@ -302,6 +305,8 @@ export namespace ResidentTransformServeHost {
    */
   export interface IReuse {
     generation?: string;
+    /** Certified Program base when the caller needs all output. */
+    programGeneration?: string;
     changed?: readonly string[];
     external?: readonly string[];
     invalidate?: boolean;

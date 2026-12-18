@@ -195,7 +195,11 @@ func equalOptional(left, right *string) bool {
 // returns nil when the request certifies none or the Program cannot follow it,
 // and the caller loads a Program.
 func (s *transformServeState) advance(generation *transformGeneration, request transformServeRequest, opts hostOptions) *transformRun {
-  if generation == nil || generation.drifted || request.Generation == "" || request.Generation != generation.id ||
+  base := request.Generation
+  if base == "" {
+    base = request.ProgramGeneration
+  }
+  if generation == nil || generation.drifted || base == "" || base != generation.id ||
     !request.Complete || request.Invalidate || len(request.External) != 0 ||
     generation.cwd != s.current || !slices.Equal(generation.args, request.Args) {
     return nil

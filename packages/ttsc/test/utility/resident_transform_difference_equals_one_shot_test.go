@@ -66,6 +66,17 @@ func TestResidentTransformDifferenceEqualsOneShot(t *testing.T) {
     t.Fatalf("the first answer is partial: %v", first.raw["delta"])
   }
 
+  for _, value := range []string{"2", "3", "1"} {
+    file := write("a.ts", "export const a = "+value+";\n")
+    worker := host.ask("new worker", residentTransformRequest{
+      ProgramGeneration: host.generation, Complete: true, Changed: []string{file},
+    })
+    counts("new worker", worker, map[string]int{"programLoads": 0, "programUpdates": 1, "sourceReads": 1})
+    if worker.raw["delta"] != nil || entries(worker) != 4 {
+      t.Fatal("a worker without the previous output needs the entire answer")
+    }
+  }
+
   projected = 0
   body := edit("body", write("c.ts", "import { a } from \"./a\";\ndebugger;\nexport function c(): number {\n  return a + 1;\n}\n"))
   counts("body", body, map[string]int{

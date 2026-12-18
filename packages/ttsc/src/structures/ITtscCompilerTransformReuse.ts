@@ -30,6 +30,9 @@ export interface ITtscCompilerTransformReuse {
    */
   previous: ITtscCompilerTransformation;
 
+  /** The host generation published with an adopted previous result. */
+  programGeneration?: string;
+
   /** Files whose content changed since {@link previous}. */
   changed?: readonly string[];
 

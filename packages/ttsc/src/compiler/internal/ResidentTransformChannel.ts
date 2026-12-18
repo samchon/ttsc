@@ -68,6 +68,8 @@ export namespace ResidentTransformChannel {
   export interface IReuse {
     /** Name of the answer the caller holds. */
     generation?: string;
+    /** Certified Program base when the caller needs all output. */
+    programGeneration?: string;
 
     /** Certificate of the changes since that answer. */
     changed?: readonly string[];

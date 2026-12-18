@@ -99,6 +99,8 @@ export namespace ResidentTransformServeHosts {
 
     /** Generation the caller still holds. Empty loads the project fresh. */
     generation?: string;
+    /** Certified Program base when the caller needs all output. */
+    programGeneration?: string;
 
     /** Certified filesystem transitions since `generation`. */
     changed?: readonly string[];
@@ -222,6 +224,7 @@ export namespace ResidentTransformServeHosts {
     entry.idle = undefined;
     const answer = await entry.host.run(call.args, environment, {
       generation: call.generation,
+      programGeneration: call.programGeneration,
       changed: call.changed,
       external: call.external,
       invalidate: call.invalidate,
