@@ -2181,16 +2181,31 @@ function buildRoot(
     fs.mkdirSync(emitDir);
   }
   try {
+    const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
+    const { parkIn, runtimeCacheDir } = dependencyRuntimeStore(
+      paths,
+      project.root,
+      compilerCacheDir,
+    );
     const built = buildSingleRootProject({
       checked: rootIsChecked(source),
       emitDir,
       key: `${process.pid}-${generation}`,
       options: {
         plugins,
-        cacheDir: dependencyCompilerCache(project.root, cacheDir),
+        cacheDir: compilerCacheDir,
       },
       projectRoot: project.root,
       role: "root",
+      runtime:
+        parkIn === undefined || runtimeCacheDir === undefined
+          ? undefined
+          : {
+              directory: runtimeCacheDir,
+              runDir: parkIn,
+              parkIn,
+              canChange,
+            },
       source,
       tsconfig,
     });
@@ -2212,7 +2227,10 @@ function buildRoot(
       built.rootDir,
     );
     const moduleOptions = projectModuleOptions(built.project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(emitDir);
+    const outputs = EmitOwnershipIndex.listOutputs(
+      emitDir,
+      built.bundledOutputs === true,
+    );
     const emittedSources = built.emittedSources;
     const emittedSourceProofFailures = built.emittedSourceProofFailures;
     if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
@@ -2223,6 +2241,7 @@ function buildRoot(
     assertCompilerStillCurrent(tsconfig, compilerProof);
     publishDependencyMeta(metaPath, {
       generation,
+      bundledOutputs: built.bundledOutputs,
       moduleOptions,
       outputs,
       rootDir,
@@ -2232,6 +2251,7 @@ function buildRoot(
     });
     return {
       emitDir,
+      bundledOutputs: built.bundledOutputs,
       moduleOptions,
       outputs,
       rootDir,
@@ -2586,6 +2606,37 @@ function assertCompilerStillCurrent(tsconfig: string, proof?: string): void {
   }
 }
 
+/** Share the store and publication policy for projects and reached roots. */
+function dependencyRuntimeStore(
+  paths: DependencyCachePaths,
+  projectRoot: string,
+  compilerCacheDir: string | undefined,
+) {
+  const { system, privateFallback } = paths;
+  const { SourceBuildCacheLayout, resolveSourceBuildCachePaths } =
+    runtimeBuildPath();
+  const publicationRun = privateFallback
+    ? undefined
+    : dependencyPublicationRunDir();
+  const parkIn =
+    system === undefined || publicationRun === system.run
+      ? publicationRun
+      : undefined;
+  const runtimeCacheDir =
+    privateFallback ||
+    process.env.TTSX_DISABLE_CACHE === "1" ||
+    process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
+      ? undefined
+      : path.join(
+          system?.cache ??
+            runtimeRecordStore()?.root ??
+            compilerCacheDir ??
+            resolveSourceBuildCachePaths(projectRoot).root,
+          SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME,
+        );
+  return { publicationRun, parkIn, runtimeCacheDir };
+}
+
 /**
  * Compile a dependency project into a fresh generation directory and publish
  * its completion marker atomically.
@@ -2601,36 +2652,25 @@ function buildDependency(
   tsconfig: string,
   paths: DependencyCachePaths,
 ): DependencyBuildGeneration.BuiltProject {
-  const {
-    cacheDir,
-    metaPath,
-    compilerProof,
-    plugins,
-    system,
-    privateFallback,
-  } = paths;
+  const { cacheDir, metaPath, compilerProof, plugins, system } = paths;
   const canChangeRuntimeBuild = paths.canChange;
   const {
     DependencyBuildGeneration,
     EmitOwnershipIndex,
     RuntimeEmitProvenance,
-    SourceBuildCacheLayout,
     privateRuntimeRootDir,
     projectModuleOptions,
-    resolveSourceBuildCachePaths,
     runBuild,
     runtimeCompilerArgs,
     runtimeEmitProfile,
   } = runtimeBuildPath();
   const project = paths.project ?? readPluginDescriptorProjectConfig(tsconfig);
   const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
-  const publicationRun = privateFallback
-    ? undefined
-    : dependencyPublicationRunDir();
-  const parkIn =
-    system === undefined || publicationRun === system.run
-      ? publicationRun
-      : undefined;
+  const { publicationRun, parkIn, runtimeCacheDir } = dependencyRuntimeStore(
+    paths,
+    project.root,
+    compilerCacheDir,
+  );
   const generation = DependencyBuildGeneration.newDependencyGeneration();
   const emitDir = DependencyBuildGeneration.dependencyGenerationDir(
     cacheDir,
@@ -2651,18 +2691,7 @@ function buildDependency(
       cwd: project.root,
       cacheDir: compilerCacheDir,
       bundleRuntimeOutputs: true,
-      runtimeCacheDir:
-        privateFallback ||
-        process.env.TTSX_DISABLE_CACHE === "1" ||
-        process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
-          ? undefined
-          : path.join(
-              system?.cache ??
-                runtimeRecordStore()?.root ??
-                compilerCacheDir ??
-                resolveSourceBuildCachePaths(project.root).root,
-              SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME,
-            ),
+      runtimeCacheDir,
       forceEmitProvenance: true,
       // Emit-only means diagnostics never withhold the emit, so a dependency's
       // own `noEmitOnError` is switched off: honoured, it would turn any
