@@ -719,6 +719,15 @@ function fingerprintProjectViews(props: {
     throw new Error("Metro's implicit TypeScript project map changed.");
   }
   const routedRoots = projects.map((project) => project.roots[0]!);
+  // A project beside the base, referenced or recorded, also walks the base
+  // under its own policy, so its first root is the base. It routes no file
+  // below the base, so it must not carve the base out of an enclosing
+  // project's walk, as it did out of an ancestor primary's (samchon/ttsc#2144).
+  const routing = projects.map(
+    (project, index) =>
+      index === 0 ||
+      pathIsWithin(path.dirname(path.resolve(project.tsconfig)), primary.base),
+  );
   return {
     // `findProjectTsconfigs` covers candidates at and below Metro's base. The
     // primary nearest-config search can also cross above that base to a
@@ -738,6 +747,7 @@ function fingerprintProjectViews(props: {
       const nestedRoots = routedRoots.filter(
         (candidate, candidateIndex) =>
           candidateIndex !== index &&
+          routing[candidateIndex] === true &&
           !samePath(candidate, root) &&
           pathIsWithin(candidate, root),
       );

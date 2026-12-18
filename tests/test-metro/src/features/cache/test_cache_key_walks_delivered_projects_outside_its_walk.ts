@@ -24,10 +24,12 @@ import { pathIdentityKey } from "../../../../../packages/unplugin/src/core/trans
  * 3. Add, remove, rename, nest and exclude declarations in the sibling.
  * 4. Taint a run whose compile reads a declaration its key never saw.
  * 5. Record nothing for a referenced package the key already walks.
+ * 6. Under an ancestor config and no app config, record a sibling: require an app
+ *    declaration to move the key still.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, compactor and key owner run over a real monorepo layout; keys and the persisted snapshot are the observed results.
  * @evidence contracts/testing.md#independent-expectations Authored files decide which keys must differ: a declaration the sibling's include admits moves the key, and an excluded one or an unchanged rerun keeps it.
- * @evidence contracts/testing.md#distinguishing-cases Covers the walked app, an unwalked sibling, add, removal, rename, a new directory, an excluded directory, a removed config, a late declaration against a matching walked file, and a referenced package.
+ * @evidence contracts/testing.md#distinguishing-cases Covers the walked app, an unwalked sibling, add, removal, rename, a new directory, an excluded directory, a removed config, a late declaration against a matching walked file, a referenced package, and an ancestor config enclosing both the app and a recorded sibling.
  * @evidence contracts/testing.md#execution-ownership The Metro unit runner discovers this function by filename. Recorder calls stand in for worker deliveries and start no Metro process or native compiler.
  */
 export function test_cache_key_walks_delivered_projects_outside_its_walk(): void {
@@ -184,7 +186,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
         path.join(referencedUi, "tsconfig.json").toLowerCase(),
     ).length,
     1,
-    "the referenced package is walked once per observation",
+    "the key walks the referenced package",
   );
   createSnapshotRecorder(referencedRun).recordMany({
     inputs: [],
@@ -199,5 +201,43 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
     computeProjectFingerprint({ projectRoot: referencingApp }),
     referencedKey,
     "the referenced package's delivery leaves the key unchanged",
+  );
+
+  // 6. A recorded sibling does not carve the app out of an ancestor's walk.
+  const monorepo = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-metro-ancestor-"),
+  );
+  const mobile = path.join(monorepo, "apps", "mobile");
+  TestProject.writeFiles(monorepo, {
+    "tsconfig.json": '{"include":["apps","packages"]}',
+    "apps/mobile/src/index.ts": "export const app = 1;\n",
+    "packages/ui/tsconfig.json": '{"include":["src"]}',
+    "packages/ui/src/button.ts": "export const button = 1;\n",
+  });
+  const ancestorKey = (): string => {
+    const value = computeProjectFingerprint({ projectRoot: mobile });
+    assert.match(value, /^[a-f0-9]{64}$/);
+    return value;
+  };
+  const ancestorRun = prepareSnapshot(mobile);
+  computeProjectFingerprint({ projectRoot: mobile, runId: ancestorRun });
+  createSnapshotRecorder(ancestorRun).recordMany({
+    inputs: [],
+    project: resolveProjectView({
+      projectRoot: mobile,
+      filename: path.join(monorepo, "packages", "ui", "src", "button.ts"),
+    }),
+  });
+  assert.equal(readSnapshotState(mobile)?.projects.length, 1);
+  prepareSnapshot(mobile);
+  const beside = ancestorKey();
+  fs.writeFileSync(
+    path.join(mobile, "src", "global.d.ts"),
+    "declare global { interface Theme { app: 1 } }\n",
+  );
+  assert.notEqual(
+    ancestorKey(),
+    beside,
+    "an app declaration the ancestor admits still moves the key",
   );
 }
