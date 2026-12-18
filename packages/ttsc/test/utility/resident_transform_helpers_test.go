@@ -8,6 +8,7 @@ import (
   "io"
   "os"
   "reflect"
+  "slices"
   "strings"
   "testing"
 
@@ -29,10 +30,13 @@ func (residentHeaderPlugin) SourcePreamble(ctx driver.PluginContext) (string, er
 // residentStripPlugin drops top-level debugger statements, as @ttsc/strip does,
 // and counts the files its source transform projected. With asks it does so
 // only while some source says "strip please", and, like a plugin that predates
-// the declaration, reports no dependency.
+// the declaration, reports no dependency. With stale it also counts the files
+// its transform was given that the Program it was created for does not hold,
+// as a transform that captured its checker would see them.
 type residentStripPlugin struct {
   asks      bool
   projected *int
+  stale     *int
 }
 
 func (plugin residentStripPlugin) active(prog *driver.Program, ctx driver.PluginContext) bool {
@@ -80,8 +84,12 @@ func (plugin residentStripPlugin) SourceTransform(ctx driver.PluginContext) (fun
     }
     return node
   }, shimast.NewNodeFactory(shimast.NodeFactoryHooks{}), shimast.NodeVisitorHooks{})
+  bound := ctx.Program().TSProgram
   return func(file *shimast.SourceFile) *shimast.SourceFile {
     *plugin.projected++
+    if plugin.stale != nil && !slices.Contains(bound.SourceFiles(), file) {
+      *plugin.stale++
+    }
     return visitor.VisitSourceFile(file)
   }, nil
 }

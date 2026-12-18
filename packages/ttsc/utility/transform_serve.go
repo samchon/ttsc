@@ -288,7 +288,14 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     opts.lendFrom = s.committed[project]
   }
   if held != nil {
+    // Until a generation succeeds the client keeps held's answer, so the
+    // Program's distance from it carries over (see transformGeneration).
     next.id, next.answer = held.id, held.answer
+    if run.program != nil {
+      next.moved = run.moved
+    } else {
+      next.drifted = held.id != ""
+    }
     if request.Generation != "" && request.Generation == held.id {
       run.base, run.baseID, run.wholeGraph = &held.answer, held.id, request.WholeGraph
     }
@@ -317,6 +324,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
   if status == 0 && prog.CanLend() {
     s.serial++
     next.id, next.answer = fmt.Sprintf("%s-%d", s.name(), s.serial), run.next
+    next.moved, next.drifted = nil, false
     answered = next.id
   }
   s.commit(project, prog, next)

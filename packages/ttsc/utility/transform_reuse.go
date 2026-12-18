@@ -15,9 +15,13 @@ import (
 // transformGeneration is one project's committed state in a resident host: the
 // Program a certified edit moves forward, and the answer its client holds.
 //
-// They differ after a failed generation. The Program then already has the
-// failed edit, while the client still holds the answer named id, so its next
-// change set covers both edits and the answer is compared with the older one.
+// They differ after a failed generation. The client still holds the answer
+// named id, and the Program already has the failed edit. A client's change set
+// is relative to its answer, so it omits a file that went back to the text
+// the answer saw. moved therefore names every file the Program advanced by
+// since that answer, and the next advance reads them again too. A failed
+// generation that loaded a Program drifted: no change set relative to the
+// answer describes that Program, and the next generation loads one.
 type transformGeneration struct {
   session *driver.Session
   args    []string
@@ -28,6 +32,11 @@ type transformGeneration struct {
   // id names answer. It is empty until a generation succeeds.
   id     string
   answer transformAnswer
+
+  // moved holds the Program's names of the files it advanced by since the
+  // answer named id, and drifted marks a Program loaded since then.
+  moved   []string
+  drifted bool
 }
 
 // transformAnswer is what the host remembers of an answer it delivered: enough
@@ -50,9 +59,10 @@ type printedSource struct {
 type transformRun struct {
   // program is the Program an edit moved forward. Nil loads one.
   program *driver.Program
-  // changed names the moved files by envelope key, and graph describes the
-  // Program before them.
+  // changed names the moved files by envelope key, moved by the Program's
+  // own names, and graph describes the Program before them.
   changed map[string]struct{}
+  moved   []string
   graph   *driver.TransformGraph
   // base is the answer the client holds, and wholeGraph keeps the graph out
   // of the difference. A nil base answers in full.
@@ -181,20 +191,27 @@ func equalOptional(left, right *string) bool {
 // returns nil when the request certifies none or the Program cannot follow it,
 // and the caller loads a Program.
 func (s *transformServeState) advance(generation *transformGeneration, request transformServeRequest, opts hostOptions) *transformRun {
-  if generation == nil || request.Generation == "" || request.Generation != generation.id ||
+  if generation == nil || generation.drifted || request.Generation == "" || request.Generation != generation.id ||
     !request.Complete || request.Invalidate || len(request.External) != 0 ||
     generation.cwd != s.current || !slices.Equal(generation.args, request.Args) {
     return nil
   }
   prog := generation.session.Program()
   before := prog.TSProgram
-  updates, loads, reads, ok := generation.session.AdvanceContent(request.Changed, os.Getenv("TTSC_COMPILATION_SNAPSHOT"))
+  // A file the Program moved by since the client's answer is read again: the
+  // certificate, relative to that answer, omits it once it is back to the
+  // answer's text.
+  paths := slices.Concat(request.Changed, generation.moved)
+  moved, updates, loads, reads, ok := generation.session.AdvanceContent(paths, os.Getenv("TTSC_COMPILATION_SNAPSHOT"))
   if !ok {
     return nil
   }
   run := &transformRun{program: prog, changed: map[string]struct{}{}, graph: generation.graph}
-  for _, location := range request.Changed {
-    run.changed[apiOutputKey(opts.cwd, location)] = struct{}{}
+  for _, name := range moved {
+    if _, seen := run.changed[apiOutputKey(opts.cwd, name)]; !seen {
+      run.changed[apiOutputKey(opts.cwd, name)] = struct{}{}
+      run.moved = append(run.moved, name)
+    }
   }
   run.telemetry = transformServeTelemetry{
     ProgramLoads: loads, ProgramUpdates: updates, SourceReads: reads,

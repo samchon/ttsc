@@ -18,22 +18,24 @@ import (
 //  1. Answer four sources under a preamble plugin and a projecting plugin that
 //     declares its dependencies.
 //  2. Certify a body edit. Require one read, one replay, one projection, one
-//     print, one `typescript` entry, no load and no snapshot write.
+//     print, one `typescript` entry, no load and no snapshot write, and that
+//     the projected file belongs to the Program its transform was created for.
 //  3. Move an import, batch two edits, edit a global declaration, introduce a
-//     type error and repair it, each certified from the last good answer.
+//     type error and repair it, each certified from the last good answer. Undo
+//     a second type error and certify only another file.
 //  4. Add, then remove, a source without a certificate, and certify a file the
 //     Program does not hold.
 //  5. Name an answer the host does not hold and require a full envelope.
 //
 // @evidence contracts/testing.md#behavioral-verification The public RunTransformServe loop answers real requests over pipes, and the client's folded envelope is compared entry by entry.
 // @evidence contracts/testing.md#independent-expectations A one-shot RunTransformWithIO over the same files is the oracle for every envelope, the folding is written in the test from the protocol, and the counts follow from which files the edit touches.
-// @evidence contracts/testing.md#distinguishing-cases Content edits, a moved import, a batch, a global declaration, a failed and a repaired generation, an added and a removed file and an unknown answer each reach another reuse decision.
+// @evidence contracts/testing.md#distinguishing-cases Content edits, a transform bound to the replaced Program, a moved import, a batch, a global declaration, a failed and a repaired generation, an undone failed edit the certificate omits, an added and a removed file and an unknown answer each reach another reuse decision.
 // @evidence contracts/testing.md#execution-ownership In-package Go test over temporary files with plugins of its own. It starts no process.
 func TestResidentTransformDifferenceEqualsOneShot(t *testing.T) {
   resetLinkedPluginRegistry()
   t.Cleanup(resetLinkedPluginRegistry)
-  projected := 0
-  registerResidentPlugins(residentStripPlugin{projected: &projected})
+  projected, stale := 0, 0
+  registerResidentPlugins(residentStripPlugin{projected: &projected, stale: &stale})
   root := residentTransformProject(t)
   path := func(name string) string { return filepath.Join(root, "src", name) }
   write := func(name, text string) string {
@@ -73,6 +75,9 @@ func TestResidentTransformDifferenceEqualsOneShot(t *testing.T) {
   if entries(body) != 1 || projected != 1 {
     t.Fatalf("a body edit sent %d modules and projected %d files", entries(body), projected)
   }
+  if stale != 0 {
+    t.Fatalf("a body edit projected %d files with a transform of an earlier Program", stale)
+  }
 
   moved := edit("moved import", write("c.ts", "import { b } from \"./b\";\nexport const c: number = b;\n"))
   counts("moved import", moved, map[string]int{"sourceReads": 1, "prints": 1})
@@ -91,6 +96,14 @@ func TestResidentTransformDifferenceEqualsOneShot(t *testing.T) {
   }
   repaired := edit("repair", write("a.ts", "export const a = 4;\n"))
   counts("repair", repaired, map[string]int{"programLoads": 0})
+  // A failed edit that is undone leaves the client's file as its answer saw
+  // it, so the next certificate omits that file; the host must read it again.
+  if failed := edit("type error again", write("a.ts", "export const a: string = 5;\n")); failed.Status != 2 {
+    t.Fatalf("a type error answered %d", failed.Status)
+  }
+  write("a.ts", "export const a = 4;\n")
+  undone := edit("undone", write("b.ts", "import { a } from \"./a\";\nexport const b = a + 1;\n"))
+  counts("undone", undone, map[string]int{"programLoads": 0, "sourceReads": 2})
 
   write("added.ts", "export const added = 1;\n")
   added := host.ask("added", residentTransformRequest{Generation: host.generation, Invalidate: true})

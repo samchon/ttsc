@@ -8,8 +8,9 @@ import (
 
 // AdvanceContent moves the resident Program to the current disk text of paths,
 // under the compilation-snapshot document of a new invocation. An empty
-// document means the invocation has none. It returns the edits' Program
-// updates and reconstructions and how many files it read.
+// document means the invocation has none. It returns the Program's own names
+// of the files it moved, in the order of paths, the edits' Program updates and
+// reconstructions, and how many files it read.
 //
 // The caller certifies that nothing else the Program read has changed since
 // its last load or advance: no other file, directory entry, link, config,
@@ -27,23 +28,23 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms Linear in the certified files and the Program's update.
 // @evidence contracts/performance.md#reuse-equivalent-work Unchanged files keep their parsed trees, observations and projections.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The overlay replaces the old texts, which are released with the previous update.
-func (s *Session) AdvanceContent(paths []string, document string) (updates, loads, reads int, ok bool) {
+func (s *Session) AdvanceContent(paths []string, document string) (moved []string, updates, loads, reads int, ok bool) {
   p := s.prog
   if p == nil || p.TSProgram == nil || p.mapped || !p.astsClean() || !p.projectionsCanAdvance() {
-    return 0, 0, 0, false
+    return nil, 0, 0, 0, false
   }
   var snapshot *compilationSnapshotFS
   if p.inputObserver != nil {
     snapshot, _ = p.inputObserver.FS.(*compilationSnapshotFS)
   }
   if (snapshot == nil) != (document == "") {
-    return 0, 0, 0, false
+    return nil, 0, 0, 0, false
   }
   files := make([]tspath.RootedFilePath, len(paths))
   for index, path := range paths {
     member := s.sourceFile(path)
     if member == nil || !filepath.IsAbs(path) {
-      return 0, 0, 0, false
+      return nil, 0, 0, 0, false
     }
     files[index] = member.FileName()
   }
@@ -51,19 +52,21 @@ func (s *Session) AdvanceContent(paths []string, document string) (updates, load
   var texts []string
   if snapshot != nil {
     if texts, ok = snapshot.advance(document, files, disk); !ok {
-      return 0, 0, 0, false
+      return nil, 0, 0, 0, false
     }
     p.compilationSnapshot = snapshot
   } else {
     texts = make([]string, len(files))
     for index, file := range files {
       if texts[index], ok = disk.ReadFile(file); !ok {
-        return 0, 0, 0, false
+        return nil, 0, 0, 0, false
       }
     }
   }
+  moved = make([]string, len(files))
   edits := make([]SessionEdit, len(files))
   for index, file := range files {
+    moved[index] = string(file)
     edits[index] = SessionEdit{Path: string(file), Content: texts[index]}
     s.overlay.Set(string(file), texts[index])
   }
@@ -77,7 +80,7 @@ func (s *Session) AdvanceContent(paths []string, document string) (updates, load
   }
   p.ResetSourceProjection()
   updates, loads = s.ApplyAll(edits)
-  return updates, loads, len(files), true
+  return moved, updates, loads, len(files), true
 }
 
 // projectionsCanAdvance reports whether each projecting plugin's declarations

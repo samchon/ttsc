@@ -146,8 +146,10 @@ func (s *compilationSnapshotFS) Writes() int {
 // An earlier stage of the invocation may have recorded answers. They join this
 // view only if every one agrees with the answer already held, so one
 // identifier never names two states; otherwise advance reports false and
-// changes nothing. A document that would be published is refused too: its
-// reader needs every answer, and this stage adds only the moved files.
+// keeps its answers. It may have added a realpath answer it looked up, as any
+// first lookup of that path would. A document that would be published is
+// refused too: its reader needs every answer, and this stage adds only the
+// moved files.
 func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.RootedFilePath, disk vfs.FS) ([]string, bool) {
   next, err := openCompilationSnapshot(disk, document)
   if err != nil || next.publish {

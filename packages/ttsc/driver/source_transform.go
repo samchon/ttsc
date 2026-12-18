@@ -6,6 +6,7 @@ import (
   "slices"
 
   "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
@@ -78,14 +79,17 @@ func (state linkedPluginState) sourceTransforms() []sourceTransformSlot {
 // sourceProjection is one projecting plugin's work on a resident Program.
 //
 // A plugin that declared every file complete and named no other file computes
-// each output from that file and the host inputs. Its transform and the trees
-// it produced therefore stay valid for every file an edit did not replace; a
-// changed host input loads a new Program, which starts without them. Any other
+// each output from that file and the host inputs. The trees it produced
+// therefore stay valid for every file an edit did not replace; a changed host
+// input loads a new Program, which starts without them. Its transform is bound
+// to the compiler Program it was created for, whose checker it may have kept,
+// so an edit that replaces that Program creates the transform again. Any other
 // plugin projects every file again.
 type sourceProjection struct {
   plugin  sourceTransformPlugin
   context PluginContext
   project func(*ast.SourceFile) *ast.SourceFile
+  bound   *shimcompiler.Program
   settled bool
   results map[*ast.SourceFile]*ast.SourceFile
 }
@@ -101,7 +105,7 @@ func (p *Program) projectSources() error {
   }
   files := p.sourceFilesRaw()
   for index, projection := range p.sourceProjections {
-    if !projection.settled {
+    if !projection.settled || projection.bound != p.TSProgram {
       // The projection may read the clean Program's checker. It must not keep
       // a node from it (samchon/ttsc#2161).
       projection.context.program = p
@@ -109,7 +113,7 @@ func (p *Program) projectSources() error {
       if err != nil {
         return err
       }
-      projection.project = project
+      projection.project, projection.bound = project, p.TSProgram
     }
     results := map[*ast.SourceFile]*ast.SourceFile{}
     if projection.project != nil {
