@@ -88,6 +88,13 @@ export namespace RuntimeBuildCache {
       emitDir: string,
       first?: readonly string[],
     ) => string | undefined;
+    /**
+     * Whether a finished build may be kept and restored. Absent, only a build
+     * with status 0 is. An emit-only request also keeps a build that completed
+     * normally with diagnostics, and restores its status and diagnostics
+     * (samchon/ttsc#2159).
+     */
+    storable?: (result: TtscBuildResult) => boolean;
     /** Producer-specific proof, with its original private output root. */
     admit: (result: TtscBuildResult, emitDir: string) => boolean;
     /** Original build operation, including its diagnostic policy. */
@@ -171,6 +178,8 @@ export namespace RuntimeBuildCache {
 
   /** {@link run}, for a run that already waited for another producer. */
   function serve(props: RunRequest, waited: boolean): TtscBuildResult {
+    const storable = (result: TtscBuildResult | undefined): boolean =>
+      result !== undefined && (props.storable?.(result) ?? result.status === 0);
     const report = (
       outcome: string,
       reason?: string,
@@ -457,7 +466,7 @@ export namespace RuntimeBuildCache {
           entry[proof!.field] !== proof!.value ||
           typeof entry.emitDir !== "string" ||
           !path.isAbsolute(entry.emitDir) ||
-          entry.result?.status !== 0
+          !storable(entry.result)
         )
           throw new Error("unproved runtime cache document");
         operation = "input-proof";
@@ -1081,7 +1090,7 @@ export namespace RuntimeBuildCache {
             job[proof.field] !== proof.value ||
             typeof job.emitDir !== "string" ||
             !path.isAbsolute(job.emitDir) ||
-            job.result?.status !== 0
+            !storable(job.result)
           ) {
             // Torn, or left by a format or request this one cannot prove. A
             // directory still being parked has no job yet; its parker reports
@@ -1276,7 +1285,7 @@ export namespace RuntimeBuildCache {
               }),
             );
       const result = props.build();
-      if (result.status !== 0) {
+      if (!storable(result)) {
         report("not-recorded", "producer-failed", key);
         return result;
       }
@@ -1822,7 +1831,13 @@ export namespace RuntimeBuildCache {
       snapshot: string;
       result: TtscBuildResult;
     }>;
-    if (job.format !== PARKED_FORMAT || job.result?.status !== 0)
+    // Only a storable result is parked, and the key names whether the request
+    // was emit-only, so a result that completed normally keeps its key.
+    if (
+      job.format !== PARKED_FORMAT ||
+      (job.result?.status !== 0 &&
+        job.result?.processCompletedNormally !== true)
+    )
       return undefined;
     const proof =
       typeof job.identity === "string"

@@ -70,6 +70,7 @@ export namespace RuntimeBuildInputs {
   ):
     | {
         capture: () => string | undefined;
+        storable: (result: TtscBuildResult) => boolean;
         admit: (result: TtscBuildResult, emitDir: string) => boolean;
         record: (result: TtscBuildResult) => TtscBuildResult;
         identity?: () => string | undefined;
@@ -902,9 +903,18 @@ export namespace RuntimeBuildInputs {
           return refuse("input-snapshot-failed");
         }
       },
+      // A checked build is kept only when it passed. An emit-only build that
+      // completed normally is kept with its status and diagnostics, because
+      // its JavaScript is served whatever they say (samchon/ttsc#2159).
+      storable: (result) =>
+        result.status === 0 ||
+        (options.skipDiagnosticsCheck === true &&
+          result.processCompletedNormally === true),
       admit: (result, emitDir) => {
         if (
-          result.status !== 0 ||
+          (result.status !== 0 &&
+            (options.skipDiagnosticsCheck !== true ||
+              result.processCompletedNormally !== true)) ||
           result.emittedSources === undefined ||
           Object.keys(result.emittedSourceProofFailures ?? {}).length !== 0 ||
           !Object.values(result.emittedSources).every(

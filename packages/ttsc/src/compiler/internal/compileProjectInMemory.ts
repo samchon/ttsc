@@ -108,6 +108,7 @@ export function compileProjectInMemory(options: ITtscCompilerContext): {
         ? {}
         : { compilerObservations: output.compilerObservations }),
       status: res.status ?? 1,
+      processCompletedNormally: res.status !== null && res.signal === null,
       stdout: "",
       stderr: outputText(res.stderr),
     },
