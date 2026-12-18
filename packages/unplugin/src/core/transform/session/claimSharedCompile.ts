@@ -32,8 +32,53 @@ const KEPT_PUBLICATIONS = 4;
  */
 const KEPT_STORE_PUBLICATIONS = 32;
 
-/** Maximum publication bytes retained by the shared store after pruning. */
+/**
+ * Maximum manifest and payload bytes retained by the shared store after
+ * pruning.
+ */
 const KEPT_STORE_BYTES = 256 * 1024 * 1024;
+
+/** Store format: a manifest names each module and map by its content key. */
+const FORMAT = 2;
+
+/** Directory of content-addressed module texts and source maps. */
+const PAYLOADS = "payloads";
+
+/**
+ * Directory of `<publication>.<pid>` markers: the publications a live process
+ * published or adopted, which it may still request.
+ */
+const USES = "uses";
+
+/**
+ * Retention budgets of the store; tests inject smaller ones.
+ *
+ * @evidence contracts/common.md#principled-implementation Both budgets apply only to publications no live process last used, so a budget never makes a running session compile again.
+ * @evidence contracts/common.md#clear-and-simple-design The two fields name the count and byte budgets the prune enforces, and nothing else.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Injected budgets change only how much the store keeps, never what a publication must prove to be adopted.
+ * @evidence contracts/common.md#meaningful-documentation The field comments state which publications each budget counts.
+ * @evidence contracts/portability.md#os-neutral-implementation
+ *   Plain numbers with no path or platform meaning.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms
+ *   SharedCompileStoreLimits only declares a shape; it has no computation at
+ *   runtime.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work
+ *   SharedCompileStoreLimits only declares a shape; it has no work to reuse at
+ *   runtime.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+ *   SharedCompileStoreLimits only declares a shape; the prune that enforces it
+ *   documents retention.
+ */
+export interface SharedCompileStoreLimits {
+  /** Publications kept store-wide besides those a live process uses. */
+  publications: number;
+
+  /** Manifest and payload bytes kept besides those a live process uses. */
+  bytes: number;
+}
+
+/** Stores this process pruned on its first claim. */
+const PRUNED = new Set<string>();
 
 /**
  * Ask the session store for the compile named `identity` and `state`: another
@@ -53,9 +98,9 @@ const KEPT_STORE_BYTES = 256 * 1024 * 1024;
  * best-effort prunes itself: an adoption marks its publication used, and each
  * publication keeps the most recently used ones of its identity within the
  * store's count and byte budgets, and removes locks and partial writes whose
- * writer is gone. A publication larger than the byte budget stays in the
- * compiling worker; it cannot be shared without making persistent storage
- * unbounded.
+ * writer is gone. Module texts and source maps are stored once per content, so
+ * publications of nearby states share their bytes, and the budgets drop only
+ * publications no live process last used.
  *
  * Sharing is only an optimization. An unreadable or unusable publication is
  * ignored and a worker may claim its own compile. An escaping claim error
@@ -134,12 +179,14 @@ const KEPT_STORE_BYTES = 256 * 1024 * 1024;
  *   do not prove inputs; the producer and adopter supply separate stability,
  *   completeness and current-state proofs. Caller adopt=false bypasses lookup
  *   while retaining locking. Repeated claims still reread publication/lock
- *   state; failed or oversized persistence leaves later workers compiling.
+ *   state; failed persistence leaves later workers compiling. Payloads are
+ *   stored once per content, so states sharing module text share its bytes.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   A publication over 256 MiB is not persisted. Each successful publication
- *   best-effort prunes to four files per identity, 32 store-wide and 256 MiB of
- *   publication bytes. Concurrent writes, failed removals or failed pruning
+ *   Each successful publication best-effort prunes to four publications per
+ *   identity, then 32 publications and 256 MiB of manifest and payload bytes
+ *   among those no live process last used. A live process's publications are
+ *   kept so its next claim adopts instead of compiling. Concurrent writes, failed removals or failed pruning
  *   can leave limits exceeded until a later successful prune. Limits do not
  *   bound live locks, partial-write bytes, waiting claims or concurrent IO.
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
@@ -152,22 +199,33 @@ export async function claimSharedCompile(
   store: string,
   identity: string,
   state: string,
-  options:
+  options: (
     | { adopt: false }
     | {
         adopt: true;
         environment: NodeJS.ProcessEnv;
         rejectedPublication?: string;
-      },
+      }
+  ) & { limits?: Partial<SharedCompileStoreLimits> },
 ): Promise<TtscSharedCompileClaim | undefined> {
   const name = `${identity}-${state}`;
   const publication = path.join(store, `${name}.json`);
   const lock = path.join(store, `${name}.lock`);
+  const limits: SharedCompileStoreLimits = {
+    publications: options.limits?.publications ?? KEPT_STORE_PUBLICATIONS,
+    bytes: options.limits?.bytes ?? KEPT_STORE_BYTES,
+  };
   let wait = 20;
   try {
+    // A process's first claim brings the store within its budgets, so the
+    // publications of sessions that ended are released (samchon/ttsc#2143).
+    if (!PRUNED.has(store)) {
+      PRUNED.add(store);
+      await prunePublications(store, limits, undefined).catch(() => undefined);
+    }
     for (;;) {
       if (options.adopt) {
-        const published = await readPublication(publication);
+        const published = await readPublication(store, publication);
         if (
           published !== undefined &&
           published.fingerprint !== options.rejectedPublication &&
@@ -178,7 +236,7 @@ export async function claimSharedCompile(
             options.environment,
           ) === undefined
         ) {
-          await markUsed(publication);
+          await markUsed(store, publication);
           return {
             kind: "adopt",
             publication: published.value,
@@ -188,11 +246,11 @@ export async function claimSharedCompile(
       }
       const token = await acquire(lock);
       if (token !== undefined) {
-        const claim = holdLock(store, identity, publication, lock, token);
+        const claim = holdLock(store, publication, lock, token, limits);
         if (options.adopt) {
           // A holder may have published and released between the read above
           // and the lock.
-          const published = await readPublication(publication);
+          const published = await readPublication(store, publication);
           if (
             published !== undefined &&
             published.fingerprint !== options.rejectedPublication &&
@@ -204,7 +262,7 @@ export async function claimSharedCompile(
             ) === undefined
           ) {
             claim.release();
-            await markUsed(publication);
+            await markUsed(store, publication);
             return {
               kind: "adopt",
               publication: published.value,
@@ -341,10 +399,10 @@ function processGone(pid: number): boolean {
 /** The claim of a worker that holds the lock. */
 function holdLock(
   store: string,
-  identity: string,
   publication: string,
   lock: string,
   token: string,
+  limits: SharedCompileStoreLimits,
 ): Extract<TtscSharedCompileClaim, { kind: "compile" }> {
   // Only while this claim still owns the lock: touching the path after a
   // waiter took it over would keep the successor's lock alive in this holder's
@@ -361,11 +419,10 @@ function holdLock(
     publish: async (value) => {
       const temporary = `${publication}.${process.pid}.${crypto.randomUUID()}.tmp`;
       try {
-        const serialized = JSON.stringify(value);
-        if (Buffer.byteLength(serialized, "utf8") > KEPT_STORE_BYTES) {
-          await prunePublications(store, identity);
-          return;
-        }
+        // Each module text and map is stored once under its content key, so
+        // consecutive states share what did not change and no publication is
+        // too large to share (samchon/ttsc#2143).
+        const serialized = JSON.stringify(await writePayloads(store, value));
         await fs.promises.writeFile(temporary, serialized, "utf8");
         // A holder that lost the lock while it compiled no longer speaks for
         // the store: its successor may already have published a newer answer,
@@ -383,7 +440,8 @@ function holdLock(
           await fs.promises.rm(publication, { force: true });
           await fs.promises.rename(temporary, publication);
         }
-        await prunePublications(store, identity);
+        await markUsed(store, publication);
+        await prunePublications(store, limits, lock);
       } catch {
         await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
       }
@@ -405,47 +463,118 @@ function holdLock(
 }
 
 /**
- * Keep the most recently used publications of `identity` within the store's
- * count and byte budgets, and remove abandoned locks and partial writes.
+ * Keep the four most recently used publications of each identity, and of those
+ * the ones a live process uses and the most recently used others within the
+ * store's count and byte budgets. Remove the payloads no kept manifest names,
+ * unless another worker is publishing, and the locks, partial writes and use
+ * markers of processes that are gone.
  */
 async function prunePublications(
   store: string,
-  identity: string,
+  limits: SharedCompileStoreLimits,
+  ownLock: string | undefined,
 ): Promise<void> {
   const entries = await fs.promises.readdir(store);
+  const live = new Set<string>();
+  const uses = path.join(store, USES);
+  for (const marker of await fs.promises.readdir(uses).catch(() => [])) {
+    const dot = marker.lastIndexOf(".");
+    if (processGone(Number(marker.slice(dot + 1))))
+      await fs.promises
+        .rm(path.join(uses, marker), { force: true })
+        .catch(() => undefined);
+    else live.add(marker.slice(0, dot));
+  }
   const dated = await Promise.all(
     entries
       .filter((entry) => entry.endsWith(".json"))
       .map(async (entry) => {
         const file = path.join(store, entry);
+        const name = entry.slice(0, -".json".length);
         try {
           const stat = await fs.promises.stat(file);
-          return { entry, file, size: stat.size, used: stat.mtimeMs };
+          const manifest: unknown = JSON.parse(
+            await fs.promises.readFile(file, "utf8"),
+          );
+          return {
+            entry,
+            file,
+            live: live.has(name),
+            size: stat.size,
+            used: stat.mtimeMs,
+            keys: payloadKeys(manifest),
+          };
         } catch {
-          return { entry, file, size: 0, used: -1 };
+          return {
+            entry,
+            file,
+            live: false,
+            size: 0,
+            used: -1,
+            keys: undefined,
+          };
         }
       }),
   );
+  // Four states per identity by recency, live or not: a session that moves
+  // through many states of one project keeps only its latest ones.
   dated.sort((left, right) => right.used - left.used);
-  const own = dated.filter(({ entry }) => entry.startsWith(`${identity}-`));
-  const removed = new Set([
-    ...own.slice(KEPT_PUBLICATIONS).map(({ file }) => file),
-    ...dated.slice(KEPT_STORE_PUBLICATIONS).map(({ file }) => file),
-  ]);
+  const removed = new Set<string>();
+  const states = new Map<string, number>();
+  for (const manifest of dated) {
+    const owner = manifest.entry.slice(0, manifest.entry.indexOf("-"));
+    const count = states.get(owner) ?? 0;
+    states.set(owner, count + 1);
+    if (manifest.keys === undefined || count >= KEPT_PUBLICATIONS)
+      removed.add(manifest.file);
+  }
+  // The rest within the store's budgets, after what live processes use.
+  dated.sort(
+    (left, right) =>
+      Number(right.live) - Number(left.live) || right.used - left.used,
+  );
+  const sizes = new Map<string, number>();
+  const sizeOf = async (key: string): Promise<number> => {
+    let size = sizes.get(key);
+    if (size === undefined) {
+      size = await fs.promises
+        .stat(path.join(store, PAYLOADS, key))
+        .then((stat) => stat.size)
+        .catch(() => 0);
+      sizes.set(key, size);
+    }
+    return size;
+  };
+  const kept = new Set<string>();
   let keptBytes = 0;
-  for (const { file, size } of dated) {
-    if (removed.has(file)) continue;
-    if (size > KEPT_STORE_BYTES - keptBytes) removed.add(file);
-    else keptBytes += size;
+  let keptCount = 0;
+  for (const manifest of dated) {
+    if (removed.has(manifest.file)) continue;
+    let added = manifest.size;
+    for (const key of manifest.keys ?? [])
+      if (!kept.has(key)) added += await sizeOf(key);
+    if (
+      !manifest.live &&
+      (keptCount >= limits.publications || added > limits.bytes - keptBytes)
+    ) {
+      removed.add(manifest.file);
+      continue;
+    }
+    for (const key of manifest.keys ?? []) kept.add(key);
+    keptBytes += added;
+    if (!manifest.live) keptCount++;
   }
   for (const file of removed) {
     await fs.promises.rm(file, { force: true }).catch(() => undefined);
   }
+  let publishing = false;
   for (const entry of entries) {
     const file = path.join(store, entry);
     const stale = entry.endsWith(".lock") ? await abandoned(file) : undefined;
     if (stale !== undefined) {
       await reclaim(file, stale);
+    } else if (entry.endsWith(".lock") && file !== ownLock) {
+      publishing = true;
     } else if (
       entry.endsWith(".tmp") &&
       // A partial write outlives only a writer that died before renaming it,
@@ -466,19 +595,130 @@ async function prunePublications(
         .catch(() => undefined);
     }
   }
+  // Another holder may have written payloads its manifest does not name yet.
+  if (publishing) return;
+  const payloads = path.join(store, PAYLOADS);
+  for (const entry of await fs.promises.readdir(payloads).catch(() => [])) {
+    if (
+      entry.endsWith(".tmp")
+        ? !processGone(Number(entry.split(".").at(-3)))
+        : kept.has(entry)
+    )
+      continue;
+    await fs.promises
+      .rm(path.join(payloads, entry), { force: true })
+      .catch(() => undefined);
+  }
+}
+
+/** The content keys a manifest names, or undefined when it is not one. */
+function payloadKeys(manifest: unknown): string[] | undefined {
+  if (
+    !isPublicationRecord(manifest) ||
+    manifest.format !== FORMAT ||
+    !isPublicationRecord(manifest.result)
+  )
+    return undefined;
+  const keys: string[] = [];
+  for (const field of ["typescript", "sourceMaps"] as const) {
+    const section = manifest.result[field];
+    if (section === undefined) continue;
+    if (!isPublicationRecord(section)) return undefined;
+    for (const key of Object.values(section)) {
+      if (typeof key !== "string" || !CONTENT_KEY.test(key)) return undefined;
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+const CONTENT_KEY = /^[0-9a-f]{64}$/;
+
+/** Whether `file` holds the payload whose sha256 is `key`. */
+async function holdsPayload(file: string, key: string): Promise<boolean> {
+  const stored = await fs.promises.readFile(file).catch(() => undefined);
+  return (
+    stored !== undefined &&
+    crypto.createHash("sha256").update(stored).digest("hex") === key
+  );
+}
+
+/**
+ * Store each module text and source map of `value` under its content key and
+ * return the manifest that names them. A stored payload that still matches its
+ * key is kept; an altered one is replaced.
+ */
+async function writePayloads(
+  store: string,
+  value: TtscSharedCompilePublication,
+): Promise<Record<string, unknown>> {
+  const result = value.result;
+  if (result.type === "exception") return { format: FORMAT, ...value };
+  const directory = path.join(store, PAYLOADS);
+  await fs.promises.mkdir(directory, { recursive: true });
+  const write = async (text: string): Promise<string> => {
+    const key = crypto.createHash("sha256").update(text).digest("hex");
+    const target = path.join(directory, key);
+    // A payload already stored is kept only while its bytes match its key.
+    if (await holdsPayload(target, key)) return key;
+    const temporary = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.promises.writeFile(temporary, text, "utf8");
+      await fs.promises.rename(temporary, target).catch(async (error) => {
+        // Windows refuses to replace a payload another worker holds open; the
+        // payload it holds is trusted only when it matches its key.
+        if (!(await holdsPayload(target, key))) throw error;
+      });
+    } finally {
+      await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+    }
+    return key;
+  };
+  const typescript: Record<string, string> = {};
+  // One module at a time: a spilled text is read only while it is written.
+  for (const file of Object.keys(result.typescript))
+    typescript[file] = await write(result.typescript[file]!);
+  const sourceMaps: Record<string, string> = {};
+  for (const [file, map] of Object.entries(result.sourceMaps ?? {}))
+    sourceMaps[file] = await write(JSON.stringify(map));
+  return {
+    format: FORMAT,
+    ...value,
+    result: {
+      ...result,
+      typescript,
+      ...(result.sourceMaps === undefined ? {} : { sourceMaps }),
+    },
+  };
 }
 
 /**
  * Mark a publication used, so the store keeps the ones its processes still
- * adopt. Best effort: an unmarked publication is only pruned sooner.
+ * adopt: its time orders the others, and this process's marker keeps it while
+ * the process lives. Best effort: an unmarked publication is only pruned
+ * sooner.
  */
-async function markUsed(file: string): Promise<void> {
+async function markUsed(store: string, file: string): Promise<void> {
   const now = new Date();
   await fs.promises.utimes(file, now, now).catch(() => undefined);
+  const uses = path.join(store, USES);
+  await fs.promises
+    .mkdir(uses, { recursive: true })
+    .then(() =>
+      fs.promises.writeFile(
+        path.join(uses, `${path.basename(file, ".json")}.${process.pid}`),
+        "",
+      ),
+    )
+    .catch(() => undefined);
 }
 
-/** Read a publication, or `undefined` when it is absent or unusable. */
+/**
+ * Read a publication and the payloads its manifest names, or `undefined` when
+ * any is absent, altered or unusable.
+ */
 async function readPublication(
+  store: string,
   file: string,
 ): Promise<
   { value: TtscSharedCompilePublication; fingerprint: string } | undefined
@@ -490,7 +730,10 @@ async function readPublication(
     return undefined;
   }
   try {
-    const value: unknown = JSON.parse(bytes.toString("utf8"));
+    const value: unknown = await resolvePayloads(
+      store,
+      JSON.parse(bytes.toString("utf8")),
+    );
     // A compile that ended in diagnostics is published like one that
     // succeeded (samchon/ttsc#1458); an exception never is.
     if (
@@ -517,6 +760,42 @@ async function readPublication(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Replace each content key of a manifest with the payload it names, verified
+ * against the key; undefined when the manifest is not one or a payload is
+ * missing or altered.
+ */
+async function resolvePayloads(
+  store: string,
+  manifest: unknown,
+): Promise<unknown> {
+  if (payloadKeys(manifest) === undefined) return undefined;
+  const { format: _format, ...value } = manifest as Record<string, unknown>;
+  const result = value.result as Record<string, unknown>;
+  if (result.type === "exception") return value;
+  const read = async (key: string): Promise<string> => {
+    const bytes = await fs.promises.readFile(path.join(store, PAYLOADS, key));
+    if (crypto.createHash("sha256").update(bytes).digest("hex") !== key)
+      throw new Error("altered shared compile payload");
+    return bytes.toString("utf8");
+  };
+  const typescript: Record<string, string> = {};
+  for (const [file, key] of Object.entries(
+    result.typescript as Record<string, string>,
+  ))
+    typescript[file] = await read(key);
+  const resolved: Record<string, unknown> = { ...result, typescript };
+  if (result.sourceMaps !== undefined) {
+    const sourceMaps: Record<string, unknown> = {};
+    for (const [file, key] of Object.entries(
+      result.sourceMaps as Record<string, string>,
+    ))
+      sourceMaps[file] = JSON.parse(await read(key));
+    resolved.sourceMaps = sourceMaps;
+  }
+  return { ...value, result: resolved };
 }
 
 /** Persisted dictionary values must not be arrays or null. */
