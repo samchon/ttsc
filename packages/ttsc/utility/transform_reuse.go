@@ -96,7 +96,7 @@ type transformDelta struct {
 // The printer is a function of the tree, so a tree that was printed before, one
 // a source projection kept included, needs no print; any other output is left
 // out when its digest is the held one (samchon/ttsc#2162).
-func (run *transformRun) printSource(prog *driver.Program, key string, file *shimast.SourceFile) (text string, sourceMap json.RawMessage, publish bool) {
+func (run *transformRun) printSource(prog *driver.Program, key string, file *shimast.SourceFile, sourceOnly bool) (text string, sourceMap json.RawMessage, publish bool) {
   var held printedSource
   known := false
   if run != nil && run.base != nil {
@@ -105,7 +105,11 @@ func (run *transformRun) printSource(prog *driver.Program, key string, file *shi
       return "", nil, false
     }
   }
-  text, sourceMap = printTransformedSource(prog, file)
+  if sourceOnly {
+    text = file.Text()
+  } else {
+    text, sourceMap = printTransformedSource(prog, file)
+  }
   if run == nil {
     return text, sourceMap, true
   }

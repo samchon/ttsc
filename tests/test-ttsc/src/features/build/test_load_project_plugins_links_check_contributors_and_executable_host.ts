@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -16,7 +17,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Build a self-contained Go check module (with a contributor package), a linked
  *    transform, and an executable transform host (with and without
  *    `preservesCheckSources`).
- * 2. Load check + contributor + linked transform and run the shared native check,
+ * 2. Transform two source versions with the check alone. Its adapter must run
+ *    twice in one process and preserve each original source verbatim.
+ *    Load check + contributor + linked transform and run the shared native check,
  *    asserting both the check adapter and its contributor ran in one binary and
  *    a warm reload reuses the cache.
  * 3. Load check + contributor + executable transform host declaring
@@ -30,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Check contributors with a linked transform, check contributors with an opted-in executable host, standalone fallback when skipStandaloneCheck declines, and a legacy executable host without preservesCheckSources cover all four loader paths.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary fixture project and isolated plugin cache directory without touching repository packages.
  */
-export function test_load_project_plugins_links_check_contributors_and_executable_host(): void {
+export async function test_load_project_plugins_links_check_contributors_and_executable_host(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.createProject({
       "tsconfig.json": JSON.stringify({
@@ -78,6 +81,8 @@ export function test_load_project_plugins_links_check_contributors_and_executabl
         "",
         "import (",
         '  "strings"',
+        '  "os"',
+        '  "strconv"',
         '  "example.com/sharedcheckprobe/registry"',
         '  "github.com/samchon/ttsc/packages/ttsc/driver"',
         ")",
@@ -87,6 +92,12 @@ export function test_load_project_plugins_links_check_contributors_and_executabl
         "type probeCheck struct{}",
         "",
         "func (probeCheck) CheckDiagnostics(_ *driver.Program, _ driver.PluginContext) []driver.Diagnostic {",
+        '  if name := os.Getenv("PROBE_PIDS"); name != "" {',
+        "    f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)",
+        "    if err != nil { panic(err) }",
+        "    defer f.Close()",
+        '    f.WriteString(strconv.Itoa(os.Getpid())+"\\n")',
+        "  }",
         "  return []driver.Diagnostic{{",
         "    Severity: driver.SeverityWarning,",
         '    Message:  "linked-check:" + strings.Join(registry.Names, ","),',
@@ -247,6 +258,37 @@ export function test_load_project_plugins_links_check_contributors_and_executabl
     plugins: false,
     binary: process.execPath,
   });
+
+  const { TtscCompiler } =
+    require("./lib/TtscCompiler.js") as typeof import("../../../../../packages/ttsc/src/TtscCompiler");
+  fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
+  fs.symlinkSync(
+    fs.realpathSync.native(
+      path.join(TestProject.WORKSPACE_ROOT, "node_modules", "typescript"),
+    ),
+    path.join(root, "node_modules", "typescript"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const pids = path.join(root, "check-pids");
+  const compiler = new TtscCompiler({
+    cwd: root,
+    cacheDir,
+    tsconfig: path.join(root, "tsconfig.json"),
+    plugins: [{ transform: "./plugins/check.cjs" }],
+    env: { PROBE_PIDS: pids },
+  });
+  const file = path.join(root, "src/index.ts");
+  for (const value of [42, 43]) {
+    const source = `export   const answer = ${value}; // retained\n`;
+    fs.writeFileSync(file, source);
+    const answer = await compiler.transformAsync();
+    assert.equal(answer.type, "success", JSON.stringify(answer).slice(0, 500));
+    if (answer.type === "success")
+      assert.equal(answer.typescript["src/index.ts"], source);
+  }
+  const checks = fs.readFileSync(pids, "utf8").trim().split(/\r?\n/);
+  assert.equal(checks.length, 2);
+  assert.equal(new Set(checks).size, 1);
 
   // Case 1: Check plugin WITH contributor + linked transform -> 1 shared utility binary.
   const utilityLoad = load(

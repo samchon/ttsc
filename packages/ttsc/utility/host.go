@@ -25,6 +25,7 @@ type hostOptions struct {
   cwd            string
   emit           bool
   noEmit         bool
+  sourceOnly     bool
   outDir         string
   pluginsJSON    string
   quiet          bool
@@ -470,7 +471,7 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       out.SourceMaps = map[string]json.RawMessage{}
       for _, file := range prog.SourceFiles() {
         key := apiOutputKey(opts.cwd, string(file.FileName()))
-        text, sourceMap, publish := run.printSource(prog, key, file)
+        text, sourceMap, publish := run.printSource(prog, key, file, opts.sourceOnly)
         if !publish {
           continue
         }
@@ -571,6 +572,10 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
   singleThreaded := fs.Bool("singleThreaded", false, "run TypeScript-Go single-threaded")
   checkers := fs.Int("checkers", 0, "type-checker pool size (0 = TypeScript-Go default)")
   tsgoArgsRaw := fs.String("tsgo-args", "", "JSON array of forwarded tsgo CLI flags")
+  sourceOnly := false
+  if command == "transform" {
+    fs.BoolVar(&sourceOnly, "source-only", false, "return source text from a check-only host")
+  }
   provenanceJSON := ""
   checkObservationsJSON := ""
   emitObservationsJSON := ""
@@ -632,6 +637,7 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
     cwd:                   filepath.Clean(resolvedCwd),
     emit:                  *emit,
     noEmit:                *noEmit,
+    sourceOnly:            sourceOnly,
     outDir:                *outDir,
     pluginsJSON:           *pluginsJSON,
     quiet:                 *quiet,
@@ -744,6 +750,10 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
   entries, err := parsePluginEntries(opts.pluginsJSON)
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
+    return nil, nil, nil, false
+  }
+  if opts.sourceOnly && (len(entries) != 1 || entries[0].Stage != "check") {
+    fmt.Fprintln(opts.stderr, "ttsc utility: source-only requires one check adapter")
     return nil, nil, nil, false
   }
   if !opts.residentTransform {

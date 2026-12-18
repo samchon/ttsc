@@ -48,8 +48,9 @@ import { spawnNative } from "./spawnNative";
  * Transform a project and capture TypeScript source output in memory.
  *
  * Without plugins the native compiler returns the original TypeScript sources.
- * Transform workers can reuse its resident Program. Direct calls and unavailable
- * hosts use the same source response through `api-transform`. With plugins:
+ * Transform workers can reuse its resident Program. Direct calls and
+ * unavailable hosts use the same source response through `api-transform`. With
+ * plugins:
  *
  * 1. Check-stage plugins run first and stop on a nonzero accumulated status. A
  *    linked check instead runs on the transform host's Program before the
@@ -164,6 +165,7 @@ export function transformProjectInMemory(
     env: inheritedSidecarEnv(options.env, options.binary),
     pluginConfigDir: options.pluginConfigDir,
     projectRoot: options.projectRoot,
+    sourceTransform: resident !== undefined,
     skipStandaloneCheck: (plugins) =>
       selectLinkedTransformCheck(plugins) !== undefined,
     tsconfig: options.tsconfig,
@@ -496,7 +498,7 @@ function transformProjectWithPlugins(
       typescript: {},
     };
   }
-  if (transformers.length === 0) {
+  if (transformers.length === 0 && linkedCheck === undefined) {
     const transformed = transformProjectWithNativeHost(
       options,
       project,
@@ -538,7 +540,7 @@ function transformProjectWithPlugins(
   }
   if (multipleExecutables)
     assertSharedHostCompatibility(transformers, "source-to-source");
-  const plugin = executable ?? transformers[0]!;
+  const plugin = executable ?? transformers[0] ?? linkedCheck!;
   const transformOptions =
     linkedCheck === undefined
       ? options
@@ -563,7 +565,16 @@ function transformProjectWithPlugins(
   );
   const res = runNativeTransform(
     plugin,
-    createNativeArgs("transform", project, manifest.argv, plugin, configOrigin),
+    [
+      ...createNativeArgs(
+        "transform",
+        project,
+        manifest.argv,
+        plugin,
+        configOrigin,
+      ),
+      ...(transformers.length === 0 ? ["--source-only", "--noEmit"] : []),
+    ],
     project,
     nativePluginEnv(
       transformOptions,
@@ -998,8 +1009,7 @@ function partitionNativePlugins(
 function selectLinkedTransformCheck(
   nativePlugins: readonly ITtscLoadedNativePlugin[],
 ): ITtscLoadedNativePlugin | undefined {
-  const { checks, executable, transformers } =
-    partitionNativePlugins(nativePlugins);
-  if (transformers.length === 0 || executable !== undefined) return undefined;
+  const { checks, executable } = partitionNativePlugins(nativePlugins);
+  if (executable !== undefined) return undefined;
   return checks.find((plugin) => plugin.linkedCheck);
 }

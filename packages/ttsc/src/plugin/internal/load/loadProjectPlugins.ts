@@ -161,6 +161,9 @@ export function loadProjectPlugins(options: {
   /** Resolve an owner's source registrations for one shared emit host. */
   workspaceOwner?: boolean;
 
+  /** A transform worker can run a lone check adapter in the source host. */
+  sourceTransform?: boolean;
+
   /**
    * Only a caller dispatching the linked adapter may omit its standalone
    * binary.
@@ -876,7 +879,8 @@ export namespace loadProjectPlugins {
       (transformHosts.length === 0 && linkedContributors.length !== 0);
     const sharedCheck =
       !options.workspaceOwner &&
-      hasTransform &&
+      (hasTransform ||
+        (options.sourceTransform === true && transformHosts.length === 0)) &&
       checks.length === 1 &&
       checks[0]!.linkedCheckSource !== undefined &&
       records.every(
@@ -957,7 +961,7 @@ export namespace loadProjectPlugins {
     // a second executable host can select a genuinely different Go context.
     const admittedExecutables = new Set<string>();
     const utility =
-      transformHosts.length === 0 && linkedContributors.length !== 0
+      transformHosts.length === 0 && sharedLinkedContributors.length !== 0
         ? {
             source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
             label: "linked-plugin-host",
@@ -1193,7 +1197,7 @@ export namespace loadProjectPlugins {
         );
       }
       const fallbackDriverHost =
-        transformHosts.length === 0 && linkedContributors.length !== 0
+        transformHosts.length === 0 && sharedLinkedContributors.length !== 0
           ? link(sharedLinkedContributors)
           : undefined;
       const selectedTransformHost =
@@ -1204,7 +1208,9 @@ export namespace loadProjectPlugins {
       const selected = records.map((record) => {
         const describeRecord = describe(
           record,
-          record.kind === "linked" && fallbackDriverHost !== undefined,
+          (record.kind === "linked" ||
+            (record === sharedCheck && !hasTransform)) &&
+            fallbackDriverHost !== undefined,
         );
         const executable = () => {
           const binary =
