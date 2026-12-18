@@ -150,6 +150,27 @@ func transformServeStderrFrame(nonce string) string {
 // @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. Other loads retain parsed-file and diagnostic lending under the driver's and upstream's proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
+  return runTransformServe(in, out, errOut, args, nil)
+}
+
+type sourceResponse func(*driver.Program, []driver.Diagnostic, string, ...*driver.TransformGraph) int
+
+// RunSourceTransformServe answers the built-in compiler's api-transform calls.
+// The CLI writes its usual source envelope to the same streams as the server.
+//
+// @evidence contracts/common.md#principled-implementation The CLI response reads the actual Program and recovery graph under its no-emit policy.
+// @evidence contracts/common.md#clear-and-simple-design One server owns framing, sessions and cleanup for both source and plugin transforms.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Source text comes from the CLI writer without a printer or plugin substitution.
+// @evidence contracts/common.md#meaningful-documentation The stream requirement and source envelope distinguish this server from the linked transform.
+// @evidence contracts/portability.md#os-neutral-implementation The resident server resolves native working directories and frames responses on the supplied streams.
+// @evidence contracts/performance.md#efficient-algorithms Each request writes the complete source envelope and checks files through upstream incremental diagnostics.
+// @evidence contracts/performance.md#reuse-equivalent-work The session advances only with a matching generation and complete change evidence. Otherwise the loader checks lending eligibility.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The server closes displaced Programs, releases requested projects and closes the remaining sessions at EOF.
+func RunSourceTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse) int {
+  return runTransformServe(in, out, errOut, args, write)
+}
+
+func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse) int {
   if len(args) != 0 {
     fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
     return 2
@@ -160,6 +181,7 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
     return 2
   }
   state := &transformServeState{
+    source:    write,
     committed: make(map[string]*driver.Program),
     directory: directory,
     current:   directory,
@@ -193,6 +215,7 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
 
 // transformServeState holds the Programs the next requests borrow from.
 type transformServeState struct {
+  source sourceResponse
   // committed is each project's last generation's Program, kept only when it
   // can lend.
   committed map[string]*driver.Program
@@ -269,7 +292,9 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
   // The generated client carries this manifest once in --plugins-json.
   // Keep it visible to every hook, including those run after loading.
   opts.residentTransform = true
-  defer setLinkedPluginManifest(opts.pluginsJSON)()
+  if s.source == nil {
+    defer setLinkedPluginManifest(opts.pluginsJSON)()
+  }
   defer setSnapshotPublish(request.PublishSnapshot)()
   project := request.Project
   if project != "" {
@@ -304,7 +329,35 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
   opts.run = run
   overlay := driver.NewOverlayFS(driver.DefaultFS())
   opts.fs = overlay
-  status, prog := transformProject(opts)
+  var status int
+  var prog *driver.Program
+  if s.source == nil {
+    status, prog = transformProject(opts)
+  } else {
+    prog = run.program
+    var diagnostics []driver.Diagnostic
+    var recovery *driver.TransformGraph
+    if prog == nil {
+      var err error
+      prog, diagnostics, err = driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
+        ForceNoEmit:            true,
+        SemanticConfigPath:     os.Getenv(driver.SemanticConfigPathEnv),
+        SingleThreaded:         opts.singleThreaded,
+        Checkers:               opts.checkers,
+        TsgoArgs:               opts.tsgoArgs,
+        OnFailureInputs:        func(graph *driver.TransformGraph) { recovery = graph },
+        FS:                     overlay,
+        IncrementalDiagnostics: true,
+        LendFrom:               opts.lendFrom,
+        ParsedFiles:            opts.parsedFiles,
+      })
+      if err != nil {
+        fmt.Fprintf(errOut, "ttsc api-transform: %v\n", err)
+        return 2, "", &run.telemetry
+      }
+    }
+    status = s.source(prog, diagnostics, opts.cwd, recovery)
+  }
   if prog == nil {
     return status, "", &run.telemetry
   }

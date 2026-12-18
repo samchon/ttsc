@@ -47,9 +47,9 @@ import { spawnNative } from "./spawnNative";
 /**
  * Transform a project and capture TypeScript source output in memory.
  *
- * When no plugins are configured the native path spawns the native ttsc
- * compiler host (`cmd/ttsc api-transform`) which returns a JSON map of
- * transformed TypeScript sources. When plugins are present:
+ * Without plugins the native compiler returns the original TypeScript sources.
+ * Transform workers can reuse its resident Program. Direct calls and unavailable
+ * hosts use the same source response through `api-transform`. With plugins:
  *
  * 1. Check-stage plugins run first and stop on a nonzero accumulated status. A
  *    linked check instead runs on the transform host's Program before the
@@ -206,7 +206,13 @@ function transformWithSnapshot(
     };
   }
   const { nativeHostInputs, compilerLine, ...transformed } =
-    transformProjectWithNativeHost(options, loaded.project, loaded);
+    transformProjectWithNativeHost(
+      options,
+      loaded.project,
+      resident,
+      loaded.identities,
+      loaded,
+    );
   return {
     ...transformed,
     // The built-in host runs no plugin code in its Program, so the compiler
@@ -259,6 +265,8 @@ function discoveryManifestProjections(
 function transformProjectWithNativeHost(
   options: ITtscCompilerContext,
   project: ITtscParsedProjectConfig,
+  resident: ResidentTransformChannel.IEnd | undefined,
+  identities: PluginContentIdentities.Store | undefined,
   baseline?: {
     hostInputHashes: Readonly<Record<string, string | null>>;
     hostInputRealpaths: Readonly<Record<string, string | null>>;
@@ -329,19 +337,32 @@ function transformProjectWithNativeHost(
     line,
     packageRoot: packageRootDir(),
   });
-  const res = spawnNative(
-    binary,
-    ["api-transform", "--cwd", project.root, "--tsconfig", project.path],
-    {
+  const args = ["--cwd", project.root, "--tsconfig", project.path];
+  const environment = SidecarEnvironment.merge(env, { [BATCH_ENV]: "1" });
+  // A custom compiler need not implement the resident source protocol.
+  const answer =
+    resident === undefined ||
+    SourcePluginWorkspace.compilerSourceDeclaration(env) !== undefined
+      ? undefined
+      : ResidentTransformChannel.call(
+          resident,
+          {
+            binary,
+            args,
+            cwd: project.root,
+            env: environment,
+            publishSnapshot: false,
+          },
+          identities,
+        );
+  const res =
+    answer ??
+    spawnNative(binary, ["api-transform", ...args], {
       additionalProjectRoots: [path.dirname(project.path)],
       cwd: project.root,
-      // The built-in host is the last stage (samchon/ttsc#2165).
-      env: CompilationSnapshot.lastStage(
-        SidecarEnvironment.merge(env, { [BATCH_ENV]: "1" }),
-      ),
-    },
-  );
-  if (res.error) {
+      env: CompilationSnapshot.lastStage(environment),
+    });
+  if ("error" in res && res.error) {
     throw new Error(
       `ttsc: failed to spawn native compiler host ${binary}: ${res.error.message}`,
     );
@@ -476,7 +497,12 @@ function transformProjectWithPlugins(
     };
   }
   if (transformers.length === 0) {
-    const transformed = transformProjectWithNativeHost(options, project);
+    const transformed = transformProjectWithNativeHost(
+      options,
+      project,
+      resident,
+      loaded.identities,
+    );
     const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
       checkProof,
       transformed,
