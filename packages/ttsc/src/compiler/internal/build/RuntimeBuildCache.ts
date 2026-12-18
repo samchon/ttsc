@@ -89,6 +89,21 @@ export namespace RuntimeBuildCache {
       first?: readonly string[],
     ) => string | undefined;
     /**
+     * Largest document, outputs included, that is published, in bytes. A larger
+     * build is not published but can still be parked. Defaults to 128 MiB;
+     * tests inject a smaller one.
+     */
+    maxBytes?: number;
+    /**
+     * Told each publication decision and how many output bodies it read before
+     * it, for a caller that measures the store's work.
+     */
+    onDecision?: (decision: {
+      outcome: string;
+      reason?: string;
+      outputReads: number;
+    }) => void;
+    /**
      * Whether a finished build may be kept and restored. Absent, only a build
      * with status 0 is. An emit-only request also keeps a build that completed
      * normally with diagnostics, and restores its status and diagnostics
@@ -180,6 +195,9 @@ export namespace RuntimeBuildCache {
   function serve(props: RunRequest, waited: boolean): TtscBuildResult {
     const storable = (result: TtscBuildResult | undefined): boolean =>
       result !== undefined && (props.storable?.(result) ?? result.status === 0);
+    const maxBytes = props.maxBytes ?? MAX_BYTES;
+    // Output bodies the current publication has read, for onDecision.
+    let outputReads = 0;
     const report = (
       outcome: string,
       reason?: string,
@@ -187,7 +205,7 @@ export namespace RuntimeBuildCache {
       outputs?: number,
       materialized?: number,
       detail?: string,
-    ) =>
+    ) => {
       RuntimeBuildExplanation.report({
         outcome,
         reason,
@@ -197,6 +215,8 @@ export namespace RuntimeBuildCache {
         materialized,
         detail,
       });
+      props.onDecision?.({ outcome, reason, outputReads });
+    };
     if (props.directory === undefined) {
       report("bypassed", "persistence-disabled");
       return props.build();
@@ -445,7 +465,7 @@ export namespace RuntimeBuildCache {
         if (props.canChange?.(directory) === false) return "missing";
         const stat = fs.lstatSync(file);
         operation = "document-validation";
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES)
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
           throw new Error("unusable runtime cache document");
         const text = fs.readFileSync(file, "utf8");
         const headerEnd = text.indexOf("\n");
@@ -562,7 +582,8 @@ export namespace RuntimeBuildCache {
         parallel?: boolean;
         markerProofs?: RuntimeProjectMarker.Proofs;
       } = {},
-    ): Generator<void | Promise<unknown>, boolean> {
+    ): Generator<void | Promise<unknown>, boolean | "oversized"> {
+      outputReads = 0;
       const result = yield* record(fresh);
       options.onRecorded?.(result);
       // The document is named by the values of exactly the variables this
@@ -588,6 +609,7 @@ export namespace RuntimeBuildCache {
       }
       yield;
       const names: string[] = [];
+      let outputBytes = 0;
       const pending = [outputs];
       while (pending.length !== 0) {
         const current = pending.pop()!;
@@ -607,9 +629,48 @@ export namespace RuntimeBuildCache {
           const target = path.join(current, child.name);
           if (child.isSymbolicLink()) throw new Error("aliased runtime output");
           if (child.isDirectory()) pending.push(target);
-          else if (child.isFile()) names.push(target);
-          else throw new Error("nonordinary runtime output");
+          else if (child.isFile()) {
+            names.push(target);
+            outputBytes += fs.lstatSync(target).size;
+          } else throw new Error("nonordinary runtime output");
         }
+      }
+      if (names.length === 0) {
+        report("not-recorded", "no-emitted-outputs", key);
+        return false;
+      }
+      // The compiler's emitted-file listing repeats outputs the provenance and
+      // the bundle already name, and nothing that restores a build reads it,
+      // so the record does not carry every output path a second time.
+      const { emittedFiles: _listed, ...recorded } = result;
+      const payload = JSON.stringify({
+        [proof!.field]: proof!.value,
+        emitDir,
+        result: recorded,
+      });
+      const hash = digest(payload);
+      // The header line carries the format and the payload's hash, so a lookup
+      // hashes the payload's exact text and parses it once, rather than
+      // parsing it as an escaped string first.
+      const text = `${JSON.stringify({ format: FORMAT, hash })}\n${payload}`;
+      // The sizes decide before any body is read. A build over the limit is
+      // not published, but parking it has no limit, so the caller can still
+      // park it for the next run (samchon/ttsc#2153). The index adds a path
+      // and a hash per output to the bodies.
+      if (outputBytes > maxBytes) {
+        report("not-recorded", "output-byte-limit", key);
+        return "oversized";
+      }
+      if (
+        Buffer.byteLength(text) > maxBytes ||
+        names.reduce(
+          (sum, name) =>
+            sum + Buffer.byteLength(path.relative(outputs, name)) + 128,
+          outputBytes,
+        ) > maxBytes
+      ) {
+        report("not-recorded", "document-byte-limit", key);
+        return "oversized";
       }
       // Reading thousands of outputs is the longest part of a publication.
       // A run that publishes while its program executes reads them eight at a
@@ -631,6 +692,7 @@ export namespace RuntimeBuildCache {
                     path.relative(outputs, names[index]!),
                     await fs.promises.readFile(names[index]!),
                   ];
+                  outputReads++;
                 } catch (error) {
                   failure ??= error;
                 }
@@ -645,47 +707,14 @@ export namespace RuntimeBuildCache {
             path.relative(outputs, names[index]!),
             fs.readFileSync(names[index]!),
           ];
+          outputReads++;
           if ((index + 1) % 256 === 0) yield;
         }
-      const outputBytes = files.reduce(
-        (sum, [, bytes]) => sum + bytes.length,
-        0,
-      );
-      if (outputBytes > MAX_BYTES) {
-        report("not-recorded", "output-byte-limit", key);
-        return false;
-      }
-      if (files.length === 0) {
-        report("not-recorded", "no-emitted-outputs", key);
-        return false;
-      }
-      // The compiler's emitted-file listing repeats outputs the provenance and
-      // the bundle already name, and nothing that restores a build reads it,
-      // so the record does not carry every output path a second time.
-      const { emittedFiles: _listed, ...recorded } = result;
-      const payload = JSON.stringify({
-        [proof!.field]: proof!.value,
-        emitDir,
-        result: recorded,
-      });
-      const hash = digest(payload);
-      // The header line carries the format and the payload's hash, so a lookup
-      // hashes the payload's exact text and parses it once, rather than
-      // parsing it as an escaped string first.
-      const text = `${JSON.stringify({ format: FORMAT, hash })}\n${payload}`;
-      // The index adds a path and a hash per output to the bodies.
+      // A body that changed since the walk is not published under its size.
       if (
-        Buffer.byteLength(text) > MAX_BYTES ||
-        outputBytes +
-          files.reduce(
-            (sum, [name]) => sum + Buffer.byteLength(name) + 128,
-            0,
-          ) >
-          MAX_BYTES
-      ) {
-        report("not-recorded", "document-byte-limit", key);
-        return false;
-      }
+        files.reduce((sum, [, bytes]) => sum + bytes.length, 0) !== outputBytes
+      )
+        throw new Error("runtime output changed during publication");
       yield;
       if (props.canChange !== undefined)
         for (const [name, bytes] of files) {
@@ -745,12 +774,12 @@ export namespace RuntimeBuildCache {
      */
     const finish = (
       result: TtscBuildResult,
-      steps: Generator<void | Promise<unknown>, boolean>,
+      steps: Generator<void | Promise<unknown>, boolean | "oversized">,
     ): boolean => {
       try {
         for (;;) {
           const next = steps.next();
-          if (next.done === true) return next.value;
+          if (next.done === true) return next.value === true;
         }
       } catch {
         report(
@@ -804,6 +833,9 @@ export namespace RuntimeBuildCache {
         markerProofs,
       });
       let settled = false;
+      // Refused for its size only: finished stepping, but still parked when
+      // the program ends (samchon/ttsc#2153).
+      let parkable = false;
       // A publishing park-in process leaves the build to its run owner until
       // it is stored, and then takes that back (`withdraw`).
       const publishing =
@@ -811,10 +843,11 @@ export namespace RuntimeBuildCache {
       let withdraw: (() => void) | undefined;
       const pending: Publication = {
         step: () => {
-          if (settled) return true;
+          if (settled || parkable) return true;
           try {
             const next = steps.next();
             if (next.done === true) {
+              if (next.value === "oversized") return (parkable = true);
               if (next.value === true) withdraw?.();
               if (
                 next.value === true &&
