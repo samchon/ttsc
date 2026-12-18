@@ -770,8 +770,15 @@ export namespace BuildExecution {
       checked.status === 0 &&
       checked.typeScriptDiagnosticsReported === true &&
       checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
+    // The snapshot emit is the runtime lane (`forceEmitProvenance`). It takes
+    // the same passed check as the transform and ordinary lanes, or a lint
+    // host's complete report is followed by a second semantic check of every
+    // file (samchon/ttsc#2155).
+    const reportedOptions = reported
+      ? { ...buildOptions, programChecked: true }
+      : buildOptions;
     const compiled = yield* workspaceEmit(
-      reported ? { ...buildOptions, programChecked: true } : buildOptions,
+      reportedOptions,
       execution,
       compilers,
       timing,
@@ -800,7 +807,7 @@ export namespace BuildExecution {
     ) {
       return appendBuildOutput(
         checked,
-        runSnapshotCompilerBuild(execution, buildOptions),
+        runSnapshotCompilerBuild(execution, reportedOptions),
         execution.projectRoot,
       );
     }

@@ -27,10 +27,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    `--showConfig`, without emitting, and for a native host: assert
  *    `--noCheck` precedes the user's flags in each emit, and is absent
  *    otherwise.
+ * 3. Repeat the emit with `forceEmitProvenance` and the native check plugin, which
+ *    is the runtime snapshot lane: an acknowledged report emits the same
+ *    JavaScript without the type error, an unacknowledged report and an
+ *    explicit `--noCheck false` still report it, and a syntax error still
+ *    fails.
  *
  * @evidence contracts/testing.md#behavioral-verification The production emit phase runs the installed TypeScript-Go compiler over a real project; whether its type error is reported shows whether the compiler checked.
  * @evidence contracts/testing.md#independent-expectations The fixture's type error, TS2322, is fixed by the source; the acknowledgement decides whether a complete check already stood for the Program, so the expected outcome follows from the check host's contract.
- * @evidence contracts/testing.md#distinguishing-cases An acknowledged versus an unacknowledged passed report separates an emit without a check from one with it; a passed check, a skipped diagnostics check, a user override, a terminal request, a no-emit pass and the native host payload separate where the flag appears.
+ * @evidence contracts/testing.md#distinguishing-cases An acknowledged versus an unacknowledged passed report separates an emit without a check from one with it, on the ordinary lane and the runtime snapshot lane; a passed check, a skipped diagnostics check, a user override, a terminal request, a no-emit pass and the native host payload separate where the flag appears. A syntax error is still the emit's own failure.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and runs the installed compiler synchronously; the check host is a descriptor only, so no plugin process starts.
  */
 export function test_emit_after_a_passed_check_skips_the_compilers_second_check(): void {
@@ -92,7 +97,7 @@ export function test_emit_after_a_passed_check_skips_the_compilers_second_check(
       `an acknowledged report's emit checks nothing: ${unchecked.stdout}${unchecked.stderr}`,
     );
     assert.doesNotMatch(`${unchecked.stdout}${unchecked.stderr}`, /TS2322/);
-    assert.ok(fs.existsSync(path.join(root, "dist", "main.js")));
+    const ordinaryJs = fs.readFileSync(path.join(root, "dist", "main.js"));
     const checked = emit(false);
     assert.match(
       `${checked.stdout}${checked.stderr}`,
@@ -149,6 +154,64 @@ export function test_emit_after_a_passed_check_skips_the_compilers_second_check(
     assert.equal(
       TsgoArguments.createNativeBuildTsgoArgs(context, { emit: true }),
       undefined,
+    );
+
+    // 3. The runtime snapshot lane takes the same passed check. It runs only
+    // with the project's installed compiler, which the resolved package is.
+    const installed = {
+      ...execution,
+      tsgo: resolveTsgo({ cwd: process.cwd() }),
+    };
+    assert.ok(
+      BuildExecution.isProjectCompiler(root, installed.tsgo, undefined),
+      "the snapshot lane is reached",
+    );
+    const snapshotJs = path.join(root, "dist", "main.js");
+    const snapshotEmit = (acknowledged: boolean, passthrough?: string[]) => {
+      fs.rmSync(path.join(root, "dist"), { force: true, recursive: true });
+      return BuildExecution.runPreparedEmitPhase(
+        {
+          cwd: root,
+          emit: true,
+          forceEmitProvenance: true,
+          passthrough,
+          quiet: true,
+        },
+        installed,
+        passed(acknowledged),
+        [],
+        BuildTiming.createBuildTiming({}),
+      );
+    };
+    const snapshot = snapshotEmit(true);
+    assert.equal(
+      snapshot.status,
+      0,
+      `a snapshot emit after an acknowledged report checks nothing: ${snapshot.stdout}${snapshot.stderr}`,
+    );
+    assert.doesNotMatch(`${snapshot.stdout}${snapshot.stderr}`, /TS2322/);
+    assert.deepEqual(fs.readFileSync(snapshotJs), ordinaryJs);
+    const snapshotChecked = snapshotEmit(false);
+    assert.match(
+      `${snapshotChecked.stdout}${snapshotChecked.stderr}`,
+      /TS2322/,
+      "a snapshot emit without an acknowledged report checks the Program",
+    );
+    const snapshotUser = snapshotEmit(true, ["--noCheck", "false"]);
+    assert.match(
+      `${snapshotUser.stdout}${snapshotUser.stderr}`,
+      /TS2322/,
+      "an explicit --noCheck false still checks the snapshot emit",
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "main.ts"),
+      "export const broken = ;\n",
+    );
+    const syntax = snapshotEmit(true);
+    assert.notEqual(
+      syntax.status,
+      0,
+      "a syntax error still fails a snapshot emit that skipped the semantic check",
     );
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
