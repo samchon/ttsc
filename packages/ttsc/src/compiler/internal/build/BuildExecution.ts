@@ -1587,13 +1587,16 @@ export namespace BuildExecution {
       execution,
       options,
     );
-    const env = SidecarEnvironment.merge(options.env, {
-      // createNativeBuildTsgoArgs already returns JSON-encoded argv. Forward
-      // it unchanged: encoding it again sends a JSON string to the Go driver's
-      // []string decoder and prevents every nonempty snapshot emit payload.
-      [TSGO_ARGS_ENV]: forwarded,
-      [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
-    });
+    // The emit is the invocation's last stage (samchon/ttsc#2165).
+    const env = CompilationSnapshot.lastStage(
+      SidecarEnvironment.merge(options.env, {
+        // createNativeBuildTsgoArgs already returns JSON-encoded argv. Forward
+        // it unchanged: encoding it again sends a JSON string to the Go driver's
+        // []string decoder and prevents every nonempty snapshot emit payload.
+        [TSGO_ARGS_ENV]: forwarded,
+        [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
+      }),
+    );
     const compiled = compileProjectInMemory({
       cwd: execution.projectRoot,
       projectRoot: execution.projectRoot,

@@ -335,7 +335,10 @@ function transformProjectWithNativeHost(
     {
       additionalProjectRoots: [path.dirname(project.path)],
       cwd: project.root,
-      env: SidecarEnvironment.merge(env, { [BATCH_ENV]: "1" }),
+      // The built-in host is the last stage (samchon/ttsc#2165).
+      env: CompilationSnapshot.lastStage(
+        SidecarEnvironment.merge(env, { [BATCH_ENV]: "1" }),
+      ),
     },
   );
   if (res.error) {
@@ -645,7 +648,8 @@ function runNativeTransform(
   return spawnNative(plugin.binary, args, {
     additionalProjectRoots: [path.dirname(project.path)],
     cwd: project.root,
-    env,
+    // The transform is the last stage (samchon/ttsc#2165).
+    env: CompilationSnapshot.lastStage(env),
   });
 }
 
