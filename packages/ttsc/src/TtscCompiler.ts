@@ -411,17 +411,19 @@ export class TtscCompiler {
   }
 
   /**
-   * End the leases `transformAsync` took for `owner` with `reuse.lease`. Each
-   * released resident host then retires after the idle time unless another
-   * owner still holds it, such as an overlapping dev-server instance.
+   * End the lease `transformAsync` took for `owner` with `reuse.lease`. An
+   * owner holds one resident host, the one its latest call reached: a call that
+   * reaches another, such as after a rebuilt plugin, moves the lease. The
+   * released host then retires after the idle time unless another owner still
+   * holds it, such as an overlapping dev-server instance.
    *
    * @param owner The object given as `reuse.lease`.
-   * @evidence contracts/common.md#principled-implementation Only the owner's leases end.
+   * @evidence contracts/common.md#principled-implementation Only the owner's lease ends.
    * @evidence contracts/common.md#clear-and-simple-design The host registry owns the bookkeeping.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host is not stopped at once; it keeps the idle time.
    * @evidence contracts/common.md#meaningful-documentation The summary states the effect on shared hosts.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the leased hosts.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work.
    * @evidence contracts/performance.md#reuse-equivalent-work A released host can still answer during its idle time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Ends the retention a lease added.
    */

@@ -372,7 +372,7 @@ async function runTransformTtsc(
             : {
                 cached,
                 ...(cache !== undefined && epoch === undefined
-                  ? { lease: cache }
+                  ? { lease: TtscTransformPredecessors.owner(cache, key) }
                   : {}),
               };
         })(),

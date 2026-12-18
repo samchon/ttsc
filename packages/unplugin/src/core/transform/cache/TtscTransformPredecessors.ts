@@ -15,8 +15,9 @@ import type { TtscTransformCache } from "./TtscTransformCache";
  * answers with what differs from the named result. The certificate is only a
  * request: the answer is proven against the disk like any other, so a change
  * the certificate missed fails that proof and the retry compiles without one.
- * The cache also leases the hosts it reaches (samchon/ttsc#2168), and both the
- * results and the leases end with the cache's session.
+ * Each project of the cache also leases the host it reaches
+ * (samchon/ttsc#2168), and both the results and the leases end with the cache's
+ * session.
  *
  * @evidence contracts/common.md#principled-implementation Only a generation whose project snapshot was proven complete becomes a predecessor, and its recorded hashes are the state its compile was proven against.
  * @evidence contracts/common.md#clear-and-simple-design One record per project key holds the result, its proven state and its spill pin.
@@ -34,6 +35,7 @@ export namespace TtscTransformPredecessors {
   }
 
   const RECORDS = new WeakMap<TtscTransformCache, Map<string, IRecord>>();
+  const OWNERS = new WeakMap<TtscTransformCache, Map<string, object>>();
 
   /**
    * Keep `cached` as the predecessor of the project `key` names, replacing the
@@ -96,6 +98,34 @@ export namespace TtscTransformPredecessors {
   }
 
   /**
+   * The lease owner of the project `key` names in `cache`. Each project owns
+   * its lease, so the host a project reached last is the one it holds, and a
+   * host the project no longer reaches is released when it moves.
+   *
+   * @evidence contracts/common.md#principled-implementation One owner per project lets a project's new host replace its old one without ending another project's lease.
+   * @evidence contracts/common.md#clear-and-simple-design One map entry per project key.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The owner is stable for the session, so a lease is never lost between compiles.
+   * @evidence contracts/common.md#meaningful-documentation The summary states why each project owns its lease.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Keys are the cache's own.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work.
+   * @evidence contracts/performance.md#reuse-equivalent-work The project's held host answers its next compile.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One owner per project key, dropped with the session.
+   */
+  export function owner(cache: TtscTransformCache, key: string): object {
+    let owners = OWNERS.get(cache);
+    if (owners === undefined) {
+      owners = new Map();
+      OWNERS.set(cache, owners);
+    }
+    let owner = owners.get(key);
+    if (owner === undefined) {
+      owner = {};
+      owners.set(key, owner);
+    }
+    return owner;
+  }
+
+  /**
    * Drop every predecessor and end every lease of the cache's session.
    *
    * @evidence contracts/common.md#principled-implementation The session's records and leases end together, as the session does.
@@ -103,7 +133,7 @@ export namespace TtscTransformPredecessors {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every record is unpinned, not only the latest.
    * @evidence contracts/common.md#meaningful-documentation The summary states what ends.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is involved.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the kept records.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the kept records and project owners.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Release shares no work.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every pin and every lease of the session is released.
    */
@@ -111,7 +141,9 @@ export namespace TtscTransformPredecessors {
     const records = RECORDS.get(cache);
     RECORDS.delete(cache);
     for (const record of records?.values() ?? []) record.unpin();
-    TtscCompiler.release(cache);
+    const owners = OWNERS.get(cache);
+    OWNERS.delete(cache);
+    for (const owner of owners?.values() ?? []) TtscCompiler.release(owner);
   }
 
   /**

@@ -219,22 +219,28 @@ export namespace ResidentTransformServeHosts {
    * host is not retired by the idle timer and does not count toward
    * {@link MAX_HOSTS}, so the next edit of a long pause still finds its Program
    * (samchon/ttsc#2168). Several owners can hold one host; it waits for the
-   * last of them.
+   * last of them. An owner holds one host: leasing another invocation, such as
+   * the project's after a rebuilt plugin or a changed environment, releases the
+   * one it held before.
    *
    * @param call The invocation whose host is held, before or after it starts.
-   * @param owner The holder, such as one bundler session.
-   * @evidence contracts/common.md#principled-implementation A host is held by its invocation key, so a rebuilt plugin, which changes the key, is a different host the old lease does not keep.
-   * @evidence contracts/common.md#clear-and-simple-design One set of owners per key.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Owners are counted, so one owner's release never ends another's lease.
+   * @param owner The holder, such as one project of a bundler session.
+   * @evidence contracts/common.md#principled-implementation A host is held by its invocation key, and an owner's new key replaces its old one, so a host no current invocation names loses the lease.
+   * @evidence contracts/common.md#clear-and-simple-design One set of owners per key and one key per owner.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Owners are counted, so one owner's move or release never ends another's lease.
    * @evidence contracts/common.md#meaningful-documentation The summary states what a lease exempts the host from and when it ends.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The key is prepared by the shared invocation preparation.
    * @evidence contracts/performance.md#efficient-algorithms Constant work after the key is prepared.
    * @evidence contracts/performance.md#reuse-equivalent-work The held host keeps its Program across pauses.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A lease lasts only until its owner calls release; an owner that never releases keeps the host for the process's life, behind an unreferenced process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each owner holds at most one host, and only until it leases another or calls release.
    */
   export function lease(call: ICall, owner: object): void {
     const prepared = prepare(call);
     if (!prepared) return;
+    const held = HELD.get(owner);
+    if (held === prepared.key) return;
+    if (held !== undefined) unhold(owner, held);
+    HELD.set(owner, prepared.key);
     const owners = LEASED.get(prepared.key) ?? new Set<object>();
     owners.add(owner);
     LEASED.set(prepared.key, owners);
@@ -245,26 +251,34 @@ export namespace ResidentTransformServeHosts {
   }
 
   /**
-   * End every lease `owner` holds. A host no other owner holds then starts its
+   * End the lease `owner` holds. A host no other owner holds then starts its
    * idle timer, unless it is answering, which starts the timer when it ends.
    *
    * @param owner The holder given to {@link lease}.
-   * @evidence contracts/common.md#principled-implementation Only the owner's own leases end.
-   * @evidence contracts/common.md#clear-and-simple-design One pass over the leased keys.
+   * @evidence contracts/common.md#principled-implementation Only the owner's own lease ends.
+   * @evidence contracts/common.md#clear-and-simple-design The owner's one key is looked up.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host is not stopped at once: it keeps the idle time any caller without a lease gets.
-   * @evidence contracts/common.md#meaningful-documentation The summary states what happens to the released hosts.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what happens to the released host.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the leased keys.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work.
    * @evidence contracts/performance.md#reuse-equivalent-work A released host can still answer an unleased caller during its idle time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Empty owner sets are removed and every released idle host gets an unreferenced timer.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Empty owner sets are removed and a released idle host gets an unreferenced timer.
    */
   export function release(owner: object): void {
-    for (const [key, owners] of [...LEASED]) {
-      if (!owners.delete(owner) || owners.size !== 0) continue;
-      LEASED.delete(key);
-      const entry = HOSTS.get(key);
-      if (entry !== undefined && !entry.host.busy) idle(key, entry);
-    }
+    const held = HELD.get(owner);
+    if (held === undefined) return;
+    HELD.delete(owner);
+    unhold(owner, held);
+  }
+
+  /** Remove `owner` from the holders of `key`, idling the host it leaves. */
+  function unhold(owner: object, key: string): void {
+    const owners = LEASED.get(key);
+    if (owners === undefined || !owners.delete(owner) || owners.size !== 0)
+      return;
+    LEASED.delete(key);
+    const entry = HOSTS.get(key);
+    if (entry !== undefined && !entry.host.busy) idle(key, entry);
   }
 
   /**
@@ -310,6 +324,7 @@ export namespace ResidentTransformServeHosts {
    */
   export function dispose(): void {
     LEASED.clear();
+    HELD.clear();
     for (const [key, entry] of [...HOSTS]) retire(key, entry);
   }
 
@@ -388,4 +403,6 @@ export namespace ResidentTransformServeHosts {
   const HOSTS = new Map<string, IEntry>();
   /** The owners holding each invocation key's host. */
   const LEASED = new Map<string, Set<object>>();
+  /** The invocation key each owner holds. */
+  const HELD = new Map<object, string>();
 }
