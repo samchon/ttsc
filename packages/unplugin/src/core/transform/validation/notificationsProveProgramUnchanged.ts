@@ -2,11 +2,18 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../clock/TRANSFORM_CLOCK_REFERENCE_DIRECTORIES";
 import { refreshFilesystemClockReference } from "../clock/refreshFilesystemClockReference";
+import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { isProjectWalkPath } from "../project/isProjectWalkPath";
 import { notificationsProveMembership } from "../tracker/notificationsProveMembership";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
+import { TtscInputLocations } from "./TtscInputLocations";
+import { matchesProvenInput } from "./matchesProvenInput";
 import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
 import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
+import {
+  quietTrackerCoverage,
+  uncoveredWatchInputs,
+} from "./uncoveredWatchInputs";
 
 /**
  * Whether the generation's live notifications prove its program could not have
@@ -20,6 +27,12 @@ import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
  * delivery skips the project walk it used to pay every time. A project tracker
  * that alone lost its authority is re-proven by one walk first
  * (samchon/ttsc#1964).
+ *
+ * Silence stands only for the inputs a quiet watcher covers by name. Every
+ * other input of the program, such as a symbolic link, a hard-linked file or
+ * one below a watch not proven to deliver, is proven by its own recorded state
+ * (samchon/ttsc#2169). A generation without a graph cannot enumerate its
+ * program, so it is never proven here.
  *
  * @evidence contracts/common.md#principled-implementation Proven membership and healthy complete content notifications exclude program-input changes; universal validation separately qualifies configuration and plugin-source authority.
  * @evidence contracts/common.md#clear-and-simple-design One admission predicate composes membership, relevant tracker changes and universal proof for out-of-program deliveries.
@@ -35,6 +48,8 @@ import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
  *   then refreshes the native clock probe and validates universal coverage,
  *   unresolved content/candidates and plugin environment/tree authority. A
  *   quiet stream does not make that delegated work constant or eliminate it.
+ *   Inputs outside quiet coverage are found once per coverage state and each
+ *   pays its own metadata or content proof.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Qualified current notification and universal authority permit sibling
  *   out-of-program deliveries to reuse the generation without another project
@@ -96,5 +111,30 @@ export function notificationsProveProgramUnchanged(
   ) {
     return false;
   }
-  return matchesUniversalHostInputs(cached, cached.hostInputValidation, proof);
+  const hostValidation = cached.hostInputValidation;
+  if (!matchesUniversalHostInputs(cached, hostValidation, proof)) return false;
+  // Silence speaks only for the inputs a watcher covers by name. A symbolic
+  // link or a hard-linked source changes through another name, and an input
+  // below an unproven watch may change unheard, so capture left each out of
+  // coverage and each is proven by its own recorded state here. Without a
+  // graph the program's inputs are not enumerated, so nothing can stand in
+  // for the walk.
+  if (cached.result.type === "exception" || cached.result.graph === undefined)
+    return false;
+  const state = envelopeDerivation(cached);
+  const locations =
+    proof?.frontier?.locations ?? new TtscInputLocations(cached);
+  for (const input of uncoveredWatchInputs(
+    cached,
+    hostValidation,
+    {
+      project: quietTrackerCoverage(cached.projectMutationTracker),
+      host: quietTrackerCoverage(cached.hostInputMutationTracker),
+      candidate: quietTrackerCoverage(cached.candidateMutationTracker),
+    },
+    false,
+  ))
+    if (!matchesProvenInput(cached, state, input, proof?.frontier, locations))
+      return false;
+  return true;
 }

@@ -58,7 +58,12 @@ export function test_out_of_program_proof_reads_a_plugin_source_after_a_clock_ro
     missing: new Map(),
     trees: new Map([[fixture.source, recordedState]]),
   };
-  const result = { type: "success", typescript: {} };
+  // The graph lets the proof enumerate the program; it reads nothing else.
+  const result = {
+    type: "success",
+    typescript: {},
+    graph: { edges: {}, configs: [], globals: [] },
+  };
   TRANSFORM_RESULT_FILESYSTEM.set(result as never, fixture.filesystem);
   const cached = {
     hostInputMutationTracker: tracker([fixture.source]),

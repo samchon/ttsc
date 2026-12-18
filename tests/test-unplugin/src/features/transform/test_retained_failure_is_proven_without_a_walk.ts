@@ -29,14 +29,17 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * 1. Observe a failed generation of two modules that import one external
  *    declaration, with quiet authoritative trackers, and deliver each module in
  *    its own round and once more: require every delivery accepted and no walk.
+ *    Leave one module out of coverage, then under an unproven watch: require
+ *    both still accepted without a walk.
  * 2. Withdraw the project tracker's content authority, deliver both modules in one
  *    round with grouped host coverage of the declaration: require one walk.
  * 3. Report an edit of a module on the authoritative tracker, then edit a module
- *    no tracker reports: require each delivery rejected.
+ *    no tracker reports: require each delivery rejected, including while the
+ *    edited module is uncovered or below an unproven watch.
  *
  * @evidence contracts/testing.md#behavioral-verification The production settleProjectMutationEvents forms each round and matchesCachedSource decides each delivery of a failure envelope over real files, with walks counted on the cache filesystem seam.
  * @evidence contracts/testing.md#independent-expectations Zero walks while the watchers are quiet, one per round otherwise, and a rejection after a real edit follow from the issue's acceptance criteria, not from the validators.
- * @evidence contracts/testing.md#distinguishing-cases Quiet authoritative watchers, a round without content authority, an edit the watcher reports and an edit only the walk can find take different paths.
+ * @evidence contracts/testing.md#distinguishing-cases Quiet authoritative watchers, a round without content authority, an edit the watcher reports, an edit only the walk can find, and edits of an uncovered input or one below an unproven watch take different paths.
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records drain through the production fallback in process; no watcher, compiler or host runs, and the runner owns the temporary roots.
  */
 export async function test_retained_failure_is_proven_without_a_walk(): Promise<void> {
@@ -118,6 +121,15 @@ export async function test_retained_failure_is_proven_without_a_walk(): Promise<
       `quiet watchers keep the failure for ${path.basename(file)}`,
     );
   assert.equal(walks, 0, "no delivery walks while the watchers are quiet");
+  // Silence stands only for named coverage below a delivering watch; the rest
+  // is proven by its own recorded state, still without a walk.
+  project.covered = new Set([main]);
+  assert.equal(deliver(main, await settleProjectMutationEvents(cached)), true);
+  project.covered = new Set([main, second]);
+  project.unproven = new Set([path.join(root, "src")]);
+  assert.equal(deliver(main, await settleProjectMutationEvents(cached)), true);
+  project.unproven = undefined;
+  assert.equal(walks, 0, "uncovered inputs are proven without a walk");
 
   // 2. Without content authority, one round shares one walk.
   project.contentAuthoritative = false;
@@ -145,5 +157,19 @@ export async function test_retained_failure_is_proven_without_a_walk(): Promise<
     deliver(main, await settleProjectMutationEvents(cached)),
     false,
     "an edit only the walk finds",
+  );
+  project.contentAuthoritative = true;
+  project.covered = new Set([main]);
+  assert.equal(
+    deliver(main, await settleProjectMutationEvents(cached)),
+    false,
+    "an edit of an input no watcher covers",
+  );
+  project.covered = new Set([main, second]);
+  project.unproven = new Set([path.join(root, "src")]);
+  assert.equal(
+    deliver(main, await settleProjectMutationEvents(cached)),
+    false,
+    "an edit below a watch not proven to deliver",
   );
 }
