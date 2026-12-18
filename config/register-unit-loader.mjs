@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -24,6 +24,31 @@ const commonjsSources = [
   .concat(
     new URL("../benchmarks/evidence/src/", import.meta.url).href,
   );
+
+function compileCommonjs(filename) {
+  return ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    compilerOptions: {
+      esModuleInterop: true,
+      inlineSourceMap: true,
+      inlineSources: true,
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ESNext,
+    },
+    fileName: filename,
+  }).outputText;
+}
+
+// A `require()` inside a CommonJS module does not pass through registerHooks,
+// so the hook above cannot resolve or compile the extensionless relative
+// imports of the CommonJS sources it serves. Node's own TypeScript support
+// loads an exactly named `.ts` file in strip-only mode, which rejects the
+// namespaces these sources use. Registering the extension lets the ordinary
+// CommonJS resolver find `name.ts` for `require("name")` and gives that module
+// the same compilation as the import path.
+createRequire(import.meta.url).extensions[".ts"] = (module, filename) => {
+  module._compile(compileCommonjs(filename), filename);
+};
+
 registerHooks({
   load(url, context, nextLoad) {
     // These owners emit CommonJS. Preserve their dependency export conditions,
@@ -33,20 +58,10 @@ registerHooks({
       commonjsSources.some((prefix) => url.startsWith(prefix))
     ) {
       const filename = fileURLToPath(url);
-      const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-        compilerOptions: {
-          esModuleInterop: true,
-          inlineSourceMap: true,
-          inlineSources: true,
-          module: ts.ModuleKind.CommonJS,
-          target: ts.ScriptTarget.ESNext,
-        },
-        fileName: filename,
-      });
       return {
         format: "commonjs",
         shortCircuit: true,
-        source: output.outputText,
+        source: compileCommonjs(filename),
       };
     }
     return load(url, context, nextLoad);
