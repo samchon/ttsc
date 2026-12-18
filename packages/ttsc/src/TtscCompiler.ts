@@ -431,6 +431,23 @@ export class TtscCompiler {
     ResidentTransformServeHosts.release(owner);
   }
 
+  /**
+   * Open a shared native transform session before forking bundler workers. The
+   * supplied directory belongs to this user and holds the Unix socket.
+   *
+   * @evidence contracts/common.md#principled-implementation Workers reach the initiating process's registry through their inherited connection details.
+   * @evidence contracts/common.md#clear-and-simple-design The registry owns transport and admission.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The same host eligibility and invocation checks apply to worker requests.
+   * @evidence contracts/common.md#meaningful-documentation The caller supplies private storage before worker launch.
+   * @evidence contracts/portability.md#os-neutral-implementation The registry selects the platform transport.
+   * @evidence contracts/performance.md#efficient-algorithms Only initial setup creates a listener.
+   * @evidence contracts/performance.md#reuse-equivalent-work Repeated calls preserve the current session.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced listener closes on process exit or registry disposal.
+   */
+  public static openTransformPool(directory: string): void {
+    ResidentTransformServeHosts.openPool(directory);
+  }
+
   private compilerContext(): ITtscCompilerContext {
     return {
       ...CompilerContextSnapshot.clone(this.context),

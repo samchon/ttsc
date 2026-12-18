@@ -72,6 +72,9 @@ export function transformProjectInWorker(
   ReturnType<typeof transformProjectInMemory> & { generation?: string }
 > {
   const env = SidecarEnvironment.merge(process.env, context.env);
+  // Only the calling thread routes requests. Compiler and plugin processes
+  // must not inherit the session capability or key a build on its value.
+  SidecarEnvironment.write(env, "TTSC_TRANSFORM_POOL", undefined);
   const serializedPlugins = CompilerContextSnapshot.serializePlugins(context);
   const worker =
     takeIdleWorker() ??
@@ -89,7 +92,7 @@ export function transformProjectInWorker(
   // leave one behind.
   const resident = ResidentTransformChannel.open(reuse);
   const request: TransformProjectWorkerRequest = {
-    context,
+    context: { ...context, env },
     env,
     resident: resident.end,
     serializedPlugins,

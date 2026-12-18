@@ -1,3 +1,11 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
+import net from "node:net";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 
@@ -126,6 +134,7 @@ export namespace ResidentTransformServeHosts {
       call.binaryIdentity ?? runtimeExecutableIdentity(call.binary);
     if (identity === undefined) return undefined;
     const env: NodeJS.ProcessEnv = { ...call.env };
+    SidecarEnvironment.write(env, POOL, undefined);
     if (process.platform === "win32")
       // The one-shot spawn would receive these from this process when its
       // environment omits them; name them so the host and each request see
@@ -167,6 +176,20 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired.
    */
   export async function run(
+    call: ICall,
+  ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+    const channel = process.env[POOL];
+    if (channel !== undefined && channel !== owner?.channel) {
+      try {
+        return await requestOwner(channel, call);
+      } catch {
+        // An unavailable session owner leaves the normal local path intact.
+      }
+    }
+    return runLocal(call);
+  }
+
+  async function runLocal(
     call: ICall,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     const prepared = prepare(call);
@@ -325,6 +348,8 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every host and idle timer is released.
    */
   export function dispose(): void {
+    owner?.server.close();
+    clearOwner();
     LEASED.clear();
     HELD.clear();
     for (const [key, entry] of [...HOSTS]) retire(key, entry);
@@ -400,6 +425,196 @@ export namespace ResidentTransformServeHosts {
   interface IEntry {
     host: ResidentTransformServeHost;
     idle: NodeJS.Timeout | undefined;
+  }
+
+  const POOL = "TTSC_TRANSFORM_POOL";
+  let owner: { server: net.Server; channel: string } | undefined;
+
+  function clearOwner(): void {
+    if (owner === undefined) return;
+    if (process.env[POOL] === owner.channel) delete process.env[POOL];
+    process.removeListener("exit", closePool);
+    owner = undefined;
+  }
+
+  function closePool(): void {
+    owner?.server.close();
+  }
+
+  /**
+   * Let workers forked by this process use its native transform hosts. The
+   * session address and key travel together through the child environment.
+   *
+   * @evidence contracts/common.md#principled-implementation Each worker submits its exact invocation to the same admission and host registry as the owner. Socket failure leaves local execution available.
+   * @evidence contracts/common.md#clear-and-simple-design One connection carries one request and one answer. Busy hosts decline through the existing registry.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The session shares live hosts only. Each request retains its compiler identity, generation certificate and environment.
+   * @evidence contracts/common.md#meaningful-documentation The caller opens the session before starting its pool of workers.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows uses a named pipe. Unix uses a short socket name below the caller's private directory.
+   * @evidence contracts/performance.md#efficient-algorithms One framed request and answer cost linear work in their encoded bytes. The host registry still bounds admission.
+   * @evidence contracts/performance.md#reuse-equivalent-work Repeated initialization keeps the inherited session and each worker reaches the same compiler registry.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The listener and accepted sockets are unreferenced. Exit and disposal close the listener and each connection ends after one exchange.
+   */
+  export function openPool(directory: string): void {
+    if (process.env[POOL] !== undefined || owner !== undefined) return;
+    const id = randomBytes(9).toString("base64url");
+    const address =
+      process.platform === "win32"
+        ? path.win32.join("\\\\.\\pipe\\", "ttsc-" + id)
+        : path.join(directory, id);
+    if (process.platform !== "win32" && Buffer.byteLength(address) > 100)
+      return;
+    const key = randomBytes(32);
+    const channel = JSON.stringify([address, key.toString("hex")]);
+    const server = net.createServer((socket) => {
+      socket.unref();
+      socket.on("error", () => socket.destroy());
+      void serve(socket, key).catch(() => socket.destroy());
+    });
+    server.on("error", () => {
+      if (owner?.server === server) clearOwner();
+    });
+    try {
+      server.listen(address);
+      server.unref();
+      owner = { server, channel };
+      process.env[POOL] = channel;
+      process.once("exit", closePool);
+    } catch {
+      server.close();
+    }
+  }
+
+  // The request contains the compiler environment. Authenticate and encrypt
+  // both directions with fresh IVs and bind each to this connection's challenge.
+  function encode(key: Buffer, challenge: Buffer, value: unknown): Buffer {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(challenge);
+    const data = cipher.update(JSON.stringify(value), "utf8");
+    const tail = cipher.final();
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(28 + data.length + tail.length);
+    return Buffer.concat([
+      size,
+      authenticateSize(key, challenge, size),
+      iv,
+      cipher.getAuthTag(),
+      data,
+      tail,
+    ]);
+  }
+
+  // Named pipes do not support Unix half-close. Frame each message by
+  // length and keep the connection open until the answer has arrived.
+  function receive(socket: net.Socket, length: number): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let remaining = length;
+      function cleanup() {
+        socket.off("readable", ready);
+        socket.off("close", failed);
+        socket.off("end", failed);
+        socket.off("error", failed);
+      }
+      function failed() {
+        cleanup();
+        reject(new Error("Transform session ended before the response"));
+      }
+      function ready() {
+        while (remaining > 0 && socket.readableLength > 0) {
+          const chunk = socket.read(Math.min(remaining, socket.readableLength));
+          if (chunk === null) break;
+          chunks.push(chunk);
+          remaining -= chunk.length;
+        }
+        if (remaining === 0) {
+          cleanup();
+          resolve(
+            chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, length),
+          );
+        } else if (socket.destroyed || socket.readableEnded) failed();
+      }
+      socket.on("readable", ready);
+      socket.once("close", failed);
+      socket.once("end", failed);
+      socket.once("error", failed);
+      ready();
+    });
+  }
+
+  // Verify the advertised size before buffering a payload from a local peer.
+  function authenticateSize(
+    key: Buffer,
+    challenge: Buffer,
+    size: Buffer,
+  ): Buffer {
+    return createHmac("sha256", key).update(challenge).update(size).digest();
+  }
+
+  async function decode(
+    socket: net.Socket,
+    key: Buffer,
+    challenge: Buffer,
+  ): Promise<unknown> {
+    const header = await receive(socket, 36);
+    const size = header.subarray(0, 4);
+    if (
+      !timingSafeEqual(
+        header.subarray(4),
+        authenticateSize(key, challenge, size),
+      )
+    )
+      throw new Error("Invalid transform frame");
+    const bytes = await receive(socket, size.readUInt32BE());
+    const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+    cipher.setAAD(challenge);
+    cipher.setAuthTag(bytes.subarray(12, 28));
+    const data = cipher.update(bytes.subarray(28));
+    return JSON.parse(Buffer.concat([data, cipher.final()]).toString("utf8"));
+  }
+
+  async function serve(socket: net.Socket, key: Buffer): Promise<void> {
+    const challenge = randomBytes(32);
+    socket.write(challenge);
+    const call = (await decode(socket, key, challenge)) as ICall;
+    const result = await runLocal(call);
+    socket.end(
+      encode(
+        key,
+        Buffer.concat([challenge, Buffer.from("reply")]),
+        result ?? null,
+      ),
+    );
+  }
+
+  async function requestOwner(
+    channel: string,
+    call: ICall,
+  ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+    const [address, secret] = JSON.parse(channel);
+    if (
+      typeof address !== "string" ||
+      typeof secret !== "string" ||
+      !/^[a-f0-9]{64}$/.test(secret)
+    )
+      throw new Error("Invalid transform session");
+    const key = Buffer.from(secret, "hex");
+    const socket = net.createConnection({ path: address });
+    socket.on("error", () => socket.destroy());
+    try {
+      const challenge = await receive(socket, 32);
+      socket.write(encode(key, challenge, call));
+      const answer = await decode(
+        socket,
+        key,
+        Buffer.concat([challenge, Buffer.from("reply")]),
+      );
+      return (answer ?? undefined) as
+        | ResidentTransformServeHost.IAnswer
+        | undefined;
+    } finally {
+      socket.destroy();
+    }
   }
 
   const HOSTS = new Map<string, IEntry>();
