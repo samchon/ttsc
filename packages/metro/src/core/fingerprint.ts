@@ -93,7 +93,7 @@ import type { SnapshotReadOperations } from "./SnapshotReadOperations";
 import type { TtscMetroProjectView } from "./TtscMetroProjectView";
 
 /** Bumped when the snapshot JSON shape changes; mismatches read as corrupt. */
-const SNAPSHOT_VERSION = 6;
+const SNAPSHOT_VERSION = 7;
 
 /** Snapshot directory segments under the fingerprint base directory. */
 const SNAPSHOT_DIRECTORY = ["node_modules", ".cache", "ttsc-metro"];
@@ -158,6 +158,14 @@ interface SnapshotState {
   files: string[];
 
   /**
+   * Selected tsconfigs of delivered projects that their run's static key did
+   * not walk. The next key walks each under its own policy, so a file that
+   * joins such a program by root selection alone, such as a global declaration,
+   * moves the key (samchon/ttsc#2144).
+   */
+  projects: string[];
+
+  /**
    * The recorded inputs that are plugin source directories, each also in
    * `files`, whose state the static key carries (samchon/ttsc#1487).
    */
@@ -190,6 +198,10 @@ interface SnapshotDocument {
 
   files: string[];
   id?: string;
+
+  /** Unwalked delivered project configs, as in {@link SnapshotState}. */
+  projects: string[];
+
   tainted: boolean;
   trees: string[];
   version: number;
@@ -202,6 +214,10 @@ interface KeyBaselineDocument {
   environment: Record<string, string>;
 
   inputs: Record<string, TtscWatchInputKeyBaseline>;
+
+  /** Snapshot keys of the tsconfigs whose projects the static key walked. */
+  projects: string[];
+
   runId: string;
   staticInputs: string[];
   version: number;
@@ -594,6 +610,9 @@ function fingerprintProjectViews(props: {
   explicitProject?: string;
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
+
+  /** Delivered project configs an earlier static key did not walk. */
+  recordedProjects: readonly string[];
 }): TtscMetroFingerprintProjectMap {
   const primary = resolveProjectView(props);
   if (primary.explicitProject !== undefined) {
@@ -657,6 +676,28 @@ function fingerprintProjectViews(props: {
       );
     }
   }
+  // A worker compiles every delivered file under its nearest config, wherever
+  // that lies, and the compiler does not report the include expansion that
+  // selects root files. A config recorded that way is walked here like one
+  // below the base; a missing one keys only its absence (samchon/ttsc#2144).
+  for (const recorded of props.recordedProjects) {
+    const key = snapshotPathKey(recorded);
+    if (seenProjects.has(key) || !fs.existsSync(recorded)) {
+      continue;
+    }
+    seenProjects.add(key);
+    projects.push(
+      stableFingerprintProjectView(
+        createProjectView({
+          base: primary.base,
+          compilerOptions: props.compilerOptions,
+          explicitProject: undefined,
+          tsconfig: recorded,
+        }),
+        props.compilerOptions,
+      ),
+    );
+  }
   const secondMap = findProjectTsconfigs(
     primary.base,
     props.projectDiscoveryFilesystem,
@@ -689,6 +730,7 @@ function fingerprintProjectViews(props: {
       ...new Set([
         ...primary.discoveryInputs.map((input) => input.file),
         ...firstMap.candidates,
+        ...props.recordedProjects,
       ]),
     ].sort(),
     projects: projects.map((project, index) => {
@@ -859,6 +901,7 @@ export function computeProjectFingerprint(props: {
         after.inputs,
         after.staticInputs,
         after.environment,
+        after.projects,
       );
     }
     const hash = createHash("sha256");
@@ -874,6 +917,7 @@ interface ProjectFingerprintObservation {
   environment: Record<string, string>;
   fingerprint: unknown;
   inputs: Record<string, TtscWatchInputKeyBaseline>;
+  projects: string[];
   staticInputs: string[];
 }
 
@@ -885,10 +929,18 @@ function observeProjectFingerprint(props: {
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
 }): ProjectFingerprintObservation {
+  const base = resolveFingerprintBase(props.projectRoot);
+  const snapshot = readSnapshotState(base);
+  if (snapshot === undefined || snapshot.volatile || snapshot.tainted) {
+    throw new Error("Metro's recorded transform snapshot is not reusable.");
+  }
   // Judge the fingerprint's walk by the same configuration the compile does.
   // The caller overlay reaches this walk and the worker through the same
   // serialized options, so neither side can silently describe another program.
-  const projectMap = fingerprintProjectViews(props);
+  const projectMap = fingerprintProjectViews({
+    ...props,
+    recordedProjects: snapshot.projects,
+  });
   const inputs: Record<string, TtscWatchInputKeyBaseline> = {};
   const staticInputs = new Set<string>();
   const configSources = new Map<
@@ -943,11 +995,6 @@ function observeProjectFingerprint(props: {
       });
     }
   }
-  const base = resolveFingerprintBase(props.projectRoot);
-  const snapshot = readSnapshotState(base);
-  if (snapshot === undefined || snapshot.volatile || snapshot.tainted) {
-    throw new Error("Metro's recorded transform snapshot is not reusable.");
-  }
   const environment = captureEnvironmentDigests(
     snapshot.environment,
     props.environment ?? process.env,
@@ -1001,6 +1048,11 @@ function observeProjectFingerprint(props: {
     },
     environment,
     inputs,
+    projects: [
+      ...new Set(
+        projectMap.projects.map((project) => snapshotPathKey(project.tsconfig)),
+      ),
+    ].sort(),
     staticInputs: [...staticInputs].sort(),
   };
 }
@@ -1265,6 +1317,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
     nativePredicates: {},
     accessibleEntries: [],
     files: [],
+    projects: [],
     tainted: false,
     trees: [],
     version: SNAPSHOT_VERSION,
@@ -1299,6 +1352,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
     const main = readMainDocument(directory);
     const environment = new Set(main?.environment ?? []);
     const files = new Set(main?.files ?? []);
+    const projects = new Set(main?.projects ?? []);
     const trees = new Set(main?.trees ?? []);
     const accessibleEntries = new Set(main?.accessibleEntries ?? []);
     const nativePredicates = mergeNativePredicateRequests(
@@ -1330,6 +1384,9 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       for (const file of entry.files) {
         files.add(file);
       }
+      for (const project of entry.projects) {
+        projects.add(project);
+      }
       for (const tree of entry.trees) {
         trees.add(tree);
       }
@@ -1351,6 +1408,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
         !recovering && workers.corruptPaths.length === 0 && !tainted
           ? (main?.id ?? randomBytes(16).toString("hex"))
           : randomBytes(16).toString("hex"),
+      projects: [...projects].sort(),
       tainted: false,
       trees: [...trees].sort(),
       version: SNAPSHOT_VERSION,
@@ -1725,6 +1783,7 @@ function readSnapshotStateOnce(
     return undefined;
   }
   const files = new Set(main.files);
+  const projects = new Set(main.projects);
   const environment = new Set(main.environment);
   const trees = new Set(main.trees);
   const accessibleEntries = new Set(main.accessibleEntries);
@@ -1739,6 +1798,9 @@ function readSnapshotStateOnce(
     mergeNativePredicateRequests(nativePredicates, entry.nativePredicates);
     for (const file of entry.files) {
       files.add(file);
+    }
+    for (const project of entry.projects) {
+      projects.add(project);
     }
     for (const tree of entry.trees) {
       trees.add(tree);
@@ -1755,6 +1817,7 @@ function readSnapshotStateOnce(
     accessibleEntries: [...accessibleEntries].sort(),
     files: [...files].sort(),
     id: main.id,
+    projects: [...projects].sort(),
     tainted,
     trees: [...trees].sort(),
     volatile,
@@ -1891,6 +1954,7 @@ export function createSnapshotRecorder(runId?: string): {
     dirty: boolean;
     files: Set<string>;
     observed: boolean;
+    projects: Set<string>;
     tainted: boolean;
     trees: Set<string>;
     volatile: boolean;
@@ -1955,6 +2019,7 @@ export function createSnapshotRecorder(runId?: string): {
         dirty: false,
         files: new Set(),
         observed: false,
+        projects: new Set(),
         tainted: false,
         trees: new Set(),
         volatile: false,
@@ -1973,6 +2038,7 @@ export function createSnapshotRecorder(runId?: string): {
       nativePredicates: state.nativePredicates,
       accessibleEntries: [...state.accessibleEntries].sort(),
       files: [...state.files].sort(),
+      projects: [...state.projects].sort(),
       tainted: state.tainted,
       trees: [...state.trees].sort(),
       version: SNAPSHOT_VERSION,
@@ -2017,6 +2083,18 @@ export function createSnapshotRecorder(runId?: string): {
     const state = stateFor(props.project);
     const firstObservation = !state.observed;
     state.observed = true;
+    // A project the static key did not walk keys its membership on the next
+    // run. Without a run identity no walk is proven, so every project stays.
+    const tsconfig = path.resolve(props.project.tsconfig);
+    if (
+      !state.projects.has(tsconfig) &&
+      (runId === undefined ||
+        baselineFor(base)?.projects.includes(snapshotPathKey(tsconfig)) !==
+          true)
+    ) {
+      state.projects.add(tsconfig);
+      state.dirty = true;
+    }
     for (const [name, value] of Object.entries(props.environmentInputs ?? {})) {
       const identity = nativeEnvironmentName(name);
       if (!state.environment.has(identity)) {
@@ -2125,6 +2203,7 @@ function writeKeyBaseline(
   inputs: Record<string, TtscWatchInputKeyBaseline>,
   staticInputs: string[],
   environment: Record<string, string>,
+  projects: string[],
 ): void {
   if (!isReusableSnapshotRunId(runId)) {
     throw new Error("Invalid Metro snapshot run identity.");
@@ -2139,6 +2218,7 @@ function writeKeyBaseline(
       existing === undefined ||
       stableStringify(existing.environment) !== stableStringify(environment) ||
       stableStringify(existing.inputs) !== stableStringify(inputs) ||
+      stableStringify(existing.projects) !== stableStringify(projects) ||
       stableStringify(existing.staticInputs) !== stableStringify(staticInputs)
     ) {
       throw new Error("A Metro run attempted to replace its key baseline.");
@@ -2148,6 +2228,7 @@ function writeKeyBaseline(
   writeSnapshotDocument(file, {
     environment,
     inputs,
+    projects,
     runId,
     staticInputs,
     version: SNAPSHOT_VERSION,
@@ -2186,6 +2267,9 @@ function readKeyBaseline(
       Object.values(document.inputs).some(
         (entry) => !isWatchInputKeyBaseline(entry),
       ) ||
+      !Array.isArray(document.projects) ||
+      document.projects.some((entry) => typeof entry !== "string") ||
+      !isStrictlySortedStrings(document.projects as string[]) ||
       !Array.isArray(document.staticInputs) ||
       document.staticInputs.some(
         (entry) =>
@@ -2438,6 +2522,7 @@ function parseSnapshotDocument(text: string): SnapshotDocument | undefined {
     "nativePredicates",
     "accessibleEntries",
     "files",
+    "projects",
     "tainted",
     "trees",
     "version",
@@ -2461,6 +2546,13 @@ function parseSnapshotDocument(text: string): SnapshotDocument | undefined {
         !(path.posix.isAbsolute(entry) || path.win32.isAbsolute(entry)),
     ) ||
     !isStrictlySortedStrings(document.files as string[]) ||
+    !Array.isArray(document.projects) ||
+    document.projects.some(
+      (entry) =>
+        typeof entry !== "string" ||
+        !(path.posix.isAbsolute(entry) || path.win32.isAbsolute(entry)),
+    ) ||
+    !isStrictlySortedStrings(document.projects as string[]) ||
     !Array.isArray(document.trees) ||
     document.trees.some(
       (entry) => typeof entry !== "string" || !fileSet.has(entry),
@@ -2501,6 +2593,7 @@ function parseSnapshotDocument(text: string): SnapshotDocument | undefined {
       : {}),
     files: document.files as string[],
     ...(typeof document.id === "string" ? { id: document.id } : {}),
+    projects: document.projects as string[],
     tainted: document.tainted,
     trees: document.trees as string[],
     version: SNAPSHOT_VERSION,

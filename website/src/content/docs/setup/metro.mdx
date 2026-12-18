@@ -114,6 +114,8 @@ Environment variables a native plugin reads through [`ctx.Env`](/docs/developmen
 
 The recorded input set follows what the transform core derives per file, so a plugin that declares its reported dependency list [complete](/docs/development/concepts/protocol#dependency-completeness) for a file narrows what that file contributes to the fingerprint. Files under the project root are walked regardless of any declaration.
 
+A module outside the project root, such as one in a workspace package the app imports without referencing, compiles under that package's own config. Workers record that config, and from the next run the key walks the package under it, as it walks the project root. A global declaration that joins the package by its `include` alone then changes the key, while a file the package excludes does not. The run that first delivers such a package keys it on recorded inputs only.
+
 Metro uses one transformer key per run, so a fingerprint change re-transforms every file on the next run. During development and recovery:
 
 - **Within a running dev server**, Metro re-transforms only files its watcher reports changed, so editing a type in file B refreshes a dependent file A on A's next transform. Save A, or restart the dev server; no `--reset-cache` is needed in either case.
