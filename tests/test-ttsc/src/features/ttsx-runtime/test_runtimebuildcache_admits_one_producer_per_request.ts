@@ -22,10 +22,12 @@ import { fileURLToPath } from "node:url";
  * 4. Two runs wait for a producer whose build fails, as a project with a type
  *    error does; both must then build at once rather than one waiting for the
  *    other, so N concurrent runs cost two builds of time, not N.
+ * 5. A park-in producer whose build is over the store's byte limit while a run
+ *    waits must still leave its build to the launcher, and the waiter builds.
  *
  * @evidence contracts/testing.md#behavioral-verification Real processes drive RuntimeBuildCache.run against one store; each reports whether its build ran and which run's bytes it served, and the store's files show whether a record or a park request was written.
  * @evidence contracts/testing.md#independent-expectations Gates decide which run builds first and when it publishes, so "one build, the waiter serves the producer's bytes" follows from the scenario, not from the admission code.
- * @evidence contracts/testing.md#distinguishing-cases A deferred publication, a park-in producer with and without a waiter, an adoption of a parked build and a failed producer each take a different admission path; a waiter that built would report its own bytes, and a waiter that waited behind another would never reach its build while both are held open.
+ * @evidence contracts/testing.md#distinguishing-cases A deferred publication, a park-in producer with and without a waiter, an oversized one with a waiter, an adoption of a parked build and a failed producer each take a different admission path; a waiter that built would report its own bytes, and a waiter that waited behind another would never reach its build while both are held open.
  * @evidence contracts/testing.md#execution-ownership The unit loader runs production TypeScript in each child; every gate is opened in finally so no child is left waiting, and the private root is removed once all children closed.
  */
 export async function test_runtimebuildcache_admits_one_producer_per_request(): Promise<void> {
@@ -55,7 +57,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     const gates = new Set<string>();
     const context: Context = {
       root,
-      start: (role, mode, fail) => {
+      start: (role, mode, fail, maxBytes) => {
         const child = new Promise<Outcome>((resolve, reject) => {
           const spawned = childProcess.spawn(
             process.execPath,
@@ -68,6 +70,9 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
                 ROLE: role,
                 MODE: mode,
                 ...(fail === true ? { FAIL: "1" } : {}),
+                ...(maxBytes === undefined
+                  ? {}
+                  : { MAX_BYTES: String(maxBytes) }),
               },
               stdio: ["ignore", "pipe", "pipe"],
               timeout: 120_000,
@@ -283,6 +288,36 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     },
   );
 
+  await scenario(
+    "an oversized park-in producer leaves its build to the launcher for a waiter",
+    async (c) => {
+      c.start("a", "parkIn", false, 4);
+      await c.wait(() => fs.existsSync(path.join(c.root, "a-building")), "a");
+      c.start("b", "parkIn", false, 4);
+      await c.wait(c.waiting, "b to wait");
+      c.open("a-finish");
+      c.open("b-finish");
+      for (const role of ["a", "b"])
+        await c.wait(
+          () => fs.existsSync(path.join(c.root, `${role}-result`)),
+          role,
+        );
+      assert.equal(c.result("a").built, true);
+      assert.deepEqual(c.result("b"), {
+        built: true,
+        text: "built by b",
+        status: 0,
+      });
+      assert.deepEqual(c.records(), [], "neither build fits the store");
+      assert.notEqual(
+        fs.readdirSync(path.join(c.root, "a")).filter((name) => name !== "emit")
+          .length,
+        0,
+        "a park request for the launcher",
+      );
+    },
+  );
+
   if (failures.length !== 0)
     throw new AggregateError(failures, "runtime build admission failed");
 }
@@ -304,6 +339,7 @@ interface Context {
     role: string,
     mode: "defer" | "park" | "parkIn",
     fail?: boolean,
+    maxBytes?: number,
   ): Promise<Outcome>;
   open(gate: string): void;
   wait(predicate: () => boolean, label: string): Promise<void>;

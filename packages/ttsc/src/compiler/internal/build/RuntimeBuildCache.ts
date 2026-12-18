@@ -171,12 +171,15 @@ export namespace RuntimeBuildCache {
    *
    * A miss is produced by one run at a time. The producer holds the request's
    * admission from the miss until its build is stored or parked: inline, when
-   * its publication settles, or when it parks. A run that misses meanwhile
-   * waits and looks again, once: when it misses again, because the build failed
-   * or was not stored, it builds at once without waiting for another producer.
-   * A `parkIn` build, whose launcher parks it only when the program ends,
-   * publishes at once when a run is waiting for it. A run that adopts a parked
-   * build holds the admission, when free, until it is stored or parked again.
+   * its publication settles, or when it parks. A build refused for its size
+   * releases it at once, since it is findable only once parked at program end.
+   * A run that misses meanwhile waits and looks again, once: when it misses
+   * again, because the build failed or was not stored, it builds at once
+   * without waiting for another producer. A `parkIn` build, whose launcher
+   * parks it only when the program ends, publishes at once when a run is
+   * waiting for it, and is left to the launcher when that refuses it for size
+   * alone. A run that adopts a parked build holds the admission, when free,
+   * until it is stored or parked again.
    *
    * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by an equal input snapshot or by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
    * @evidence contracts/common.md#clear-and-simple-design Snapshot, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
@@ -770,16 +773,17 @@ export namespace RuntimeBuildCache {
     }
     /**
      * Drive the publication of `result` to its end, reporting an IO failure as
-     * refusal under the key it would be stored under.
+     * refusal under the key it would be stored under. `"oversized"` is a
+     * refusal for size alone, which leaves the build parkable.
      */
     const finish = (
       result: TtscBuildResult,
       steps: Generator<void | Promise<unknown>, boolean | "oversized">,
-    ): boolean => {
+    ): boolean | "oversized" => {
       try {
         for (;;) {
           const next = steps.next();
-          if (next.done === true) return next.value === true;
+          if (next.done === true) return next.value ?? false;
         }
       } catch {
         report(
@@ -847,7 +851,12 @@ export namespace RuntimeBuildCache {
           try {
             const next = steps.next();
             if (next.done === true) {
-              if (next.value === "oversized") return (parkable = true);
+              if (next.value === "oversized") {
+                // Not findable before it is parked, so a waiting run builds
+                // instead of waiting for the program to end.
+                admission?.release();
+                return (parkable = true);
+              }
               if (next.value === true) withdraw?.();
               if (
                 next.value === true &&
@@ -892,7 +901,9 @@ export namespace RuntimeBuildCache {
           settled = true;
           if (markerProofs !== undefined) {
             // Complete the archive while the emit is still available. Raw
-            // parking and cleanup keep their ordinary-directory guards.
+            // parking and cleanup keep their ordinary-directory guards, which
+            // refuse a run holding a project marker, so an oversized archive
+            // is lost.
             finish(result, steps);
             return undefined;
           }
@@ -1007,8 +1018,8 @@ export namespace RuntimeBuildCache {
       try {
         // The launcher parks this build only when its program ends. A run
         // waiting for it would wait that long, so it is published now.
-        if (markerProofs !== undefined || admission?.waited() === true)
-          return finish(
+        if (markerProofs !== undefined || admission?.waited() === true) {
+          const stored = finish(
             result,
             markerProofs !== undefined
               ? steps
@@ -1016,6 +1027,11 @@ export namespace RuntimeBuildCache {
                   proven: carried !== undefined,
                 }),
           );
+          // An oversized build without a project marker is saved for
+          // parking like an unpublished one.
+          if (stored !== "oversized" || markerProofs !== undefined)
+            return stored === true;
+        }
         try {
           const request = pending.request();
           if (
@@ -1135,16 +1151,18 @@ export namespace RuntimeBuildCache {
             const outputs = path.join(parked, "outputs");
             if (!canMoveTree(parked, props.canChange)) continue;
             if (props.defer === undefined && props.parkIn === undefined) {
-              published = finish(
-                job.result,
-                publication(job.result, job.emitDir, outputs, (result) =>
-                  lift(
-                    job.recorded === true
-                      ? result
-                      : props.recordParked!(result, job.state),
+              // An oversized build stays parked for the runs that adopt it.
+              published =
+                finish(
+                  job.result,
+                  publication(job.result, job.emitDir, outputs, (result) =>
+                    lift(
+                      job.recorded === true
+                        ? result
+                        : props.recordParked!(result, job.state),
+                    ),
                   ),
-                ),
-              );
+                ) === true;
               // Managed readers retain the parked output because the two
               // public files can be torn by another publisher.
               if (published && props.canChange === undefined) discard(parked);
