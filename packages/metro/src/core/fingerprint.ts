@@ -1839,10 +1839,9 @@ function readSnapshotStateOnce(
  * any volatile declaration, compares compiler-generation evidence with the
  * matching main-process run baseline, and marks any temporal mismatch tainted.
  * A clean transform also writes a document so it can clear a volatile
- * declaration from an earlier run. The first delivery, a delivery that adds a
- * path, and every delivery once the state is tainted flush one cumulative
- * document; the unique name makes worker writes race-free, and `withTtsc`
- * compacts the files on the next run.
+ * declaration from an earlier run. The first mismatch seals that document.
+ * Later observations use a second file so they cannot erase or republish the
+ * taint when the next run compacts the first file.
  *
  * `record` accepts one lexical path without generation evidence; `recordMany`
  * accepts a module's generation evidence and recorded environment reads;
@@ -1861,11 +1860,10 @@ function readSnapshotStateOnce(
  *
  * Sets and baseline maps live for the recorder's worker lifetime and grow with
  * observed projects and distinct inputs. A flushing delivery serializes the
- * cumulative recorded set once, not once per input, but a tainted state flushes
- * on every delivery, so its cost grows with the recorded set for each module. A
- * failed write remains dirty for retry and tries recovery storage. If both
- * stores fail, a reusable run throws rather than publishing output backed by
- * lost evidence.
+ * cumulative recorded set once. Unchanged deliveries skip publication. A failed
+ * write remains dirty for retry and tries recovery storage. If both stores
+ * fail, a reusable run throws rather than publishing output backed by lost
+ * evidence.
  *
  * @evidence contracts/common.md#principled-implementation
  *   One worker closure retains derived inputs and compares their
@@ -1888,8 +1886,8 @@ function readSnapshotStateOnce(
  *   Sets insert distinct inputs and a cached static-input Set checks coverage
  *   without searching the whole baseline. A flushing module serializes the
  *   cumulative paths once, costing their count and encoded bytes rather than
- *   one cumulative serialization for every input. A tainted state flushes on
- *   every module, so that cost recurs per delivery until the worker ends.
+ *   one cumulative serialization for every input. Only the first mismatch
+ *   needs publication unless the write fails or new observations arrive.
  *   Environment reads add one value hash and a baseline lookup per name;
  *   recorded native names join the cumulative serialized population.
  *
@@ -1965,7 +1963,7 @@ export function createSnapshotRecorder(runId?: string): {
     files: Set<string>;
     observed: boolean;
     projects: Set<string>;
-    tainted: boolean;
+    taint: "clean" | "pending" | "published";
     trees: Set<string>;
     volatile: boolean;
   }
@@ -2030,7 +2028,7 @@ export function createSnapshotRecorder(runId?: string): {
         files: new Set(),
         observed: false,
         projects: new Set(),
-        tainted: false,
+        taint: "clean",
         trees: new Set(),
         volatile: false,
       };
@@ -2049,7 +2047,7 @@ export function createSnapshotRecorder(runId?: string): {
       accessibleEntries: [...state.accessibleEntries].sort(),
       files: [...state.files].sort(),
       projects: [...state.projects].sort(),
-      tainted: state.tainted,
+      tainted: state.taint === "pending",
       trees: [...state.trees].sort(),
       version: SNAPSHOT_VERSION,
       volatile: state.volatile,
@@ -2058,12 +2056,19 @@ export function createSnapshotRecorder(runId?: string): {
       const directory = snapshotDirectory(base);
       fs.mkdirSync(directory, { recursive: true });
       writeSnapshotDocument(
-        path.join(directory, `${WORKER_SNAPSHOT_PREFIX}${suffix}.json`),
+        // Leave the first tainted document intact until compaction claims it.
+        // Later paths must neither erase that verdict nor replay it after a
+        // claim. Each base owns at most two worker files (samchon/ttsc#2141).
+        path.join(
+          directory,
+          `${WORKER_SNAPSHOT_PREFIX}${suffix}${state.taint === "published" ? "-later" : ""}.json`,
+        ),
         document,
       );
       // Cleared only on success so a transient write failure retries on the
       // next recording instead of silently dropping the observed state.
       state.dirty = false;
+      if (state.taint === "pending") state.taint = "published";
     } catch (snapshotError) {
       try {
         persistUnhealthySnapshot(base, document);
@@ -2114,17 +2119,16 @@ export function createSnapshotRecorder(runId?: string): {
       // An unknown read was absent from the main process's key. Refute that
       // baseline as well as a read whose value changed before delivery.
       if (
+        state.taint === "clean" &&
         baselineFor(base)?.environment[identity] !==
-        environmentValueDigest(value)
+          environmentValueDigest(value)
       )
-        state.tainted = true;
+        state.taint = "pending";
     }
     for (const input of props.inputs) {
       const file = path.resolve(input.file);
       const coverage = keyBaselineCoverage({ ...input, file }, base);
-      if (!coverage.matches) {
-        state.tainted = true;
-      }
+      if (!coverage.matches && state.taint === "clean") state.taint = "pending";
       if (!coverage.static && !state.files.has(file)) {
         state.files.add(file);
         state.dirty = true;
@@ -2165,7 +2169,7 @@ export function createSnapshotRecorder(runId?: string): {
     }
     // A clean empty delivery must still clear a volatile verdict from the
     // preceding run. Persist once for the whole module, not once per input.
-    if (firstObservation || state.tainted) {
+    if (firstObservation || state.taint === "pending") {
       state.dirty = true;
     }
     flush(base, state);
