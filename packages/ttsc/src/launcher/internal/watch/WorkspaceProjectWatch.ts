@@ -676,6 +676,8 @@ export class WorkspaceProjectWatch {
       },
       onFailure: (error) => this.callbacks.onFailure(error),
       onInputChange: (change) => this.changed(unit, change, false),
+      onMembershipCandidates: async (paths) =>
+        (await unit.session?.membership?.(paths)) ?? "unknown",
       onProjectInputWatchUnavailable: (roots) => {
         unit.pending.lose();
         this.callbacks.onProjectInputWatchUnavailable?.(roots);
@@ -824,7 +826,7 @@ export namespace WorkspaceProjectWatch {
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work One session is retained per delegated project.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources `settle` and `close` close created sessions.
      */
-    createSession?(): Pick<ResidentCheckWatchSession, "close" | "run">;
+    createSession?(): WorkspaceSession;
     /**
      * Create one delegated project's watch.
      *
@@ -867,6 +869,10 @@ function sameStringList(
   );
 }
 
+/** What a delegated project uses of its session; not every one is resident. */
+type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
+  Partial<Pick<ResidentCheckWatchSession, "membership">>;
+
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {
   projectInputs?: ITtscProjectInputSnapshot;
@@ -900,6 +906,6 @@ interface Unit {
   };
   result?: TtscBuildResult;
   revision?: number;
-  session?: Pick<ResidentCheckWatchSession, "close" | "run">;
+  session?: WorkspaceSession;
   topology?: ReturnType<WorkspaceProjectWatch.Operations["createTopology"]>;
 }

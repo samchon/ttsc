@@ -8,6 +8,7 @@ import (
   "os"
   slashpath "path"
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
@@ -43,6 +44,11 @@ type ProjectInputSnapshot struct {
 
   // ReloadDirectories observe changes that can introduce a nearer config.
   ReloadDirectories []string `json:"reloadDirectories,omitempty"`
+
+  // ReloadDirectoryEntries names the immediate entries that count in a reload
+  // directory, keyed by its spelling in ReloadDirectories. Every entry counts
+  // in a directory it omits.
+  ReloadDirectoryEntries map[string][]string `json:"reloadDirectoryEntries,omitempty"`
 }
 
 // RunProjectInputs prints the enabled ProjectRule dependency snapshot without
@@ -141,13 +147,29 @@ func collectProjectInputs(
       snapshot.ReloadFiles = append(snapshot.ReloadFiles, normalized)
     }
   }
+  directoryEntries := map[string][]string{}
   if source, ok := resolver.(interface{ ConfigDirectories() []string }); ok {
+    narrowed := map[string][]string{}
+    if source, ok := resolver.(interface {
+      ConfigDirectoryEntries() map[string][]string
+    }); ok {
+      narrowed = source.ConfigDirectoryEntries()
+    }
+    whole := map[string]bool{}
     for _, location := range source.ConfigDirectories() {
       normalized := filepath.ToSlash(realProjectPath(location))
       snapshot.ReloadDirectories = append(
         snapshot.ReloadDirectories,
         normalized,
       )
+      // Two spellings of one directory unite their names.
+      names, ok := narrowed[location]
+      if !ok || whole[normalized] {
+        whole[normalized] = true
+        delete(directoryEntries, normalized)
+        continue
+      }
+      directoryEntries[normalized] = append(directoryEntries[normalized], names...)
     }
   }
   var joined error
@@ -193,10 +215,34 @@ func collectProjectInputs(
   snapshot.ReloadDirectories = uniqueProjectInputPatterns(
     snapshot.ReloadDirectories,
   )
+  snapshot.ReloadDirectoryEntries = reloadDirectoryEntries(
+    snapshot.ReloadDirectories,
+    directoryEntries,
+  )
   if joined != nil {
     return ProjectInputSnapshot{}, joined
   }
   return snapshot, nil
+}
+
+// reloadDirectoryEntries keeps the names of the published directories. Dropping
+// a spelling could drop names that count, so then every entry counts again.
+func reloadDirectoryEntries(
+  directories []string,
+  entries map[string][]string,
+) map[string][]string {
+  published := make(map[string][]string, len(entries))
+  for _, directory := range directories {
+    if names, ok := entries[directory]; ok {
+      names = append([]string(nil), names...)
+      sort.Strings(names)
+      published[directory] = slices.Compact(names)
+    }
+  }
+  if len(published) != len(entries) || len(published) == 0 {
+    return nil
+  }
+  return published
 }
 
 func callProjectInputs(

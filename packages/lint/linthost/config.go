@@ -8,11 +8,13 @@ import (
   "encoding/json"
   "fmt"
   "io"
+  "maps"
   "net/url"
   "os"
   "os/exec"
   "path/filepath"
   "runtime"
+  "slices"
   "sort"
   "strconv"
   "strings"
@@ -476,6 +478,16 @@ func (r boundProjectRuleResolver) ConfigDirectories() []string {
   return resolver.ConfigDirectories()
 }
 
+func (r boundProjectRuleResolver) ConfigDirectoryEntries() map[string][]string {
+  resolver, ok := r.RuleResolver.(interface {
+    ConfigDirectoryEntries() map[string][]string
+  })
+  if !ok {
+    return nil
+  }
+  return resolver.ConfigDirectoryEntries()
+}
+
 func (r boundProjectRuleResolver) residentRuleConfigState() residentRuleConfigState {
   return ruleConfigState(r.RuleResolver)
 }
@@ -785,6 +797,7 @@ type ConfigStore struct {
   folded           *boundedMap[configFoldKey, foldedRuleConfig]
   cache            residentRuleConfigState
   directories      []string
+  directoryEntries map[string][]string
   entries          []ConfigEntry
   paths            []string
   resolutionRoot   string
@@ -858,6 +871,30 @@ func (s *ConfigStore) ConfigDirectories() []string {
     return nil
   }
   return append([]string(nil), s.directories...)
+}
+
+// ConfigDirectoryEntries returns, for each directory of ConfigDirectories that
+// counts only through some names, those names. Creating any other entry there
+// selects no other module or config file. A directory it omits counts whole.
+// The returned map and its slices are copies.
+//
+// @evidence contracts/common.md#principled-implementation The names are the ones the resolver or the config discovery probes, united over every evaluation that read the directory.
+// @evidence contracts/common.md#clear-and-simple-design The map narrows ConfigDirectories instead of replacing it, so a consumer that ignores it observes the whole directory.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A directory one evaluation needed whole is never narrowed by another.
+// @evidence contracts/common.md#meaningful-documentation The prose states what an omitted directory means and who owns the result.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation ConfigDirectoryEntries returns names the store already holds; it opens no file and compares no path.
+// @evidence contracts/performance.md#efficient-algorithms One copy, O(names).
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ConfigDirectoryEntries keeps no cache and shares no computation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The store retains its names for its own lifetime and the copy belongs to the caller.
+func (s *ConfigStore) ConfigDirectoryEntries() map[string][]string {
+  if s == nil {
+    return nil
+  }
+  copied := make(map[string][]string, len(s.directoryEntries))
+  for directory, names := range s.directoryEntries {
+    copied[directory] = append([]string(nil), names...)
+  }
+  return copied
 }
 
 // residentRuleConfigState returns the private cache proof for the configuration
@@ -1577,7 +1614,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
       return err
     }
     appendConfigPaths(store, evaluated.dependencies)
-    appendConfigDirectories(store, evaluated.dependencyDirectories)
+    appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
     appendResidentConfigEvaluation(store, location, evaluated)
     if err := collectConfigObject(store, evaluated.value, filepath.Dir(location), path+".extends", extendedChain); err != nil {
       return err
@@ -1886,7 +1923,42 @@ func loadConfigResolverForEntry(
       strings.Join(discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir), ", then from "),
     )
   }
-  return loadConfigResolver(discovered, resolutionRoot)
+  resolver, err := loadConfigResolver(discovered, resolutionRoot)
+  if err != nil {
+    return nil, err
+  }
+  if store, ok := resolver.(*ConfigStore); ok {
+    appendConfigDiscovery(
+      store,
+      discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir),
+      filepath.Dir(discovered),
+    )
+  }
+  return resolver, nil
+}
+
+// appendConfigDiscovery records every directory the search for the config
+// passed, with the config names it looked for there. A config created in any of
+// them is nearer than the selected one, or competes with it.
+func appendConfigDiscovery(store *ConfigStore, origins []string, found string) {
+  found = filepath.Clean(found)
+  for _, origin := range origins {
+    for directory := filepath.Clean(origin); ; {
+      appendConfigDirectories(
+        store,
+        []string{directory},
+        map[string][]string{directory: lintConfigFileNames},
+      )
+      if directory == found {
+        return
+      }
+      parent := filepath.Dir(directory)
+      if parent == directory {
+        break
+      }
+      directory = parent
+    }
+  }
 }
 
 // loadConfigResolver loads and parses the lint config file at `location` into
@@ -1909,7 +1981,7 @@ func loadConfigResolver(
     return nil, err
   }
   appendConfigPaths(store, evaluated.dependencies)
-  appendConfigDirectories(store, evaluated.dependencyDirectories)
+  appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
   appendResidentConfigEvaluation(store, location, evaluated)
   return store, nil
 }
@@ -1952,12 +2024,35 @@ func appendConfigPaths(store *ConfigStore, paths []string) {
   sort.Strings(store.paths)
 }
 
-func appendConfigDirectories(store *ConfigStore, directories []string) {
+// appendConfigDirectories adds directories and unites the names that count in
+// each. One contributor that needs a directory whole decides for all of them.
+func appendConfigDirectories(
+  store *ConfigStore,
+  directories []string,
+  entries map[string][]string,
+) {
   for _, location := range directories {
     location = filepath.Clean(location)
-    if !containsPath(store.directories, location) {
+    names, narrowed := entries[location]
+    if containsPath(store.directories, location) {
+      known, knownNarrowed := store.directoryEntries[location]
+      if !narrowed || !knownNarrowed {
+        delete(store.directoryEntries, location)
+        continue
+      }
+      names = append(append([]string(nil), known...), names...)
+    } else {
       store.directories = append(store.directories, location)
+      if !narrowed {
+        continue
+      }
     }
+    if store.directoryEntries == nil {
+      store.directoryEntries = map[string][]string{}
+    }
+    names = append([]string(nil), names...)
+    sort.Strings(names)
+    store.directoryEntries[location] = slices.Compact(names)
   }
   sort.Strings(store.directories)
 }
@@ -1987,6 +2082,24 @@ func findLintConfigFileForProject(
   return "", nil
 }
 
+// lintConfigFileNames are the names discovery accepts in each directory.
+var lintConfigFileNames = []string{
+  "lint.config.json",
+  "lint.config.js",
+  "lint.config.mjs",
+  "lint.config.cjs",
+  "lint.config.ts",
+  "lint.config.mts",
+  "lint.config.cts",
+  "ttsc-lint.config.json",
+  "ttsc-lint.config.js",
+  "ttsc-lint.config.mjs",
+  "ttsc-lint.config.cjs",
+  "ttsc-lint.config.ts",
+  "ttsc-lint.config.mts",
+  "ttsc-lint.config.cts",
+}
+
 // findLintConfigFileFrom walks upward from `dir` and returns the first
 // directory level holding exactly one lint config file. Two or more candidates
 // in the same directory is ambiguous and a hard error; an exhausted walk
@@ -1998,22 +2111,7 @@ func findLintConfigFileFrom(dir string) (string, error) {
 func findLintConfigFileFromWith(dir string, stat func(string) (os.FileInfo, error)) (string, error) {
   for {
     matches := make([]string, 0, 1)
-    for _, name := range []string{
-      "lint.config.json",
-      "lint.config.js",
-      "lint.config.mjs",
-      "lint.config.cjs",
-      "lint.config.ts",
-      "lint.config.mts",
-      "lint.config.cts",
-      "ttsc-lint.config.json",
-      "ttsc-lint.config.js",
-      "ttsc-lint.config.mjs",
-      "ttsc-lint.config.cjs",
-      "ttsc-lint.config.ts",
-      "ttsc-lint.config.mts",
-      "ttsc-lint.config.cts",
-    } {
+    for _, name := range lintConfigFileNames {
       candidate := filepath.Join(dir, name)
       if info, err := stat(candidate); err == nil && !info.IsDir() {
         matches = append(matches, candidate)
@@ -2166,6 +2264,11 @@ type configDependencyFingerprint struct {
   Kind           string  `json:"kind"`
   Realpath       *string `json:"realpath"`
   Scope          string  `json:"scope"`
+  // Entries maps the names a resolver probes in a directory to their `entry`
+  // digests. It alone decides whether such a directory still holds; Digest
+  // keeps the whole listing the evaluation saw. A directory without it was
+  // needed whole.
+  Entries map[string]string `json:"entries,omitempty"`
 }
 
 const (
@@ -2181,8 +2284,11 @@ type evaluatedConfigFile struct {
   value                 any
   dependencies          []string
   dependencyDirectories []string
-  dependencyDigests     []configDependencyFingerprint
-  dependenciesTracked   bool
+  // dependencyEntries holds the names that count in a dependency directory. A
+  // directory it does not name counts whole.
+  dependencyEntries   map[string][]string
+  dependencyDigests   []configDependencyFingerprint
+  dependenciesTracked bool
   // Private correlation only; cachedConfigEvaluation serializes none of it.
   traceInvocation *lintTraceInvocation
 }
@@ -2243,7 +2349,8 @@ func loadConfigFileEvaluationWithin(
 // used lexical case folding instead of actual filesystem identity.
 // v11 preserves rule option object-entry order through evaluation and disk reuse.
 // v12 makes the JS contributor evaluator preserve typed-base project ownership.
-const configCacheVersion = "v12"
+// v13 validates a resolution directory by the names probed there.
+const configCacheVersion = "v13"
 
 // configEvalCache memoizes evaluated .ts/.js lint config objects for the
 // lifetime of one process; the on-disk cache (configCacheDir) extends the
@@ -2480,24 +2587,39 @@ func loadCachedConfigEvaluationWithPolicy(
 // content that no longer parses as a config object. Every failure is a
 // soft miss: the caller re-evaluates rather than surfacing a cache fault.
 func evaluatedConfigFileFromCache(cached cachedConfigEvaluation) evaluatedConfigFile {
-  dependencies := make([]string, 0, len(cached.Dependencies))
-  directories := make([]string, 0, len(cached.Dependencies))
-  for _, dependency := range cached.Dependencies {
-    if dependency.Scope == configDependencyWatch {
-      if dependency.Kind == configDependencyDir {
-        directories = append(directories, dependency.Path)
-      } else {
-        dependencies = append(dependencies, dependency.Path)
-      }
-    }
-  }
+  dependencies, directories, entries := configWatchInputs(cached.Dependencies)
   return evaluatedConfigFile{
     value:                 cached.Value,
     dependencies:          dependencies,
     dependencyDirectories: directories,
+    dependencyEntries:     entries,
     dependencyDigests:     append([]configDependencyFingerprint(nil), cached.Dependencies...),
     dependenciesTracked:   cached.DependenciesTracked,
   }
+}
+
+// configWatchInputs projects the dependencies a watcher observes: files, and
+// directories with the names that count in them.
+func configWatchInputs(
+  dependencies []configDependencyFingerprint,
+) (files []string, directories []string, entries map[string][]string) {
+  files = make([]string, 0, len(dependencies))
+  directories = make([]string, 0, len(dependencies))
+  entries = map[string][]string{}
+  for _, dependency := range dependencies {
+    if dependency.Scope != configDependencyWatch {
+      continue
+    }
+    if dependency.Kind != configDependencyDir {
+      files = append(files, dependency.Path)
+      continue
+    }
+    directories = append(directories, dependency.Path)
+    if dependency.Entries != nil {
+      entries[filepath.Clean(dependency.Path)] = slices.Sorted(maps.Keys(dependency.Entries))
+    }
+  }
+  return files, directories, entries
 }
 
 func configDependencyDigestsAreCurrent(
@@ -2508,6 +2630,13 @@ func configDependencyDigestsAreCurrent(
       !sameConfigDependencyRealpath(dependency.Realpath, configDependencyRealpath(dependency.Path)) {
       return false
     }
+    if dependency.Entries != nil {
+      // An empty digest means the evaluation could not hold the directory still.
+      if dependency.Digest == "" || !configDependencyEntriesAreCurrent(dependency) {
+        return false
+      }
+      continue
+    }
     digest, err := configDependencyDigest(dependency)
     if err != nil {
       return false
@@ -2517,6 +2646,46 @@ func configDependencyDigestsAreCurrent(
     }
   }
   return true
+}
+
+// configDependencyEntriesAreCurrent compares only the names that can change a
+// resolution in this directory, at one or two metadata reads each.
+func configDependencyEntriesAreCurrent(
+  dependency configDependencyFingerprint,
+) bool {
+  for name, recorded := range dependency.Entries {
+    if configEntryDigest(filepath.Join(dependency.Path, name)) != recorded {
+      return false
+    }
+  }
+  return true
+}
+
+// currentConfigDirectories returns the dependencies with the listing digest each
+// narrowed directory has now. The listing is read before its entries are
+// compared, so an unchanged comparison proves the evaluation also holds under
+// that listing. A directory that fails it keeps its recorded digest and loses
+// its identity proof.
+func currentConfigDirectories(
+  dependencies []configDependencyFingerprint,
+) []configDependencyFingerprint {
+  current := append([]configDependencyFingerprint(nil), dependencies...)
+  for index := range current {
+    dependency := &current[index]
+    if dependency.Entries == nil || !dependency.IdentityStable {
+      continue
+    }
+    digest, err := configDependencyDigest(*dependency)
+    if err == nil && digest == dependency.Digest {
+      continue
+    }
+    if err != nil || !configDependencyEntriesAreCurrent(*dependency) {
+      dependency.IdentityStable = false
+      continue
+    }
+    dependency.Digest = digest
+  }
+  return current
 }
 
 func configDependencyRealpath(location string) *string {
@@ -2584,43 +2753,8 @@ func configDependencyDigest(
     }
     return hex.EncodeToString(h.Sum(nil)), nil
   }
-  // The `entry` digest observes one path's own existence and link topology.
-  // It must reproduce the loader script's encoding byte for byte, because the
-  // script writes the fingerprint and this function is what later decides the
-  // cached evaluation is still current.
   if dependency.Kind == configDependencyEntry {
-    if target, err := os.Readlink(dependency.Path); err == nil {
-      // Keep the entry form in the same Windows-junction vocabulary as the
-      // directory form above and the Node loader that produced the digest.
-      h := sha256.New()
-      h.Write([]byte("symlink\x00"))
-      h.Write([]byte(target))
-      return hex.EncodeToString(h.Sum(nil)), nil
-    }
-    info, err := os.Lstat(dependency.Path)
-    if err != nil {
-      digest := sha256.Sum256([]byte("missing\x00"))
-      return hex.EncodeToString(digest[:]), nil
-    }
-    if info.Mode()&os.ModeSymlink != 0 {
-      target, err := os.Readlink(dependency.Path)
-      if err != nil {
-        target = "<unreadable>"
-      }
-      h := sha256.New()
-      h.Write([]byte("symlink\x00"))
-      h.Write([]byte(target))
-      return hex.EncodeToString(h.Sum(nil)), nil
-    }
-    kind := "other"
-    switch {
-    case info.IsDir():
-      kind = "directory"
-    case info.Mode().IsRegular():
-      kind = "file"
-    }
-    digest := sha256.Sum256([]byte(kind + "\x00"))
-    return hex.EncodeToString(digest[:]), nil
+    return configEntryDigest(dependency.Path), nil
   }
   if dependency.Kind == configDependencyOptionalFile {
     info, err := os.Stat(dependency.Path)
@@ -2644,6 +2778,36 @@ func configDependencyDigest(
   }
   digest := sha256.Sum256(body)
   return hex.EncodeToString(digest[:]), nil
+}
+
+// configEntryDigest observes one path's own existence and link topology.
+// It must reproduce the loader script's encoding byte for byte, because the
+// script writes the fingerprint and this function is what later decides the
+// cached evaluation is still current.
+func configEntryDigest(location string) string {
+  hash := func(observed string) string {
+    digest := sha256.Sum256([]byte(observed))
+    return hex.EncodeToString(digest[:])
+  }
+  info, err := os.Lstat(location)
+  if err != nil {
+    return hash("missing\x00")
+  }
+  // Keep the entry form in the same Windows-junction vocabulary as the
+  // directory form and the Node loader that produced the digest.
+  if target, err := os.Readlink(location); err == nil {
+    return hash("symlink\x00" + target)
+  }
+  switch {
+  case info.Mode()&os.ModeSymlink != 0:
+    return hash("symlink\x00<unreadable>")
+  case info.IsDir():
+    return hash("directory\x00")
+  case info.Mode().IsRegular():
+    return hash("file\x00")
+  default:
+    return hash("other\x00")
+  }
 }
 
 func cachedConfigEvaluationIsCurrent(cached cachedConfigEvaluation) bool {
@@ -2928,21 +3092,12 @@ func runConfigLoaderCommand(
   if !ok {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: %s %s returned malformed dependency fingerprints", label, location)
   }
-  dependencies := make([]string, 0, len(normalized))
-  directories := make([]string, 0, len(normalized))
-  for _, dependency := range normalized {
-    if dependency.Scope == configDependencyWatch {
-      if dependency.Kind == configDependencyDir {
-        directories = append(directories, dependency.Path)
-      } else {
-        dependencies = append(dependencies, dependency.Path)
-      }
-    }
-  }
+  dependencies, directories, entries := configWatchInputs(normalized)
   return evaluatedConfigFile{
     value:                 value,
     dependencies:          dependencies,
     dependencyDirectories: directories,
+    dependencyEntries:     entries,
     dependencyDigests:     normalized,
     dependenciesTracked:   true,
   }, nil
@@ -2975,6 +3130,9 @@ func normalizeConfigDependencyFingerprints(
         return nil, false
       }
     }
+    if !validConfigDependencyEntries(dependency) {
+      return nil, false
+    }
     absolute := filepath.Clean(dependency.Path)
     key := dependency.Kind + "\x00" + absolute
     if previous, exists := seen[key]; exists {
@@ -2982,6 +3140,7 @@ func normalizeConfigDependencyFingerprints(
         previous.IdentityStable != dependency.IdentityStable ||
         previous.Kind != dependency.Kind ||
         !sameConfigDependencyRealpath(previous.Realpath, dependency.Realpath) ||
+        !maps.Equal(previous.Entries, dependency.Entries) ||
         previous.Scope != dependency.Scope {
         return nil, false
       }
@@ -2994,6 +3153,7 @@ func normalizeConfigDependencyFingerprints(
       Kind:           dependency.Kind,
       Realpath:       cloneConfigDependencyRealpath(dependency.Realpath),
       Scope:          dependency.Scope,
+      Entries:        maps.Clone(dependency.Entries),
     }
     seen[key] = fingerprint
     normalized = append(normalized, fingerprint)
@@ -3002,6 +3162,24 @@ func normalizeConfigDependencyFingerprints(
     return normalized[left].Path < normalized[right].Path
   })
   return normalized, true
+}
+
+// validConfigDependencyEntries admits single names of one directory with
+// complete digests; a path among them would observe another directory.
+func validConfigDependencyEntries(dependency configDependencyFingerprint) bool {
+  if dependency.Entries == nil {
+    return true
+  }
+  if dependency.Kind != configDependencyDir {
+    return false
+  }
+  for name, digest := range dependency.Entries {
+    if name == "" || name == "." || name == ".." ||
+      name != filepath.Base(name) || len(digest) != sha256.Size*2 {
+      return false
+    }
+  }
+  return true
 }
 
 func cloneConfigDependencyRealpath(value *string) *string {
@@ -3110,6 +3288,22 @@ const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 
 const CONFIG_KEYS = new Set([%s]);
+// What Node appends to a CommonJS request, the request itself first.
+const NODE_MODULE_EXTENSIONS = ["", ".js", ".json", ".node"];
+// What ttsx and the TypeScript checker add to them outside node_modules.
+const SOURCE_MODULE_EXTENSIONS = [
+  ...NODE_MODULE_EXTENSIONS,
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".d.ts",
+  ".d.mts",
+  ".d.cts",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
 const configUrl = pathToFileURL(process.argv[1]).href;
 const outputPath = process.argv[2];
 const resolutionRoot = path.resolve(process.argv[3]);
@@ -3327,6 +3521,7 @@ function recordDependency(kind, location, digest, owners) {
     digest: !identityStable || (previous && previous.digest !== digest) ? "" : digest,
     identityStable,
     kind,
+    names: previous?.names,
     owners: mergedOwners,
     path: location,
     realpath,
@@ -3363,9 +3558,11 @@ function recordResolutionTopology(
   const owners = [parentUrl, childUrl];
   const parentLocation = graphNodes.get(parentUrl);
   if (parentLocation !== undefined && isLocalModuleSpecifier(specifier)) {
-    recordDirectoryDependency(path.dirname(parentLocation), owners);
+    recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners);
   }
-  recordDirectoryDependency(path.dirname(childLocation), owners);
+  recordDirectoryDependency(path.dirname(childLocation), owners, [
+    path.basename(childLocation),
+  ]);
   recordPackageManifests(childLocation, owners);
   if (
     parentLocation !== undefined &&
@@ -3532,12 +3729,25 @@ function isBarePackageImportsTarget(target) {
   }
 }
 
-function recordDirectoryDependency(location, owners) {
+// A directory takes part in a resolution only through the names a resolver
+// probes there. With names, the record stays current while those entries hold
+// their existence, kind and link target, so a log file or a scratch module
+// beside the config changes nothing (samchon/ttsc#2146). Without names every
+// entry counts, and a directory recorded that way once stays so.
+function recordDirectoryDependency(location, owners, names) {
+  const key = "directory\0" + location;
+  const previous = dependencies.get(key);
+  const narrowed =
+    names !== undefined &&
+    (previous === undefined || previous.names !== undefined);
   try {
     recordDependency("directory", location, directoryDigest(location), owners);
   } catch {
     recordDependency("directory", location, "", owners);
   }
+  dependencies.get(key).names = narrowed
+    ? new Set([...(previous === undefined ? [] : previous.names), ...names])
+    : undefined;
 }
 
 // Observe one path's own existence and link topology instead of enumerating the
@@ -3546,17 +3756,85 @@ function recordDirectoryDependency(location, owners) {
 // root -- and digesting that parent both reaches outside the project boundary
 // and reads the whole directory to learn one entry's state.
 // A path candidate is observed through the directory that would own a
-// competing resolution, so a sibling winning extension resolution still
-// invalidates. That reasoning is what the parent digest is for and it stays.
+// competing resolution, by the names that could win there, so a sibling winning
+// extension resolution still invalidates.
 //
 // It does not reach the filesystem root. The root owns no candidate this trace
 // could pick, and a resolution path routinely passes through an ancestor
 // directly beneath it -- /var on macOS is a symlink whose parent is the root --
 // so digesting the parent there enumerates the entire filesystem root on every
 // config load, outside the project boundary. Record that one ancestor instead.
-function recordAncestorDependency(parent, entry, root, owners) {
-  if (parent === root) recordEntryDependency(entry, owners);
-  else recordDirectoryDependency(parent, owners);
+function recordAncestorDependency(parent, entry, root, owners, names) {
+  if (parent !== root) {
+    recordDirectoryDependency(parent, owners, names);
+    return;
+  }
+  recordEntryDependency(entry, owners);
+  for (const name of names)
+    recordEntryDependency(path.join(parent, name), owners);
+}
+
+// The names that can settle a module request for a location, in its parent. An
+// installed module resolves as Node does: an existing file wins, and otherwise
+// Node probes its own extensions. Elsewhere TypeScript sources and declarations
+// take part too, before or instead of the JavaScript spelling that was asked.
+function moduleCandidateNames(location) {
+  const name = path.basename(location);
+  if (pathHasNodeModules(location)) {
+    try {
+      if (fs.statSync(location).isFile()) return [name];
+    } catch {
+    }
+    return NODE_MODULE_EXTENSIONS.map((extension) => name + extension);
+  }
+  const stem = name.replace(/\.[cm]?jsx?$/i, "");
+  return [...new Set([name, stem])].flatMap((base) =>
+    SOURCE_MODULE_EXTENSIONS.map((extension) => base + extension),
+  );
+}
+
+// The names that settle a request for a directory itself.
+function directoryModuleNames(location) {
+  return ["package.json", ...moduleCandidateNames(path.join(location, "index"))];
+}
+
+// A relative request probes the named path, then its extensions, then the
+// directory of that name. An import reads the specifier as a URL and a require
+// reads it as a path, so both spellings are recorded.
+function recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners) {
+  const locations = new Set();
+  if (!specifier.startsWith("file:"))
+    locations.add(path.resolve(path.dirname(parentLocation), specifier));
+  try {
+    locations.add(fileURLToPath(new URL(specifier, parentUrl)));
+  } catch {
+  }
+  for (const location of locations) {
+    recordPackagePathCandidate(location, owners);
+    const parent = path.dirname(location);
+    let directory = false;
+    try {
+      directory = parent !== location && fs.statSync(location).isDirectory();
+    } catch {
+    }
+    if (!directory) continue;
+    // A file of the same name is probed before the directory.
+    recordAncestorDependency(
+      parent,
+      location,
+      path.parse(location).root,
+      owners,
+      moduleCandidateNames(location),
+    );
+    const manifest = path.join(location, "package.json");
+    if (!recordOptionalFileDependency(manifest, owners)) continue;
+    try {
+      const metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
+      if (isObject(metadata) && typeof metadata.main === "string")
+        recordPackagePathCandidate(path.resolve(location, metadata.main), owners);
+    } catch {
+    }
+  }
 }
 
 function recordEntryDependency(location, owners) {
@@ -3703,16 +3981,31 @@ function recordNodeModulesSearchDirectories(
       : undefined;
   let current = path.dirname(parentLocation);
   while (true) {
-    recordDirectoryDependency(current, owners);
+    recordDirectoryDependency(current, owners, ["node_modules"]);
     const modules = path.join(current, "node_modules");
     try {
       if (fs.statSync(modules).isDirectory()) {
-        recordDirectoryDependency(modules, owners);
+        // A request that names no package leaves unknown which entry settles it.
+        recordDirectoryDependency(
+          modules,
+          owners,
+          packageName === undefined
+            ? undefined
+            : scope !== undefined
+              ? [scope]
+              : moduleCandidateNames(path.join(modules, packageName)),
+        );
         if (scope !== undefined) {
           const scoped = path.join(modules, scope);
           try {
             if (fs.statSync(scoped).isDirectory()) {
-              recordDirectoryDependency(scoped, owners);
+              recordDirectoryDependency(
+                scoped,
+                owners,
+                packageName === undefined
+                  ? undefined
+                  : moduleCandidateNames(path.join(modules, packageName)),
+              );
             }
           } catch {
           }
@@ -4142,15 +4435,20 @@ function recordPackagePathCandidate(
   for (let index = 0; index < components.length; index++) {
     const component = components[index];
     const next = path.join(current, component);
+    // Only the last component is extended by a resolver.
+    const names =
+      index === components.length - 1
+        ? moduleCandidateNames(next)
+        : [component];
     let entry;
     try {
       entry = fs.lstatSync(next);
     } catch {
-      recordAncestorDependency(current, next, parsed.root, owners);
+      recordAncestorDependency(current, next, parsed.root, owners, names);
       return;
     }
     if (entry.isSymbolicLink()) {
-      recordAncestorDependency(current, next, parsed.root, owners);
+      recordAncestorDependency(current, next, parsed.root, owners, names);
       try {
         const target = fs.readlinkSync(next);
         const remainder = components.slice(index + 1);
@@ -4172,12 +4470,14 @@ function recordPackagePathCandidate(
       }
     }
     if (index === components.length - 1) {
-      if (isDirectory) recordDirectoryDependency(next, owners);
-      else recordAncestorDependency(current, next, parsed.root, owners);
+      if (isDirectory)
+        recordDirectoryDependency(next, owners, directoryModuleNames(next));
+      else
+        recordAncestorDependency(current, next, parsed.root, owners, names);
       return;
     }
     if (!isDirectory) {
-      recordAncestorDependency(current, next, parsed.root, owners);
+      recordAncestorDependency(current, next, parsed.root, owners, names);
       return;
     }
     current = next;
@@ -4185,7 +4485,7 @@ function recordPackagePathCandidate(
   // Reached only when the candidate resolved to the filesystem root itself,
   // which names no package. Record its existence, not its listing.
   if (current === parsed.root) recordEntryDependency(current, owners);
-  else recordDirectoryDependency(current, owners);
+  else recordDirectoryDependency(current, owners, directoryModuleNames(current));
 }
 
 function modulePackageName(specifier) {
@@ -4266,6 +4566,20 @@ function realPath(location) {
 }
 
 function finalizeDependencies() {
+  // Read before the closing observation of each directory, whose signature then
+  // covers these entries back to the first record.
+  const entries = new Map(
+    [...dependencies.values()].map((dependency) => [
+      dependency.kind + "\0" + dependency.path,
+      dependency.names === undefined
+        ? undefined
+        : Object.fromEntries(
+            [...dependency.names]
+              .sort()
+              .map((name) => [name, entryDigest(path.join(dependency.path, name))]),
+          ),
+    ]),
+  );
   for (const dependency of [...dependencies.values()]) {
     recordDependency(
       dependency.kind,
@@ -4277,6 +4591,7 @@ function finalizeDependencies() {
   const watched = graphWatchReachability();
   return [...dependencies.values()].map((dependency) => ({
     digest: dependency.digest,
+    entries: entries.get(dependency.kind + "\0" + dependency.path),
     identityStable: dependency.identityStable,
     kind: dependency.kind,
     path: dependency.path,
@@ -4525,10 +4840,27 @@ const configUrl = %s;
 const outputPath = %s;
 const resolutionRoot = path.resolve(%s);
 const CONFIG_KEYS = new Set<string>([%s]);
+// What Node appends to a CommonJS request, the request itself first.
+const NODE_MODULE_EXTENSIONS = ["", ".js", ".json", ".node"];
+// What ttsx and the TypeScript checker add to them outside node_modules.
+const SOURCE_MODULE_EXTENSIONS = [
+  ...NODE_MODULE_EXTENSIONS,
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".d.ts",
+  ".d.mts",
+  ".d.cts",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
 const dependencies = new Map<string, {
   digest: string;
   identityStable: boolean;
   kind: "directory" | "entry" | "file" | "optional-file";
+  names?: ReadonlySet<string>;
   path: string;
   owners: Set<string>;
   realpath: string | null;
@@ -4777,6 +5109,7 @@ function recordDependency(
         : digest,
     identityStable,
     kind,
+    names: previous?.names,
     owners: mergedOwners,
     path: location,
     realpath,
@@ -4813,9 +5146,11 @@ function recordResolutionTopology(
   const owners = [parentUrl, childUrl];
   const parentLocation = graphNodes.get(parentUrl);
   if (parentLocation !== undefined && isLocalModuleSpecifier(specifier)) {
-    recordDirectoryDependency(path.dirname(parentLocation), owners);
+    recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners);
   }
-  recordDirectoryDependency(path.dirname(childLocation), owners);
+  recordDirectoryDependency(path.dirname(childLocation), owners, [
+    path.basename(childLocation),
+  ]);
   recordPackageManifests(childLocation, owners);
   if (
     parentLocation !== undefined &&
@@ -4987,15 +5322,29 @@ function isBarePackageImportsTarget(target: string): boolean {
   }
 }
 
+// A directory takes part in a resolution only through the names a resolver
+// probes there. With names, the record stays current while those entries hold
+// their existence, kind and link target, so a log file or a scratch module
+// beside the config changes nothing (samchon/ttsc#2146). Without names every
+// entry counts, and a directory recorded that way once stays so.
 function recordDirectoryDependency(
   location: string,
   owners: readonly string[],
+  names: readonly string[] | undefined,
 ): void {
+  const key = "directory\0" + location;
+  const previous = dependencies.get(key);
+  const narrowed =
+    names !== undefined &&
+    (previous === undefined || previous.names !== undefined);
   try {
     recordDependency("directory", location, directoryDigest(location), owners);
   } catch {
     recordDependency("directory", location, "", owners);
   }
+  dependencies.get(key)!.names = narrowed
+    ? new Set([...(previous?.names ?? []), ...names])
+    : undefined;
 }
 
 // Observe one path's own existence and link topology instead of enumerating the
@@ -5004,8 +5353,8 @@ function recordDirectoryDependency(
 // root -- and digesting that parent both reaches outside the project boundary
 // and reads the whole directory to learn one entry's state.
 // A path candidate is observed through the directory that would own a
-// competing resolution, so a sibling winning extension resolution still
-// invalidates. That reasoning is what the parent digest is for and it stays.
+// competing resolution, by the names that could win there, so a sibling winning
+// extension resolution still invalidates.
 //
 // It does not reach the filesystem root. The root owns no candidate this trace
 // could pick, and a resolution path routinely passes through an ancestor
@@ -5017,9 +5366,83 @@ function recordAncestorDependency(
   entry: string,
   root: string,
   owners: readonly string[],
+  names: readonly string[],
 ): void {
-  if (parent === root) recordEntryDependency(entry, owners);
-  else recordDirectoryDependency(parent, owners);
+  if (parent !== root) {
+    recordDirectoryDependency(parent, owners, names);
+    return;
+  }
+  recordEntryDependency(entry, owners);
+  for (const name of names)
+    recordEntryDependency(path.join(parent, name), owners);
+}
+
+// The names that can settle a module request for a location, in its parent. An
+// installed module resolves as Node does: an existing file wins, and otherwise
+// Node probes its own extensions. Elsewhere TypeScript sources and declarations
+// take part too, before or instead of the JavaScript spelling that was asked.
+function moduleCandidateNames(location: string): string[] {
+  const name = path.basename(location);
+  if (pathHasNodeModules(location)) {
+    try {
+      if (fs.statSync(location).isFile()) return [name];
+    } catch {
+    }
+    return NODE_MODULE_EXTENSIONS.map((extension) => name + extension);
+  }
+  const stem = name.replace(/\.[cm]?jsx?$/i, "");
+  return [...new Set([name, stem])].flatMap((base) =>
+    SOURCE_MODULE_EXTENSIONS.map((extension) => base + extension),
+  );
+}
+
+// The names that settle a request for a directory itself.
+function directoryModuleNames(location: string): string[] {
+  return ["package.json", ...moduleCandidateNames(path.join(location, "index"))];
+}
+
+// A relative request probes the named path, then its extensions, then the
+// directory of that name. An import reads the specifier as a URL and a require
+// reads it as a path, so both spellings are recorded.
+function recordLocalModuleTopology(
+  specifier: string,
+  parentUrl: string,
+  parentLocation: string,
+  owners: readonly string[],
+): void {
+  const locations = new Set<string>();
+  if (!specifier.startsWith("file:"))
+    locations.add(path.resolve(path.dirname(parentLocation), specifier));
+  try {
+    locations.add(fileURLToPath(new URL(specifier, parentUrl)));
+  } catch {
+  }
+  for (const location of locations) {
+    recordPackagePathCandidate(location, owners);
+    const parent = path.dirname(location);
+    let directory = false;
+    try {
+      directory = parent !== location && fs.statSync(location).isDirectory();
+    } catch {
+    }
+    if (!directory) continue;
+    // A file of the same name is probed before the directory.
+    recordAncestorDependency(
+      parent,
+      location,
+      path.parse(location).root,
+      owners,
+      moduleCandidateNames(location),
+    );
+    const manifest = path.join(location, "package.json");
+    if (!recordOptionalFileDependency(manifest, owners)) continue;
+    try {
+      const metadata: unknown = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
+      if (isObject(metadata) && typeof metadata.main === "string")
+        recordPackagePathCandidate(path.resolve(location, metadata.main), owners);
+    } catch {
+    }
+  }
 }
 
 function recordEntryDependency(
@@ -5183,16 +5606,31 @@ function recordNodeModulesSearchDirectories(
       : undefined;
   let current = path.dirname(parentLocation);
   while (true) {
-    recordDirectoryDependency(current, owners);
+    recordDirectoryDependency(current, owners, ["node_modules"]);
     const modules = path.join(current, "node_modules");
     try {
       if (fs.statSync(modules).isDirectory()) {
-        recordDirectoryDependency(modules, owners);
+        // A request that names no package leaves unknown which entry settles it.
+        recordDirectoryDependency(
+          modules,
+          owners,
+          packageName === undefined
+            ? undefined
+            : scope !== undefined
+              ? [scope]
+              : moduleCandidateNames(path.join(modules, packageName)),
+        );
         if (scope !== undefined) {
           const scoped = path.join(modules, scope);
           try {
             if (fs.statSync(scoped).isDirectory()) {
-              recordDirectoryDependency(scoped, owners);
+              recordDirectoryDependency(
+                scoped,
+                owners,
+                packageName === undefined
+                  ? undefined
+                  : moduleCandidateNames(path.join(modules, packageName)),
+              );
             }
           } catch {
           }
@@ -5637,15 +6075,20 @@ function recordPackagePathCandidate(
   for (let index = 0; index < components.length; index++) {
     const component = components[index];
     const next = path.join(current, component);
+    // Only the last component is extended by a resolver.
+    const names =
+      index === components.length - 1
+        ? moduleCandidateNames(next)
+        : [component];
     let entry: ReturnType<typeof fs.lstatSync>;
     try {
       entry = fs.lstatSync(next);
     } catch {
-      recordAncestorDependency(current, next, parsed.root, owners);
+      recordAncestorDependency(current, next, parsed.root, owners, names);
       return;
     }
     if (entry.isSymbolicLink()) {
-      recordAncestorDependency(current, next, parsed.root, owners);
+      recordAncestorDependency(current, next, parsed.root, owners, names);
       try {
         const target = fs.readlinkSync(next);
         const remainder = components.slice(index + 1);
@@ -5667,12 +6110,14 @@ function recordPackagePathCandidate(
       }
     }
     if (index === components.length - 1) {
-      if (isDirectory) recordDirectoryDependency(next, owners);
-      else recordAncestorDependency(current, next, parsed.root, owners);
+      if (isDirectory)
+        recordDirectoryDependency(next, owners, directoryModuleNames(next));
+      else
+        recordAncestorDependency(current, next, parsed.root, owners, names);
       return;
     }
     if (!isDirectory) {
-      recordAncestorDependency(current, next, parsed.root, owners);
+      recordAncestorDependency(current, next, parsed.root, owners, names);
       return;
     }
     current = next;
@@ -5680,7 +6125,7 @@ function recordPackagePathCandidate(
   // Reached only when the candidate resolved to the filesystem root itself,
   // which names no package. Record its existence, not its listing.
   if (current === parsed.root) recordEntryDependency(current, owners);
-  else recordDirectoryDependency(current, owners);
+  else recordDirectoryDependency(current, owners, directoryModuleNames(current));
 }
 
 function modulePackageName(specifier: string): string | undefined {
@@ -5766,12 +6211,27 @@ function realPath(location: string): string {
 
 function finalizeDependencies(): Array<{
   digest: string;
+  entries?: Record<string, string>;
   identityStable: boolean;
   kind: "directory" | "entry" | "file" | "optional-file";
   path: string;
   realpath: string | null;
   scope: "cache" | "watch";
 }> {
+  // Read before the closing observation of each directory, whose signature then
+  // covers these entries back to the first record.
+  const entries = new Map(
+    [...dependencies.values()].map((dependency) => [
+      dependency.kind + "\0" + dependency.path,
+      dependency.names === undefined
+        ? undefined
+        : Object.fromEntries(
+            [...dependency.names]
+              .sort()
+              .map((name) => [name, entryDigest(path.join(dependency.path, name))]),
+          ),
+    ]),
+  );
   for (const dependency of [...dependencies.values()]) {
     recordDependency(
       dependency.kind,
@@ -5799,6 +6259,7 @@ function finalizeDependencies(): Array<{
   }
   return [...dependencies.values()].map((dependency) => ({
     digest: dependency.digest,
+    entries: entries.get(dependency.kind + "\0" + dependency.path),
     identityStable: dependency.identityStable,
     kind: dependency.kind,
     path: dependency.path,

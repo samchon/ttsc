@@ -37,6 +37,7 @@ type TtscPluginDescriptor = {
     projectDiagnostics?: boolean;
     projectInputs?: boolean;
     residentCheck?: boolean;
+    residentCheckCandidates?: boolean;
     residentCheckProjects?: boolean;
     threadingArgs?: boolean;
     workspaceProjectChecks?: true;
@@ -163,6 +164,7 @@ export default function createTtscPlugin(
       projectDiagnostics: true,
       projectInputs: true,
       residentCheck: true,
+      residentCheckCandidates: true,
       residentCheckProjects: true,
       threadingArgs: true,
       workspaceProjectChecks: true,

@@ -23,7 +23,10 @@ export function initialLSPProjectInputSnapshotIsCurrent(
     (snapshot.reloadDirectories ?? []).every(
       (directory) =>
         snapshot.reloadDirectoryDigests[directory] ===
-        LSPProjectInputDigest.lspProjectInputReloadDirectoryDigest(directory),
+        LSPProjectInputDigest.lspProjectInputReloadDirectoryDigest(
+          directory,
+          snapshot.reloadDirectoryEntries?.[directory],
+        ),
     ) &&
     (snapshot.reloadFiles ?? []).every(
       (file) =>

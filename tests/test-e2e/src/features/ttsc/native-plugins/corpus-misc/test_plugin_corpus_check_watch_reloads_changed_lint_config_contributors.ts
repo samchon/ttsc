@@ -31,10 +31,13 @@ type ResidentSample = {
  *    contributor B.
  * 3. Require a distinct PID, cold-load telemetry, and only B's behavior in that
  *    cycle.
+ * 4. Create files beside the config and the helper that nothing resolves through,
+ *    then a source the project includes: one build by the same resident host,
+ *    and no compiler listing (samchon/ttsc#2145, samchon/ttsc#2146).
  *
  * @evidence contracts/testing.md#behavioral-verification Real watch replaces alpha with beta after only the imported selection helper changes, requires distinct positive telemetry PIDs, fresh-load counters and native ESRCH for the old PID. These counters do not count total Program constructions.
  * @evidence contracts/testing.md#independent-expectations Literal alpha/beta finding markers and distinct contributor sources independently identify behavior; complete fresh-counter checks and old-PID liveness checks establish replacement rather than stale config reuse.
- * @evidence contracts/testing.md#distinguishing-cases Owns executable-config transitive input changes selecting a different compiled contributor, both positive and negative finding-family controls and old process disposal.
+ * @evidence contracts/testing.md#distinguishing-cases Owns executable-config transitive input changes selecting a different compiled contributor, both positive and negative finding-family controls and old process disposal. Unrelated files in the same directories keep the process that the helper's edit replaced, and an included source only adds a check to it.
  * @evidence contracts/testing.md#execution-ownership The matching named corpus-misc export executes real CJS config evaluation, contributor compilation and watcher protocol in the generic corpus-misc population; no platform filter is present in this body.
  * @evidence contracts/e2e.md#necessary-boundary The imported helper observation must invalidate config evaluation, select a changed native binary and retire the old resident; direct source hashing or config parsing cannot prove the full transition.
  * @evidence contracts/e2e.md#shared-execution One watcher serves both selections and the shared Go-cache location is available. Alpha and beta must select different behavior; cache hits, build totals and identical Program objects are not measured.
@@ -87,6 +90,32 @@ export async function test_plugin_corpus_check_watch_reloads_changed_lint_config
     assert.doesNotMatch(secondCycle, /\[alpha\/marker\]/);
     assert.doesNotMatch(secondCycle, /ignoring unknown rule/i);
     await waitForProcessExit(samples[0]!.pid);
+
+    // Nothing resolves through these names and the project selects none of them.
+    await session.waitForIdle();
+    const settled = session.transcript();
+    for (const unrelated of [
+      path.join(root, "debug.log"),
+      path.join(root, "scratch.ts"),
+      path.join(shared, "debug.log"),
+    ])
+      fs.writeFileSync(unrelated, "");
+    await session.waitForIdle();
+    fs.writeFileSync(path.join(root, "src", "added.ts"), "export {};\n");
+    await session.waitForBuilds(3);
+    await session.waitForIdle();
+    const later = session.transcript().slice(settled.length);
+    assert.equal(
+      later.match(/\[ttsc\] watch build (?:complete|failed)/g)?.length,
+      1,
+      `the included file alone starts a build: ${later}`,
+    );
+    assert.match(later, /added\.ts/, "the new file is checked");
+    assert.match(later, /\[ttsc:debug\] membership moved /, later);
+    assert.doesNotMatch(later, /\[ttsc:debug\] compiler listing /, later);
+    const kept = residentSamples(later);
+    assert.equal(kept.length, 1, later);
+    assert.equal(kept[0]!.pid, samples[1]!.pid, "the resident host stays");
   } catch (error) {
     failures.push(error);
   } finally {

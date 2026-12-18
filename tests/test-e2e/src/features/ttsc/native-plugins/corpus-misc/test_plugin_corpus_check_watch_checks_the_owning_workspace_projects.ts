@@ -22,12 +22,14 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    the imported `TS2322` once without `[no-var]` or `TS7006`.
  * 2. Fix the imported `TS2322`, then disable each sibling's `no-debugger` via its
  *    own `lint.config.ts`, reusing the single resident Program throughout.
- * 3. Remove the packages from the workspace manifest (falling back to the
+ * 3. Break a sibling's config while the consumer has a type error; require both
+ *    reports from the resident host and no recovery check, then repair them.
+ * 4. Remove the packages from the workspace manifest (falling back to the
  *    consumer's `no-var`), then restore them.
  *
  * @evidence contracts/testing.md#behavioral-verification The real watch evaluates both siblings' lint rules on the consumer's single resident Program, applies external invalidation on sibling config edits, and switches ownership when the workspace manifest changes.
  * @evidence contracts/testing.md#independent-expectations An imported bad assignment, an unimported strict-only file, debugger statements and var declarations each determine their expected findings independently of the launcher.
- * @evidence contracts/testing.md#distinguishing-cases The consumer's tsconfig governs compiler options (excluding unimported sibling files and sibling strictness), while each sibling's lint config governs its own imported sources and manifest removal returns them to the consumer's lint scope.
+ * @evidence contracts/testing.md#distinguishing-cases The consumer's tsconfig governs compiler options (excluding unimported sibling files and sibling strictness), while each sibling's lint config governs its own imported sources and manifest removal returns them to the consumer's lint scope. A config that does not parse contrasts with the earlier severity edits: both fail, and neither starts a recovery compiler.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner invokes this named export against the checkout CLI and the workspace-linked native lint package.
  * @evidence contracts/e2e.md#necessary-boundary Single-Program workspace linting crosses the resident check host's in-process sibling evaluation, `workspaceInputs` observation publication, and watch-topology external invalidation over real filesystem events; units supply each of those separately.
  * @evidence contracts/e2e.md#shared-execution One watcher and one resident lint Program serve every phase, including imported-source repair, sibling config edits, and manifest detach/restore. The source-plugin cache is shared with the other lint corpus cases.
@@ -191,6 +193,27 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.equal(linkedReplies.length, 1, raw);
     assert.equal(linkedReplies[0]!.pid, residentPid, raw);
     assert.equal(linkedReplies[0]!.reused, true, raw);
+
+    // The host reports its finished type check beside the config error, so no
+    // second compiler checks the Program again (#2136).
+    const broken = await cycle(() => {
+      write("src/broken.ts", 'export const broken: number = "wrong";\n');
+      write("packages/fixture-link/lint.config.ts", "export default {\n");
+    });
+    assert.match(broken, /\[ttsc\] watch build failed/, broken);
+    assert.equal(broken.match(/TS2322/g)?.length, 1, broken);
+    assert.match(broken, /fixture-link[/\\]lint\.config\.ts/, broken);
+    assert.doesNotMatch(raw, /\[ttsc:debug\] recovery check/, raw);
+    const brokenReplies = replies(raw);
+    assert.equal(brokenReplies.length, 1, raw);
+    assert.equal(brokenReplies[0]!.pid, residentPid, raw);
+
+    const repaired = await cycle(() => {
+      fs.rmSync(path.join(root, "src", "broken.ts"));
+      write("packages/fixture-link/lint.config.ts", lintConfig("off"));
+    });
+    assert.match(repaired, /\[ttsc\] watch build complete/, repaired);
+    assert.doesNotMatch(repaired, /TS2322|\[no-debugger\]/, repaired);
 
     const detached = await cycle(() =>
       write("pnpm-workspace.yaml", "packages: []\n"),

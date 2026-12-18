@@ -1151,6 +1151,14 @@ function runWatch(
       );
       trigger(change);
     },
+    onMembershipCandidates: async (paths) => {
+      const answer = (await resident?.membership(paths)) ?? "unknown";
+      if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+        debugWatchInputs(
+          `membership ${answer} ${JSON.stringify(paths.map((file) => watchMessagePath(cwd, file)))}`,
+        );
+      return answer;
+    },
     onProjectInputWatchRoots: (roots) => {
       debugWatchInputs(
         `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,

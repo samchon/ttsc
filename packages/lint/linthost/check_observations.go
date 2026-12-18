@@ -69,7 +69,7 @@ func (p *program) appendRuleConfigInputs(rules RuleResolver) {
     return
   }
   state := ruleConfigState(rules)
-  p.configInputs = append(p.configInputs, state.dependencies...)
+  p.configInputs = append(p.configInputs, currentConfigDirectories(state.dependencies)...)
   for _, tracked := range state.files {
     if !tracked {
       p.inputReader.Unavailable()

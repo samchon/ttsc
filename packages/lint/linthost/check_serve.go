@@ -34,6 +34,9 @@ type serveCheckRequest struct {
   // request of this project. Without it the host probes again whatever the
   // Program does not hold, such as the manifests that decide ownership.
   Complete bool `json:"complete,omitempty"`
+  // Candidates asks, in place of a check, whether these absolute paths outside
+  // the Program could move its membership. The reply carries only Membership.
+  Candidates []string `json:"candidates,omitempty"`
 }
 
 // serveCheckTelemetry makes residency observable without benchmark-only hooks.
@@ -49,10 +52,13 @@ type serveCheckTelemetry struct {
 }
 
 type serveCheckResponse struct {
-  Status    int                 `json:"status"`
-  Stdout    string              `json:"stdout"`
-  Stderr    string              `json:"stderr"`
-  Telemetry serveCheckTelemetry `json:"telemetry"`
+  // Membership answers Candidates: `moved`, `same`, or `unknown` while no
+  // Program is loaded.
+  Membership string              `json:"membership,omitempty"`
+  Status     int                 `json:"status"`
+  Stdout     string              `json:"stdout"`
+  Stderr     string              `json:"stderr"`
+  Telemetry  serveCheckTelemetry `json:"telemetry"`
   // ProgramFiles names every file of the resident Program after this request,
   // as `--listFilesOnly` would print them, so the watch topology needs no
   // compiler run of its own to learn the project's membership (#1865).
@@ -464,6 +470,10 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
       return
     }
   }
+  if len(req.Candidates) != 0 {
+    response = serveCheckResponse{Membership: state.membershipAnswer(req.Candidates)}
+    return
+  }
   response = state.run(project.opts, state.apply(req))
   return
 }
@@ -511,6 +521,7 @@ func (s *residentCheckState) run(
         tsgoArgsCwd:        opts.tsgoArgsCwd,
         projectIdentity:    opts.projectIdentity,
         parsedFiles:        s.files(),
+        recordLookups:      true,
       },
     )
     if err == nil && len(parseDiags) == 0 && prog != nil && retired != nil {

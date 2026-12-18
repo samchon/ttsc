@@ -31,9 +31,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    before the listing started, for the member-holding `src` directory and for
  *    an unchanged member: assert no listing on Windows, one for the Linux
  *    directory, one per batch on macOS, and no report for the member.
- * 2. Write `late.json` after the listing, wait past the slack and apply a build's
- *    report: a read of `late.json` lists, since the report keeps the listing's
- *    time rather than its own, while a read of `package.json` lists only on
+ * 2. Write `late.json` and `src/package.json` after the listing, wait past the
+ *    slack and apply a build's report: a read of `late.json` lists only on
+ *    macOS, since in-place content selects no file (samchon/ttsc#2145), while a
+ *    read of `src/package.json` lists, since the report keeps the listing's
+ *    time rather than its own; a read of the root `package.json` lists only on
  *    macOS.
  * 3. Write `package.json` and deliver `change`, and deliver `rename` for the
  *    untracked source: assert each lists the Program again, and the
@@ -44,7 +46,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
- * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while one written after the listing lists, even once a later report applied; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits Windows from Linux and macOS, and macOS keeps the name rules throughout; a package.json above a member rebuilds while one above none does not.
+ * @evidence contracts/testing.md#distinguishing-cases The same untracked source lists on rename and not on change; a package.json read as the listing saw it lists nothing while one written after the listing lists, even once a later report applied, and an ordinary JSON file written then does not; a member's unchanged bytes report nothing while edited bytes report without a listing; a directory change splits Windows from Linux and macOS, and macOS keeps the name rules throughout; a package.json above a member rebuilds while one above none does not.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
@@ -58,6 +60,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
   const script = path.join(source, "vendor.js");
   const manifest = path.join(root, "package.json");
   const late = path.join(root, "late.json");
+  const lateManifest = path.join(source, "package.json");
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(main, "export const a = 1;\n");
   fs.writeFileSync(sibling, "export const b = 1;\n");
@@ -145,15 +148,22 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     );
 
     // 2. A build's report keeps the time of the listing it replaced, which its
-    // reads follow: a .json written after that listing still lists.
+    // reads follow: a manifest written after that listing still lists.
     fs.writeFileSync(late, "{}");
+    fs.writeFileSync(lateManifest, "{}");
     await pastSlack();
     topology.refresh(true, [main]);
     await decided();
     listed(0, "a report lists nothing");
     read(late);
     await decided();
-    listed(1, "a .json written after the listing lists after a report");
+    listed(
+      narrowed ? 0 : 1,
+      "an ordinary .json's content selects nothing wherever creation is a rename",
+    );
+    read(lateManifest);
+    await decided();
+    listed(1, "a manifest written after the listing lists after a report");
     read(manifest);
     await decided();
     listed(

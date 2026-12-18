@@ -454,13 +454,12 @@ func (g *residentProgramGraph) providedDeclarationsMoved(
     _, ok := set[node]
     return ok
   }
-  dependencies := providedDeclarations{
-    checker: checker,
-    moved:   func(file *shimast.SourceFile) bool { return in(moved, file) },
-    reached: func(file *shimast.SourceFile) bool { return in(reached, file) },
-    seen:    map[*shimast.Node]struct{}{},
+  dependencies := globalinputs.Dependencies{
+    Checker: checker,
+    Names:   func(file *shimast.SourceFile) bool { return in(moved, file) },
+    Closure: func(file *shimast.SourceFile) bool { return in(reached, file) },
   }
-  return dependencies.depend(provider.file)
+  return dependencies.Of(provider.file)
 }
 
 func isBundledSourceFile(file *shimast.SourceFile) bool {

@@ -559,6 +559,15 @@ func (s *NativePluginSource) ExecuteCommand(command string, args []json.RawMessa
 
 // SetDocumentOverlayProvider installs the callback that supplies dirty editor
 // buffers to the resident daemon. A nil provider sends no overlays.
+//
+// @evidence contracts/common.md#principled-implementation The proxy owns document state, so the source asks for it when a request needs it.
+// @evidence contracts/common.md#clear-and-simple-design One callback replaces a copied buffer table.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A missing provider sends no overlays instead of stale text.
+// @evidence contracts/common.md#meaningful-documentation The comment defines the nil provider.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No path or process is involved.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant assignment.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The provider supplies current state and nothing is reused here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The source keeps one callback until it is replaced or the source is released.
 func (s *NativePluginSource) SetDocumentOverlayProvider(provider func() []DocumentOverlay) {
   if s == nil {
     return

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { NativePluginArguments } from "../../../compiler/internal/build/NativePluginArguments";
+import { isReloadDirectoryEntries } from "../../../compiler/internal/build/isReloadDirectoryEntries";
 import { outputText } from "../../../compiler/internal/outputText";
 import { createNativeProjectContextArgs } from "../../../compiler/internal/project/createNativeProjectContextArgs";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
@@ -521,6 +522,7 @@ function initialLSPProjectInputSnapshotSignature(
     reloadDirectories: reloadDirectories.map((directory) => [
       directory,
       snapshot.reloadDirectoryDigests[directory],
+      snapshot.reloadDirectoryEntries?.[directory],
     ]),
     reloadFiles: reloadFiles.map((file) => [
       file,
@@ -553,7 +555,10 @@ function parseInitialLSPProjectInputSnapshot(
     ((value as ITtscProjectInputSnapshot).reloadFiles !== undefined &&
       !isStringArray((value as ITtscProjectInputSnapshot).reloadFiles)) ||
     ((value as ITtscProjectInputSnapshot).reloadDirectories !== undefined &&
-      !isStringArray((value as ITtscProjectInputSnapshot).reloadDirectories))
+      !isStringArray((value as ITtscProjectInputSnapshot).reloadDirectories)) ||
+    !isReloadDirectoryEntries(
+      (value as ITtscProjectInputSnapshot).reloadDirectoryEntries,
+    )
   ) {
     throw new Error(
       `ttscserver: ${plugin.name ?? plugin.binary} project-inputs returned a malformed snapshot`,

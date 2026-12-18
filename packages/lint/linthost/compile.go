@@ -19,8 +19,10 @@ import (
   "flag"
   "fmt"
   "io"
+  "maps"
   "os"
   "path/filepath"
+  "reflect"
   "strings"
   "sync"
   "time"
@@ -714,12 +716,37 @@ func (cache *residentRuleCache) acquireEntry(
     cache.generation = 0
     return resolver, 0, nil
   }
+  // An input can move without moving the rules: an imported package reinstalled
+  // with the same content decides nothing anew. The generation names a policy,
+  // so what was found under an equal one still stands.
+  same := cache.resolver != nil && cache.generation != 0 && cache.key == key &&
+    sameRulePolicy(cache.resolver, resolver)
   cache.key = key
   cache.resolver = resolver
   cache.configs = snapshot
-  cache.nextGeneration++
-  cache.generation = cache.nextGeneration
+  if !same {
+    cache.nextGeneration++
+    cache.generation = cache.nextGeneration
+  }
   return resolver, cache.generation, nil
+}
+
+// sameRulePolicy reports whether two loaded configurations decide every file and
+// project rule alike. It compares what resolution reads, not the inputs the
+// configurations came from. Resolvers of another shape are never called equal.
+func sameRulePolicy(left, right RuleResolver) bool {
+  leftBound, leftOK := left.(boundProjectRuleResolver)
+  rightBound, rightOK := right.(boundProjectRuleResolver)
+  if !leftOK || !rightOK || !reflect.DeepEqual(leftBound.settings, rightBound.settings) {
+    return false
+  }
+  leftStore, leftOK := leftBound.RuleResolver.(*ConfigStore)
+  rightStore, rightOK := rightBound.RuleResolver.(*ConfigStore)
+  return leftOK && rightOK &&
+    leftStore.resolutionRoot == rightStore.resolutionRoot &&
+    reflect.DeepEqual(leftStore.entries, rightStore.entries) &&
+    maps.Equal(leftStore.pluginNamespaces, rightStore.pluginNamespaces) &&
+    maps.Equal(leftStore.pluginRules, rightStore.pluginRules)
 }
 
 // inspectAutoDiscoveredConfigForEntry checks whether loading entry will use

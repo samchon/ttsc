@@ -33,12 +33,12 @@ const (
 // serveClientRequest mirrors linthost's serveLSPRequest: the base project
 // options travel as the daemon's argv, only the per-verb fields per request.
 type serveClientRequest struct {
-  Verb        string   `json:"verb"`
-  URI         string   `json:"uri,omitempty"`
-  RangeJSON   string   `json:"rangeJson,omitempty"`
-  ContextJSON string   `json:"contextJson,omitempty"`
-  Invalidate  bool     `json:"invalidate,omitempty"`
-  Changed     []string `json:"changed,omitempty"`
+  Verb          string                 `json:"verb"`
+  URI           string                 `json:"uri,omitempty"`
+  RangeJSON     string                 `json:"rangeJson,omitempty"`
+  ContextJSON   string                 `json:"contextJson,omitempty"`
+  Invalidate    bool                   `json:"invalidate,omitempty"`
+  Changed       []string               `json:"changed,omitempty"`
   External      []string               `json:"external,omitempty"`
   Command       string                 `json:"command,omitempty"`
   ArgumentsJSON string                 `json:"argumentsJson,omitempty"`
@@ -54,6 +54,15 @@ type serveDocumentOverlay struct {
 }
 
 // DocumentOverlay is the proxy's view of a dirty buffer.
+//
+// @evidence contracts/common.md#principled-implementation The URI and the text are what the editor sent, so the daemon reads the same buffer.
+// @evidence contracts/common.md#clear-and-simple-design Two fields carry one buffer.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The type makes no claim about the file on disk.
+// @evidence contracts/common.md#meaningful-documentation The comment names whose view the value is.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Conversion from URI to native path belongs to the daemon.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A record has no algorithm.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A record shares no work.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the strings.
 type DocumentOverlay struct {
   URI  string
   Text string

@@ -55,13 +55,13 @@ type program struct {
   workspaceUnknownRules []string
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.
-  workspaceInputs  map[string]string
-  discovery        *pnpmDiscovery
-  ownership        *workspaceOwnership
-  importTargets    *importTargets
+  workspaceInputs map[string]string
+  discovery       *pnpmDiscovery
+  ownership       *workspaceOwnership
+  importTargets   *importTargets
   // projectResults keeps the consumer's project rule results between the cycles
   // of a resident host; nil elsewhere.
-  projectResults *projectResults
+  projectResults   *projectResults
   siblingStates    map[string]*siblingLintState
   reachedSiblings  map[string]struct{}
   affectedFn       func() affectedFileSet
@@ -102,6 +102,9 @@ type program struct {
   // parsedFiles is the parse cache the Program was loaded over, which its
   // updates use too; nil outside resident check-serve.
   parsedFiles *shimcompiler.ParsedFileCache
+  // lookups is what resolution asked the filesystem for this Program; nil
+  // outside resident check-serve, which answers membership questions with it.
+  lookups *programLookups
   // sourceFS is the filesystem updates read. Nil reads the operating system.
   // A resident editor sets an overlay so unsaved buffers and in-memory fix
   // passes reach the compiler without a project copy (#2177, #2178).
@@ -170,6 +173,9 @@ type loadProgramOptions struct {
   // next Program from the files it parsed, and the other projects the process
   // serves. Nil parses every file.
   parsedFiles *shimcompiler.ParsedFileCache
+  // recordLookups keeps what the Program asked the filesystem, for a host that
+  // answers whether a path outside the Program moves its membership.
+  recordLookups bool
   // fs is the filesystem the Program and its updates read. Nil uses the
   // operating system. A resident editor passes the overlay that holds unsaved
   // buffers.
@@ -277,6 +283,11 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   applyThreading(parsed, options.singleThreaded, options.checkers)
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
+  var lookups *programLookups
+  if options.recordLookups {
+    lookups = newProgramLookups(fs)
+    fs = lookups
+  }
   hosts := shimcompiler.NewProjectHosts(parsed)
   host := hosts.Host(cwdDir, fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
 
@@ -312,6 +323,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     argumentIdentity:  arguments.identity,
     argumentsReusable: arguments.reusable,
     parsedFiles:       options.parsedFiles,
+    lookups:           lookups,
     sourceFS:          options.fs,
   }, nil, nil
 }
@@ -647,7 +659,7 @@ type packageRun struct {
   // from evaluation.
   project    *projectCycle
   evaluation *projectEvaluation
-  findings []*Finding
+  findings   []*Finding
   // unwatched reports findings that only another run can confirm.
   unwatched bool
 }
@@ -1007,6 +1019,11 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
     }
   }
   fs := p.compilerHostFS()
+  var lookups *programLookups
+  if p.lookups != nil {
+    lookups = newProgramLookups(fs)
+    fs = lookups
+  }
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   host := p.hosts.Host(shimtspath.RootedDirectoryPath(p.cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
@@ -1027,6 +1044,11 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
     p.inputObserver = nil
     p.configInputs = nil
     p.tsProgram = newProg
+    if reused && lookups != nil {
+      p.lookups.merge(lookups)
+    } else {
+      p.lookups = lookups
+    }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
     if p.physicalPaths != nil {

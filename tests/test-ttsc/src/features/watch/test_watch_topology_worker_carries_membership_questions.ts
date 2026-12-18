@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
+import { MessageChannel, type Worker } from "node:worker_threads";
+
+import { AsyncWatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology";
+import type { WatchMembershipAnswer } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchMembershipAnswer";
+import type { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
+import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launcher/internal/watch/serveWatchTopologyWorker";
+
+/**
+ * Verifies the launcher's answer about changed paths reaches the topology on
+ * its worker, also while an idle barrier waits for that answer
+ * (samchon/ttsc#2145).
+ *
+ * The resident host belongs to the launcher's thread and the question to the
+ * worker's. An answer lost between them, or queued behind the barrier that
+ * waits for it, would stop the watch.
+ *
+ * 1. Ask with a launcher that answers, one whose host fails and one that has no
+ *    host: the first answer arrives unchanged, and the others are `unknown`.
+ * 2. Let a barrier wait until the question is answered: both complete.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker server exchange messages over a real channel; the delivered answer and the barrier's completion are observed.
+ * @evidence contracts/testing.md#independent-expectations The test authors each launcher's answer, and a missing or failing one has only `unknown` to say.
+ * @evidence contracts/testing.md#distinguishing-cases A given answer, a thrown one and an absent callback differ in one respect, and the barrier is asked for before the answer exists.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its message channel and authored topology; no thread, host or OS subscription starts.
+ */
+export async function test_watch_topology_worker_carries_membership_questions(): Promise<void> {
+  const ask = async (
+    onMembershipCandidates: WatchTopologyWorkerProtocol.Callbacks["onMembershipCandidates"],
+  ): Promise<{ answer: WatchMembershipAnswer; question: number }> => {
+    const channel = new MessageChannel();
+    const answered = Promise.withResolvers<{
+      answer: WatchMembershipAnswer;
+      question: number;
+    }>();
+    const topology = {
+      close: () => undefined,
+      whenIdle: async () => {
+        await answered.promise;
+      },
+    } as unknown as WatchTopology;
+    serveWatchTopologyWorker(
+      topology,
+      channel.port1,
+      () => ({ revision: 0, since: 0 }),
+      (question, answer) => answered.resolve({ answer, question }),
+    );
+    const client = new AsyncWatchTopology(
+      { cwd: process.cwd(), files: [], tsconfig: "tsconfig.json" },
+      {
+        onError: (_location, error) => {
+          throw error;
+        },
+        onFailure: (error) => {
+          throw error;
+        },
+        onInputChange: () => {},
+        onMembershipCandidates,
+        onTopologyChange: () => {},
+      },
+      () => new ChannelWorker(channel.port2) as unknown as Worker,
+    );
+    const idle = client.whenIdle();
+    channel.port1.postMessage({
+      event: "candidates",
+      paths: ["/project/src/created.ts"],
+      question: 7,
+    } satisfies WatchTopologyWorkerProtocol.Reply);
+    await idle;
+    await client.close();
+    return answered.promise;
+  };
+
+  const asked: (readonly string[])[] = [];
+  assert.deepEqual(
+    await ask(async (paths) => {
+      asked.push(paths);
+      return "moved";
+    }),
+    { answer: "moved", question: 7 },
+  );
+  assert.deepEqual(asked, [["/project/src/created.ts"]]);
+  assert.deepEqual(
+    await ask(async () => {
+      throw new Error("the host is gone");
+    }),
+    { answer: "unknown", question: 7 },
+  );
+  assert.deepEqual(await ask(undefined), { answer: "unknown", question: 7 });
+}
+
+/** A worker whose transport is one end of a channel served in this thread. */
+class ChannelWorker extends EventEmitter {
+  public constructor(private readonly port: MessageChannel["port1"]) {
+    super();
+    port.on("message", (message) => this.emit("message", message));
+    void once(port, "close").then(() => this.emit("exit", 0));
+  }
+
+  public postMessage(message: unknown): void {
+    this.port.postMessage(message);
+  }
+
+  public async terminate(): Promise<number> {
+    this.port.close();
+    return 0;
+  }
+}

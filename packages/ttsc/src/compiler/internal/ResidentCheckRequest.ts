@@ -46,6 +46,13 @@ export interface ResidentCheckRequest {
   invalidate?: boolean;
 
   /**
+   * Ask whether these absolute paths outside the Program could move its
+   * membership, instead of checking. Sent only to a host that declares
+   * `residentCheckCandidates`; the reply carries `membership`.
+   */
+  candidates?: readonly string[];
+
+  /**
    * The `check` argv, without its subcommand, of the project this request
    * checks, sent only to a host that declares `residentCheckProjects`. Each
    * distinct argv names one project with its own resident state; absent names

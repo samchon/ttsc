@@ -244,14 +244,16 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
   prog.ownership = nil
   prog.importTargets = nil
   prog.projectResults = nil
-  clear(s.importTargets.listings)
-  if s.importTargets.crowded() {
-    live := map[*importTarget]struct{}{}
-    s.fileCache.collectTargets(live)
-    for _, sibling := range s.siblings {
-      sibling.fileCache.collectTargets(live)
+  if s.importTargets != nil {
+    clear(s.importTargets.listings)
+    if s.importTargets.crowded() {
+      live := map[*importTarget]struct{}{}
+      s.fileCache.collectTargets(live)
+      for _, sibling := range s.siblings {
+        sibling.fileCache.collectTargets(live)
+      }
+      s.importTargets.sweep(live)
     }
-    s.importTargets.sweep(live)
   }
   prog.siblingStates = nil
   prog.reachedSiblings = nil

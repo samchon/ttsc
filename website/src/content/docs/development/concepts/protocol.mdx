@@ -139,6 +139,7 @@ interface ITtscPlugin {
     projectDiagnostics?: boolean;
     projectInputs?: boolean;
     residentCheck?: boolean;
+    residentCheckCandidates?: boolean;
     residentCheckProjects?: boolean;
     residentTransform?: boolean;
     residentTransformProjects?: boolean;
@@ -165,7 +166,7 @@ Field rules:
 - `hostInputHashes`: optional evaluation-time fingerprints for `hostInputs`. Use a lowercase SHA-256 digest for an observed file and `null` for a missing candidate. An existing directory candidate is fingerprinted as the SHA-256 of the directory-kind marker `ttsc:host-input:directory` followed by one NUL byte, the digest ttsc-generated resolution loaders and the Go driver report for a directory, so replacing that directory with a file invalidates the generation. Capture the fingerprint when the descriptor reads or probes the input, before module/config resolution can select a result. Ttsc still watches an input without a fingerprint, but persistent bundler adapters decline narrow cache reuse because they cannot prove which state produced the descriptor, and neither the descriptor evaluation cache nor the capability cache keeps such an answer. The map also declares that the listed files are all the descriptor read outside its module graph: return `{}` from a descriptor that reads none, so a later launch can reuse its evaluation. A linked native plugin reports the same evidence with `PluginContext.ReportHostInputHash(absolutePath, &digest)` or a nil digest for a missing candidate; contradictory observations keep the path in `hostInputs` and omit its fingerprint.
 - `hostInputRealpaths`: optional evaluation-time physical identities paired with `hostInputHashes`. Use `fs.realpathSync.native(path)` for an observed input and `null` for a missing candidate. This prevents a symlink or junction from being retargeted to equal bytes with different relative dependencies while retaining output from the earlier target. A native plugin reports the same evidence with `PluginContext.ReportHostInputRealpath`; contradictory identities remain watched but are omitted from reusable proof. For module resolution, `null` proves an unselected candidate was absent. A selected filesystem module needs an observed content hash and physical path; if it vanishes before observation, it remains an input without reusable descriptor or capability cache proof.
 - `stage`: plugin kind. Omit for `"transform"`.
-- `capabilities`: optional host behaviors a strict sidecar would otherwise reject or not understand. Set `threadingArgs` only when the sidecar accepts `--singleThreaded` and `--checkers`; set `diagnosticsTiming` only when it accepts `--diagnostics`/`--extendedDiagnostics` and may print timing detail to stdout. Set `lsp` only when the sidecar implements the `ttscserver` LSP verbs below. Set `projectContextArgs` only when it accepts `--project-context-json` and preserves the supplied project identity. Set `projectDiagnostics` only when it implements the standalone `lsp-project-diagnostics` command. Set `projectInputs` only when it implements the separate `project-inputs` snapshot command. Set `residentCheck` only when a check-stage sidecar implements the `check-serve` protocol below, and `residentCheckProjects` only when its `check-serve` also serves several projects from one process. Set `residentTransform` only when a transform-stage sidecar implements the `transform-serve` protocol below, and `residentTransformProjects` only when its `transform-serve` also serves several projects from one process.
+- `capabilities`: optional host behaviors a strict sidecar would otherwise reject or not understand. Set `threadingArgs` only when the sidecar accepts `--singleThreaded` and `--checkers`; set `diagnosticsTiming` only when it accepts `--diagnostics`/`--extendedDiagnostics` and may print timing detail to stdout. Set `lsp` only when the sidecar implements the `ttscserver` LSP verbs below. Set `projectContextArgs` only when it accepts `--project-context-json` and preserves the supplied project identity. Set `projectDiagnostics` only when it implements the standalone `lsp-project-diagnostics` command. Set `projectInputs` only when it implements the separate `project-inputs` snapshot command. Set `residentCheck` only when a check-stage sidecar implements the `check-serve` protocol below, `residentCheckCandidates` only when its `check-serve` answers `candidates`, and `residentCheckProjects` only when it also serves several projects from one process. Set `residentTransform` only when a transform-stage sidecar implements the `transform-serve` protocol below, and `residentTransformProjects` only when its `transform-serve` also serves several projects from one process.
 - `reportsTypeScriptDiagnostics`: check-stage capability flag. Set this only when the sidecar's `check` subcommand loads the project Program and reports normal TypeScript diagnostics itself; `ttsc` then skips the redundant `tsc --noEmit` guard. Ordinary check plugins should leave it unset so TypeScript diagnostics are still merged after their own output.
 - `contributors`: optional list of additional Go source packages to statically link into this plugin's binary at build time. Each entry's `source` is copied into the scratch build tree as `<scratch>/contrib/<name>/`, and a synthesized blank import in the entry package triggers the contributor's `init()` before `main`. See [Contributors](#contributors) below.
 
@@ -217,7 +218,10 @@ It prints one JSON object:
   ],
   "globs": ["/physical/project/openapi/**/*.json"],
   "reloadFiles": ["/physical/project/lint.config.cjs"],
-  "reloadDirectories": ["/physical/project/config-deps"]
+  "reloadDirectories": ["/physical/project/config-deps"],
+  "reloadDirectoryEntries": {
+    "/physical/project/config-deps": ["level", "level.cjs", "level.js"]
+  }
 }
 ```
 
@@ -225,7 +229,9 @@ All entries are normalized absolute local filesystem patterns. `root` must resol
 
 Optional `reloadFiles` are exact paths whose content or identity can alter plugin or contributor selection. Optional `reloadDirectories` identify directories whose immediate entry topology can alter that selection, including package lookup, package-manifest discovery, extension priority, and symlink retargeting. The topology fingerprint contains each immediate entry's raw name, kind, and symlink target, not ordinary child contents or nested descendants. Producers also publish reload files in `files`, preserving older decoders; directory topology is a distinct non-recursive surface so broad resolution ancestors are never traversed as data globs.
 
-Both the CLI watcher and native LSP host treat either reload lane as a cold execution transition instead of a warm external-data update, and classify a project-input event against those lanes as follows. A reload file always selects that lane. A reload directory selects it whenever an event names the directory itself, regardless of the event's change type, or an entry it holds directly; a directory whose own topology digest moved selects it as well, since the entry that moved may not be a declared match and so may not be named anywhere else.
+Optional `reloadDirectoryEntries` names the immediate entries that count in a reload directory, keyed by its spelling in `reloadDirectories`. Name every entry that could win the resolution, whether or not it exists: for a relative import the file with each extension the resolver tries and the directory, and for a package its name or scope below `node_modules`. The topology fingerprint then covers those names alone, so a log file beside a config reloads nothing. Every entry counts in a directory the map omits, and when several producers declare one directory, their names are united, unless one of them counts every entry. A consumer that does not read the map observes the whole directory.
+
+Both the CLI watcher and native LSP host treat either reload lane as a cold execution transition instead of a warm external-data update, and classify a project-input event against those lanes as follows. A reload file always selects that lane. A reload directory selects it whenever an event names the directory itself, regardless of the event's change type, or a counted entry it holds directly; a directory whose own topology digest moved selects it as well, since the entry that moved may not be a declared match and so may not be named anywhere else.
 
 One case is data rather than selection: an entry lying inside the literal root of a declared glob, where the population that root describes is simply appearing. That exemption holds only strictly below the reload directory, so a glob rooted on a reload directory, or above it, never exempts what that directory exists to classify. A reload file is never exempt, wherever it sits. Exemption is a property of glob-root territory alone. A delta on the directory's own digest yields only to an event naming exempt data among that same directory's immediate entries, since only an immediate entry can move that digest; a delta on an immediate entry always stands. One consequence is worth planning for: a glob rooted on a reload directory rather than below it exempts nothing, so every immediate entry of that directory, including an editor's atomic-save temporary, selects the cold lane.
 
@@ -288,6 +294,18 @@ A check-stage sidecar with `capabilities.residentCheck: true` must implement `ch
 ```
 
 `programFiles` is optional. When present, it lists every file of the resident Program after the request, as absolute paths, the same population `tsc --listFilesOnly` prints. A default library read from the compiler's embedded bundle may keep its `bundled:///libs/<name>` name; the launcher maps it to the selected compiler's own file of that name. The watch then takes the project's membership from the list instead of starting the compiler again after the cycle. A host that omits it, or reports an empty or malformed list, leaves membership to that listing.
+
+A host that declares `residentCheckCandidates` also tells whether a path outside its Program can move that population. When an entry appears, leaves or is renamed, the watch sends its absolute path in place of a check:
+
+```json
+{ "candidates": ["/physical/project/src/created.ts"] }
+```
+
+```json
+{ "membership": "same" }
+```
+
+The host answers `moved` when loading the Program again could select other files because of one of these paths, `same` when it could not, and `unknown` when it cannot tell, as before its first check. It compares them with the config's file selection and with every lookup its Program made, including failed ones. `moved` starts one check, whose `programFiles` are the new membership. After `unknown`, or without the capability, the watch has the compiler list the Program in the background.
 
 A host should re-check only the files an update affects, as `tsc --watch` does. ttsc's linked hosts wrap each generation in TypeScript-Go's incremental Program, created from the previous generation's wrapper, so files whose text, references and dependencies' declaration signatures are unchanged keep their semantic diagnostics, under the same invalidation `tsc --watch` applies. A save that leaves a file's text as parsed keeps the generation. An edit that moves imports rebuilds the Program, and a file added or removed reloads it. Either takes each file the previous generation parsed that still reads the same text under the same parse options, as `tsc --watch` takes them from its parse cache, and those files keep their semantic diagnostics. A generation asked again repeats its first answer. A host whose program hooks mutate the parsed ASTs takes no parsed file and recomputes every file.
 

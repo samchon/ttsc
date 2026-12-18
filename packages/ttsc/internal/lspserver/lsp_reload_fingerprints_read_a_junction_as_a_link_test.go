@@ -67,7 +67,7 @@ func TestReloadFingerprintsReadAJunctionAsALink(t *testing.T) {
 
   topology := sha256.New()
   topology.Write([]byte("link\x00symlink\x00" + retained))
-  if got, want := projectInputReloadDirectoryTopologyDigest(parent),
+  if got, want := projectInputReloadDirectoryTopologyDigest(parent, nil),
     fmt.Sprintf("%x", topology.Sum(nil)); got != want {
     t.Fatalf(
       "directory digest = %s, want the junction listed as a symlink %s",

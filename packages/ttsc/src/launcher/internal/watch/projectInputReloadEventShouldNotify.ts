@@ -3,7 +3,9 @@ import path from "node:path";
 import { type ProjectInputPathIdentity } from "../../../internal/pathIdentity/ProjectInputPathIdentity";
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
+import { foldReloadDirectoryEntries } from "./foldReloadDirectoryEntries";
 import { literalGlobRoot } from "./literalGlobRoot";
+import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 
 /**
  * Classify an exact execution-selection input ahead of ordinary project data.
@@ -12,6 +14,9 @@ import { literalGlobRoot } from "./literalGlobRoot";
  * event can still select the cold lane. A named exact event selects the cold
  * lane only after the surrounding change detector admits the event; unchanged
  * bytes remain quiet before this classifier is observed.
+ *
+ * A directory can name the entries that count in it. Any other entry there
+ * changes no selection, so neither its event nor its digest is one (#2146).
  *
  * @param identities The decision's identity transaction; absence creates a
  *   native one for this classification alone.
@@ -31,6 +36,7 @@ export function projectInputReloadEventShouldNotify(
     changed?: string;
     changedInputs: readonly string[];
     reloadDirectories?: readonly string[];
+    reloadDirectoryEntries?: Readonly<Record<string, readonly string[]>>;
     reloadFiles: readonly string[];
     globs?: readonly string[];
   },
@@ -39,9 +45,12 @@ export function projectInputReloadEventShouldNotify(
   const reloadFiles = new Set(
     input.reloadFiles.map((location) => identities.resolve(location).key),
   );
-  const reloadDirectories = (input.reloadDirectories ?? []).map((location) =>
-    identities.resolve(location),
-  );
+  const reloadDirectories = (input.reloadDirectories ?? []).map((location) => ({
+    ...identities.resolve(location),
+    entries: foldReloadDirectoryEntries(
+      input.reloadDirectoryEntries?.[location],
+    ),
+  }));
   // Territory a declared glob is rooted at, judged against the resolution
   // directory that would otherwise claim it. A project root is published as a
   // resolution directory because the config lives there, so the directory a
@@ -84,7 +93,9 @@ export function projectInputReloadEventShouldNotify(
     const parent = identities.resolve(path.dirname(location)).key;
     return reloadDirectories.some(
       (directory) =>
-        directory.key === parent && exemptedFrom(directory, location) === false,
+        directory.key === parent &&
+        reloadDirectoryEntryCounts(directory.entries, location) &&
+        exemptedFrom(directory, location) === false,
     );
   };
   const namesDirectory = (location: string): boolean => {
@@ -98,7 +109,7 @@ export function projectInputReloadEventShouldNotify(
   // when it names anything else, or nothing at all, the safe reading is that
   // resolution moved. A missed reselection is a wrong answer; a spare restart is
   // a slow one.
-  const explains = (directory: ProjectInputPathIdentity): boolean => {
+  const explains = (directory: (typeof reloadDirectories)[number]): boolean => {
     const causes =
       input.causedBy ?? (input.changed === undefined ? [] : [input.changed]);
     // Only an immediate entry can move this directory's digest, so only an
@@ -107,7 +118,11 @@ export function projectInputReloadEventShouldNotify(
     // exemption would then cancel every other directory's evidence.
     return causes.some((location) => {
       const parent = identities.resolve(path.dirname(location)).key;
-      return parent === directory.key && exemptedFrom(directory, location);
+      return (
+        parent === directory.key &&
+        reloadDirectoryEntryCounts(directory.entries, location) &&
+        exemptedFrom(directory, location)
+      );
     });
   };
   const isReloadDirectoryEvent = (location: string): boolean =>

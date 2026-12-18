@@ -218,6 +218,15 @@ func entriesAnswer(entries []os.DirEntry, err error) tracedAnswer {
 }
 
 // ReadFile records the digest of the bytes it returns.
+//
+// @evidence contracts/common.md#principled-implementation The recorded answer is made from the value the caller receives, so a later comparison asks the same question.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call and one record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Errors are recorded as answers and returned unchanged.
+// @evidence contracts/common.md#meaningful-documentation The comment names the digest that stands for the content.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The inner reader owns native access.
+// @evidence contracts/performance.md#efficient-algorithms Hashing is linear in the bytes the caller asked for.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The trace decides reuse when it is compared, not while it records.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One digest or mode per distinct question is kept, with the trace as its owner.
 func (t *ProjectInputTrace) ReadFile(name string) ([]byte, error) {
   content, err := t.inner.ReadFile(name)
   t.record(tracedReadFile, name, fileAnswer(content, err))
@@ -225,6 +234,15 @@ func (t *ProjectInputTrace) ReadFile(name string) ([]byte, error) {
 }
 
 // Stat records the mode of the followed target.
+//
+// @evidence contracts/common.md#principled-implementation The recorded answer is made from the value the caller receives, so a later comparison asks the same question.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call and one record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Errors are recorded as answers and returned unchanged.
+// @evidence contracts/common.md#meaningful-documentation The comment says the link is followed.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The inner reader owns native access.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One delegated call and a constant record.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The trace decides reuse when it is compared, not while it records.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One digest or mode per distinct question is kept, with the trace as its owner.
 func (t *ProjectInputTrace) Stat(name string) (os.FileInfo, error) {
   info, err := t.inner.Stat(name)
   t.record(tracedStat, name, infoAnswer(info, err))
@@ -232,6 +250,15 @@ func (t *ProjectInputTrace) Stat(name string) (os.FileInfo, error) {
 }
 
 // Lstat records the mode of the entry.
+//
+// @evidence contracts/common.md#principled-implementation The recorded answer is made from the value the caller receives, so a later comparison asks the same question.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call and one record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Errors are recorded as answers and returned unchanged.
+// @evidence contracts/common.md#meaningful-documentation The comment says the entry itself is described.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The inner reader owns native access.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One delegated call and a constant record.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The trace decides reuse when it is compared, not while it records.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One digest or mode per distinct question is kept, with the trace as its owner.
 func (t *ProjectInputTrace) Lstat(name string) (os.FileInfo, error) {
   info, err := t.inner.Lstat(name)
   t.record(tracedLstat, name, infoAnswer(info, err))
@@ -239,6 +266,15 @@ func (t *ProjectInputTrace) Lstat(name string) (os.FileInfo, error) {
 }
 
 // ReadDir records the names and types of the entries.
+//
+// @evidence contracts/common.md#principled-implementation The recorded answer is made from the value the caller receives, so a later comparison asks the same question.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call and one record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Errors are recorded as answers and returned unchanged.
+// @evidence contracts/common.md#meaningful-documentation The comment names which entry properties count.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The inner reader owns native access and entry order.
+// @evidence contracts/performance.md#efficient-algorithms Hashing is linear in the entries the caller asked for.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The trace decides reuse when it is compared, not while it records.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One digest or mode per distinct question is kept, with the trace as its owner.
 func (t *ProjectInputTrace) ReadDir(name string) ([]os.DirEntry, error) {
   entries, err := t.inner.ReadDir(name)
   t.record(tracedReadDir, name, entriesAnswer(entries, err))
@@ -246,6 +282,15 @@ func (t *ProjectInputTrace) ReadDir(name string) ([]os.DirEntry, error) {
 }
 
 // Readlink records the link text.
+//
+// @evidence contracts/common.md#principled-implementation The recorded answer is made from the value the caller receives, so a later comparison asks the same question.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call and one record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Errors are recorded as answers and returned unchanged.
+// @evidence contracts/common.md#meaningful-documentation The comment names the link text as the answer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The inner reader owns native access.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One delegated call and a constant record.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The trace decides reuse when it is compared, not while it records.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One digest or mode per distinct question is kept, with the trace as its owner.
 func (t *ProjectInputTrace) Readlink(name string) (string, error) {
   target, err := t.inner.Readlink(name)
   t.record(tracedReadlink, name, textAnswer(target, err))
@@ -253,6 +298,15 @@ func (t *ProjectInputTrace) Readlink(name string) (string, error) {
 }
 
 // EvalSymlinks records the resolved path.
+//
+// @evidence contracts/common.md#principled-implementation The recorded answer is made from the value the caller receives, so a later comparison asks the same question.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call and one record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Errors are recorded as answers and returned unchanged.
+// @evidence contracts/common.md#meaningful-documentation The comment names the resolved path as the answer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The inner reader owns native resolution.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One delegated call and a constant record.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The trace decides reuse when it is compared, not while it records.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One digest or mode per distinct question is kept, with the trace as its owner.
 func (t *ProjectInputTrace) EvalSymlinks(name string) (string, error) {
   target, err := t.inner.EvalSymlinks(name)
   t.record(tracedEvalSymlinks, name, textAnswer(target, err))
@@ -260,12 +314,30 @@ func (t *ProjectInputTrace) EvalSymlinks(name string) (string, error) {
 }
 
 // WalkDir records the entry and the listings the walk reads.
+//
+// @evidence contracts/common.md#principled-implementation The shared traversal reads through the trace, so each listing it makes is recorded.
+// @evidence contracts/common.md#clear-and-simple-design Traversal stays in one function for every reader.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The inner reader is not walked directly, which would leave the listings unrecorded.
+// @evidence contracts/common.md#meaningful-documentation The comment says which reads are recorded.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation WalkProjectInputs owns native traversal.
+// @evidenceExclude contracts/performance.md#efficient-algorithms WalkProjectInputs owns the traversal cost.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A callback has effects, so no walk is replayed.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources WalkProjectInputs and record own retention.
 func (t *ProjectInputTrace) WalkDir(root string, visit fs.WalkDirFunc) error {
   return WalkProjectInputs(t, root, visit)
 }
 
 // Unavailable withdraws the proof the host publishes. It leaves the trace as it
 // is: a rule that keeps results across cycles answers for such reads itself.
+//
+// @evidence contracts/common.md#principled-implementation An unavailable read concerns the host proof, which the inner reader owns.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding call.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The trace does not claim to hold the read it cannot compare.
+// @evidence contracts/common.md#meaningful-documentation The comment separates the host proof from a rule kept across cycles.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation runs here.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant forwarding.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The method withdraws a proof and grants no reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
 func (t *ProjectInputTrace) Unavailable() { t.inner.Unavailable() }
 
 // WalkProjectInputs is filepath.WalkDir over the Lstat and ReadDir of a reader.
