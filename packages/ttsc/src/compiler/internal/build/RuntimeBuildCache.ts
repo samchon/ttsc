@@ -497,6 +497,15 @@ export namespace RuntimeBuildCache {
         if (refused !== undefined) throw new Error(refused);
         operation = "document-validation";
         const names = new Set(document.names);
+        if (entry.result.checkFailed === true) {
+          if (names.size !== 0)
+            throw new Error("unexpected outputs for failed check");
+          recordCacheFileUse(file);
+          recordCacheFileUse(bodies);
+          if (candidate.set !== undefined) recordCacheFileUse(candidate.set);
+          report("hit", undefined, key, 0, 0);
+          return entry.result;
+        }
         if (names.size === 0) throw new Error("empty runtime cache document");
         for (const output of Object.keys(entry.result.emittedSources ?? {}))
           if (!names.has(path.relative(entry.emitDir, output)))
@@ -613,7 +622,7 @@ export namespace RuntimeBuildCache {
       yield;
       const names: string[] = [];
       let outputBytes = 0;
-      const pending = [outputs];
+      const pending = result.checkFailed ? [] : [outputs];
       while (pending.length !== 0) {
         const current = pending.pop()!;
         if (
@@ -638,7 +647,7 @@ export namespace RuntimeBuildCache {
           } else throw new Error("nonordinary runtime output");
         }
       }
-      if (names.length === 0) {
+      if (names.length === 0 && !result.checkFailed) {
         report("not-recorded", "no-emitted-outputs", key);
         return false;
       }
@@ -1358,7 +1367,11 @@ export namespace RuntimeBuildCache {
         props.canChange === undefined || result.emittedSources === undefined
           ? undefined
           : RuntimeProjectMarker.capture(props.emitDir, result.emittedSources);
-      if (props.defer === undefined && props.parkIn === undefined) {
+      // A rejected dependency has no execution window for deferred work.
+      if (
+        result.checkFailed ||
+        (props.defer === undefined && props.parkIn === undefined)
+      ) {
         finish(
           result,
           publication(result, props.emitDir, props.emitDir, record, {

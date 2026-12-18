@@ -513,13 +513,16 @@ export namespace BuildExecution {
               runTsgo(execution, ["--noEmit"], buildOptions),
             );
         }
-        return completeWorkspaceChecks(
+        const completed = completeWorkspaceChecks(
           analyzed,
           consumer,
           buildOptions,
           execution.tsconfig,
           execution.projectRoot,
         );
+        return completed.status === 0
+          ? completed
+          : { ...completed, checkFailed: true };
       }
 
       const checked = completeWorkspaceChecks(
@@ -529,7 +532,7 @@ export namespace BuildExecution {
         execution.tsconfig,
         execution.projectRoot,
       );
-      if (checked.status !== 0) return checked;
+      if (checked.status !== 0) return { ...checked, checkFailed: true };
 
       return runPreparedEmitPhase(
         buildOptions,

@@ -36,7 +36,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification The production emit phase runs the installed TypeScript-Go compiler over a real project; whether its type error is reported shows whether the compiler checked.
  * @evidence contracts/testing.md#independent-expectations The fixture's type error, TS2322, is fixed by the source; the acknowledgement decides whether a complete check already stood for the Program, so the expected outcome follows from the check host's contract.
  * @evidence contracts/testing.md#distinguishing-cases An acknowledged versus an unacknowledged passed report separates an emit without a check from one with it, on the ordinary lane and the runtime snapshot lane; a passed check, a skipped diagnostics check, a user override, a terminal request, a no-emit pass and the native host payload separate where the flag appears. A syntax error is still the emit's own failure.
- * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and runs the installed compiler synchronously; the check host is a descriptor only, so no plugin process starts.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and runs the installed compiler synchronously; a local check executable rejects the dependency before emit. The remaining cases supply a passed check directly.
  */
 export function test_emit_after_a_passed_check_skips_the_compilers_second_check(): void {
   const root = TestProject.physicalPath(
@@ -71,6 +71,29 @@ export function test_emit_after_a_passed_check_skips_the_compilers_second_check(
       stage: "check",
     } as unknown as ITtscLoadedNativePlugin;
     const execution = { ...context, nativePlugins: [lint] };
+    // A dependency's noCheck emit still has to pass its own check plugins.
+    const binary = path.join(root, "reject.cjs");
+    fs.writeFileSync(
+      binary,
+      'console.error("dependency rejected"); process.exitCode = 1;',
+    );
+    const dependency = {
+      cwd: root,
+      emit: true,
+      quiet: true,
+      skipDiagnosticsCheck: true,
+      forceEmitProvenance: true,
+    };
+    const rejected = BuildExecution.runPreparedBuild(
+      dependency,
+      BuildTiming.createBuildTiming({}),
+      { ...context, nativePlugins: [{ ...lint, binary }] },
+      dependency,
+    );
+    assert.match(rejected.stderr + rejected.stdout, /dependency rejected/);
+    assert.equal(rejected.checkFailed, true);
+    assert.ok(!fs.existsSync(path.join(root, "dist", "main.js")));
+
     const passed = (acknowledged: boolean): TtscBuildResult => ({
       diagnostics: [],
       status: 0,

@@ -2739,12 +2739,9 @@ function buildDependency(
       plugins,
       quiet: true,
       resolvedProject: project,
-      // Emit only: the entry project's up-front check is the type gate. A
-      // dependency build pulls its own transitive sources into the program and
-      // would otherwise fail on type diagnostics that belong to those packages
-      // under their own (laxer) config — e.g. unused-type-parameter warnings in a
-      // transitively imported library. We still want the type-aware emit (for
-      // type-only elision), just not the error gate.
+      // The entry already checked its imports under the entry configuration.
+      // Skip the emit compiler's redundant diagnostics while retaining every
+      // check plugin selected by the dependency's own configuration.
       skipDiagnosticsCheck: true,
       tsconfig,
       // Storing the build would read its outputs back while the program
@@ -2758,11 +2755,20 @@ function buildDependency(
       runtimeBuildRunDir: system?.run ?? publicationRun,
       canChangeRuntimeBuild,
     });
-    // Success is "the project wrote JavaScript", not the exit status: the build is
-    // emit-only, so diagnostics do not fail it, and a native transform host
-    // (typia, @ttsc/banner, …) writes its output on its own. A genuinely empty
-    // output directory is the real failure; the caller then falls back to
-    // isolated emit of the one file.
+    // A project check failure applies to every reached source. Retrying
+    // individual roots would hide the diagnostic and repeat the failed check.
+    if (result.checkFailed)
+      throw new Error(
+        [
+          `ttsx: dependency check failed for ${tsconfig}`,
+          result.stdout,
+          result.stderr,
+        ]
+          .filter((line) => line.trim().length !== 0)
+          .join("\n"),
+        { cause: result },
+      );
+    // An emit can still produce usable JavaScript alongside diagnostics.
     const emittedProjectMarkers =
       canChangeRuntimeBuild === undefined
         ? undefined

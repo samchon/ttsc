@@ -909,15 +909,19 @@ export namespace RuntimeBuildInputs {
       storable: (result) =>
         result.status === 0 ||
         (options.skipDiagnosticsCheck === true &&
-          result.processCompletedNormally === true),
+          result.processCompletedNormally === true &&
+          (!result.checkFailed ||
+            (result.typeScriptDiagnosticsReported === true &&
+              result.compilerObservations !== undefined &&
+              result.observationsComplete !== false))),
       admit: (result, emitDir) => {
         if (
           (result.status !== 0 &&
             (options.skipDiagnosticsCheck !== true ||
               result.processCompletedNormally !== true)) ||
-          result.emittedSources === undefined ||
+          (!result.checkFailed && result.emittedSources === undefined) ||
           Object.keys(result.emittedSourceProofFailures ?? {}).length !== 0 ||
-          !Object.values(result.emittedSources).every(
+          !Object.values(result.emittedSources ?? {}).every(
             (sources) =>
               Array.isArray(sources) &&
               sources.length > 0 &&

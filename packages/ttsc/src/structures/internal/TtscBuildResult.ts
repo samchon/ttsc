@@ -138,6 +138,9 @@ export interface TtscBuildResult {
    */
   processCompletedNormally?: boolean;
 
+  /** A check rejected the project before emit. A root emit cannot repair it. */
+  checkFailed?: true;
+
   /** Process-style exit status. `0` means success. */
   status: number;
 
