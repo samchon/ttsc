@@ -67,7 +67,8 @@ func (r claimedSourcesRule) ReuseProjectState(state any, changes publicrule.Proj
 //  1. Check a project and a workspace package that both enable one rule.
 //  2. Repeat without a change and edit a source outside the population.
 //  3. Move each input: a source, the population's members, the external file, an
-//     ignore entry and the options.
+//     ignore entry and the options. Require a fresh lifecycle without a
+//     Program reload for the external edit.
 //  4. Let a file rule report into the project rule in a later cycle, and repeat
 //     the steps that matter through the linked route.
 //
@@ -198,9 +199,14 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   cycle("a member that left", serveCheckRequest{Invalidate: true}, 1)
 
   document := filepath.Join(app, "claim.txt")
+  previousProgram := state.program
+  previousLifecycle := state.program.identity.LifecycleID
   writeFile(t, document, "v2")
   if stderr := cycle("an external edit", external(document), 1); !strings.Contains(stderr, "app claims 1 sources with 2 marks for v2") || !strings.Contains(stderr, "for v1") {
     t.Fatalf("an external edit reports the old text: %s", stderr)
+  }
+  if state.program != previousProgram || state.program.identity.LifecycleID == previousLifecycle {
+    t.Fatal("an external edit must start a new rule lifecycle on the resident Program")
   }
   writeFile(t, document, "v2")
   cycle("an external write of the same text", external(document), 0)

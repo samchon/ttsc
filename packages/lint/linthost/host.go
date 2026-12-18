@@ -405,12 +405,18 @@ func normalizeProjectIdentity(
       identity.PluginConfigOrigin = absoluteProjectPath(identity.InvocationCwd, origin)
     }
   }
-  identity.LifecycleID = fmt.Sprintf(
+  identity.LifecycleID = nextLifecycleID()
+  return identity
+}
+
+// nextLifecycleID distinguishes rule evaluations even when a resident request
+// can keep the Program and its checker after an external input changes.
+func nextLifecycleID() string {
+  return fmt.Sprintf(
     "%d:%d",
     os.Getpid(),
     programLifecycleSequence.Add(1),
   )
-  return identity
 }
 
 func absoluteProjectPath(cwd string, target string) string {

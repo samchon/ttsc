@@ -560,6 +560,7 @@ func (s *residentCheckState) run(
   } else {
     // The previous request's ProjectRule memo belongs to its Engine.
     s.program.projectCycle = nil
+    s.program.identity.LifecycleID = nextLifecycleID()
   }
 
   s.prepareLintCycle(s.program, engine, s.program.incremental.MovedDeclarations)

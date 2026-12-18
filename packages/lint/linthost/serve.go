@@ -85,6 +85,7 @@ func (c *residentProgramCache) acquire(
   if prog, ok := c.entries[key]; ok {
     // Drop the prior verb's project-cycle memo so this verb's engine re-runs.
     prog.projectCycle = nil
+    prog.identity.LifecycleID = nextLifecycleID()
     return prog, nil, noopClose, nil
   }
   if !needsChecker {
@@ -95,6 +96,7 @@ func (c *residentProgramCache) acquire(
     // doubling the memory the resident cache exists to bound.
     if prog, ok := c.entries[residentProgramKey(opts, true)]; ok {
       prog.projectCycle = nil
+      prog.identity.LifecycleID = nextLifecycleID()
       return prog, nil, noopClose, nil
     }
   }
