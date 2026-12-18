@@ -89,6 +89,9 @@ export interface TtscTransformHooks {
    */
   addWatchFiles?: TtscAddWatchFiles;
 
+  /** Accept shared, immutable generation inputs across module deliveries. */
+  reuseWatchInputs?: true;
+
   /**
    * Whether the batch of {@link addWatchFile} or {@link addWatchFiles} also
    * carries the project's root-file membership: one input for the project root,

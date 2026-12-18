@@ -46,6 +46,7 @@ export function deriveWatchInputsFromIndexes(
     | "edges"
     | "spellings"
     | "candidates"
+    | "candidatePositions"
     | "globals"
     | "configs"
     | "resolutionInputs"

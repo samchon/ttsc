@@ -66,6 +66,7 @@ export function envelopeGraphIndexes(
     edges: new Map(),
     spellings: new Map(),
     candidates: [],
+    candidatePositions: new Map(),
     globals: [],
     configs: [],
     resolutionInputs: [],
@@ -150,11 +151,16 @@ export function envelopeGraphIndexes(
       if (!built.spellings.has(identity)) built.spellings.set(identity, input);
     }
     for (const [source, candidates] of candidateEntries) {
+      const identity = derivationIdentity(
+        state,
+        path.resolve(props.projectRoot, source),
+      );
+      const positions = built.candidatePositions.get(identity);
+      if (positions === undefined)
+        built.candidatePositions.set(identity, [built.candidates.length]);
+      else positions.push(built.candidates.length);
       built.candidates.push({
-        source: derivationIdentity(
-          state,
-          path.resolve(props.projectRoot, source),
-        ),
+        source: identity,
         files: selectListedFiles(props.projectRoot, candidates),
       });
       for (const candidate of candidates) {

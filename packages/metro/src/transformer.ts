@@ -255,6 +255,7 @@ export async function transform(params: {
         // memo means stat-ing the whole `extends` chain, which is an answer
         // that cannot change between two inputs of one file
         // (samchon/ttsc#1316).
+        reuseWatchInputs: true,
         addWatchFiles: (inputs, _failed, environmentInputs) =>
           recorder().recordMany({
             environmentInputs,

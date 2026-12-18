@@ -37,6 +37,9 @@ export interface TtscEnvelopeGraphIndexes {
   /** Importer-owned resolver-input entries, sources pre-identified. */
   readonly candidates: { source: string; files: string[] }[];
 
+  /** Candidate positions for each importer, including aliased source entries. */
+  readonly candidatePositions: Map<string, number[]>;
+
   /**
    * Resolved absolute `graph.globals` members in the ordinary language bound;
    * an admitted complete plugin declaration can replace this contribution.

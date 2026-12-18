@@ -1944,7 +1944,10 @@ function readSnapshotStateOnce(
  *   contract and why its nonobvious boundary matters; field comments retain
  *   their own useful facts.
  */
-export function createSnapshotRecorder(runId?: string): {
+export function createSnapshotRecorder(
+  runId?: string,
+  compare = watchInputEvidenceMatchesBaseline,
+): {
   /** Record one lexical input without claiming compiler-generation evidence. */
   record: (props: {
     input: string;
@@ -1981,6 +1984,7 @@ export function createSnapshotRecorder(runId?: string): {
 } {
   const suffix = `${process.pid.toString(36)}-${randomBytes(6).toString("hex")}`;
   interface BaseState {
+    compared: WeakSet<TtscWatchInput>;
     environment: Set<string>;
     nativePredicates: Record<string, NativeInputKind[]>;
     accessibleEntries: Set<string>;
@@ -2028,7 +2032,7 @@ export function createSnapshotRecorder(runId?: string): {
       const matches =
         expected !== undefined &&
         input.evidence !== undefined &&
-        watchInputEvidenceMatchesBaseline(input.evidence, expected);
+        compare(input.evidence, expected);
       return {
         matches,
         static:
@@ -2046,6 +2050,7 @@ export function createSnapshotRecorder(runId?: string): {
     let state = states.get(base);
     if (state === undefined) {
       state = {
+        compared: new WeakSet(),
         environment: new Set(),
         nativePredicates: {},
         accessibleEntries: new Set(),
@@ -2151,6 +2156,12 @@ export function createSnapshotRecorder(runId?: string): {
         state.taint = "pending";
     }
     for (const input of props.inputs) {
+      // The generation owns frozen inputs. A later generation supplies new
+      // records even for unchanged paths, and each base has its own key.
+      if (Object.isFrozen(input)) {
+        if (state.compared.has(input)) continue;
+        state.compared.add(input);
+      }
       const file = path.resolve(input.file);
       const coverage = keyBaselineCoverage({ ...input, file }, base);
       if (!coverage.matches && state.taint === "clean") state.taint = "pending";
