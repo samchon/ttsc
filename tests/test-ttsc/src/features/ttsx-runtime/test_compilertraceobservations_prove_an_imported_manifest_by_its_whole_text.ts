@@ -93,7 +93,7 @@ export function test_compilertraceobservations_prove_an_imported_manifest_by_its
           contents: recording,
           manifests,
           // The workspace compiler's line, read from its own version.
-          manifestLine: /^7\.1\./.test(compiler.version) ? "7.1" : "7.0",
+          manifestLine: "7.1",
         });
       } finally {
         recording.close();

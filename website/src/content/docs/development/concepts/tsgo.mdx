@@ -81,11 +81,11 @@ Do not import `github.com/microsoft/typescript-go/internal/...` directly. The sh
 
 ## Compiler Targets
 
-`ttsc` builds a plugin against the compiler of the TypeScript line the project installs: TypeScript 7.0, whose compiler is the Go module `github.com/microsoft/typescript-go`, or TypeScript 7.1, whose compiler moved to `github.com/microsoft/TypeScript/tsc`. The import paths above are the same on both targets, and on 7.1 they alias the 7.1 compiler's own types, so a value crosses any two shim packages unchanged.
+TypeScript 7.1 is the minimum version. Keep importing the existing `github.com/microsoft/typescript-go/shim/...` packages. They alias the types of the pinned `github.com/microsoft/TypeScript/tsc` compiler.
 
-The installed `typescript` version picks the target by its major.minor line. `7.0.x` builds against 7.0. `7.1.x`, including the `7.1.0-dev.*` nightlies, builds against 7.1. When `TTSC_TSGO_BINARY` names a custom compiler, `ttsc` reads the line from that binary's `--version` output. A line newer than every target, such as 7.2, builds against 7.1, and `ttsc` warns once on stderr naming both versions. The in-memory compiler host behind the `TtscCompiler` API, `ttsx`, `@ttsc/unplugin` and `@ttsc/metro` follows the same choice. Each target keeps its own cache entry, so switching a project's TypeScript line never reuses the other line's binary.
+The source build checks the installed TypeScript version or the output of `TTSC_TSGO_BINARY --version`. A newer compiler line uses the 7.1 target and warns once per version.
 
-Within a line, a plugin builds against the compiler revision `ttsc` pins for that target. A project that runs a compiler built from another revision of the same line, such as a fork with checker changes, sets `TTSC_TSGO_SOURCE` to the absolute directory of that compiler's Go module: the directory whose `go.mod` declares `github.com/microsoft/TypeScript/tsc` for 7.1, or `github.com/microsoft/typescript-go` for 7.0. A symbolic link to the directory is followed. On POSIX, a UTF-8 link can also name a compiler source directory whose physical path contains non-UTF-8 bytes. Plugins, the linked plugin host and the in-memory compiler host then compile that source in place of the pinned revision, so their checker is the one the project's `tsc` runs. Set it together with `TTSC_TSGO_BINARY`, to the source that binary was built from.
+Within a line, a plugin builds against the compiler revision `ttsc` pins for that target. A project that runs a compiler built from another revision of the same line, such as a fork with checker changes, sets `TTSC_TSGO_SOURCE` to the absolute directory of that compiler's Go module: the directory whose `go.mod` declares `github.com/microsoft/TypeScript/tsc`. A symbolic link to the directory is followed. On POSIX, a UTF-8 link can also name a compiler source directory whose physical path contains non-UTF-8 bytes. Plugins, the linked plugin host and the in-memory compiler host then compile that source in place of the pinned revision, so their checker is the one the project's `tsc` runs. Set it together with `TTSC_TSGO_BINARY`, to the source that binary was built from.
 
 On POSIX, plugin and contributor `source` paths must resolve to physical paths that can be represented as UTF-8. The loader uses those paths to find the owning `go.mod`. Local Go `replace` targets must also represent valid UTF-8 before the build can identify and copy the module. In an absolute POSIX replacement containing `..`, the literal path and the path Go joins for module files must resolve to the same directory.
 
@@ -94,18 +94,22 @@ export TTSC_TSGO_BINARY=/opt/typescript/tsc/bin/tsc
 export TTSC_TSGO_SOURCE=/opt/typescript/tsc
 ```
 
-The shims of a target are written for its pinned revision and are compiled against the declared source unchanged. A source whose internal API differs from the pinned revision fails the build with Go's own errors, so a fork should be based on the revision the target pins: the `require` line of `targets/7.1/bridge/*/go.mod` in the installed `ttsc`, or of `shim/*/go.mod` for 7.0. A directory that declares another module is refused before any build. The source's content is part of every binary's cache key, so editing it, or declaring a directory with different content, builds again, while the same content at another path reuses the binary; the directory is watched like a plugin's own source.
+The shims of a target are written for its pinned revision and are compiled against the declared source unchanged. A source whose internal API differs from the pinned revision fails the build with Go's own errors, so a fork should be based on the revision the target pins: the `require` line of `bridge/*/go.mod` in the installed `ttsc`. A directory that declares another module is refused before any build. The source's content is part of every binary's cache key, so editing it, or declaring a directory with different content, builds again, while the same content at another path reuses the binary; the directory is watched like a plugin's own source.
 
 A compiler source declared with `TTSC_TSGO_SOURCE` may also provide the `internal/batch` package (`<declared dir>/internal/batch`, import path `<compiler module>/internal/batch`) exporting `func Begin() (programBound func(), end func())`. `Begin` tunes the Go runtime for one batch compilation, `programBound` is called once a Program is parsed and bound and before it is checked (once per Program of the batch), and `end` restores the runtime's settings.
 
-When either compiler mode needs a build tag, ttsc adds it to the last `-tags` setting Go would use. This works with Go's quoted space-separated tags and comma-separated tags, including settings stored with `go env -w GOFLAGS`.
+When the compiler source supplies the batch hook, ttsc adds it to the last `-tags` setting Go would use. This works with Go's quoted space-separated tags and comma-separated tags, including settings stored with `go env -w GOFLAGS`.
 
 When that directory is present, the build uses the `ttsc_compiler_batch` Go tag and connects `shim/compiler.BeginBatch` to `<compiler module>/internal/batch.Begin`. Without the tag, `BeginBatch` supplies callable no-ops. Native hosts receive `TTSC_BATCH=1` for one-shot commands. `driver.LoadProgram` and `@ttsc/lint check` request a callback from `BeginBatchOnceForProgram` before creating a Program. When that callback exists, they bind the Program and run the callback before checking. Resident hosts keep the ordinary binding schedule.
 
-The two compilers differ in API shape. TypeScript 7.1 types every path, hides `ast.Symbol` state behind getters, and changes several compiler signatures. A plugin that must build on both targets uses only what both declare:
+### Migrating a plugin from TypeScript 7.0
 
-- Paths: `shim/tspath` declares 7.1's `RootedPath`, `RootedFilePath`, `RootedDirectoryPath`, `RelativePath`, `PathKey` and `CaseSensitivity` on 7.0 as aliases of the strings and booleans 7.0 uses. Convert a string with `shimtspath.RootedFilePath(name)` and a path back with `string(path)`. 7.1's path methods, such as `AsString()`, do not exist on 7.0.
-- Version-neutral functions, declared with identical signatures on both targets:
+Remove the `ttsc_typescript_7_1` build constraint from your 7.1 implementation and retire the 7.0 variant. The build no longer sets that tag.
+
+Use typed paths from `shim/tspath` and the symbol accessors below. Replace symbol table indexing with `Get(name)`. For switch clauses, use `CaseOrDefaultClauseData()` for statements and `AsCaseClause().Expression` only for a case label.
+
+Pass a context to `NewProgram` and handle its error before using the program.
+
 
 | Package | Functions |
 | --- | --- |
@@ -115,15 +119,14 @@ The two compilers differ in API shape. TypeScript 7.1 types every path, hides `a
 | `shim/compiler` | `NewHost`, `NewProjectHosts`, `NewProgramOptions`, `UpdateProgram`, `ProgramCaseSensitivity`, `ProgramPathKey`, `SourceFilesToEmit`, `OutputPathsFor`, `TargetedEmitOptions`, `EmitsWholeProgram`, `ResolveModuleName`, `SourceFileForResolvedModule`, `BeginBatch`, `BeginBatchOnce`, `BeginBatchOnceForProgram` |
 | `shim/tsoptions` | `NewParseConfigHost`, `ParseCommandLineAt` |
 
-For example, `sym.Name` on 7.0 and `sym.Name()` on 7.1 are both `shimast.SymbolNameOf(sym)`, and `program.UseCaseSensitiveFileNames()` and `program.CaseSensitivity()` are both `shimcompiler.ProgramCaseSensitivity(program)`.
+Use `shimast.SymbolNameOf(sym)` for the symbol name and `shimcompiler.ProgramCaseSensitivity(program)` for the path comparison policy.
 
-A plugin that builds its own Program, instead of calling `driver.LoadProgram`, builds its host with `NewProjectHosts(parsed).Host(directory, fs, libraryPath)` after parsing the config, and calls `Close` on the `ProjectHosts` when it drops the Program. On 7.1 a project that declares `contentMappers` and was given `--runExternalCode` then reads its mapped files through those mappers, and `Close` stops the mapper processes. Build each incremental generation's host from the same `ProjectHosts`, so it keeps those processes. On 7.0 `NewProjectHosts` returns nil, whose `Host` is `NewHost`. `NewHost` alone never runs a content mapper.
+A plugin that builds its own Program, instead of calling `driver.LoadProgram`, builds its host with `NewProjectHosts(parsed).Host(directory, fs, libraryPath)` after parsing the config, and calls `Close` on the `ProjectHosts` when it drops the Program. On 7.1 a project that declares `contentMappers` and was given `--runExternalCode` then reads its mapped files through those mappers, and `Close` stops the mapper processes. Build each incremental generation's host from the same `ProjectHosts`, so it keeps those processes. `NewHost` alone never runs a content mapper.
 
 For a one-shot batch host, call `shimcompiler.BeginBatchOnceForProgram()` before creating the Program. A non-nil callback calls for `BindSourceFiles()` followed by the callback before checking. The existing `BeginBatchOnce()` always returns a callable function, including when the hook is inactive.
 
 Use `ResolveModuleName` and `SourceFileForResolvedModule` to resolve a module specifier a file did not write, because TypeScript 7.1's Program caches only the resolutions its files wrote.
 
-- Build tags: a plugin built for 7.1 compiles with the `ttsc_typescript_7_1` tag. Code the neutral API cannot express, such as the methods of a type that implements an upstream interface whose method set changed, goes in a file marked `//go:build ttsc_typescript_7_1` beside one marked `//go:build !ttsc_typescript_7_1`. `ttsc`'s own driver splits its emit host this way in `target_ts70.go` and `target_ts71.go`.
 
 ## Bootstrap with the driver
 

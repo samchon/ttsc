@@ -85,7 +85,17 @@ export function captureWatchInputBaselines(
 /**
  * One endpoint for callers comparing two complete project observations. A walk
  * can supply the bytes it just read. Only codec facts survive the callback, so
- * a project observation never retains a second source tree.
+ * a project observation never retains a second source tree. Create a fresh
+ * observation for the other endpoint before comparing them.
+ *
+ * @evidence contracts/common.md#principled-implementation Baseline facts come from the selected filesystem and the exact bytes read by the walk. Candidates require a successful file stat.
+ * @evidence contracts/common.md#clear-and-simple-design The phase owns one identity context and delegates broad input codecs to capture.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable discovery candidate remains negative. The caller compares independent endpoints for stability.
+ * @evidence contracts/common.md#meaningful-documentation The prose explains the walk buffer lifetime and the second endpoint.
+ * @evidence contracts/portability.md#os-neutral-implementation File predicates and path identity use the same filesystem and its case rules.
+ * @evidence contracts/performance.md#efficient-algorithms Each candidate needs one stat and identity lookup. Baselines hash the bytes and collect requested predicates including listings or plugin trees.
+ * @evidence contracts/performance.md#reuse-equivalent-work Walk bytes replace a second file read and the endpoint shares path and case observations.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the context and its path maps after each endpoint. Capture borrows source bytes only during the call.
  */
 export function createWatchInputObservation(
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,

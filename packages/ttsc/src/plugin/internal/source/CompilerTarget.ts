@@ -18,17 +18,12 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * The compiler target a source build compiles against, chosen from the
  * TypeScript line the project installs.
  *
- * Each ttsc release ships one shim tree per supported TypeScript minor line:
- * the 7.0 tree over `github.com/microsoft/typescript-go` and the 7.1 bridges
- * and facades over `github.com/microsoft/TypeScript/tsc`. A plugin, the
- * in-memory compiler host and the linked plugin host all build against the
- * target of the project's line. The target pins a default compiler revision. A
- * project can supply compatible Go sources through `TTSC_TSGO_SOURCE`. A newer
- * line uses the newest target after a warning. An unreadable version uses the
- * 7.0 target shipped in every installation.
+ * The SDK ships one 7.1 bridge and facade tree. Older versions fail before
+ * compilation. A newer line warns once. Unknown versions use the shipped
+ * compiler while the launcher handles missing binaries.
  *
  * @evidence contracts/common.md#principled-implementation The target follows the installed compiler's major.minor line, the unit at which the shim API is audited; a prerelease of a line such as 7.1.0-dev belongs to that line. A newer line falls back to the newest audited target rather than to an unaudited commit.
- * @evidence contracts/common.md#clear-and-simple-design One namespace owns line parsing, version reading and the target's build tag, leaving overlay discovery to SourcePluginWorkspace and builds to buildSourcePlugin.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace owns line parsing, version reading and the optional batch tag, leaving overlay discovery to SourcePluginWorkspace and builds to buildSourcePlugin.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No project, plugin or fixture name selects a target; only the compiler version does.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the supported lines, the newer-line fallback and the unreadable-version default.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The namespace declaration itself performs no native operation; its members state their own boundaries.
@@ -50,16 +45,10 @@ export namespace CompilerTarget {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type coordinates no work.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type retains nothing.
    */
-  export type Line = "7.0" | "7.1";
+  export type Line = "7.1";
 
   /** The newest supported line, which a newer installed line falls back to. */
   export const NEWEST: Line = "7.1";
-
-  /**
-   * The build tag a 7.1 build compiles with; 7.0 builds carry none, so a file
-   * marked `!ttsc_typescript_7_1` is the 7.0 side.
-   */
-  export const TYPESCRIPT_7_1_TAG = "ttsc_typescript_7_1";
 
   /**
    * The build tag a build compiles with when the compiler source declared in
@@ -72,11 +61,11 @@ export namespace CompilerTarget {
   /**
    * The line a compiler version belongs to, and whether that version is newer
    * than every supported line. A version without a readable major.minor maps to
-   * 7.0.
+   * 7.1.
    *
-   * @evidence contracts/common.md#principled-implementation Reads the leading major.minor of a semver-shaped version, so a prerelease such as 7.1.0-dev.20261019.1 maps to its own line; 7.0 and 7.1 map to themselves, and any later line is newer than the newest target.
+   * @evidence contracts/common.md#principled-implementation Reads the leading major.minor of a semver-shaped version, so a prerelease such as 7.1.0-dev.20261019.1 maps to its own line; versions before 7.1 fail, and any later line is newer than the newest target.
    * @evidence contracts/common.md#clear-and-simple-design One pure mapping serves both the manifest and the custom-binary version source.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable text maps to the shipped 7.0 target instead of being guessed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable text maps to the shipped 7.1 target instead of being guessed.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the prerelease, newer-line and unreadable cases.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The mapping reads its argument only.
    * @evidence contracts/performance.md#efficient-algorithms One anchored regular-expression match over the version text.
@@ -85,13 +74,14 @@ export namespace CompilerTarget {
    */
   export function lineOf(version: string): { line: Line; newer: boolean } {
     const match = /^\s*(?:Version\s+)?(\d+)\.(\d+)/.exec(version);
-    if (match === null) return { line: "7.0", newer: false };
+    if (match === null) return { line: NEWEST, newer: false };
     const major = Number(match[1]);
     const minor = Number(match[2]);
-    if (major === 7 && minor === 0) return { line: "7.0", newer: false };
-    if (major === 7 && minor === 1) return { line: "7.1", newer: false };
-    if (major < 7) return { line: "7.0", newer: false };
-    return { line: NEWEST, newer: true };
+    if (major < 7 || (major === 7 && minor < 1))
+      throw new Error(
+        `ttsc requires TypeScript 7.1 or later. Found ${version}.`,
+      );
+    return { line: NEWEST, newer: major > 7 || minor > 1 };
   }
 
   /**
@@ -109,7 +99,7 @@ export namespace CompilerTarget {
    * @param env Effective environment of the load.
    * @param identities Optional record store of the project's plugin cache.
    * @param additionalProjectRoots Consumer roots excluded from version scratch.
-   * @evidence contracts/common.md#principled-implementation resolveTsgo locates the same compiler the project's build runs; its manifest version is used, and a custom binary is asked for --version since it has no manifest. An unresolvable compiler maps to the 7.0 default, leaving the build's own resolution to report it.
+   * @evidence contracts/common.md#principled-implementation resolveTsgo locates the same compiler the project's build runs; its manifest version is used, and a custom binary is asked for --version since it has no manifest. An unresolvable compiler maps to the 7.1 default, leaving the build's own resolution to report it.
    * @evidence contracts/common.md#clear-and-simple-design Version reading stays here and line mapping in lineOf; callers receive only the line.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The project's real compiler decides the target; no fixture name or path pattern does.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the two version sources and the warning.
@@ -142,20 +132,12 @@ export namespace CompilerTarget {
   }
 
   /**
-   * The environment a build of line runs Go with: env itself when neither the
-   * 7.1 target tag nor the compiler-batch tag applies, and otherwise env with
-   * the applicable ttsc build tags added to the GOFLAGS Go would use, merged
-   * into any -tags already set there.
-   *
-   * `ttsc_typescript_7_1` applies for line 7.1. `ttsc_compiler_batch` applies
-   * when the compiler source declared by `TTSC_TSGO_SOURCE` contains an
-   * `internal/batch` directory. A GOFLAGS variable replaces the value `go env
-   * -w` stored rather than adding to it, so when env sets no GOFLAGS the stored
-   * value is asked of Go from cwd and the tags join that.
+   * Add the batch tag only when the declared compiler supplies internal/batch.
+   * Merge with the last tags setting from GOFLAGS or the Go environment file.
    *
    * @evidence contracts/common.md#principled-implementation GOFLAGS reaches every go command a build runs, so go list, the package-artifact probe and go build select the same tagged files; an existing -tags list gains the needed tags instead of being replaced, and flags stored by go env -w survive because Go reports them before the variable is set.
-   * @evidence contracts/common.md#clear-and-simple-design One environment transform owns both ttsc build tags instead of threading tags through each Go command.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Other GOFLAGS entries are kept unchanged and in order, the stored value comes from Go itself rather than a handwritten environment-file location, and a 7.0 build without a batch-hook compiler source returns env unchanged.
+   * @evidence contracts/common.md#clear-and-simple-design One environment transform owns the batch build tag instead of threading tags through each Go command.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Other GOFLAGS entries are kept unchanged and in order, the stored value comes from Go itself rather than a handwritten environment-file location, and a build without a batch-hook compiler source returns env unchanged.
    * @evidence contracts/common.md#meaningful-documentation Native prose states when each tag applies, the merge behavior and why the stored value is read.
    * @evidence contracts/portability.md#os-neutral-implementation Go locates and reads its own environment file; resolveGoCompiler, GoToolResolution and GoEnvironmentReading own the native lookup and launch, and node:path/node:fs check whether the declared compiler source contains an internal/batch directory without platform path assumptions.
    * @evidence contracts/performance.md#efficient-algorithms Observes a declared compiler source and scans the GOFLAGS fields once. Tagged builds that inherit stored flags use a qualified Go answer or run up to three probes to establish its SDK and environment file.
@@ -164,13 +146,12 @@ export namespace CompilerTarget {
    */
   export function buildEnv(
     env: NodeJS.ProcessEnv,
-    line: Line,
+    _line: Line,
     cwd: string,
     identities?: PluginContentIdentities.Store,
     additionalProjectRoots?: readonly string[],
   ): NodeJS.ProcessEnv {
     const additions: string[] = [];
-    if (line === "7.1") additions.push(TYPESCRIPT_7_1_TAG);
     if (hasCompilerBatchPackage(env)) additions.push(COMPILER_BATCH_TAG);
     if (additions.length === 0) return env;
     const current =
@@ -191,35 +172,11 @@ export namespace CompilerTarget {
   }
 
   /**
-   * The line a build environment compiles: 7.1 when Go's effective tags include
-   * the 7.1 build tag, otherwise 7.0. A build reads its overlays through this,
-   * so the overlaid shim tree is always the one the tagged files were written
-   * for.
+   * GOFLAGS without the injected `ttsc_compiler_batch` tag. Retain a final
+   * empty setting when it clears earlier caller tags. Other flags keep their
+   * original spellings and order.
    *
-   * @evidence contracts/common.md#principled-implementation The tag decides which target files Go compiles, so the same tag decides which shim tree they are compiled against; a workspace can never pair 7.1 files with 7.0 shims.
-   * @evidence contracts/common.md#clear-and-simple-design The environment a build already carries names its target, so no separate target parameter is threaded through package selection and builds.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the Go-defined -tags fields are read; other GOFLAGS text cannot select a target.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the tag rule and why builds read it.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation GOFLAGS is a Go-defined space-separated value; the reading touches no native resource.
-   * @evidence contracts/performance.md#efficient-algorithms One pass over the GOFLAGS fields.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The pure reading coordinates no shared work.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The reading retains nothing.
-   */
-  export function ofEnv(env: NodeJS.ProcessEnv): Line {
-    const text = SidecarEnvironment.read(env, "GOFLAGS");
-    if (text === undefined || !text.includes(TYPESCRIPT_7_1_TAG)) return "7.0";
-    const flags = parseFlags(text);
-    return flags?.tags.at(-1)?.tags.includes(TYPESCRIPT_7_1_TAG) === true
-      ? "7.1"
-      : "7.0";
-  }
-
-  /**
-   * GOFLAGS without the build tags ttsc adds (`ttsc_typescript_7_1` and
-   * `ttsc_compiler_batch`). Retain a final empty setting when it clears earlier
-   * caller tags. Other flags keep their original spellings and order.
-   *
-   * @evidence contracts/common.md#principled-implementation Both build tags are ttsc's own selection, not the caller's Go environment; the environment digest of a source state omits them so a reader with the caller's environment reproduces the state, while the build key still separates targets and compiler-batch builds through their overlay modules.
+   * @evidence contracts/common.md#principled-implementation The batch tag is ttsc's own selection, not the caller's Go environment; the environment digest of a source state omits them so a reader with the caller's environment reproduces the state, while the build key still separates targets and compiler-batch builds through their overlay modules.
    * @evidence contracts/common.md#clear-and-simple-design The inverse of buildEnv's merge lives beside it, so the two cannot disagree on the tags or the -tags syntax.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the exact ttsc tags are removed; every other tag and flag is kept.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what is removed and what is kept.
@@ -235,9 +192,7 @@ export namespace CompilerTarget {
     const fields = parsed.fields.map((field) => field.raw);
     let previousTags = false;
     for (const setting of parsed.tags) {
-      const tags = setting.tags.filter(
-        (tag) => tag !== TYPESCRIPT_7_1_TAG && tag !== COMPILER_BATCH_TAG,
-      );
+      const tags = setting.tags.filter((tag) => tag !== COMPILER_BATCH_TAG);
       fields[setting.index] =
         tags.length !== 0 || previousTags ? renderTags(setting, tags) : "";
       previousTags = tags.length !== 0;

@@ -76,7 +76,6 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
       return invalid && file === reversed ? pair.reverse() : pair;
     });
     TestProject.writeFiles(root, {
-      "go-7.0.jsonl": jsonl(goRows("7.0")),
       "go-7.1.jsonl": jsonl(goRows("7.1")),
       [trace]: jsonl(
         tsRows.map((row, index) => ({

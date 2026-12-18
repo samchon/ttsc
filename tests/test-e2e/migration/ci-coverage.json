@@ -457,9 +457,7 @@
           "id": "evidence.consumer"
         },
         {
-          "id": "evidence.backend",
-          "skipReason": "typia backend activation requires the TypeScript 7.0 consumer",
-          "skipRequired": true
+          "id": "evidence.backend"
         },
         {
           "id": "utility/lint-transport"

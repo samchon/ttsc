@@ -8,23 +8,21 @@ import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTar
  *
  * The compiler decodes a manifest's top-level members and ignores every other
  * one (`Parse` in `internal/packagejson` of the TypeScript-Go each compiler
- * target pins). Both lines read `name`, `version`, `type`, `tsconfig`, `main`,
- * `types`, `typings`, `typesVersions`, `imports`, `exports` and the four
- * dependency maps; 7.1 also reads `typescript`, whose `contentMapper` it runs.
- * The projection keeps the members of the line that produced the result and no
- * other, so an edit of a member that line never reads, such as `typescript`
- * under 7.0, leaves it unchanged. Editing `scripts`, `description` or any other
- * member likewise changes nothing a compile reads as package metadata, yet a
- * result proven by the manifest's whole text was compiled again for it. A
- * cached result that read a `package.json` as package metadata may stand for
- * its projection instead: equal projections mean the compiler reads the same
- * manifest. A `package.json` the Program imports as a JSON module is checked
- * and emitted whole, so only its whole text stands for it, and the caller takes
- * no projection of it. A compiler whose decoder is not one a target pins, such
- * as a declared compiler source or an installed line newer than every target,
- * has no member set here, so its caller takes no projection either.
+ * target pins). The compiler reads `name`, `version`, `type`, `tsconfig`,
+ * `main`, `types`, `typings`, `typesVersions`, `imports`, `exports` and the
+ * four dependency maps; 7.1 also reads `typescript`, whose `contentMapper` it
+ * runs. Editing `scripts`, `description` or any other member likewise changes
+ * nothing a compile reads as package metadata, yet a result proven by the
+ * manifest's whole text was compiled again for it. A cached result that read a
+ * `package.json` as package metadata may stand for its projection instead:
+ * equal projections mean the compiler reads the same manifest. A `package.json`
+ * the Program imports as a JSON module is checked and emitted whole, so only
+ * its whole text stands for it, and the caller takes no projection of it. A
+ * compiler whose decoder is not one a target pins, such as a declared compiler
+ * source or an installed line newer than every target, has no member set here,
+ * so its caller takes no projection either.
  *
- * The projection names its line before the hash (`7.0:<hex>`), so a replay
+ * The projection names its line before the hash (`7.1:<hex>`), so a replay
  * reads the manifest under the same line's members
  * ({@link packageManifestProjectionHolds}) without being told the line again,
  * and a projection of one line never equals one of another.
@@ -146,8 +144,8 @@ export function manifestMemberProjection(
     .digest("hex");
 }
 
-/** The manifest members the 7.0 compiler's decoder reads, lower-cased. */
-const FIELDS_7_0 = [
+/** The manifest members the 7.1 compiler's decoder reads, lower-cased. */
+const PACKAGE_FIELDS = [
   "name",
   "version",
   "type",
@@ -166,8 +164,7 @@ const FIELDS_7_0 = [
 
 /** The manifest members each compiler line's decoder reads, lower-cased. */
 const FIELDS: Readonly<Record<CompilerTarget.Line, ReadonlySet<string>>> = {
-  "7.0": new Set(FIELDS_7_0),
-  "7.1": new Set([...FIELDS_7_0, "typescript"]),
+  "7.1": new Set([...PACKAGE_FIELDS, "typescript"]),
 };
 
 /** The compiler decoder's nesting limit, with room below it. */

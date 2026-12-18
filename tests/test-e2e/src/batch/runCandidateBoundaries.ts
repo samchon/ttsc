@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
@@ -18,9 +17,6 @@ type BoundaryCell =
   | "linux-arm64"
   | "darwin-arm64"
   | "linux-x64-typescript-7.1";
-
-const EVIDENCE_SKIP =
-  "typia backend activation requires the TypeScript 7.0 consumer";
 
 /**
  * Verifies each selected real boundary settles under its required runtime.
@@ -139,7 +135,7 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
   ) => receipts.run(id, operation);
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cli-smoke-"));
   let installed: InstalledSdk.Workspace | undefined;
-  let projects: Readonly<Record<"7.0" | "7.1", string>> | undefined;
+  let projects: Readonly<Record<"direct" | "7.1", string>> | undefined;
   let graph71: ReturnType<typeof InstalledSdk.verifyGraph> | undefined;
   let compiler71Version: string | undefined;
   let retainReason: string | undefined;
@@ -356,7 +352,9 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       }
       if (selected === "win32-x64") {
         await run("graph.transport", async () => {
-          const graph = binaries.find((binary) => binary.name === "ttscgraph");
+          const graph = binaries.find(
+            (binary) => binary.name === "ttscgraph-7.1",
+          );
           assert.ok(
             graph,
             "Prepared SDK did not verify the default Graph executable",
@@ -502,7 +500,7 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         const launcher = path.join(sdk.graph, "lib/bin.js");
         const binary =
           selected === "win32-x64"
-            ? binaries.find((entry) => entry.name === "ttscgraph")?.physical
+            ? binaries.find((entry) => entry.name === "ttscgraph-7.1")?.physical
             : graph71?.physical;
         if (binary) {
           const target = { project, launcher, binary, retain };
@@ -591,19 +589,10 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         });
       }
       if (project) {
-        await run("evidence.backend", () => {
-          const requireFromProject = createRequire(
-            path.join(project, "package.json"),
-          );
-          const native = requireFromProject(
-            "@typescript/native/package.json",
-          ) as { version: string };
-          assert.match(
-            native.version,
-            /^7\.1\./,
-            "Observe the unsupported Evidence consumer target",
-          );
-          return { skip: EVIDENCE_SKIP };
+        await run("evidence.backend", async () => {
+          assert.ok(sdk);
+          const test = await import("../features/test_e2e_evidence_batch");
+          return test.test_e2e_evidence_batch(sdk.archives);
         });
         await group(async () => {
           assert.ok(

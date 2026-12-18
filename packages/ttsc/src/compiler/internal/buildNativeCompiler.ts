@@ -62,7 +62,7 @@ export function buildNativeCompiler(options: {
     env: CompilerTarget.buildEnv(callerEnv, line, options.cacheBaseDir),
     label: "compiler host",
     overlayDirs: SourcePluginWorkspace.withCompilerSource(
-      line === "7.0" ? [] : SourcePluginWorkspace.findTtscOverlayDirs(line),
+      SourcePluginWorkspace.findTtscOverlayDirs(),
       callerEnv,
     ),
     pluginName: "ttsc",

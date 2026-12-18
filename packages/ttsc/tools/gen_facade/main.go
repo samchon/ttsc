@@ -1,7 +1,7 @@
 // Package main generates the documented github.com/microsoft/typescript-go/shim/*
 // plugin import paths as facades over a compiler target's bridges.
 //
-// From TypeScript 7.1 the compiler module is github.com/microsoft/TypeScript/tsc.
+// The compiler module is github.com/microsoft/TypeScript/tsc.
 // Go admits an import of its internal/ tree only from an import path rooted at
 // that module, so the target's maintained bridges are the modules
 // github.com/microsoft/TypeScript/tsc/shim/<name>. Plugins keep importing
@@ -14,8 +14,8 @@
 //  go -C tools/gen_facade run .          # write every facade_gen.go
 //  go -C tools/gen_facade run . -check   # fail when a committed facade is stale
 //
-// -bridge and -facade name the target's bridge and facade roots; the defaults
-// are the TypeScript 7.1 target.
+// -bridge and -facade name the bridge and facade roots; the defaults are
+// packages/ttsc/bridge and packages/ttsc/shim.
 //
 // Adapted from Danny Wilson's TypeScript 7.1 port (#1727).
 package main
@@ -47,8 +47,8 @@ const (
 )
 
 func main() {
-  bridgeRoot := flag.String("bridge", "../../targets/7.1/bridge", "bridge root of the compiler target")
-  facadeRoot := flag.String("facade", "../../targets/7.1/facade", "facade root of the compiler target")
+  bridgeRoot := flag.String("bridge", "../../bridge", "bridge root of the compiler target")
+  facadeRoot := flag.String("facade", "../../shim", "facade root of the compiler target")
   check := flag.Bool("check", false, "report stale facades without writing them")
   flag.Parse()
 

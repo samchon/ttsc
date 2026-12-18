@@ -299,7 +299,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   // Semantic diagnostics and built-in file rules use the Program pool.
   // The standalone checker lets project rules query multiple files in one
   // type graph and preserves the checker shared by contributor file rules.
-  tsProgram := shimcompiler.NewProgram(shimcompiler.NewProgramOptions(parsed, shareParsedFiles(options.parsedFiles, host), true))
+  tsProgram, constructionErr := shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(parsed, shareParsedFiles(options.parsedFiles, host), true))
+  if constructionErr != nil {
+    return nil, nil, constructionErr
+  }
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
   }

@@ -95,7 +95,7 @@ func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
   }
   clauses := block.Clauses.Nodes
   for i := 0; i+1 < len(clauses); i++ {
-    clause := clauses[i].AsCaseOrDefaultClause()
+    clause := clauses[i].CaseOrDefaultClauseData()
     next := clauses[i+1]
     if clause == nil || next == nil {
       continue
@@ -110,7 +110,7 @@ func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
     fallsThrough := endReachable &&
       (len(stmts) > 0 ||
         (!opts.AllowEmptyCase && noFallthroughHasBlankLinesBetween(ctx.File, clauses[i], next)))
-    commentPos, commentEnd, hasMarker := noFallthroughMarkerComment(ctx.File, clause, next, pattern)
+    commentPos, commentEnd, hasMarker := noFallthroughMarkerComment(ctx.File, clauses[i], stmts, next, pattern)
     if fallsThrough && !hasMarker {
       label := "case"
       if next.Kind == shimast.KindDefaultClause {
@@ -125,7 +125,7 @@ func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
 
 // clauseStatements returns a clause's statement list, tolerating nil
 // intermediates on malformed parses.
-func clauseStatements(clause *shimast.CaseOrDefaultClause) []*shimast.Node {
+func clauseStatements(clause *shimast.CaseOrDefaultClauseBase) []*shimast.Node {
   if clause == nil || clause.Statements == nil {
     return nil
   }
@@ -158,12 +158,12 @@ func noFallthroughHasBlankLinesBetween(file *shimast.SourceFile, clause, next *s
 // upstream), so an unrelated comment after the marker invalidates it.
 func noFallthroughMarkerComment(
   file *shimast.SourceFile,
-  clause *shimast.CaseOrDefaultClause,
+  clause *shimast.Node,
+  stmts []*shimast.Node,
   next *shimast.Node,
   pattern *regexp.Regexp,
 ) (pos, end int, ok bool) {
   text := file.Text()
-  stmts := clauseStatements(clause)
   if len(stmts) == 1 && stmts[0] != nil && stmts[0].Kind == shimast.KindBlock {
     if block := stmts[0].AsBlock(); block != nil {
       from := blockInteriorStart(text, block)
@@ -638,9 +638,9 @@ func switchCompletion(s *shimast.SwitchStatement, labels []string) caseCompletio
     if clauseNode.Kind == shimast.KindDefaultClause {
       hasDefault = true
     }
-    clause := clauseNode.AsCaseOrDefaultClause()
-    if clause != nil {
-      mergeExpressionCompletion(&out, executableNodeCompletion(clause.Expression))
+    clause := clauseNode.CaseOrDefaultClauseData()
+    if clauseNode.Kind == shimast.KindCaseClause {
+      mergeExpressionCompletion(&out, executableNodeCompletion(clauseNode.AsCaseClause().Expression))
     }
     r := statementListCompletion(clauseStatements(clause))
     if r.hasBreak("") {

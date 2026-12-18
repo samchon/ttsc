@@ -41,7 +41,7 @@ export function test_compilertraceobservations_hold_a_manifest_edit_the_compiler
   const compiler = resolveTsgo({ cwd: TestProject.WORKSPACE_ROOT });
   const tsc = compiler.binary;
   // The workspace compiler's line, read from its own version.
-  const line = /^7\.1\./.test(compiler.version) ? "7.1" : "7.0";
+  const line = "7.1";
   assert.match(compiler.version, /^7\.[01]\./);
   try {
     const write = (file: string, value: unknown): string => {

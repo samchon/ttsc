@@ -796,16 +796,17 @@ func CreateProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompi
     return nil, nil, fmt.Errorf("driver: nil parsed command line")
   }
   forceSingleChecker(parsed)
-  return createProgramFromConfig(parsed, host), nil, nil
+  program, err := createProgramFromConfig(parsed, host)
+  return program, nil, err
 }
 
-func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost) *shimcompiler.Program {
+func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost) (*shimcompiler.Program, error) {
   opts := shimcompiler.NewProgramOptions(parsed, host, true)
-  p := shimcompiler.NewProgram(opts)
+  p, err := shimcompiler.NewProgram(context.Background(), opts)
   if p != nil {
     e2etrace.Program("program-construction", "driver-create", "constructor-returned", false, p)
   }
-  return p
+  return p, err
 }
 
 // forceSingleChecker pins the TypeScript-Go checker pool to a single checker.
@@ -1058,8 +1059,12 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
       }
     }
     constructionHost, endLending := lender.lend(constructionHost)
-    tsProgram = createProgramFromConfig(parsed, constructionHost)
+    var constructionErr error
+    tsProgram, constructionErr = createProgramFromConfig(parsed, constructionHost)
     endLending()
+    if constructionErr != nil {
+      return nil, nil, constructionErr
+    }
     if onProgramBound != nil && tsProgram != nil {
       tsProgram.BindSourceFiles()
       onProgramBound()

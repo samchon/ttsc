@@ -8,7 +8,6 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
-import { CompilerTarget } from "./CompilerTarget";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
 import { GoWorkspaceEnvironment } from "./GoWorkspaceEnvironment";
@@ -245,7 +244,7 @@ function buildSourcePluginAttempt(
   const overlayDirs = [
     ...(opts.overlayDirs ??
       SourcePluginWorkspace.withCompilerSource(
-        SourcePluginWorkspace.findTtscOverlayDirs(CompilerTarget.ofEnv(env)),
+        SourcePluginWorkspace.findTtscOverlayDirs(),
         env,
       )),
   ].sort();

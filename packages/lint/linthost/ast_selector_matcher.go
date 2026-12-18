@@ -1074,7 +1074,7 @@ func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntim
       return astSelectorNode(node.AsConditionalExpression().WhenTrue)
     }
     if node.Kind == shimast.KindCaseClause || node.Kind == shimast.KindDefaultClause {
-      clause := node.AsCaseOrDefaultClause()
+      clause := node.CaseOrDefaultClauseData()
       if clause != nil && clause.Statements != nil {
         return astSelectorNodes(clause.Statements.Nodes)
       }
@@ -1576,7 +1576,7 @@ func astSelectorTestChild(node *shimast.Node) astSelectorRuntimeValue {
   case shimast.KindConditionalExpression:
     return astSelectorNode(node.AsConditionalExpression().Condition)
   case shimast.KindCaseClause:
-    clause := node.AsCaseOrDefaultClause()
+    clause := node.AsCaseClause()
     if clause != nil {
       return astSelectorNode(clause.Expression)
     }
@@ -1624,7 +1624,7 @@ func astSelectorStatements(node *shimast.Node) astSelectorRuntimeValue {
       return astSelectorNodes(block.Statements.Nodes)
     }
   case shimast.KindCaseClause, shimast.KindDefaultClause:
-    clause := node.AsCaseOrDefaultClause()
+    clause := node.CaseOrDefaultClauseData()
     if clause != nil && clause.Statements != nil {
       return astSelectorNodes(clause.Statements.Nodes)
     }

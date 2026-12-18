@@ -9,30 +9,14 @@ import path from "node:path";
  * Verifies the installed ttsc builds a source plugin against the compiler of
  * the project's own TypeScript line, from one installation.
  *
- * Each ttsc release ships a 7.0 and a 7.1 compiler target. A project installing
- * `typescript@7.0.2` must get a plugin linked against the 7.0 compiler, and a
- * project installing the 7.1 nightly under `@typescript/native` beside legacy
- * TypeScript 6 must get one linked against the 7.1 compiler, with one cache
- * entry per target that neither reuses (samchon/ttsc#1802). The source units
- * own line mapping and environment tagging; this case runs the packed SDK,
- * whose published files must carry both targets' shims.
+ * 1. Install TypeScript directly and through an alias beside TypeScript 6.
+ * 2. Check that both projects use the same pinned compiler and plugin binary.
+ * 3. Check warm Go command counts, SDK witnesses and descriptor invalidation.
+ * 4. Refuse a declared source tree with the wrong compiler module.
  *
- * 1. Lay out a 7.0 project resolving the consumer's `typescript@7.0.2` and a 7.1
- *    project installing the pinned nightly alias and TypeScript 6, beside one
- *    probe plugin.
- * 2. Check the project with the installed CLI in each; the probe records
- *    `core.Version()` of the compiler it was linked against.
- * 3. Require the two versions, two cache entries, and a second check of each that
- *    runs no Go tool and reuses its package selection answer. Check that the
- *    SDK answer witnesses package identity with bounded metadata work.
- * 4. Load a descriptor under a different resolver environment and verify its warm
- *    evaluation and invalidation when a real nearer candidate appears.
- * 5. Supply conflicting compiler executables to the installed transform API. The
- *    declared Go module is refused by the line of the explicit executable.
- *
- * @evidence contracts/testing.md#behavioral-verification The installed ttsc CLI checks each project and observes its linked version, cache entries, bounded SDK dependencies, reuse of the package selection answer and zero warm Go command attempts. An installed loader reuses a descriptor under its evaluator's search environment and re-evaluates when a real superseding candidate appears. The plugin-free transform API reports the 7.1 module requirement for an explicit 7.1 executable even when its environment supplies the 7.0 executable.
- * @evidence contracts/testing.md#independent-expectations The 7.0 project expects its installed manifest version, and the 7.1 project the 7.1.0-dev version its pinned compiler declares; the nightly's gitHead must be the commit the 7.1 target pins, read from the repository's facade go.mod.
- * @evidence contracts/testing.md#distinguishing-cases The same plugin and cache exercise ordinary 7.0 discovery and the 7.1 alias beside legacy 6.0.2. The descriptor case contrasts an irrelevant parent search root with a genuine missing evaluator candidate, repeated reuse and appearance of that candidate. The native transform case distinguishes the explicit compiler from the environment's compiler.
+ * @evidence contracts/testing.md#behavioral-verification The installed ttsc CLI checks each project and observes its linked version, cache entries, bounded SDK dependencies, reuse of the package selection answer and zero warm Go command attempts. An installed loader reuses a descriptor under its evaluator's search environment and re-evaluates when a real superseding candidate appears. The plugin-free transform API reports the 7.1 module requirement for an explicit 7.1 executable even when its environment supplies the direct executable.
+ * @evidence contracts/testing.md#independent-expectations The direct project expects its installed manifest version, and the 7.1 project the 7.1.2 version its pinned compiler declares; the release's gitHead must be the commit the 7.1 target pins, read from the repository's bridge go.mod.
+ * @evidence contracts/testing.md#distinguishing-cases The same plugin and cache exercise direct 7.1 discovery and the 7.1 alias beside legacy 6.0.2. The descriptor case contrasts an irrelevant parent search root with a genuine missing evaluator candidate, repeated reuse and appearance of that candidate. The native transform case distinguishes the explicit compiler from the environment's compiler.
  * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries (packaging.typescript-targets) supplies its packed consumer; this case installs the 7.1 project's local TypeScript packages independently of the parent workspace and runs the installed CLI four times.
  * @evidence contracts/e2e.md#necessary-boundary Target selection, the packed shim trees and the Go workspace meet only in an installed source-plugin build; no source unit links a plugin against a compiler.
  * @evidence contracts/e2e.md#shared-execution The installation and plugin cache serve all four checks and the descriptor search case, which uses the same 7.0 executable source.
@@ -40,7 +24,7 @@ import path from "node:path";
  * @evidence contracts/e2e.md#preserved-coverage A new boundary; no existing assertion moves or is removed.
  */
 export function case_installed_ttsc_builds_each_typescript_line_against_its_own_compiler(input: {
-  /** The packed consumer, whose root installs `typescript@7.0.2`. */
+  /** The packed consumer, whose root installs `typescript@7.1.2`. */
   consumer: string;
 
   /** The installed ttsc package directory. */
@@ -54,16 +38,16 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
 
   /** Record the actual target and source-plugin build outcomes for CI. */
   observe?: (receipt: {
-    line: "7.0" | "7.1";
+    line: "7.1";
     version: string;
     gitHead?: string;
     built: boolean;
   }) => void;
 }): {
-  /** The project installing `typescript@7.0.2`, through the consumer. */
-  readonly "7.0": string;
+  /** The project installing `typescript@7.1.2`, through the consumer. */
+  readonly direct: string;
 
-  /** The project installing the 7.1 nightly alias beside legacy TypeScript 6. */
+  /** The project installing the 7.1 release alias beside legacy TypeScript 6. */
   readonly "7.1": string;
 } {
   const fixture = path.join(
@@ -74,7 +58,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     "ttsc",
     "compiler-target-probe",
   );
-  // The TypeScript 7.1 nightly whose gitHead is the 7.1 target's pin. The E2E
+  // The TypeScript 7.1 release whose gitHead is the 7.1 target's pin. The E2E
   // workflow's 7.1 lane installs the same version from this file.
   const TYPESCRIPT_7_1 = (
     JSON.parse(
@@ -87,7 +71,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     path.join(root, "plugin"),
   );
   const projects = {
-    "7.0": path.join(root, "typescript-7.0"),
+    direct: path.join(root, "typescript-direct"),
     "7.1": path.join(root, "typescript-7.1"),
   } as const;
   for (const project of Object.values(projects))
@@ -103,7 +87,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     }),
   );
   // The parent workspace owns the packed platform overrides and its already
-  // installed 7.0 graph. The 7.1 compiler alias belongs to this leaf project.
+  // installed 7.1 graph. The 7.1 compiler alias belongs to this leaf project.
   input.pnpm(
     [
       "install",
@@ -128,9 +112,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
           input.repository,
           "packages",
           "ttsc",
-          "targets",
-          "7.1",
-          "facade",
+          "bridge",
           "core",
           "go.mod",
         ),
@@ -144,13 +126,13 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
   assert.equal(
     native71.gitHead?.slice(0, 12),
     pin,
-    `${TYPESCRIPT_7_1} must be the nightly of the 7.1 target's pinned commit`,
+    `${TYPESCRIPT_7_1} must be the release of the 7.1 target's pinned commit`,
   );
   const expected = {
-    "7.0": manifest(input.consumer).version,
-    "7.1": "7.1.0-dev",
+    direct: manifest(input.consumer).version,
+    "7.1": "7.1.2",
   } as const;
-  assert.equal(expected["7.0"], "7.0.2");
+  assert.equal(expected["direct"], "7.1.2");
 
   const cache = TestProject.tmpdir("ttsc-compiler-target-cache-");
   const env: NodeJS.ProcessEnv = { ...process.env, TTSC_CACHE_DIR: cache };
@@ -184,7 +166,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     );
     assert.equal(fs.readFileSync(record, "utf8"), expected[line]);
     input.observe?.({
-      line,
+      line: "7.1",
       version: line === "7.1" ? native71.version : expected[line],
       gitHead: line === "7.1" ? native71.gitHead : undefined,
       built: /building source plugin "compiler-target-probe"/.test(
@@ -194,14 +176,21 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     return result.stderr;
   };
 
-  for (const line of ["7.0", "7.1"] as const)
-    assert.match(check(line), /building source plugin "compiler-target-probe"/);
+  assert.match(
+    check("direct"),
+    /building source plugin "compiler-target-probe"/,
+  );
+  assert.doesNotMatch(check("7.1"), /building source plugin/);
   const built = entries();
-  assert.equal(built.length, 2, `one entry per target: ${built.join(", ")}`);
+  assert.equal(
+    built.length,
+    1,
+    `one shared compiler entry: ${built.join(", ")}`,
+  );
   const sink = process.env.TTSC_E2E_TRACE;
   const keepTrace = sink !== undefined && path.isAbsolute(sink);
   if (keepTrace) fs.mkdirSync(sink, { recursive: true });
-  for (const line of ["7.1", "7.0"] as const) {
+  for (const line of ["7.1", "direct"] as const) {
     const prefix = "installed-plugin-warm-" + line + "-";
     const trace = keepTrace
       ? fs.mkdtempSync(path.join(sink, prefix))
@@ -296,7 +285,13 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
       `the SDK witness has ${observed.length} descendant paths`,
     );
   }
-  verifyDescriptorSearchContext(input.sdk, root, projects["7.0"], cache, env);
+  verifyDescriptorSearchContext(
+    input.sdk,
+    root,
+    projects["direct"],
+    cache,
+    env,
+  );
 
   const { TtscCompiler } = fromInstalledTtsc(
     path.join(input.sdk, "lib", "index.js"),
@@ -304,7 +299,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
   const { resolveTsgo } = fromInstalledTtsc(
     path.join(input.sdk, "lib", "compiler", "internal", "resolveTsgo.js"),
   ) as typeof import("../../../../../../../packages/ttsc/lib/compiler/internal/resolveTsgo");
-  const binary70 = resolveTsgo({ cwd: projects["7.0"], env }).binary;
+  const directBinary = resolveTsgo({ cwd: projects["direct"], env }).binary;
   const binary71 = resolveTsgo({ cwd: projects["7.1"], env }).binary;
   const transformProject = path.join(root, "transform-project");
   const declaredCompiler = path.join(root, "wrong-compiler-module");
@@ -328,7 +323,7 @@ export function case_installed_ttsc_builds_each_typescript_line_against_its_own_
     cwd: transformProject,
     env: {
       ...env,
-      TTSC_TSGO_BINARY: binary70,
+      TTSC_TSGO_BINARY: directBinary,
       TTSC_TSGO_SOURCE: declaredCompiler,
     },
   }).transform();

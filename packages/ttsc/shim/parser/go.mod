@@ -1,14 +1,25 @@
 module github.com/microsoft/typescript-go/shim/parser
 
-go 1.26
-
-require github.com/microsoft/typescript-go v0.0.0-20260708042240-2bd066d87f5b
+go 1.27
 
 require (
-	github.com/go-json-experiment/json v0.0.0-20260623181947-01eb4420fa68 // indirect
-	github.com/klauspost/cpuid/v2 v2.2.10 // indirect
-	github.com/zeebo/xxh3 v1.1.0 // indirect
-	golang.org/x/sync v0.21.0 // indirect
-	golang.org/x/sys v0.46.0 // indirect
-	golang.org/x/text v0.38.0 // indirect
+	github.com/microsoft/TypeScript/tsc/shim/ast v0.0.0
+	github.com/microsoft/TypeScript/tsc/shim/core v0.0.0
+	github.com/microsoft/TypeScript/tsc/shim/parser v0.0.0
 )
+
+require (
+	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/cpuid/v2 v2.2.10 // indirect
+	github.com/microsoft/TypeScript/tsc v0.0.0-20261217180605-715a8bf8d11b // indirect
+	github.com/zeebo/xxh3 v1.1.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
+)
+
+replace github.com/microsoft/TypeScript/tsc/shim/ast => ../../bridge/ast
+
+replace github.com/microsoft/TypeScript/tsc/shim/core => ../../bridge/core
+
+replace github.com/microsoft/TypeScript/tsc/shim/parser => ../../bridge/parser

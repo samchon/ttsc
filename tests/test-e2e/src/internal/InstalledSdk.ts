@@ -71,7 +71,7 @@ export namespace InstalledSdk {
           ttsc: "file:./ttsc.tgz",
           ...overrides,
           "@ttsc/graph": "file:./graph.tgz",
-          typescript: "7.0.2",
+          typescript: "7.1.2",
         },
       }),
     );
@@ -175,16 +175,12 @@ export namespace InstalledSdk {
         path.join(input.platform, relativeGo),
         path.join(producer, relativeGo),
       ),
-      verifyGraph(input, "7.0", input.root),
+      verifyGraph(input, "7.1", input.root),
     ];
   }
 
-  export function verifyGraph(
-    input: Workspace,
-    line: "7.0" | "7.1",
-    project: string,
-  ) {
-    const producer = line === "7.1" ? "ttscgraph-7.1" : "ttscgraph";
+  export function verifyGraph(input: Workspace, line: "7.1", project: string) {
+    const producer = `ttscgraph-${line}`;
     const file = `bin/${producer}${input.suffix}`;
     return verifyBinary(
       producer,

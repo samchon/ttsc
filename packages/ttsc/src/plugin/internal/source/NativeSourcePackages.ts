@@ -6,7 +6,6 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
-import { CompilerTarget } from "./CompilerTarget";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -807,7 +806,7 @@ function overlayDigests(
  */
 function selectionOverlayDirs(env: NodeJS.ProcessEnv): readonly string[] {
   return SourcePluginWorkspace.withCompilerSource(
-    SourcePluginWorkspace.findTtscOverlayDirs(CompilerTarget.ofEnv(env)),
+    SourcePluginWorkspace.findTtscOverlayDirs(),
     env,
   );
 }
