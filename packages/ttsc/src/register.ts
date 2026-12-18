@@ -21,10 +21,20 @@ const cleanupDirectories = new Map<
     buildStore?: string;
     systemProjectRoots?: readonly string[];
     stopDependencies?: RuntimeDependencyPrebuild.StopHandle;
-    rememberDependencies?: () => void;
+    rememberDependencies?: (completed: boolean) => void;
   }
 >();
 let runtimeSequence = 0;
+let hostInterrupted = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  try {
+    process.on(signal, () => {
+      hostInterrupted = true;
+    });
+  } catch {
+    // A host that cannot listen for that signal still records a normal exit.
+  }
+}
 
 /**
  * Prepare one TypeScript root with the same checked compiler pipeline as ttsx,
@@ -45,7 +55,7 @@ let runtimeSequence = 0;
  */
 function prepareEntry(filename: string): RuntimeManifest {
   let stopDependencies: RuntimeDependencyPrebuild.StopHandle | undefined;
-  let rememberDependencies: (() => void) | undefined;
+  let rememberDependencies: ((completed: boolean) => void) | undefined;
   let execution: ReturnType<typeof prepareExecution>;
   try {
     execution = prepareExecution(filename, {
@@ -72,10 +82,11 @@ function prepareEntry(filename: string): RuntimeManifest {
           unref: true,
           environment: (manifest) => registerPrebuildEnvironment(run, manifest),
         });
-        rememberDependencies = () => {
+        rememberDependencies = (completed) => {
           if (run.canChangeRuntimeRun?.(store) === false) return;
           RuntimeDependencyPrebuild.remember({
-            runDir: run.processDir,
+            runDirs: [run.processDir],
+            completed,
             store,
             tsconfig: run.tsconfig,
             plugins: undefined,
@@ -178,7 +189,7 @@ function cleanupRuntimeOutputs(): void {
   ] of cleanupDirectories) {
     try {
       stopDependencies?.sync();
-      rememberDependencies?.();
+      rememberDependencies?.(!hostInterrupted);
       const remove = () => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
         if (buildStore !== undefined)

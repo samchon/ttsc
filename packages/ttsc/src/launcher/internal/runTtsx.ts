@@ -121,7 +121,7 @@ async function run(
   // imports each (samchon/ttsc#1859), and this run's list replaces the last.
   const dependencies: {
     stop: () => Promise<void>;
-    remember?: () => void;
+    remember?: (completed: boolean) => void;
     /** Remove the run directory once the workers are stopped. */
     release?: () => void;
   } = { stop: async () => undefined };
@@ -160,10 +160,11 @@ async function run(
           systemProjectRoots: run.systemProjectRoots,
         }),
     });
-    dependencies.remember = () => {
+    dependencies.remember = (completed) => {
       if (run.canChangeRuntimeRun?.(store) === false) return;
       RuntimeDependencyPrebuild.remember({
-        runDir: run.processDir,
+        runDirs: [run.processDir],
+        completed,
         store,
         tsconfig: run.tsconfig,
         plugins,
@@ -428,7 +429,10 @@ async function runPreparedEntry(
   cwd: string,
   sourceEntry: string,
   signals: LauncherSignals,
-  dependencies: { stop: () => Promise<void>; remember?: () => void },
+  dependencies: {
+    stop: () => Promise<void>;
+    remember?: (completed: boolean) => void;
+  },
 ): Promise<number> {
   let cleaned = false;
   // Earlier runs' retired directories are deleted while this program runs,
@@ -513,14 +517,14 @@ async function runPreparedEntry(
         }
     })();
     return await runProgram(args, runtimeEnv, cwd, signals, {
-      afterClose: async () => {
+      afterClose: async (completed) => {
         publishing = false;
         await published;
         for (const publication of publications) publication.park();
         // Workers still building serve no one any more; they are joined
         // before the run directory goes, and this run's list is kept.
         await dependencies.stop();
-        dependencies.remember?.();
+        dependencies.remember?.(completed);
         cleanup();
       },
     });
@@ -544,7 +548,8 @@ async function runProgram(
   cwd: string,
   signals: LauncherSignals,
   hooks: {
-    afterClose?: () => void | Promise<void>;
+    /** Told whether the program ended by itself, not by a signal. */
+    afterClose?: (completed: boolean) => void | Promise<void>;
   } = {},
 ): Promise<number> {
   const trace = E2ETrace.begin(process.execPath, args, { cwd }, "ttsx-runtime");
@@ -567,7 +572,9 @@ async function runProgram(
     });
     child.once("close", (code, signal) => resolve({ code, signal, error }));
   });
-  await hooks.afterClose?.();
+  await hooks.afterClose?.(
+    outcome.error === undefined && outcome.signal === null,
+  );
   if (outcome.error !== undefined) {
     process.stderr.write(`${outcome.error.message}\n`);
     return 1;

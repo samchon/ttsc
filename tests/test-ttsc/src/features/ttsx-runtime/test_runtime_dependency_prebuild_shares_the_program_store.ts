@@ -53,7 +53,8 @@ export async function test_runtime_dependency_prebuild_shares_the_program_store(
     fs.mkdirSync(served);
     RuntimeDependencyPrebuild.note(served, dependency);
     RuntimeDependencyPrebuild.remember({
-      runDir: served,
+      runDirs: [served],
+      completed: true,
       store,
       tsconfig: config,
       plugins: undefined,
