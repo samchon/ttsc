@@ -60,6 +60,7 @@ import { captureFailedGenerationInputStates } from "./captureFailedGenerationInp
 import { captureTransformSourceHashes } from "./captureTransformSourceHashes";
 import { compilerSnapshotFailureClassifier } from "./compilerSnapshotFailureClassifier";
 import { createGenerationProofFailures } from "./createGenerationProofFailures";
+import { inheritedProjectWalkProof } from "./inheritedProjectWalkProof";
 import { mergeGenerationProofFailures } from "./mergeGenerationProofFailures";
 import { primeCompilerMembership } from "./primeCompilerMembership";
 import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
@@ -319,7 +320,11 @@ export async function captureTransformGeneration(props: {
       projectRoot,
       identities,
       props.filesystem,
-      undefined,
+      inheritedProjectWalkProof(
+        props.predecessor?.cached,
+        projectRoot,
+        primedPolicy.useCaseSensitiveFileNames,
+      ),
       { policy: primedPolicy },
     );
     tracker = props.trackProjectMembership
@@ -699,11 +704,14 @@ export async function captureTransformGeneration(props: {
               },
       },
     });
+    // The walk before the compile read under the same rule, and the clock
+    // reference minted above decides again which of its signatures still stand
+    // for content; any write since then moved the signature it compares.
     const inputSnapshot = collectProjectInputSnapshot(
       projectRoot,
       identities,
       props.filesystem,
-      undefined,
+      { hashes: before.hashes, signatures: before.provenSignatures },
       { policy: membershipPolicy },
     );
     // Whether the recorded snapshot describes one coherent state of the
@@ -877,7 +885,19 @@ export async function captureTransformGeneration(props: {
         path: adoptionFailure,
       });
     }
-    const graphFailures = compilerGraphInputProofFailures(cached);
+    // The walk after the compile read each project file once; a compiler
+    // read whose hash it proved needs no third read (samchon/ttsc#2163).
+    const graphFailures = compilerGraphInputProofFailures(cached, (file) => {
+      try {
+        const key = toProjectKey(projectRoot, file, identities);
+        return inputSnapshot.unstableFiles.has(key) ||
+          !Object.prototype.hasOwnProperty.call(inputSnapshot.hashes, key)
+          ? undefined
+          : inputSnapshot.hashes[key];
+      } catch {
+        return undefined;
+      }
+    });
     mergeGenerationProofFailures(failures, graphFailures);
     mergeGenerationProofFailures(failures, externalInputSnapshot.failures);
     // Recorded environment reads must hold under the environment this worker

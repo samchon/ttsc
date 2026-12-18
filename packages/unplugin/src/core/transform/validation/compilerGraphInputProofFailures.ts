@@ -33,6 +33,13 @@ import { isTransformScratchInput } from "../tsconfig/isTransformScratchInput";
  */
 export function compilerGraphInputProofFailures(
   cached: TtscCachedProjectTransform,
+  /**
+   * The hash a read after the compile proved for a path's current bytes, such
+   * as the capture's project walk. A compiler read with that hash holds without
+   * another read; the hashes agree only when the compiler decoded the same
+   * text, so any other answer replays the read (samchon/ttsc#2163).
+   */
+  proven?: (path: string) => string | undefined,
 ): TtscGenerationProofFailures {
   const failures = createGenerationProofFailures(
     cached.snapshotFailureClassifier,
@@ -65,6 +72,7 @@ export function compilerGraphInputProofFailures(
       observation,
       filesystem,
       state.identityContext,
+      proven?.(spelling),
     )) {
       recordGenerationProofFailure(failures, {
         domain: "graph",
@@ -159,8 +167,10 @@ export function compilerGraphInputProofFailures(
       });
       continue;
     }
-    const currentHash = graphInputStateHash(proof.path, filesystem);
-    if (currentHash !== proof.hash) {
+    if (
+      proven?.(proof.path) !== proof.hash &&
+      graphInputStateHash(proof.path, filesystem) !== proof.hash
+    ) {
       recordGenerationProofFailure(failures, {
         domain: "graph",
         kind: "content-changed",

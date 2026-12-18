@@ -34,6 +34,12 @@ export function graphInputObservationFailures(
   observation: ITtscCompilerTransformation.IInputObservation,
   filesystem: TtscTransformFilesystemOperations,
   identities: FilesystemPathIdentityContext,
+  /**
+   * A hash of the file's current bytes another read already proved. When it
+   * equals the compiler's, the read holds without reading the file again
+   * (samchon/ttsc#2163); any other value reads it.
+   */
+  provenHash?: string,
 ): string[] {
   const failures: string[] = [];
   for (const predicate of observation.nativePredicates ?? []) {
@@ -74,7 +80,10 @@ export function graphInputObservationFailures(
   if (observation.stat !== undefined && kind !== observation.stat) {
     failures.push("stat-changed");
   }
-  if (observation.readFile !== undefined) {
+  if (
+    observation.readFile !== undefined &&
+    !(observation.readFile.ok && provenHash === observation.readFile.hash)
+  ) {
     const read = observation.readFile;
     const currentHash = graphInputReadHash(file, filesystem, kind);
     if (
