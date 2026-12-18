@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
+import { compilerInputTextHash } from "ttsc/internal/compiler-input";
 
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
@@ -10,15 +11,17 @@ import { createTtscTransformCache } from "../../../../../packages/unplugin/src/c
 import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
 import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
 import { createHostPathIdentityContext } from "../../../../../packages/unplugin/src/core/transform/filesystem/createHostPathIdentityContext";
+import { graphReplayProof } from "../../../../../packages/unplugin/src/core/transform/generation/graphReplayProof";
 import { inheritedProjectWalkProof } from "../../../../../packages/unplugin/src/core/transform/generation/inheritedProjectWalkProof";
 import { collectProjectInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/project/collectProjectInputSnapshot";
+import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
 import { compilerGraphInputProofFailures } from "../../../../../packages/unplugin/src/core/transform/validation/compilerGraphInputProofFailures";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies a capture after an edit reads only the edited file, and its graph
- * replay reads no file its walk already proved.
+ * replay reads no file its walk or external snapshot already proved.
  *
  * Each generation's two walks read and hashed every project file, and the graph
  * replay read each Program file a third time, although the replaced generation
@@ -30,13 +33,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    file read at most twice and no other file read.
  * 2. Lend the same generation to a walk under another root and under another case
  *    rule: require nothing lent.
- * 3. Replay a graph whose compiler reads the walk proved: require no read; a
- *    proven hash that differs, and a real change, each read the file and only
- *    the change fails.
+ * 3. Replay a graph through the capture's own proof composition: require no read
+ *    of a walked or external input either proved, a read and a failure for a
+ *    byte-order-marked file the compiler decoded differently, and a failure for
+ *    a walk hash the file contradicts and for a real change.
  *
  * @evidence contracts/testing.md#behavioral-verification The production walker, inheritance rule and graph replay run over real files through the cache filesystem seam, which counts every content read.
  * @evidence contracts/testing.md#independent-expectations One edited file in eight, and a compiler hash authored from the bytes, fix the expected reads independently of the code.
- * @evidence contracts/testing.md#distinguishing-cases An edited and an unedited file, a lending and a refused generation, and a proven, a mismatched and a changed graph read take different paths.
+ * @evidence contracts/testing.md#distinguishing-cases An edited and an unedited file, a lending and a refused generation, and a walk-proven, an externally proven, a byte-order-marked, a contradicted and a changed graph read take different paths.
  * @evidence contracts/testing.md#execution-ownership Unit test: no compiler, watcher or host runs; the runner owns the temporary roots.
  */
 export function test_capture_reads_only_what_changed_since_the_last_generation(): void {
@@ -123,68 +127,116 @@ export function test_capture_reads_only_what_changed_since_the_last_generation()
     undefined,
   );
 
-  // 3. The graph replay takes the walk's proven hashes.
+  // 3. The graph replay takes what the walk and the external snapshot proved.
   const main = path.join(root, names[0]!);
   const other = path.join(root, names[1]!);
-  const hash = (file: string) =>
-    createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  const marked = path.join(root, "src", "marked.ts");
+  const external = path.join(
+    TestProject.physicalPath(TestProject.tmpdir("ttsc-capture-reads-ext-")),
+    "index.d.ts",
+  );
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const markedText = Buffer.from("export const marked = 1;\n");
+  // The compiler read two marks and decoded one; the file now holds one.
+  const compiledMarked = Buffer.concat([bom, bom, markedText]);
+  fs.writeFileSync(marked, Buffer.concat([bom, markedText]));
+  fs.writeFileSync(external, "export declare const external: 1;\n");
+  fs.utimesSync(marked, new Date(0), new Date(0));
+  const hash = (file: string) => compilerInputTextHash(fs.readFileSync(file));
+  const graphed = [main, other, external];
   const result: ITtscCompilerTransformation.ISuccess = {
     type: "success",
     typescript: {},
     graph: {
-      edges: { [names[0]!]: [other] },
+      edges: { [names[0]!]: [other, marked, external] },
       configs: [],
       globals: [],
-      inputObservations: Object.fromEntries(
-        [main, other].map((file) => [
+      inputObservations: Object.fromEntries([
+        ...graphed.map((file) => [
           file,
           {
             readFile: { hash: hash(file), ok: true },
             realpath: { ok: true, path: fs.realpathSync.native(file) },
           },
         ]),
-      ),
-      inputHashes: Object.fromEntries(
-        [main, other].map((file) => [file, hash(file)]),
-      ),
+        [
+          marked,
+          {
+            readFile: { hash: compilerInputTextHash(compiledMarked), ok: true },
+            realpath: { ok: true, path: fs.realpathSync.native(marked) },
+          },
+        ],
+      ]),
+      inputHashes: {
+        ...Object.fromEntries(graphed.map((file) => [file, hash(file)])),
+        [marked]: compilerInputTextHash(compiledMarked),
+      },
       inputRealpaths: Object.fromEntries(
-        [main, other].map((file) => [file, fs.realpathSync.native(file)]),
+        [...graphed, marked].map((file) => [
+          file,
+          fs.realpathSync.native(file),
+        ]),
       ),
     },
   };
   TRANSFORM_RESULT_FILESYSTEM.set(result, filesystem);
   const generation = {
-    inputHashes: after.hashes,
+    inputHashes: {},
     membershipPolicy: policy,
     projectRoot: root,
     result,
     tsconfig: path.join(root, "tsconfig.json"),
   } as TtscCachedProjectTransform;
-  const replay = (proven: Record<string, string | undefined>) => {
+  reads.clear();
+  mint();
+  const captured = walk({
+    hashes: after.hashes,
+    signatures: after.provenSignatures,
+  });
+  generation.inputHashes = captured.hashes;
+  const snapshot = captureExternalInputSnapshot(
+    generation,
+    [external],
+    undefined,
+  );
+  const replay = (walked: Parameters<typeof graphReplayProof>[0]["walk"]) => {
     reads.clear();
     const failures = compilerGraphInputProofFailures(
       generation,
-      (file) => proven[file],
+      graphReplayProof({
+        external: snapshot,
+        identities,
+        projectRoot: root,
+        walk: walked,
+      }),
     );
     return {
-      failures: failures.entries.length,
-      read: [...reads.keys()].sort(),
+      failures: failures.entries
+        .map((entry) => path.basename(entry.path ?? ""))
+        .sort(),
+      read: [...reads.keys()].map((name) => path.basename(name)).sort(),
     };
   };
   assert.deepEqual(
-    replay({ [main]: hash(main), [other]: hash(other) }),
-    { failures: 0, read: [] },
-    "proven reads are not read again",
+    replay(captured),
+    { failures: ["marked.ts"], read: ["marked.ts"] },
+    "proven reads are not read again, and a marked one is",
   );
   assert.deepEqual(
-    replay({ [main]: "0".repeat(64), [other]: hash(other) }),
-    { failures: 0, read: [names[0]!] },
-    "a proof that differs replays the read",
+    replay({
+      ...captured,
+      hashes: { ...captured.hashes, [names[0]!]: "0".repeat(64) },
+    }),
+    { failures: ["marked.ts", "mod0.ts"], read: ["marked.ts", "mod0.ts"] },
+    "a walk hash the file contradicts fails",
   );
   fs.writeFileSync(other, "export const v1 = 11;\n");
   assert.deepEqual(
-    replay({ [main]: hash(main) }),
-    { failures: 1, read: [names[1]!] },
+    replay({
+      ...captured,
+      hashes: { [names[0]!]: captured.hashes[names[0]!]! },
+    }),
+    { failures: ["marked.ts", "mod1.ts"], read: ["marked.ts", "mod1.ts"] },
     "a change is still found",
   );
 }

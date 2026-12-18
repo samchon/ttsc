@@ -67,6 +67,13 @@ export function collectProjectInputSnapshot(
     policy?: ITtscProjectMembershipPolicy;
   },
 ): {
+  /**
+   * Keys this walk read whose bytes start with a byte-order mark, so their raw
+   * hash differs from the compiler's text hash of the same file. A hash reused
+   * without a read is of bytes unchanged since an earlier read, and is never
+   * listed.
+   */
+  byteOrderMarked: Set<string>;
   complete: boolean;
   directoryComplete: boolean;
   fileSignatures: Record<string, string>;
@@ -77,6 +84,7 @@ export function collectProjectInputSnapshot(
   unstableFiles: Set<string>;
   walkFailures: TtscProjectWalkFailure[];
 } {
+  const byteOrderMarked = new Set<string>();
   const hashes: Record<string, string> = {};
   const notificationUnsafeInputs = new Set<string>();
   const fileSignatures: Record<string, string> = {};
@@ -129,6 +137,7 @@ export function collectProjectInputSnapshot(
         notificationUnsafeInputs.add(key);
       }
       hashes[key] = hashText(contents);
+      if (startsWithByteOrderMark(contents)) byteOrderMarked.add(key);
       if (
         before === undefined ||
         after === undefined ||
@@ -162,6 +171,7 @@ export function collectProjectInputSnapshot(
     }
   }
   return {
+    byteOrderMarked,
     complete,
     directoryComplete: walked.complete && attributed,
     fileSignatures,
@@ -172,4 +182,17 @@ export function collectProjectInputSnapshot(
     unstableFiles,
     walkFailures,
   };
+}
+
+/** Whether bytes start with a UTF-8, UTF-16 LE or UTF-16 BE byte-order mark. */
+function startsWithByteOrderMark(bytes: Buffer): boolean {
+  return (
+    (bytes.length >= 3 &&
+      bytes[0] === 0xef &&
+      bytes[1] === 0xbb &&
+      bytes[2] === 0xbf) ||
+    (bytes.length >= 2 &&
+      ((bytes[0] === 0xff && bytes[1] === 0xfe) ||
+        (bytes[0] === 0xfe && bytes[1] === 0xff)))
+  );
 }

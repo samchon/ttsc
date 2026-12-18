@@ -60,6 +60,7 @@ import { captureFailedGenerationInputStates } from "./captureFailedGenerationInp
 import { captureTransformSourceHashes } from "./captureTransformSourceHashes";
 import { compilerSnapshotFailureClassifier } from "./compilerSnapshotFailureClassifier";
 import { createGenerationProofFailures } from "./createGenerationProofFailures";
+import { graphReplayProof } from "./graphReplayProof";
 import { inheritedProjectWalkProof } from "./inheritedProjectWalkProof";
 import { mergeGenerationProofFailures } from "./mergeGenerationProofFailures";
 import { primeCompilerMembership } from "./primeCompilerMembership";
@@ -316,15 +317,24 @@ export async function captureTransformGeneration(props: {
           projectRoot,
         }),
     };
+    const inherited = inheritedProjectWalkProof(
+      props.predecessor?.cached,
+      projectRoot,
+      primedPolicy.useCaseSensitiveFileNames,
+    );
+    // A signature stands for its hash only against a reference minted since
+    // any clock rollback, so a walk reusing proofs mints one first.
+    if (inherited !== undefined)
+      refreshFilesystemClockReference(
+        clockReferenceDirectory ?? scratchDirectory,
+        props.filesystem,
+        projectRoot,
+      );
     const before = collectProjectInputSnapshot(
       projectRoot,
       identities,
       props.filesystem,
-      inheritedProjectWalkProof(
-        props.predecessor?.cached,
-        projectRoot,
-        primedPolicy.useCaseSensitiveFileNames,
-      ),
+      inherited,
       { policy: primedPolicy },
     );
     tracker = props.trackProjectMembership
@@ -885,19 +895,18 @@ export async function captureTransformGeneration(props: {
         path: adoptionFailure,
       });
     }
-    // The walk after the compile read each project file once; a compiler
-    // read whose hash it proved needs no third read (samchon/ttsc#2163).
-    const graphFailures = compilerGraphInputProofFailures(cached, (file) => {
-      try {
-        const key = toProjectKey(projectRoot, file, identities);
-        return inputSnapshot.unstableFiles.has(key) ||
-          !Object.prototype.hasOwnProperty.call(inputSnapshot.hashes, key)
-          ? undefined
-          : inputSnapshot.hashes[key];
-      } catch {
-        return undefined;
-      }
-    });
+    // The walk after the compile read each project file once, and the
+    // external snapshot each input outside it; a compiler read either proved
+    // needs no third read (samchon/ttsc#2163).
+    const graphFailures = compilerGraphInputProofFailures(
+      cached,
+      graphReplayProof({
+        external: externalInputSnapshot,
+        identities,
+        projectRoot,
+        walk: inputSnapshot,
+      }),
+    );
     mergeGenerationProofFailures(failures, graphFailures);
     mergeGenerationProofFailures(failures, externalInputSnapshot.failures);
     // Recorded environment reads must hold under the environment this worker
