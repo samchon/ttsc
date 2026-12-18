@@ -43,10 +43,12 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
     close: () => undefined,
   } as unknown as WatchTopology;
   const channel = new MessageChannel();
-  serveWatchTopologyWorker(topology, channel.port1, () => ({
-    revision: 5,
-    since: 1_000,
-  }));
+  serveWatchTopologyWorker(
+    topology,
+    channel.port1,
+    () => ({ revision: 5, since: 1_000 }),
+    () => undefined,
+  );
   const replies = new Map<number, PromiseWithResolvers<void>>();
   channel.port2.on("message", (reply: { id: number; ok: boolean }) => {
     replies.get(reply.id)?.resolve();
