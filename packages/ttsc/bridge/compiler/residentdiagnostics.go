@@ -11,6 +11,7 @@ import (
   "iter"
   "reflect"
   "sync"
+  "sync/atomic"
   "time"
   "unsafe"
   "weak"
@@ -20,6 +21,7 @@ import (
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
   innercore "github.com/microsoft/TypeScript/tsc/internal/core"
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+  innerjson "github.com/microsoft/TypeScript/tsc/internal/json"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
@@ -80,6 +82,12 @@ type ResidentDiagnostics struct {
   // differ between the two.
   settled, base weak.Pointer[Program]
   moved         map[tspath.PathKey]struct{}
+  // checkedPaths holds the path keys of files that had no stored semantic
+  // diagnostics when the latest comparison finished.
+  checkedPaths []tspath.PathKey
+  // fromBuildInfo is true while wrapper was loaded from disk build info and
+  // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
+  fromBuildInfo bool
 }
 
 // Checked returns how many files the latest Diagnostics call type-checked. A
@@ -108,6 +116,104 @@ func (s *ResidentDiagnostics) Checked() int { return s.checked }
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor retains nothing.
 func (s *ResidentDiagnostics) CheckedWholeProgram() bool { return s.whole }
+
+// CheckedPaths returns the canonical path keys of the files the latest
+// Diagnostics call type-checked. A call that stopped before the semantic stage
+// returns nil. The caller must not modify the returned slice.
+//
+// @evidence contracts/common.md#principled-implementation Each entry comes directly from upstream's semantic diagnostics map before the semantic query runs, matching the exact set Checked counts.
+// @evidence contracts/common.md#clear-and-simple-design One accessor exposes the recorded slice alongside Checked without recomputing affected files.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The slice is never inferred from external file-change lists or heuristics.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the exact meaning, stopped-query nil result and read-only contract.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys are compiler-owned values; no native operation runs here.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant slice header return.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The slice is replaced on the next Diagnostics call and borrows no Program.
+func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey { return s.checkedPaths }
+
+// LoadBuildInfo initializes this state from a serialized upstream build-info
+// payload anchored at logicalBuildInfoPath so the next Diagnostics call reuses
+// unaffected files across processes. Corrupt, non-incremental, foreign-version
+// or mapper-mismatched payloads leave the state unchanged and return false.
+//
+// Reading from data avoids touching host.FS, keeping transient state files out
+// of compiler input observations. logicalBuildInfoPath must be an absolute
+// rooted path matching the anchor used by WriteBuildInfo.
+//
+// @evidence contracts/common.md#principled-implementation Delegates decoding, version validation, content-mapper identity comparison and snapshot restoration to upstream incremental.ReadBuildInfoProgram.
+// @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical build-info anchor while an in-memory BuildInfoReader feeds the supplied bytes without touching the host filesystem.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed or incompatible payloads return false so the next check runs a complete program check rather than partial reuse.
+// @evidence contracts/common.md#meaningful-documentation Native prose states cross-process purpose, rejection cases, observation isolation and anchor matching.
+// @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; invalid non-absolute paths return false without OS-specific string rewriting.
+// @evidence contracts/performance.md#efficient-algorithms Decodes the build-info JSON once and constructs one upstream incremental snapshot in linear time over the recorded files and diagnostics.
+// @evidence contracts/performance.md#reuse-equivalent-work Restores upstream's per-file versions, references, signatures and diagnostics so the next process skips checking unaffected files.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The parsed snapshot replaces any previous wrapper; options on parsed are restored via defer before returning.
+func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommandLine, host innercompiler.CompilerHost, logicalBuildInfoPath string, data []byte) bool {
+  if parsed == nil || host == nil || len(data) == 0 {
+    return false
+  }
+  rooted, ok := tspath.TryRootedFilePathFromAbsolute(logicalBuildInfoPath)
+  if !ok {
+    return false
+  }
+  old := readBuildInfoProgramFromBytes(parsed, host, rooted, data)
+  if old == nil {
+    return false
+  }
+  s.wrapper = old
+  s.fromBuildInfo = true
+  s.globals = nil
+  s.restart = false
+  s.checked = 0
+  s.whole = false
+  s.checkedPaths = nil
+  s.settled, s.base, s.moved = weak.Pointer[Program]{}, weak.Pointer[Program]{}, nil
+  return true
+}
+
+// WriteBuildInfo serializes the current incremental wrapper's state using
+// upstream's own build-info emitter anchored at logicalBuildInfoPath, without
+// writing to the host filesystem. Returns nil bytes when no wrapper exists or
+// upstream reports no pending build-info update.
+//
+// @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the format matches tsc --incremental byte for byte.
+// @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical anchor and captures output through EmitOptions.WriteFile, restoring compiler options via defer.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and nil return when no update is pending.
+// @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; no native filesystem path is written here.
+// @evidence contracts/performance.md#efficient-algorithms Traverses the current snapshot once inside upstream snapshotToBuildInfo and encodes one JSON payload in memory.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Serializes already-computed incremental state for a later process rather than caching within this call.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The serialized byte slice transfers to the caller; temporary option overrides are restored via defer before returning.
+func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildInfoPath string) ([]byte, error) {
+  if s.wrapper == nil || s.fromBuildInfo {
+    return nil, nil
+  }
+  rooted, ok := tspath.TryRootedFilePathFromAbsolute(logicalBuildInfoPath)
+  if !ok {
+    return nil, fmt.Errorf("ttsc: build-info anchor path must be absolute: %q", logicalBuildInfoPath)
+  }
+  completeSerializedDeclarationSignatures(ctx, s.wrapper.GetProgram(), s.wrapper)
+  opts := s.wrapper.Options()
+  prevIncremental := opts.Incremental
+  prevNoEmit := opts.NoEmit
+  prevBuildInfoFile := opts.TsBuildInfoFile
+  opts.Incremental = innercore.TSTrue
+  opts.NoEmit = innercore.TSTrue
+  opts.TsBuildInfoFile = rooted
+  defer func() {
+    opts.Incremental = prevIncremental
+    opts.NoEmit = prevNoEmit
+    opts.TsBuildInfoFile = prevBuildInfoFile
+  }()
+  var captured []byte
+  s.wrapper.Emit(ctx, innercompiler.EmitOptions{
+    WriteFile: func(_ tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      captured = []byte(text)
+      return nil
+    },
+  })
+  return captured, nil
+}
 
 // MovedDeclarations returns the files of the latest checked generation whose
 // declaration output differs from base's, and whether that is known. It is
@@ -152,7 +258,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.advance(ctx, program)
-  s.checked, s.whole = 0, false
+  s.checked, s.whole, s.checkedPaths = 0, false, nil
   if s.BeforeQuery != nil {
     s.BeforeQuery()
   }
@@ -166,15 +272,19 @@ func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program)
 // advance wraps program over the current generation and replaces it.
 func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   previous := s.wrapper
-  if previous != nil && previous.GetProgram() == program {
+  fromBuildInfo := s.fromBuildInfo
+  if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
     return
   }
   if previous == nil {
     s.restart = true
-  } else if !innertsoptions.CompilerOptionsAffectSemanticDiagnostics(previous.Options(), program.Options()) {
+  } else if innertsoptions.CompilerOptionsAffectSemanticDiagnostics(previous.Options(), program.Options()) {
+    s.restart = true
+  } else if !fromBuildInfo {
     s.recordDeclarationSignatures(ctx, program, previous)
   }
   s.wrapper = incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
+  s.fromBuildInfo = false
   if previous != nil {
     s.trackGlobals(snapshotOf(previous), snapshotOf(s.wrapper))
   }
@@ -234,6 +344,40 @@ func declarationSignature(ctx context.Context, program *Program, snapshot increm
     },
   })
   return signature
+}
+
+// completeSerializedDeclarationSignatures replaces text-hash placeholders in
+// the current generation with their declaration signatures before that state
+// crosses a process boundary. Unlike a resident host, the next process no
+// longer owns this generation's old text, so it cannot complete the comparison
+// lazily when a later edit arrives. Declaration files intentionally keep their
+// text hash, which is the signature upstream uses for them.
+func completeSerializedDeclarationSignatures(ctx context.Context, program *Program, wrapper *incremental.Program) {
+  if program == nil || wrapper == nil {
+    return
+  }
+  snapshot := snapshotOf(wrapper)
+  var completed atomic.Bool
+  group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(program.SingleThreaded()))
+  for _, file := range program.GetSourceFiles() {
+    if file == nil || file.IsDeclarationFile {
+      continue
+    }
+    info, ok := snapshot.fileInfos.Load(file.PathKey())
+    if !ok || info.Signature() != info.Version() {
+      continue
+    }
+    group.Queue(func() {
+      if signature := declarationSignature(ctx, program, snapshot, file); signature != "" {
+        *snapshot.signature(info) = signature
+        completed.Store(true)
+      }
+    })
+  }
+  WithInternalDeclarations(program, group.RunAndWait)
+  if completed.Load() {
+    snapshot.buildInfoEmitPending.Store(true)
+  }
 }
 
 // trackGlobals records the changes of next over previous that can move the
@@ -305,6 +449,7 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   for _, file := range program.GetSourceFiles() {
     if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
       s.checked++
+      s.checkedPaths = append(s.checkedPaths, file.PathKey())
     }
   }
 }
@@ -360,11 +505,12 @@ func WithInternalDeclarations(program *Program, compute func()) {
 // incrementalSnapshot reads the state upstream keeps unexported behind one
 // wrapper. Each field is a pointer into that wrapper's own snapshot.
 type incrementalSnapshot struct {
-  pointer             unsafe.Pointer
-  fileInfos           *collections.SyncMap[tspath.PathKey, *incremental.FileInfo]
-  semanticDiagnostics *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
-  emitDiagnostics     *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
-  changedFiles        *collections.SyncSet[tspath.PathKey]
+  pointer              unsafe.Pointer
+  fileInfos            *collections.SyncMap[tspath.PathKey, *incremental.FileInfo]
+  semanticDiagnostics  *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
+  emitDiagnostics      *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
+  changedFiles         *collections.SyncSet[tspath.PathKey]
+  buildInfoEmitPending *atomic.Bool
 }
 
 // incrementalLayout holds the offsets of the unexported fields read through
@@ -372,7 +518,7 @@ type incrementalSnapshot struct {
 // this file was not updated for, which stops the first use instead of reading
 // unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics uintptr
+  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -391,6 +537,7 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
   layout.emitDiagnostics = field(snapshot, "emitDiagnosticsPerFile", diagnosticsMap).Offset
   layout.changedFiles = field(snapshot, "changedFilesSet", reflect.TypeFor[collections.SyncSet[tspath.PathKey]]()).Offset
   layout.references = field(snapshot, "referencedMap", nil).Offset
+  layout.buildInfoEmitPending = field(snapshot, "buildInfoEmitPending", reflect.TypeFor[atomic.Bool]()).Offset
   layout.signature = field(reflect.TypeFor[incremental.FileInfo](), "signature", reflect.TypeFor[string]()).Offset
   layout.diagnostics = field(reflect.TypeFor[incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName](), "diagnostics", reflect.TypeFor[[]*innerast.Diagnostic]()).Offset
   return layout
@@ -400,11 +547,12 @@ func snapshotOf(wrapper *incremental.Program) incrementalSnapshot {
   layout := incrementalLayout()
   pointer := *(*unsafe.Pointer)(unsafe.Add(unsafe.Pointer(wrapper), layout.snapshot))
   return incrementalSnapshot{
-    pointer:             pointer,
-    fileInfos:           (*collections.SyncMap[tspath.PathKey, *incremental.FileInfo])(unsafe.Add(pointer, layout.fileInfos)),
-    semanticDiagnostics: (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.semanticDiagnostics)),
-    emitDiagnostics:     (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.emitDiagnostics)),
-    changedFiles:        (*collections.SyncSet[tspath.PathKey])(unsafe.Add(pointer, layout.changedFiles)),
+    pointer:              pointer,
+    fileInfos:            (*collections.SyncMap[tspath.PathKey, *incremental.FileInfo])(unsafe.Add(pointer, layout.fileInfos)),
+    semanticDiagnostics:  (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.semanticDiagnostics)),
+    emitDiagnostics:      (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.emitDiagnostics)),
+    changedFiles:         (*collections.SyncSet[tspath.PathKey])(unsafe.Add(pointer, layout.changedFiles)),
+    buildInfoEmitPending: (*atomic.Bool)(unsafe.Add(pointer, layout.buildInfoEmitPending)),
   }
 }
 
@@ -499,17 +647,54 @@ func namesCurrentFiles(program *Program, diagnostics []*innerast.Diagnostic) boo
   return true
 }
 
+type bytesBuildInfoReader struct {
+  data []byte
+}
+
+func (r *bytesBuildInfoReader) ReadBuildInfo(_ *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
+  if len(r.data) == 0 {
+    return nil
+  }
+  var buildInfo incremental.BuildInfo
+  if err := innerjson.Unmarshal(r.data, &buildInfo); err != nil {
+    return nil
+  }
+  return &buildInfo
+}
+
+func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, host innercompiler.CompilerHost, logicalBuildInfoPath tspath.RootedFilePath, data []byte) *incremental.Program {
+  if parsed == nil || host == nil || len(data) == 0 || logicalBuildInfoPath == "" {
+    return nil
+  }
+  opts := parsed.CompilerOptions()
+  if opts == nil {
+    return nil
+  }
+  prevIncremental := opts.Incremental
+  prevBuildInfoFile := opts.TsBuildInfoFile
+  opts.Incremental = innercore.TSTrue
+  opts.TsBuildInfoFile = logicalBuildInfoPath
+  defer func() {
+    opts.Incremental = prevIncremental
+    opts.TsBuildInfoFile = prevBuildInfoFile
+  }()
+  return incremental.ReadBuildInfoProgram(parsed, &bytesBuildInfoReader{data: data}, host)
+}
+
 //go:linkname incrementalCollectAllAffectedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.collectAllAffectedFiles
 func incrementalCollectAllAffectedFiles(ctx context.Context, program *incremental.Program)
 
 // ttsc:receiver Program.snapshot
+//
 //go:linkname incrementalComputeSignature github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*snapshot).computeSignatureWithDiagnostics
 func incrementalComputeSignature(snapshot unsafe.Pointer, file *innerast.SourceFile, text string, data *innercompiler.WriteFileData) string
 
 // ttsc:receiver Program.snapshot
+//
 //go:linkname incrementalAddPendingEmit github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*snapshot).addFileToAffectedFilesPendingEmit
 func incrementalAddPendingEmit(snapshot unsafe.Pointer, path tspath.PathKey, kind incremental.FileEmitKind)
 
 // ttsc:receiver &Program.snapshot.referencedMap
+//
 //go:linkname incrementalGetReferencedBy github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*referenceMap).getReferencedBy
 func incrementalGetReferencedBy(references unsafe.Pointer, path tspath.PathKey) iter.Seq[tspath.PathKey]

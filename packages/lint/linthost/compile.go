@@ -291,6 +291,7 @@ type subcommandOpts struct {
   tsgoArgsCwd           string
   projectIdentity       publicrule.ProjectIdentity
   checkObservationsJSON string
+  checkIncrementalDir   string
   workspaceProjects     bool
   diagnosticReport      diagnosticcompletion.Request
   batch                 bool
@@ -336,10 +337,11 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   checkers := fs.Int("checkers", 0, "")
   tsgoArgsRaw := fs.String("tsgo-args", "", "")
   checkObservationsJSON := ""
+  checkIncrementalDir := ""
   workspaceProjects := false
   known := LintFlagAllowList
   if name == "check" || name == "check-serve" {
-    known = make(map[string]bool, len(LintFlagAllowList)+2)
+    known = make(map[string]bool, len(LintFlagAllowList)+3)
     for key, value := range LintFlagAllowList {
       known[key] = value
     }
@@ -349,12 +351,17 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   if name == "check" {
     fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
     known["check-observations-json"] = true
+    fs.StringVar(&checkIncrementalDir, "check-incremental-dir", "", "private absolute incremental check state directory")
+    known["check-incremental-dir"] = true
   }
   if err := fs.Parse(filterKnownFlags(args, known)); err != nil {
     return nil, err
   }
   if checkObservationsJSON != "" && !filepath.IsAbs(checkObservationsJSON) {
     return nil, errors.New("@ttsc/lint: check observations path must be absolute")
+  }
+  if checkIncrementalDir != "" && !filepath.IsAbs(checkIncrementalDir) {
+    return nil, errors.New("@ttsc/lint: check incremental directory must be absolute")
   }
   if *emit && *noEmit {
     return nil, errors.New("@ttsc/lint: --emit and --noEmit are mutually exclusive")
@@ -388,6 +395,7 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
     tsgoArgsCwd:           decodeTsgoArgsCwd(*tsgoArgsRaw, tsgoArgs),
     projectIdentity:       projectIdentity,
     checkObservationsJSON: checkObservationsJSON,
+    checkIncrementalDir:   checkIncrementalDir,
     // A one-shot check reports delegated projects in its observation file; a
     // resident check-serve reports them in each response.
     workspaceProjects: workspaceProjects && (checkObservationsJSON != "" || name == "check-serve"),
@@ -501,6 +509,7 @@ func runProject(opts *subcommandOpts) (code int) {
   }
   observedProgram = prog
   prog.recordRuleConfigInputs(rules)
+  incrementalSession := prepareIncrementalCheck(opts, prog, rules, engine)
 
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, opts.workspaceProjects, prog.inputReader)
   if err != nil {
@@ -511,6 +520,7 @@ func runProject(opts *subcommandOpts) (code int) {
     })
     return 2
   }
+  incrementalSession.finish()
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
   warnUnknownRules(opts.stderr, prog.unknownRules(engine))
   var errCount int

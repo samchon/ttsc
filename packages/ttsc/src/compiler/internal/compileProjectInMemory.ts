@@ -54,7 +54,12 @@ import { spawnNative } from "./spawnNative";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Native capture cleanup is best effort in spawnNative; plugin emission owns one accepted temporary tree through finally removal, while temp acquisition has its own failure limitations. Cleanup failure propagates after success and aggregates with a thrown failure or a build outcome carrying nonzero status or error diagnostics, preserving its diagnostics and partial output rather than masking it.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node resolution and argument arrays; inheritedSidecarEnv owns child environment spelling and the private output owner preserves native output destinations and protocol key spelling, including literal POSIX backslashes.
  */
-export function compileProjectInMemory(options: ITtscCompilerContext): {
+export function compileProjectInMemory(
+  options: ITtscCompilerContext & {
+    /** Emit only upstream incremental affected files when build info is set. */
+    incrementalEmit?: boolean;
+  },
+): {
   /** Emitted content under the project's native API output-key convention. */
   output: Record<string, string>;
 
@@ -82,7 +87,14 @@ export function compileProjectInMemory(options: ITtscCompilerContext): {
   });
   const res = spawnNative(
     binary,
-    ["api-compile", "--cwd", project.root, "--tsconfig", tsconfig],
+    [
+      "api-compile",
+      "--cwd",
+      project.root,
+      "--tsconfig",
+      tsconfig,
+      ...(options.incrementalEmit === true ? ["--incremental-emit"] : []),
+    ],
     {
       cwd: project.root,
       additionalProjectRoots: [cwd, path.dirname(tsconfig)],
@@ -107,6 +119,12 @@ export function compileProjectInMemory(options: ITtscCompilerContext): {
       ...(output.compilerObservations === undefined
         ? {}
         : { compilerObservations: output.compilerObservations }),
+      ...(output.programFiles === undefined
+        ? {}
+        : { programFiles: output.programFiles }),
+      ...(output.checkedFiles === undefined
+        ? {}
+        : { checkedFiles: output.checkedFiles }),
       status: res.status ?? 1,
       processCompletedNormally: res.status !== null && res.signal === null,
       stdout: "",
@@ -248,6 +266,8 @@ function parseNativeCompileOutput(
     string,
     ITtscCompilerTransformation.IInputObservation
   >;
+  programFiles?: string[];
+  checkedFiles?: number;
 } {
   try {
     const parsed = JSON.parse(stdout) as {
@@ -256,6 +276,8 @@ function parseNativeCompileOutput(
       emittedSources?: Record<string, readonly string[]>;
       observations?: unknown;
       observationsComplete?: unknown;
+      programFiles?: unknown;
+      checkedFiles?: unknown;
     };
     if (
       typeof parsed !== "object" ||
@@ -295,6 +317,20 @@ function parseNativeCompileOutput(
       parsed.observationsComplete === true
         ? parseGraphInputObservations(parsed.observations)
         : {};
+    const programFiles =
+      Array.isArray(parsed.programFiles) &&
+      parsed.programFiles.every(
+        (file): file is string =>
+          typeof file === "string" && path.isAbsolute(file),
+      )
+        ? parsed.programFiles.map((file) => path.resolve(file))
+        : undefined;
+    const checkedFiles =
+      typeof parsed.checkedFiles === "number" &&
+      Number.isInteger(parsed.checkedFiles) &&
+      parsed.checkedFiles >= 0
+        ? parsed.checkedFiles
+        : undefined;
     return {
       diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [],
       output: parsed.output,
@@ -304,6 +340,8 @@ function parseNativeCompileOutput(
       Object.keys(observed.observations).every((file) => path.isAbsolute(file))
         ? { compilerObservations: observed.observations }
         : {}),
+      ...(programFiles === undefined ? {} : { programFiles }),
+      ...(checkedFiles === undefined ? {} : { checkedFiles }),
     };
   } catch (error) {
     if (error instanceof Error && !(error instanceof SyntaxError)) {

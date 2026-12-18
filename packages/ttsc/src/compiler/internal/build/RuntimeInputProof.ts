@@ -350,12 +350,17 @@ export namespace RuntimeInputProof {
           if (observed.realpath !== undefined) {
             if (!observed.realpath.ok) {
               if (kind !== "missing") return file;
+            } else if (kind === "missing") {
+              // The compiler's filesystem answers a path it cannot resolve
+              // with the requested spelling, so a missing path still holds
+              // when it was answered that way.
+              if (path.resolve(observed.realpath.path) !== path.resolve(file))
+                return file;
             } else if (
-              kind === "missing" ||
-              (((row?.[1] ?? null) !== observed.realpath.path ||
+              ((row?.[1] ?? null) !== observed.realpath.path ||
                 (process.platform !== "win32" &&
                   observed.realpath.path.includes("\ufffd"))) &&
-                physical(file) !== observed.realpath.path)
+              physical(file) !== observed.realpath.path
             )
               return file;
           }

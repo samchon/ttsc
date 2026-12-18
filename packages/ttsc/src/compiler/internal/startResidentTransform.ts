@@ -7,6 +7,7 @@ import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext
 import { ResidentTransformProcess } from "./ResidentTransformProcess";
 import type { StartedResidentTransform } from "./StartedResidentTransform";
 import { NativePluginArguments } from "./build/NativePluginArguments";
+import { packagedLauncherPath } from "./packagedLauncherPath";
 import { resolveBinary } from "./resolveBinary";
 import { resolveTsgo } from "./resolveTsgo";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
@@ -136,8 +137,7 @@ function residentEnv(
         ? {}
         : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
       TTSC_TTSX_BINARY:
-        process.env.TTSC_TTSX_BINARY ??
-        path.join(__dirname, "..", "..", "launcher", "ttsx.js"),
+        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
     },
     context.env,
     { TTSC_TSGO_BINARY: tsgoBinary },

@@ -10,6 +10,7 @@ import { ensureExecutable } from "../ensureExecutable";
 import { spawnNative } from "../spawnNative";
 import { CompilerDiagnostics } from "./CompilerDiagnostics";
 import { PassthroughFlags } from "./PassthroughFlags";
+import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 
 /**
  * Observe emitted-source ownership around the selected external compiler. The
@@ -121,6 +122,23 @@ export function runExternalEmitProvenance(options: {
    * reads as membership instead of listing the project again.
    */
   reportProgramFiles?: boolean;
+
+  /**
+   * Verified previous generation outputs seeded into `emitDir` before an
+   * incremental emit. Carried-over outputs are admitted only when the emitting
+   * run's fresh `.ttsc.tsbuildinfo` proves their owning sources up-to-date.
+   */
+  seededEmit?: RuntimeIncrementalState.EmitSeed;
+
+  /** Whether diagnostics do not gate emission (dependency builds). */
+  skipDiagnosticsCheck?: boolean;
+
+  /**
+   * Called when `seededEmit` verification fails so the caller can clear seeded
+   * outputs and fall back to a clean unseeded emit rather than mixing
+   * generations.
+   */
+  onSeedVerificationFailed?: (reason: string) => void;
 
   /**
    * Execute the single emitting command, preserving raw output and whether the
@@ -308,6 +326,26 @@ export function runExternalEmitProvenance(options: {
               : `${candidates.size} distinct physical source candidates predict this writer; complete contributor ownership is unknown.`;
       }
     }
+    if (stable && options.seededEmit !== undefined && !observed) {
+      stage = "incremental carried-output verification";
+      const verified = RuntimeIncrementalState.verifyCarriedOutputs({
+        emitDir: path.dirname(options.seededEmit.buildInfoFile),
+        seed: options.seededEmit,
+        listed,
+        written: new Set(written),
+        predictOutputs: createOutputPrediction(probe.config, probe.base),
+        status: result.status,
+        skipDiagnosticsCheck: options.skipDiagnosticsCheck === true,
+      });
+      if (verified.ok) {
+        for (const [output, sources] of Object.entries(verified.carriedSources))
+          emittedSources[output] = sources;
+      } else {
+        options.onSeedVerificationFailed?.(verified.reason);
+        stable = false;
+        failure = `Incremental emit seed verification failed: ${verified.reason}.`;
+      }
+    }
   } catch (error) {
     stable = false;
     failure = `Provenance failed during ${stage}: ${error instanceof Error ? error.message : String(error)}.`;
@@ -326,7 +364,9 @@ export function runExternalEmitProvenance(options: {
   return {
     ...result,
     ...(programFiles === undefined ? {} : { programFiles }),
-    ...(written.length > 0 || stable ? { emittedSources } : {}),
+    ...(written.length > 0 || Object.keys(emittedSources).length > 0 || stable
+      ? { emittedSources }
+      : {}),
     emittedSourceProofFailures:
       Object.keys(emittedSourceProofFailures).length === 0
         ? undefined
@@ -604,6 +644,26 @@ function observationDifference(before: string, after: string): string {
   }
   if (oldHash !== newHash) changes.push("SHA-256 content hash changed");
   return changes.join(", ") || "observation token changed";
+}
+
+/**
+ * Exported output predictor shared with snapshot incremental emit verification
+ * so carried-over output ownership follows one exact upstream naming model.
+ *
+ * @evidence contracts/common.md#principled-implementation Reuses the same upstream outDir/rootDir/extension prediction rules that prove direct compiler writes.
+ * @evidence contracts/common.md#clear-and-simple-design Exposes createOutputPrediction without duplicating layout rules in snapshot emitters.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Performs no filename guessing outside the established upstream extension/relocation subset.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states the shared snapshot verification purpose.
+ * @evidence contracts/portability.md#os-neutral-implementation Uses native node:path resolution and UTF-8 prefix byte length matching TypeScript-Go.
+ * @evidence contracts/performance.md#efficient-algorithms Precomputes root parts once and predicts each source in constant work.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure factory returning a per-invocation predictor without retained cache.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Closure retains only normalized root/outDir strings for the invocation.
+ */
+export function predictCompiledOutputs(
+  config: { compilerOptions: Record<string, unknown> },
+  base: string,
+): (source: string) => string[] {
+  return createOutputPrediction(config, base);
 }
 
 /**

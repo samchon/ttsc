@@ -28,6 +28,7 @@ import { graphManifestProjections } from "./input/graphManifestProjections";
 import { mergeHostInputs } from "./mergeHostInputs";
 import { outputText } from "./outputText";
 import { packageRootDir } from "./packageRootDir";
+import { packagedLauncherPath } from "./packagedLauncherPath";
 import { parseNativeTransformOutput } from "./parseNativeTransformOutput";
 import { createNativeProjectContextArgs } from "./project/createNativeProjectContextArgs";
 import { resolveBinary } from "./resolveBinary";
@@ -919,8 +920,7 @@ function nativePluginEnv(
         ? {}
         : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
       TTSC_TTSX_BINARY:
-        process.env.TTSC_TTSX_BINARY ??
-        path.join(__dirname, "..", "..", "launcher", "ttsx.js"),
+        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
     },
     options.env,
     { TTSC_TSGO_BINARY: tsgoBinary },

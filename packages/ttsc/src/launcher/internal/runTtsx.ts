@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBundle";
+import { packagedCompiledPath } from "../../compiler/internal/packagedCompiledPath";
+import { packagedLauncherPath } from "../../compiler/internal/packagedLauncherPath";
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../internal/E2ETrace";
@@ -254,9 +256,9 @@ function runtimeEnvironment(
       appendNodeOption(
         prependNodeOption(
           process.env.NODE_OPTIONS,
-          `--require ${JSON.stringify(path.join(__dirname, "runtimeOwnerPreload.js"))}`,
+          `--require ${JSON.stringify(packagedLauncherPath("internal", "runtimeOwnerPreload.js"))}`,
         ),
-        `--require ${JSON.stringify(path.join(__dirname, "runtimeHookPreload.js"))}`,
+        `--require ${JSON.stringify(packagedLauncherPath("internal", "runtimeHookPreload.js"))}`,
       ),
     ),
     // The compiler this run resolved, which already honours an inherited
@@ -398,7 +400,7 @@ async function runJavaScriptEntry(
       process.env,
       appendNodeOption(
         process.env.NODE_OPTIONS,
-        `--require ${JSON.stringify(path.join(__dirname, "..", "..", "register.js"))}`,
+        `--require ${JSON.stringify(packagedCompiledPath("register.js"))}`,
       ),
     ),
     ...(parsed.binary !== undefined

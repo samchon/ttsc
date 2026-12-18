@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
+import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
 import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
@@ -2134,12 +2135,7 @@ function loadCommonJsDescriptor(
   const bunConfig = path.join(dir, "bunfig.toml");
   // The runtime hooks recognize only this evaluator-owned output sibling.
   const shim = `${out}.cjs`;
-  const runtimeHookPreload = path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "launcher",
+  const runtimeHookPreload = packagedLauncherPath(
     "internal",
     "runtimeHookPreload.js",
   );
@@ -2917,14 +2913,7 @@ function withPluginLoaderEnv<T>(
   if (process.env.TTSC_NODE_BINARY === undefined && node !== undefined) {
     process.env.TTSC_NODE_BINARY = node;
   }
-  process.env.TTSC_TTSX_BINARY ??= path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "launcher",
-    "ttsx.js",
-  );
+  process.env.TTSC_TTSX_BINARY ??= packagedLauncherPath("ttsx.js");
   try {
     return run();
   } finally {

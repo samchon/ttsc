@@ -6,6 +6,7 @@ import path from "node:path";
 import { NativePluginArguments } from "../../../compiler/internal/build/NativePluginArguments";
 import { isReloadDirectoryEntries } from "../../../compiler/internal/build/isReloadDirectoryEntries";
 import { outputText } from "../../../compiler/internal/outputText";
+import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { createNativeProjectContextArgs } from "../../../compiler/internal/project/createNativeProjectContextArgs";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
@@ -270,7 +271,7 @@ function lspSidecarEnvironment(options: {
     TTSC_TSGO_BINARY: options.tsgoBinary,
     TTSC_TTSX_BINARY:
       SidecarEnvironment.read(process.env, "TTSC_TTSX_BINARY") ??
-      path.join(__dirname, "..", "..", "..", "launcher", "ttsx.js"),
+      packagedLauncherPath("ttsx.js"),
   });
   const node = resolveNodeBinary(env, options.cwd, options.identities);
   SidecarEnvironment.write(env, BATCH_ENV, undefined);

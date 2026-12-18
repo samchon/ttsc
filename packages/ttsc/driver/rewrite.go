@@ -207,6 +207,59 @@ func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.Em
   return result, p.convertProgramDiagnostics(result.Diagnostics), nil
 }
 
+// EmitIncremental checks and emits only the files upstream's incremental engine
+// marks affected relative to buildInfoBytes, writing newly emitted outputs and
+// updated build information through writeFile. Corrupt, empty or incompatible
+// build information falls back cleanly to a complete check and emit.
+//
+// Returns the emit result, whole-program diagnostics (matching Diagnostics plus
+// emit diagnostics) and the exact number of files semantically checked in this
+// call (0 when NoCheck is enabled). A Program whose linked plugins mutated ASTs
+// cannot reuse text-keyed build information and runs with empty buildInfoBytes.
+//
+// @evidence contracts/common.md#principled-implementation Delegates incremental affected-file calculation, semantic checking, emit and build-info serialization to upstream via shimcompiler.EmitFromBuildInfo while retaining serialized writeFile and outDir containment.
+// @evidence contracts/common.md#clear-and-simple-design One method coordinates incremental check and emit for plugin-free snapshot hosts alongside EmitAllRaw without duplicating emit serialization.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts AST-mutating plugins discard buildInfoBytes rather than trusting source text over mutated trees, and invalid build info falls back to full compilation.
+// @evidence contracts/common.md#meaningful-documentation Native prose states affected-file scope, fallback cases, checked-file count semantics and the clean-AST guard.
+// @evidence contracts/portability.md#os-neutral-implementation Containment uses the Program's reported case policy and lexical outDir check; buildInfoBytes stays in memory without platform path assumptions.
+// @evidence contracts/performance.md#efficient-algorithms Checks and emits only upstream's affected files when buildInfoBytes matches; falls back to whole-program compilation on a miss. Serialized writeFile adds constant mutex and lexical containment checks per written output.
+// @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream per-file semantic diagnostics and emit signatures from buildInfoBytes across processes under upstream's version, reference, signature and option proof.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The incremental wrapper lives only for this call; written outputs transfer to writeFile and returned diagnostics belong to the caller.
+func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, int, error) {
+  if p == nil || p.TSProgram == nil {
+    return nil, nil, 0, errors.New("driver: nil program")
+  }
+  if err := p.ApplyLinkedPlugins(); err != nil {
+    return nil, nil, 0, err
+  }
+  if !p.astsClean() {
+    buildInfoBytes = nil
+  }
+  var wfMu sync.Mutex
+  wf := func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+    wfMu.Lock()
+    defer wfMu.Unlock()
+    if p.outputEscapesOutDir(fileName) {
+      if data != nil {
+        data.SkippedDtsWrite = true
+      }
+      return nil
+    }
+    if writeFile != nil {
+      return writeFile(fileName, text, data)
+    }
+    return DefaultWriteFile(string(fileName), text)
+  }
+  result, rawDiags, checked := shimcompiler.EmitFromBuildInfo(
+    context.Background(),
+    p.TSProgram,
+    p.ParsedConfig,
+    buildInfoBytes,
+    shimcompiler.EmitOptions{WriteFile: wf},
+  )
+  return result, p.convertProgramDiagnostics(rawDiags), checked, nil
+}
+
 // EmitFile passes target to native emission through EmitAll's shared rewrite
 // pipeline. A nil target selects whole-program emission. Native emit owns the
 // selected target's output/diagnostic scope and returned writer errors become

@@ -27,6 +27,7 @@ type TtscPluginContributor = {
 /** Descriptor shape returned to ttsc's plugin builder by the factory. */
 type TtscPluginDescriptor = {
   capabilities?: {
+    checkIncrementalState?: true;
     checkObservations?: true;
     compilerArgsCwd?: true;
     diagnosticsTiming?: boolean;
@@ -148,6 +149,7 @@ export default function createTtscPlugin(
   // tests) see the same surface as before this feature shipped.
   const descriptor: TtscPluginDescriptor = {
     capabilities: {
+      checkIncrementalState: true,
       checkObservations: true,
       compilerArgsCwd: true,
       diagnosticsTiming: true,

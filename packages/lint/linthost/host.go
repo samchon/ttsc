@@ -126,6 +126,9 @@ type program struct {
   // checkedFiles counts the files the latest programDiagnostics call
   // type-checked under retainIncremental; a repeated answer checks none.
   checkedFiles int
+  // lintedFiles counts the files for which at least one file-rule pass ran in
+  // the latest lint cycle.
+  lintedFiles int
   // diagnostics is the compiler's sorted whole-Program report for the
   // generation diagnosticsOf names. Upstream skips the semantic stage when
   // asked again after its checking found a global diagnostic, so a
@@ -705,6 +708,7 @@ func (p *program) runPackages(runs []*packageRun) {
     for i, findings := range lintPackages(lints, lintWorkers()) {
       runs[i].findings = append(runs[i].project.finalize(), findings...)
       runs[i].unwatched = lints[i].unwatched.Load()
+      p.lintedFiles += int(lints[i].linted.Load())
     }
   }
   shared := make([]*packageRun, 0, len(runs))
@@ -728,15 +732,16 @@ func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*F
   if p.projectCycle != nil {
     results = p.projectCycle.results
   }
-  return lintPackages([]*packageLint{
-    p.packageLint(engine, files, p.cwd, results, p.fileCache, p.consumerAffected(engine)),
-  }, lintWorkers())[0]
+  lint := p.packageLint(engine, files, p.cwd, results, p.fileCache, p.consumerAffected(engine))
+  findings := lintPackages([]*packageLint{lint}, lintWorkers())[0]
+  p.lintedFiles += int(lint.linted.Load())
+  return findings
 }
 
 // consumerAffected returns the files whose cached type-scoped findings engine
 // must recompute.
 func (p *program) consumerAffected(engine *Engine) affectedFileSet {
-  if p.fileCache == nil || !engine.hasTypeScopedRules {
+  if p.fileCache == nil || (!engine.hasTypeScopedRules && !engine.observedReadsTypes) {
     return allFilesAffected()
   }
   return p.affectedFiles()
@@ -1431,6 +1436,7 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
       p.tsProgram.GetBindDiagnostics,
       p.tsProgram.GetSemanticDiagnostics,
     )
+    p.checkedFiles = len(p.tsProgram.SourceFiles())
     return shimcompiler.SortAndDeduplicateDiagnostics(raw)
   }
   // An updated generation re-checks only what upstream marks affected and the

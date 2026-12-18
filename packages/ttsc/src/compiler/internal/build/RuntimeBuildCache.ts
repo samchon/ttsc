@@ -12,6 +12,7 @@ import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResu
 import { RuntimeBuildAdmission } from "./RuntimeBuildAdmission";
 import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
+import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 
 /**
  * Persist completed private runtime emits as checksummed, atomically published
@@ -70,6 +71,12 @@ export namespace RuntimeBuildCache {
     bundle?: boolean;
     /** Selected project, retained in actionable decision observations. */
     project?: string;
+    /** Project root used to anchor run-private incremental check directories. */
+    projectRoot?: string;
+    /** Additional roots beside projectRoot for private temp containment. */
+    additionalProjectRoots?: readonly string[];
+    /** Enable cross-process incremental check/lint/emit reuse on misses. */
+    incremental?: boolean;
     /** Fresh complete input snapshot; undefined preserves ordinary execution. */
     capture: () => string | undefined;
     /**
@@ -113,7 +120,12 @@ export namespace RuntimeBuildCache {
     /** Producer-specific proof, with its original private output root. */
     admit: (result: TtscBuildResult, emitDir: string) => boolean;
     /** Original build operation, including its diagnostic policy. */
-    build: () => TtscBuildResult;
+    build: (incremental?: {
+      checkDir?: string;
+      incrementalEmit?: boolean;
+      seedEmit?: () => RuntimeIncrementalState.EmitSeed | undefined;
+      seedCheckOnly?: () => boolean;
+    }) => TtscBuildResult;
     /**
      * Complete a fresh result with the observations its proof needs, at
      * publication; the result returned to the caller does not carry them.
@@ -654,7 +666,12 @@ export namespace RuntimeBuildCache {
       // The compiler's emitted-file listing repeats outputs the provenance and
       // the bundle already name, and nothing that restores a build reads it,
       // so the record does not carry every output path a second time.
-      const { emittedFiles: _listed, ...recorded } = result;
+      const {
+        emittedFiles: _listed,
+        checkedFiles: _checked,
+        lintedFiles: _linted,
+        ...recorded
+      } = result;
       const payload = JSON.stringify({
         [proof!.field]: proof!.value,
         emitDir,
@@ -1344,8 +1361,166 @@ export namespace RuntimeBuildCache {
                 return identity === undefined ? [] : [{ directory, identity }];
               }),
             );
-      const result = props.build();
+      const findIncrementalEmitSeed = ():
+        | RuntimeIncrementalState.EmitSeed
+        | undefined => {
+        if (
+          props.canChange !== undefined &&
+          !canMoveTree(props.emitDir, props.canChange)
+        )
+          return undefined;
+        // Try verified parked builds first (they are always newer than stored records).
+        for (const candidate of candidates) {
+          for (const parked of parkedBuilds(candidate.key)) {
+            try {
+              const jobFile = path.join(parked, "job.json");
+              const stat = fs.lstatSync(jobFile);
+              if (
+                !stat.isFile() ||
+                stat.isSymbolicLink() ||
+                stat.size > maxBytes
+              )
+                continue;
+              const job = JSON.parse(fs.readFileSync(jobFile, "utf8"));
+              if (
+                job?.format !== PARKED_FORMAT ||
+                job[proof!.field] !== proof!.value ||
+                typeof job.emitDir !== "string" ||
+                !path.isAbsolute(job.emitDir) ||
+                !storable(job.result) ||
+                job.result.checkFailed === true ||
+                job.result.emittedSources === undefined
+              )
+                continue;
+              const outputsDir = path.join(parked, "outputs");
+              if (!canMoveTree(parked, props.canChange)) continue;
+              const relocated = relocate(
+                job.result,
+                job.emitDir,
+                props.emitDir,
+              );
+              const seeded = RuntimeIncrementalState.seedEmitDir({
+                targetEmitDir: props.emitDir,
+                sourceEmitDir: job.emitDir,
+                relocatedEmittedSources: relocated.emittedSources ?? {},
+                fromDirectory: outputsDir,
+              });
+              if (seeded !== undefined) return seeded;
+            } catch {
+              /* Try next parked candidate. */
+            }
+          }
+        }
+        // Then try verified stored record + bundle pairs.
+        for (const candidate of candidates) {
+          try {
+            const { file, bodies } = documentOf(candidate.key);
+            if (props.canChange?.(directory) === false) continue;
+            const stat = fs.lstatSync(file);
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
+              continue;
+            const text = fs.readFileSync(file, "utf8");
+            const headerEnd = text.indexOf("\n");
+            if (headerEnd === -1) continue;
+            const record = JSON.parse(text.slice(0, headerEnd));
+            const payload = text.slice(headerEnd + 1);
+            if (record?.format !== FORMAT || record.hash !== digest(payload))
+              continue;
+            const entry = JSON.parse(payload);
+            if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
+              continue;
+            const document = RuntimeEmitBundle.inspect(bodies);
+            if (document.annex !== record.hash) continue;
+            if (
+              entry[proof!.field] !== proof!.value ||
+              typeof entry.emitDir !== "string" ||
+              !path.isAbsolute(entry.emitDir) ||
+              !storable(entry.result) ||
+              entry.result.checkFailed === true ||
+              entry.result.emittedSources === undefined
+            )
+              continue;
+            const relocated = relocate(
+              entry.result,
+              entry.emitDir,
+              props.emitDir,
+            );
+            const seeded = RuntimeIncrementalState.seedEmitDir({
+              targetEmitDir: props.emitDir,
+              sourceEmitDir: entry.emitDir,
+              relocatedEmittedSources: relocated.emittedSources ?? {},
+              fromBundle: bodies,
+            });
+            if (seeded !== undefined) return seeded;
+          } catch {
+            /* Try next stored candidate. */
+          }
+        }
+        return undefined;
+      };
+      const useIncremental =
+        props.incremental === true && proof!.field === "identity";
+      const candidateKeys = candidates.map((entry) => entry.key);
+      const checkSession = useIncremental
+        ? RuntimeIncrementalState.prepareCheckSession({
+            directory,
+            key,
+            candidateKeys,
+            identity,
+            projectRoot: props.projectRoot ?? path.dirname(props.emitDir),
+            additionalProjectRoots: props.additionalProjectRoots,
+            canChange: props.canChange,
+          })
+        : undefined;
+      let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
+      let result: TtscBuildResult | undefined;
+      try {
+        result = props.build(
+          useIncremental
+            ? {
+                checkDir: checkSession?.dir,
+                incrementalEmit: true,
+                seedEmit: () => {
+                  seededEmit = findIncrementalEmitSeed();
+                  return seededEmit;
+                },
+                seedCheckOnly: () =>
+                  RuntimeIncrementalState.seedCheckOnlyBuildInfo({
+                    directory,
+                    key,
+                    candidateKeys,
+                    identity,
+                    targetDir: props.emitDir,
+                    canChange: props.canChange,
+                  }),
+              }
+            : undefined,
+        );
+      } finally {
+        const publishKey =
+          result === undefined ? key : keyOf(readNames(result));
+        checkSession?.persist(publishKey);
+        checkSession?.cleanup();
+      }
       if (!storable(result)) {
+        if (useIncremental) {
+          RuntimeIncrementalState.persistCheckBuildInfo({
+            directory,
+            key: keyOf(readNames(result)),
+            identity,
+            sourceBuildInfoFile: path.join(
+              props.emitDir,
+              RuntimeIncrementalState.BUILD_INFO_FILENAME,
+            ),
+            sourceDir: props.emitDir,
+            canChange: props.canChange,
+          });
+          if (seededEmit !== undefined)
+            RuntimeIncrementalState.clearSeededFiles(
+              props.emitDir,
+              seededEmit.seededFiles,
+            );
+        }
         report("not-recorded", "producer-failed", key);
         return result;
       }

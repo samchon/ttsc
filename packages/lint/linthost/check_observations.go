@@ -298,6 +298,13 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
   }
   // Taken after the graph, so every predicate the projection asked is in it.
   compiler, compilerComplete := p.compilerObservations()
+  var checkedFiles, lintedFiles *int
+  if p != nil && p.tsProgram != nil {
+    checked := p.checkedFiles
+    linted := p.lintedFiles
+    checkedFiles = &checked
+    lintedFiles = &linted
+  }
   data, err := json.Marshal(struct {
     Graph                *lintCheckGraph    `json:"graph,omitempty"`
     WorkspaceConfigs     []string           `json:"workspaceConfigs,omitempty"`
@@ -312,7 +319,9 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
     // for this Program. It is proof only while CompilerObservationsComplete.
     CompilerObservations         map[string]transformInputObservation `json:"compilerObservations,omitempty"`
     CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete,omitempty"`
-  }{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs(), compiler, compilerComplete})
+    CheckedFiles                 *int                                 `json:"checkedFiles,omitempty"`
+    LintedFiles                  *int                                 `json:"lintedFiles,omitempty"`
+  }{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs(), compiler, compilerComplete, checkedFiles, lintedFiles})
   if err != nil {
     return err
   }

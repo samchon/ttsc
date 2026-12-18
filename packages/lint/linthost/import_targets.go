@@ -36,8 +36,9 @@ type importTargetWork struct{ listings, stats, resolutions int }
 
 // importTarget is the file an import path named when it was resolved.
 type importTarget struct {
-  path string
-  ok   bool
+  query string
+  path  string
+  ok    bool
   // stale marks an answer that later moved. It is written between the walks.
   stale bool
   // followed marks an answer no listing decides alone, such as a link's.
@@ -184,7 +185,7 @@ func (t *importTargets) resolve(target string) *importTarget {
 // probe tries the exact path, then each extension, then each index file, and
 // returns the answer with the directories it read.
 func (t *importTargets) probe(target string) (*importTarget, []string) {
-  answer := &importTarget{}
+  answer := &importTarget{query: target}
   kindOf := func(listing *directoryListing, path, name string) entryKind {
     kind := listing.kind(name)
     if kind != entryFollowed {

@@ -31,6 +31,17 @@ export interface ITtscPluginCapabilities {
   preservesCheckSources?: true;
 
   /**
+   * Whether a check-stage host accepts `--check-incremental-dir=<absolute
+   * private directory>` to read and update persisted check build information
+   * and per-rule lint state across invocations.
+   *
+   * Hosts without this capability keep their full-project check behavior.
+   *
+   * @default false
+   */
+  checkIncrementalState?: true;
+
+  /**
    * Whether a check-stage host accepts `--check-observations-json=<absolute
    * private path>` and writes the host input observations from that same check
    * Program to the private channel. This opt-in applies to the actual check

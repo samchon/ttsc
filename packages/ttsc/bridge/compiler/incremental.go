@@ -15,8 +15,8 @@ package compiler
 
 import (
   "context"
-  "time"
   "reflect"
+  "time"
   _ "unsafe"
 
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -74,6 +74,60 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
     false,
   )
   return incrementalProgram.Emit(ctx, options)
+}
+
+// EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
+// over program seeded with buildInfoBytes (previously serialized for parsed's
+// TsBuildInfoFile). Corrupt, empty, foreign-version or option-mismatched build
+// info falls back to a complete check and emit cleanly.
+//
+// Reading buildInfoBytes from memory keeps the transient build-info file out of
+// the Program's observed host filesystem. Returns the emit result, sorted
+// whole-program diagnostics and the exact number of files whose semantic
+// diagnostics were computed in this call (0 when NoCheck is enabled).
+//
+// @evidence contracts/common.md#principled-implementation Delegates build-info decoding, affected-file calculation, diagnostic collection and incremental emit directly to upstream incremental.ReadBuildInfoProgram and incremental.NewProgram.
+// @evidence contracts/common.md#clear-and-simple-design One entry point coordinates the upstream incremental diagnostic and emit stages for in-process hosts without duplicating affected-file analysis.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or incompatible build info yields a nil old program so upstream performs a full check and emit instead of reusing partial state.
+// @evidence contracts/common.md#meaningful-documentation Native prose states build-info seeding, observation isolation, fallback behavior and the exact meaning of the returned checked count.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Path resolution and output naming remain owned by parsed options, Program.Host and upstream incremental.Program.
+// @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks/emits only upstream's affected files when buildInfoBytes matches; falls back to linear whole-program work on a miss.
+// @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The incremental wrapper and snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
+func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions) (*EmitResult, []*innerast.Diagnostic, int) {
+  var oldProgram *incremental.Program
+  if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
+    oldProgram = readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes)
+  }
+  inc := incremental.NewProgram(
+    program,
+    oldProgram,
+    incremental.CreateHost(program.Host()),
+    time.Now,
+    false,
+  )
+  completeSerializedDeclarationSignatures(ctx, program, inc)
+  checked := 0
+  diagnostics := GetDiagnosticsOfAnyProgram(ctx, inc, nil, false, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    if !inc.Options().NoCheck.IsTrue() {
+      WithInternalDeclarations(program, func() { incrementalCollectAllAffectedFiles(ctx, inc) })
+      if ctx.Err() == nil {
+        snapshot := snapshotOf(inc)
+        for _, sf := range program.GetSourceFiles() {
+          if _, stored := snapshot.semanticDiagnostics.Load(sf.PathKey()); !stored {
+            checked++
+          }
+        }
+      }
+    }
+    return inc.GetSemanticDiagnostics(ctx, file)
+  })
+  emitResult := inc.Emit(ctx, options)
+  if emitResult != nil && len(emitResult.Diagnostics) > 0 {
+    diagnostics = append(diagnostics, emitResult.Diagnostics...)
+  }
+  diagnostics = SortAndDeduplicateDiagnostics(diagnostics)
+  return emitResult, diagnostics, checked
 }
 
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles

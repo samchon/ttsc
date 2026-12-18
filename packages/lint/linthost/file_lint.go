@@ -36,12 +36,14 @@ type packageLint struct {
   cache            *residentFileLintCache
   // only, when nonzero, runs just those cache scopes. Document requests set it
   // so sibling files run contributor rules that declare no cache scope (#2177).
-  only             ruleScopes
-  affected         affectedFileSet
-  cycle            *cycleMemo
+  only     ruleScopes
+  affected affectedFileSet
+  cycle    *cycleMemo
   // unwatched reports a file whose rules read state nothing confirms between
   // cycles, so the package's result cannot stand as a whole.
   unwatched atomic.Bool
+  // linted counts the files for which at least one file-rule pass ran.
+  linted atomic.Int64
 }
 
 // ruleScopes selects rules by resident cache scope.
@@ -174,6 +176,18 @@ func (f *fileLint) prepare() {
         return
       }
       f.passes = engine.passesOf(f.scopes)
+      if f.passes != 0 {
+        if len(f.entry.resolved.Rules) == 0 {
+          resolved, _ := resolveRulesSharedOf(engine.config, string(f.file.FileName()), f.lint.cycle)
+          f.entry.resolved = resolved
+        }
+        if f.entry.astCache == nil {
+          f.entry.astCache = &fileASTCache{}
+        }
+        if f.entry.directives == nil || f.entry.directives.summaryOnly {
+          f.entry.directives = parseLintInlineDirectives(f.file)
+        }
+      }
       f.complete(0)
       return
     }
@@ -409,6 +423,7 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
     if f.passes == 0 {
       continue
     }
+    f.lint.linted.Add(1)
     checkers := f.lint.checkers
     if checkers.inOrder {
       f.pending.Store(1)
