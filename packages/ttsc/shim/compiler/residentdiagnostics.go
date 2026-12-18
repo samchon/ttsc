@@ -501,11 +501,14 @@ func namesCurrentFiles(program *Program, diagnostics []*innerast.Diagnostic) boo
 //go:linkname incrementalCollectAllAffectedFiles github.com/microsoft/typescript-go/internal/execute/incremental.collectAllAffectedFiles
 func incrementalCollectAllAffectedFiles(ctx context.Context, program *incremental.Program)
 
+// ttsc:receiver Program.snapshot
 //go:linkname incrementalComputeSignature github.com/microsoft/typescript-go/internal/execute/incremental.(*snapshot).computeSignatureWithDiagnostics
 func incrementalComputeSignature(snapshot unsafe.Pointer, file *innerast.SourceFile, text string, data *innercompiler.WriteFileData) string
 
+// ttsc:receiver Program.snapshot
 //go:linkname incrementalAddPendingEmit github.com/microsoft/typescript-go/internal/execute/incremental.(*snapshot).addFileToAffectedFilesPendingEmit
 func incrementalAddPendingEmit(snapshot unsafe.Pointer, path tspath.Path, kind incremental.FileEmitKind)
 
+// ttsc:receiver &Program.snapshot.referencedMap
 //go:linkname incrementalGetReferencedBy github.com/microsoft/typescript-go/internal/execute/incremental.(*referenceMap).getReferencedBy
 func incrementalGetReferencedBy(references unsafe.Pointer, path tspath.Path) iter.Seq[tspath.Path]
