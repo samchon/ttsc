@@ -63,6 +63,9 @@ export function collectProjectInputSnapshot(
      */
     declaredKeys?: ReadonlySet<string>;
 
+    /** Shared only by overlapping hash walks in one synchronous observation. */
+    observedFiles?: Map<string, { signature: string; hash: string }>;
+
     /** What the resolved configuration admits into the program. */
     policy?: ITtscProjectMembershipPolicy;
   },
@@ -131,6 +134,12 @@ export function collectProjectInputSnapshot(
         provenSignatures[key] = before.signature;
         continue;
       }
+      const observed = options?.observedFiles?.get(file);
+      if (observed !== undefined && before?.signature === observed.signature) {
+        hashes[key] = observed.hash;
+        fileSignatures[key] = observed.signature;
+        continue;
+      }
       const contents = filesystem.readFile(file);
       const after = inputMetadataEvidence(file, filesystem);
       if (after?.notificationAuthoritative !== true) {
@@ -148,6 +157,10 @@ export function collectProjectInputSnapshot(
         walkFailures.push({ kind: "file-changed-during-read", path: file });
       } else {
         fileSignatures[key] = after.signature;
+        options?.observedFiles?.set(file, {
+          signature: after.signature,
+          hash: hashes[key]!,
+        });
         // Only a signature whose stamp's tick the filesystem's clock provably
         // left before this read may later stand in for the content comparison
         // (`stampSeparable`); the raw signature above still participates

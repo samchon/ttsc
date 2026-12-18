@@ -16,12 +16,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership TestProject owns the project and the injected operations delegate to its native filesystem.
  */
 export function test_cache_key_reads_each_source_once_per_observation(): void {
-  const projectRoot = fs.realpathSync.native(
+  const workspace = fs.realpathSync.native(
     TestProject.tmpdir("metro-key-reads-"),
   );
-  TestProject.writeFiles(projectRoot, {
-    "tsconfig.json": '{"include":["src"]}',
-    "src/a.ts": "export const a=1;",
+  const projectRoot = path.join(workspace, "app");
+  TestProject.writeFiles(workspace, {
+    "app/tsconfig.json": '{"include":["src"],"references":[{"path":"../ui"}]}',
+    "ui/tsconfig.json":
+      '{"compilerOptions":{"composite":true},"include":["src","../app/src"]}',
+    "ui/src/button.ts": "export const b=1;",
+    "app/src/a.ts": "export const a=1;",
   });
   const source = path.join(projectRoot, "src", "a.ts");
   prepareSnapshot(projectRoot);

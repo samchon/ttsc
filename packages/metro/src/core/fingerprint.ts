@@ -990,6 +990,10 @@ function observeProjectFingerprint(props: {
     { contents: string; identity: string }
   >();
   const projectFingerprints: unknown[] = [];
+  const observedFiles =
+    projectMap.projects.length > 1
+      ? new Map<string, { signature: string; hash: string }>()
+      : undefined;
   for (const candidate of projectMap.discoveryInputs) {
     addDiscoveryBaselineInput(
       inputs,
@@ -1021,6 +1025,7 @@ function observeProjectFingerprint(props: {
         observation.identities,
         walkFilesystem,
         project.walkPolicy,
+        observedFiles,
       );
       if (!snapshot.complete) {
         throw new Error("Unable to read a complete Metro project walk.");
