@@ -22,13 +22,13 @@ import (
 //  3. Parse the result and compare its requirements and replacements.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the production facadeManifest over a real go.mod file and parses its output with x/mod, asserting module, requirements and replacement targets.
-// @evidence contracts/testing.md#independent-expectations The expected replacement paths follow from the authored sibling layout, three levels up from targets/7.1/facade/vfs/cachedvfs and into bridge/, not from the generator's output.
+// @evidence contracts/testing.md#independent-expectations The expected replacement paths follow from the authored sibling layout, three levels up from shim/vfs/cachedvfs and into bridge/, not from the generator's output.
 // @evidence contracts/testing.md#distinguishing-cases A stale bridge requirement and replacement must be dropped, two imported bridges at different depths must be added, and an unrelated requirement must survive.
 // @evidence contracts/testing.md#execution-ownership This tools/gen_facade unit writes one temporary go.mod and reads it in process; it loads no package and starts no process.
 func TestFacadeManifestPointsIntoTheBridgeRoot(t *testing.T) {
   target := t.TempDir()
   bridgeRoot := filepath.Join(target, "bridge")
-  facadeDir := filepath.Join(target, "facade", "vfs", "cachedvfs")
+  facadeDir := filepath.Join(target, "shim", "vfs", "cachedvfs")
   if err := os.MkdirAll(facadeDir, 0o755); err != nil {
     t.Fatal(err)
   }

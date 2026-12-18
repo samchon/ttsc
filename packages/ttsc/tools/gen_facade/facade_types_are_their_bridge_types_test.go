@@ -9,7 +9,7 @@ import (
   "golang.org/x/tools/go/packages"
 )
 
-// Verifies each documented TypeScript 7.1 import path names the bridge's own
+// Verifies each documented import path names the bridge's own
 // types rather than copies of them.
 //
 // A plugin can import github.com/microsoft/typescript-go/shim/ast while ttsc's
@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Covers every facade package, nested paths such as vfs/cachedvfs, generic and non-generic aliases, and the three named identities plugins and the driver exchange most.
 // @evidence contracts/testing.md#execution-ownership This tools/gen_facade unit loads the committed modules through the go command in its own process and writes no file.
 func TestFacadeTypesAreTheirBridgeTypes(t *testing.T) {
-  facadeRoot := filepath.Join("..", "..", "targets", "7.1", "facade")
+  facadeRoot := filepath.Join("..", "..", "shim")
   var dirs []string
   err := filepath.WalkDir(facadeRoot, func(path string, entry os.DirEntry, err error) error {
     if err == nil && !entry.IsDir() && entry.Name() == "go.mod" {

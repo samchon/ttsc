@@ -24,6 +24,24 @@ replace (
 	github.com/microsoft/typescript-go/shim/vfs => ../ttsc/shim/vfs
 	github.com/microsoft/typescript-go/shim/vfs/cachedvfs => ../ttsc/shim/vfs/cachedvfs
 	github.com/microsoft/typescript-go/shim/vfs/osvfs => ../ttsc/shim/vfs/osvfs
+	github.com/microsoft/TypeScript/tsc/shim/ast => ../ttsc/bridge/ast
+	github.com/microsoft/TypeScript/tsc/shim/astnav => ../ttsc/bridge/astnav
+	github.com/microsoft/TypeScript/tsc/shim/bundled => ../ttsc/bridge/bundled
+	github.com/microsoft/TypeScript/tsc/shim/checker => ../ttsc/bridge/checker
+	github.com/microsoft/TypeScript/tsc/shim/compiler => ../ttsc/bridge/compiler
+	github.com/microsoft/TypeScript/tsc/shim/core => ../ttsc/bridge/core
+	github.com/microsoft/TypeScript/tsc/shim/diagnosticwriter => ../ttsc/bridge/diagnosticwriter
+	github.com/microsoft/TypeScript/tsc/shim/lsp => ../ttsc/bridge/lsp
+	github.com/microsoft/TypeScript/tsc/shim/parser => ../ttsc/bridge/parser
+	github.com/microsoft/TypeScript/tsc/shim/printer => ../ttsc/bridge/printer
+	github.com/microsoft/TypeScript/tsc/shim/scanner => ../ttsc/bridge/scanner
+	github.com/microsoft/TypeScript/tsc/shim/stringutil => ../ttsc/bridge/stringutil
+	github.com/microsoft/TypeScript/tsc/shim/transformers => ../ttsc/bridge/transformers
+	github.com/microsoft/TypeScript/tsc/shim/tsoptions => ../ttsc/bridge/tsoptions
+	github.com/microsoft/TypeScript/tsc/shim/tspath => ../ttsc/bridge/tspath
+	github.com/microsoft/TypeScript/tsc/shim/vfs => ../ttsc/bridge/vfs
+	github.com/microsoft/TypeScript/tsc/shim/vfs/cachedvfs => ../ttsc/bridge/vfs/cachedvfs
+	github.com/microsoft/TypeScript/tsc/shim/vfs/osvfs => ../ttsc/bridge/vfs/osvfs
 	github.com/samchon/ttsc/packages/ttsc => ../ttsc
 )
 

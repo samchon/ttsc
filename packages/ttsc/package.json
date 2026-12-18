@@ -119,7 +119,7 @@
     "yaml": "catalog:utils"
   },
   "peerDependencies": {
-    "typescript": ">=6.0.0 || >=7.1.0-0"
+    "typescript": ">=7.1.0"
   },
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",

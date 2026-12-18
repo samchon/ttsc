@@ -23,6 +23,24 @@ replace (
 	github.com/microsoft/typescript-go/shim/vfs => ./shim/vfs
 	github.com/microsoft/typescript-go/shim/vfs/cachedvfs => ./shim/vfs/cachedvfs
 	github.com/microsoft/typescript-go/shim/vfs/osvfs => ./shim/vfs/osvfs
+	github.com/microsoft/TypeScript/tsc/shim/ast => ./bridge/ast
+	github.com/microsoft/TypeScript/tsc/shim/astnav => ./bridge/astnav
+	github.com/microsoft/TypeScript/tsc/shim/bundled => ./bridge/bundled
+	github.com/microsoft/TypeScript/tsc/shim/checker => ./bridge/checker
+	github.com/microsoft/TypeScript/tsc/shim/compiler => ./bridge/compiler
+	github.com/microsoft/TypeScript/tsc/shim/core => ./bridge/core
+	github.com/microsoft/TypeScript/tsc/shim/diagnosticwriter => ./bridge/diagnosticwriter
+	github.com/microsoft/TypeScript/tsc/shim/lsp => ./bridge/lsp
+	github.com/microsoft/TypeScript/tsc/shim/parser => ./bridge/parser
+	github.com/microsoft/TypeScript/tsc/shim/printer => ./bridge/printer
+	github.com/microsoft/TypeScript/tsc/shim/scanner => ./bridge/scanner
+	github.com/microsoft/TypeScript/tsc/shim/stringutil => ./bridge/stringutil
+	github.com/microsoft/TypeScript/tsc/shim/transformers => ./bridge/transformers
+	github.com/microsoft/TypeScript/tsc/shim/tsoptions => ./bridge/tsoptions
+	github.com/microsoft/TypeScript/tsc/shim/tspath => ./bridge/tspath
+	github.com/microsoft/TypeScript/tsc/shim/vfs => ./bridge/vfs
+	github.com/microsoft/TypeScript/tsc/shim/vfs/cachedvfs => ./bridge/vfs/cachedvfs
+	github.com/microsoft/TypeScript/tsc/shim/vfs/osvfs => ./bridge/vfs/osvfs
 )
 
 require (

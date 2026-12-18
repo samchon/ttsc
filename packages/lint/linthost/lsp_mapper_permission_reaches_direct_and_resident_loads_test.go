@@ -1,5 +1,3 @@
-//go:build ttsc_typescript_7_1
-
 package linthost
 
 import (
