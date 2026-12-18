@@ -84,10 +84,14 @@
           "id": "metro.compiler-project-roots"
         },
         {
-          "id": "graph.transport"
+          "id": "graph.transport",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
-          "id": "graph.native-lifetimes"
+          "id": "graph.native-lifetimes",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "evidence.consumer"
@@ -105,10 +109,14 @@
           "id": "runtime.cache-retarget"
         },
         {
-          "id": "graph.capability-worker"
+          "id": "graph.capability-worker",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
-          "id": "graph.cold-publisher-lifetimes"
+          "id": "graph.cold-publisher-lifetimes",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
@@ -403,7 +411,9 @@
           "id": "packaging.compiler-outputs"
         },
         {
-          "id": "packaging.graph-producers"
+          "id": "packaging.graph-producers",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "packaging.publisher-refusal-7.1"
@@ -445,13 +455,19 @@
           "id": "test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases"
         },
         {
-          "id": "graph.transport"
+          "id": "graph.transport",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
-          "id": "graph.mapper-permission"
+          "id": "graph.mapper-permission",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
-          "id": "graph.native-lifetimes"
+          "id": "graph.native-lifetimes",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "evidence.consumer"
@@ -541,7 +557,9 @@
           "id": "watch-installed-7.1"
         },
         {
-          "id": "graph.capability-worker"
+          "id": "graph.capability-worker",
+          "skipReason": "@ttsc/graph waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "utility/lint-config-transport"

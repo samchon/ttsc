@@ -136,7 +136,6 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cli-smoke-"));
   let installed: InstalledSdk.Workspace | undefined;
   let projects: Readonly<Record<"direct" | "7.1", string>> | undefined;
-  let graph71: ReturnType<typeof InstalledSdk.verifyGraph> | undefined;
   let compiler71Version: string | undefined;
   let retainReason: string | undefined;
   const failures: unknown[] = [];
@@ -203,19 +202,9 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
               helper: path.join(sdk.platform, "bin", `ttsc-cache${sdk.suffix}`),
             }),
           );
-          await run("packaging.graph-producers", async () => {
-            graph71 = InstalledSdk.verifyGraph(sdk, "7.1", targets["7.1"]);
-            binaries.push(graph71);
-            const test =
-              await import("../features/graph/os-boundaries/platform/case_installed_graph_runs_the_producer_of_each_typescript_line");
-            test.case_installed_graph_runs_the_producer_of_each_typescript_line(
-              {
-                graph: sdk.graph,
-                graphPlatform: sdk.graphPlatform,
-                projects: targets,
-              },
-            );
-          });
+          await run("packaging.graph-producers", () => ({
+            skip: InstalledSdk.GRAPH_SUSPENSION,
+          }));
         }
       }
       const project =
@@ -351,22 +340,9 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         });
       }
       if (selected === "win32-x64") {
-        await run("graph.transport", async () => {
-          const graph = binaries.find(
-            (binary) => binary.name === "ttscgraph-7.1",
-          );
-          assert.ok(
-            graph,
-            "Prepared SDK did not verify the default Graph executable",
-          );
-          const test = await import("../boundaries/test_e2e_graph_boundary");
-          await test.test_e2e_graph_boundary({
-            launcher: path.join(sdk.graph, "lib/bin.js"),
-            binary: graph.physical,
-            project: sdk.root,
-            retain,
-          });
-        });
+        await run("graph.transport", () => ({
+          skip: InstalledSdk.GRAPH_SUSPENSION,
+        }));
         await run(
           "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint",
           async () => {
@@ -497,40 +473,16 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       const sdk = installed;
       const project = selected === "win32-x64" ? sdk?.root : projects?.["7.1"];
       if (sdk && project) {
-        const launcher = path.join(sdk.graph, "lib/bin.js");
-        const binary =
-          selected === "win32-x64"
-            ? binaries.find((entry) => entry.name === "ttscgraph-7.1")?.physical
-            : graph71?.physical;
-        if (binary) {
-          const target = { project, launcher, binary, retain };
-          await run("graph.native-lifetimes", async () => {
-            const test =
-              await import("../boundaries/test_e2e_graph_native_lifetimes");
-            const { TtscGraphLinePeer } = sdk.requireInstalled(
-              path.join(sdk.graph, "lib", "model", "TtscGraphLinePeer.js"),
-            );
-            await test.test_e2e_graph_native_lifetimes(
-              TtscGraphLinePeer.open,
-              target,
-            );
-          });
-          if (selected === "win32-x64")
-            await run("graph.cold-publisher-lifetimes", async () => {
-              const { test_e2e_graph_publisher_lifetimes } =
-                await import("../boundaries/test_e2e_graph_publisher_lifetimes");
-              await test_e2e_graph_publisher_lifetimes(target);
-            });
-        }
-        await run("graph.capability-worker", async () => {
-          const { test_e2e_graph_capability_boundary } =
-            await import("../boundaries/test_e2e_graph_capability_boundary");
-          test_e2e_graph_capability_boundary({
-            project,
-            sdkModule: sdk.requireInstalled.resolve("ttsc"),
-            retain,
-          });
-        });
+        await run("graph.native-lifetimes", () => ({
+          skip: InstalledSdk.GRAPH_SUSPENSION,
+        }));
+        if (selected === "win32-x64")
+          await run("graph.cold-publisher-lifetimes", () => ({
+            skip: InstalledSdk.GRAPH_SUSPENSION,
+          }));
+        await run("graph.capability-worker", () => ({
+          skip: InstalledSdk.GRAPH_SUSPENSION,
+        }));
       }
       await run("evidence.consumer", async () => {
         const test = await import("../boundaries/test_e2e_evidence_boundary");
@@ -567,26 +519,14 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         await runNativePluginBoundary(run);
       });
       const sdk = installed;
-      const binary = graph71?.physical;
       const project = projects?.["7.1"];
-      if (sdk && binary && project) {
-        const options = {
-          launcher: path.join(sdk.graph, "lib/bin.js"),
-          binary,
-          project,
-          retain,
-        };
-        await run("graph.transport", async () => {
-          const test = await import("../boundaries/test_e2e_graph_boundary");
-          await test.test_e2e_graph_boundary(options);
-        });
-        await run("graph.mapper-permission", async () => {
-          const test =
-            await import("../features/graph/scenes/case_graph_content_mappers_require_invocation_permission");
-          await test.case_graph_content_mappers_require_invocation_permission(
-            options,
-          );
-        });
+      if (sdk && project) {
+        await run("graph.transport", () => ({
+          skip: InstalledSdk.GRAPH_SUSPENSION,
+        }));
+        await run("graph.mapper-permission", () => ({
+          skip: InstalledSdk.GRAPH_SUSPENSION,
+        }));
       }
       if (project) {
         await run("evidence.backend", async () => {

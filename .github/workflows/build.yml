@@ -59,8 +59,9 @@ jobs:
           EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
       - run: pnpm run build
         id: build
-      # The full build owns the shared snapshot: every platform and graph
-      # package is built, so the objects every other job restores are in it.
+      # The full build owns the shared snapshot: every platform package is
+      # built (graph is suspended until samchon/typia#2572), so the objects
+      # every other job restores are in it.
       - name: Save Built Go Modules and Objects
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
