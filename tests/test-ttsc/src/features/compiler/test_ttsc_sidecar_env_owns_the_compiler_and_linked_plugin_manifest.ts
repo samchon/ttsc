@@ -19,14 +19,16 @@ import { publishLinkedTransformPlugins } from "../../../../../packages/ttsc/src/
  * inherited the outer manifest, and the Go host ran plugins it never chose or
  * failed parsing a payload it did not own.
  *
- * 1. Put an outer compiler and invalid linked manifest in `process.env`, then
- *    supply a stale record root in the composer input.
+ * 1. Put an outer compiler, compilation snapshot, publication switch and invalid
+ *    linked manifest in `process.env`, then supply a stale record root in the
+ *    composer input.
  * 2. Build a check-host env, a transform-host env with no linked plugins, and a
  *    descriptor-evaluation env with an explicit compiler.
- * 3. Assert each carries the resolved compiler and no inherited manifest or record
- *    root, while a caller-named manifest, opened record store and this
- *    invocation's linked list survive. Completion tokens are always cleared,
- *    including an explicit caller value in the descriptor environment.
+ * 3. Assert each carries the resolved compiler and no inherited manifest, record
+ *    root, snapshot or publication switch, while a caller-named manifest,
+ *    snapshot and switch, opened record store and this invocation's linked list
+ *    survive. Completion tokens are always cleared, including an explicit
+ *    caller value in the descriptor environment.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls composeNativePluginEnv, inheritedSidecarEnv and publishLinkedTransformPlugins with an outer compiler, stale record root and invalid manifest. Requires the selected compiler, correct snapshot and store, selected linked-plugin contents and current caller's analysis options.
  * @evidence contracts/testing.md#independent-expectations Literal outer, selected, caller and descriptor compiler identities establish invocation precedence independently of composition. The explicit authored plugin DTO establishes the linked list without reading it back as an expected result.
@@ -37,11 +39,13 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
   (): void => {
     const saved = {
       snapshot: process.env.TTSC_COMPILATION_SNAPSHOT,
+      publish: process.env.TTSC_COMPILATION_SNAPSHOT_PUBLISH,
       binary: process.env.TTSC_TSGO_BINARY,
       linked: process.env.TTSC_LINKED_PLUGINS_JSON,
       node: process.env.TTSC_NODE_BINARY,
     };
     process.env.TTSC_COMPILATION_SNAPSHOT = "/outer/snapshot.json";
+    process.env.TTSC_COMPILATION_SNAPSHOT_PUBLISH = "0";
     process.env.TTSC_TSGO_BINARY = "/outer/tsgo";
     process.env.TTSC_LINKED_PLUGINS_JSON = "{not json";
     process.env.TTSC_NODE_BINARY = "/outer/node";
@@ -118,6 +122,7 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
         );
         assert.equal(env.TTSC_TSGO_BINARY, "/selected/tsgo", stage);
         assert.equal(env.TTSC_COMPILATION_SNAPSHOT, undefined, stage);
+        assert.equal(env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, undefined, stage);
         assert.equal(env.TTSC_LINKED_PLUGINS_JSON, undefined, stage);
         assert.equal(env.TTSC_NATIVE_PLUGIN_RECORD_ROOT, undefined, stage);
         assert.equal(env.TTSC_NODE_BINARY, "/selected/node", stage);
@@ -166,6 +171,12 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
       assert.equal(descriptor.TTSC_TSGO_BINARY, "/explicit/tsgo");
       assert.equal(descriptor.TTSC_LINKED_PLUGINS_JSON, undefined);
       assert.equal(descriptor.TTSC_COMPILATION_SNAPSHOT, undefined);
+      assert.equal(descriptor.TTSC_COMPILATION_SNAPSHOT_PUBLISH, undefined);
+      const lastStage = inheritedSidecarEnv({
+        TTSC_COMPILATION_SNAPSHOT: "/own/snapshot.json",
+        TTSC_COMPILATION_SNAPSHOT_PUBLISH: "0",
+      });
+      assert.equal(lastStage.TTSC_COMPILATION_SNAPSHOT_PUBLISH, "0");
       assert.equal(descriptor.TTSC_DIAGNOSTICS_COMPLETION_TOKEN, undefined);
       assert.equal(
         inheritedSidecarEnv({ TTSC_COMPILATION_SNAPSHOT: "/own/snapshot.json" })
@@ -218,6 +229,7 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
       assert.equal(own.TTSC_LINKED_CHECK_DIAGNOSTICS, undefined);
     } finally {
       restore("TTSC_COMPILATION_SNAPSHOT", saved.snapshot);
+      restore("TTSC_COMPILATION_SNAPSHOT_PUBLISH", saved.publish);
       restore("TTSC_TSGO_BINARY", saved.binary);
       restore("TTSC_LINKED_PLUGINS_JSON", saved.linked);
       restore("TTSC_NODE_BINARY", saved.node);

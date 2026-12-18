@@ -50,8 +50,9 @@ export namespace CompilationSnapshot {
 
   /**
    * Run sequential native stages with a new invocation-owned input document.
-   * The supplied environment is copied; same-directory identity guards cleanup,
-   * and cleanup failure retains the operation error or completed result.
+   * The supplied environment is copied without a publication switch, which
+   * belongs to an outer invocation; same-directory identity guards cleanup, and
+   * cleanup failure retains the operation error or completed result.
    *
    * @evidence contracts/common.md#principled-implementation A unique invocation ID and versioned private document share first-read answers through the driver's supported VFS, without changing source paths or the selected compiler.
    * @evidence contracts/common.md#clear-and-simple-design One synchronous owner brackets the sequential compiler operation and its transport cleanup.
@@ -93,6 +94,8 @@ export namespace CompilationSnapshot {
         }),
       );
       const env = SidecarEnvironment.merge(environment, { [ENV]: file });
+      // Only this invocation's own last stage may switch publication off.
+      SidecarEnvironment.write(env, PUBLISH_ENV, undefined);
       completed = operation(env);
       return completed;
     } catch (error) {

@@ -8,10 +8,10 @@ import { publishLinkedTransformPlugins } from "./publishLinkedTransformPlugins";
 /**
  * Merge inherited and caller environments with native variable-name identity,
  * then clear per-invocation payloads this lane never published: forwarded tsgo
- * arguments, compilation snapshot, semantic config ownership, the linked-plugin
- * manifest and the one-shot batch marker. The diagnostic-completion token is
- * always cleared because only direct transform dispatch owns that
- * acknowledgement.
+ * arguments, compilation snapshot and its publication switch, semantic config
+ * ownership, the linked-plugin manifest and the one-shot batch marker. The
+ * diagnostic-completion token is always cleared because only direct transform
+ * dispatch owns that acknowledgement.
  *
  * Use it at every spawn whose child can reach `driver.LoadProgram` — the
  * `api-compile` / `api-transform` hosts, and the plugin loader, whose `ttsx`
@@ -47,11 +47,12 @@ export function inheritedSidecarEnv(
   SidecarEnvironment.write(env, BATCH_ENV, undefined);
   clearInheritedTsgoArgs(env, callerEnv);
   clearInheritedSemanticConfigPath(env, callerEnv);
-  SidecarEnvironment.write(
-    env,
-    CompilationSnapshot.ENV,
-    SidecarEnvironment.read(callerEnv, CompilationSnapshot.ENV),
-  );
+  for (const name of [CompilationSnapshot.ENV, CompilationSnapshot.PUBLISH_ENV])
+    SidecarEnvironment.write(
+      env,
+      name,
+      SidecarEnvironment.read(callerEnv, name),
+    );
   publishLinkedTransformPlugins(env, callerEnv, []);
   return env;
 }

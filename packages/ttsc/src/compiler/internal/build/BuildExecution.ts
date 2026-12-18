@@ -273,11 +273,11 @@ export namespace BuildExecution {
       clearInheritedTsgoArgs(env, extra);
     }
     clearInheritedSemanticConfigPath(env, extra);
-    SidecarEnvironment.write(
-      env,
+    for (const name of [
       CompilationSnapshot.ENV,
-      SidecarEnvironment.read(extra, CompilationSnapshot.ENV),
-    );
+      CompilationSnapshot.PUBLISH_ENV,
+    ])
+      SidecarEnvironment.write(env, name, SidecarEnvironment.read(extra, name));
     // The anchor is per-invocation state owned by this host: when this run
     // declared none (and the caller's env does not name one), drop any value
     // inherited from an ancestor ttsc process so a nested build never
@@ -777,8 +777,17 @@ export namespace BuildExecution {
     const reportedOptions = reported
       ? { ...buildOptions, programChecked: true }
       : buildOptions;
+    // In the snapshot lane the transform host's build is one spawn and the
+    // invocation's last stage (samchon/ttsc#2165).
     const compiled = yield* workspaceEmit(
-      reportedOptions,
+      buildOptions.forceEmitProvenance === true &&
+        compilers.length !== 0 &&
+        reportedOptions.env !== undefined
+        ? {
+            ...reportedOptions,
+            env: CompilationSnapshot.lastStage(reportedOptions.env),
+          }
+        : reportedOptions,
       execution,
       compilers,
       timing,
