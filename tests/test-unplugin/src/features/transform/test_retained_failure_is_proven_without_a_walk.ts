@@ -30,7 +30,8 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    declaration, with quiet authoritative trackers, and deliver each module in
  *    its own round and once more: require every delivery accepted and no walk.
  *    Leave one module out of coverage, then under an unproven watch: require
- *    both still accepted without a walk.
+ *    both still accepted without a walk. Record an event outside the walk and
+ *    deliver twice: require the second delivery to compare no input with it.
  * 2. Withdraw the project tracker's content authority, deliver both modules in one
  *    round with grouped host coverage of the declaration: require one walk.
  * 3. Report an edit of a module on the authoritative tracker, then edit a module
@@ -60,6 +61,7 @@ export async function test_retained_failure_is_proven_without_a_walk(): Promise<
   for (const file of [main, second, external])
     fs.utimesSync(file, new Date(0), new Date(0));
   let walks = 0;
+  let overlaps = 0;
   const filesystem = transformFilesystem(
     createTtscTransformCache({
       readdir(directory) {
@@ -130,6 +132,18 @@ export async function test_retained_failure_is_proven_without_a_walk(): Promise<
   assert.equal(deliver(main, await settleProjectMutationEvents(cached)), true);
   project.unproven = undefined;
   assert.equal(walks, 0, "uncovered inputs are proven without a walk");
+  // An event the walk never enters withdraws no input's silence.
+  project.overlaps = (input, changed) => {
+    ++overlaps;
+    return input === changed;
+  };
+  project.changes.add(path.join(root, "README.md"));
+  assert.equal(deliver(main, await settleProjectMutationEvents(cached)), true);
+  overlaps = 0;
+  assert.equal(deliver(main, await settleProjectMutationEvents(cached)), true);
+  assert.equal(overlaps, 0, "a heard event is compared once per tracker state");
+  project.changes.clear();
+  delete project.overlaps;
 
   // 2. Without content authority, one round shares one walk.
   project.contentAuthoritative = false;

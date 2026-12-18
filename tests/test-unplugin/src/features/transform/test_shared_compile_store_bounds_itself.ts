@@ -27,6 +27,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Require dead lock/write removal and preservation of live lock/old write.
  * 4. Publish two distinguishable states of one identity; refuse adoption of one
  *    while adopting the other state's exact serialized consumer data.
+ * 5. Adopt both states of that identity at once: require this process to keep
+ *    exactly one use marker of the identity.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual claimSharedCompile publish/adopt against one native temporary store. Exact JSON-name sets distinguish per-identity/global LRU retention and live-session protection; native PID inputs distinguish departed lock/partial writes from a live lock and one-hour-old live partial write. Two distinct publications of one identity additionally prove adopt false returns compile despite an existing publication, while adopt true returns the other state's exact consumer payload without confusing state keys.
  * @evidence contracts/testing.md#independent-expectations Literal four/32 limits are the supported store policy, and a use marker naming a gone process is an ended session. Authored monotonic old timestamps and actual adoption fix independent recency; expected survivor names use authored identities/states, not a product sorting result. Child spawn success/status zero plus independent ESRCH and current-PID success establish the liveness contrast before cleanup.
@@ -232,4 +234,29 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
       otherState.publication.result.typescript["src/main.ts"],
       "export const publicationState = 2;\n",
     );
+
+  // 5. Concurrent uses of one identity leave one live state.
+  const concurrent = await Promise.all(
+    [states[0]!, states[1]!].map((state) =>
+      claimSharedCompile(store, identity, state, {
+        adopt: true,
+        environment: {},
+      }),
+    ),
+  );
+  for (const claim of concurrent) {
+    if (claim?.kind === "compile") claim.release();
+    assert.equal(claim?.kind, "adopt", "each state is adopted");
+  }
+  assert.equal(
+    fs
+      .readdirSync(uses)
+      .filter(
+        (marker) =>
+          marker.startsWith(`${identity}-`) &&
+          marker.endsWith(`.${process.pid}`),
+      ).length,
+    1,
+    "concurrent uses leave one live state per identity",
+  );
 }

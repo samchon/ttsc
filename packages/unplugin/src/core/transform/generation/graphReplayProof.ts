@@ -10,9 +10,10 @@ import { toProjectKey } from "../project/toProjectKey";
  *
  * The external snapshot proved its inputs in the compiler's text codec. The
  * project walk hashed raw bytes, which lend only when the walk read no
- * byte-order mark; a hash the walk reused without a read is of bytes unchanged
- * since an earlier read, so the compiler read those same bytes. A file the walk
- * saw change during its read lends nothing.
+ * byte-order mark. A hash the walk reused without a read stands for a file
+ * whose metadata signature, change time included, matches the earlier read that
+ * produced the hash, so the compiler read the bytes that read hashed. A file
+ * the walk saw change during its read lends nothing.
  *
  * @evidence contracts/common.md#principled-implementation Each offered hash keeps the codec of the read that proved it, and only codec-equal hashes lend.
  * @evidence contracts/common.md#clear-and-simple-design One function composes the walk's and the external snapshot's proofs for the replay.

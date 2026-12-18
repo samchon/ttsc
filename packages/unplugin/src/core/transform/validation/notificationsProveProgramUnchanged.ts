@@ -11,7 +11,7 @@ import { matchesProvenInput } from "./matchesProvenInput";
 import { matchesUniversalHostInputs } from "./matchesUniversalHostInputs";
 import { reproveProjectWalkAuthority } from "./reproveProjectWalkAuthority";
 import {
-  quietTrackerCoverage,
+  silentTrackerCoverage,
   uncoveredWatchInputs,
 } from "./uncoveredWatchInputs";
 
@@ -31,8 +31,10 @@ import {
  * Silence stands only for the inputs a quiet watcher covers by name. Every
  * other input of the program, such as a symbolic link, a hard-linked file or
  * one below a watch not proven to deliver, is proven by its own recorded state
- * (samchon/ttsc#2169). A generation without a graph cannot enumerate its
- * program, so it is never proven here.
+ * (samchon/ttsc#2169). A heard event outside the walk or a watch not proven to
+ * deliver withdraws only the inputs it overlaps, so one such event does not
+ * send every input back to its own proof. A generation without a graph cannot
+ * enumerate its program, so it is never proven here.
  *
  * @evidence contracts/common.md#principled-implementation Proven membership and healthy complete content notifications exclude program-input changes; universal validation separately qualifies configuration and plugin-source authority.
  * @evidence contracts/common.md#clear-and-simple-design One admission predicate composes membership, relevant tracker changes and universal proof for out-of-program deliveries.
@@ -48,7 +50,7 @@ import {
  *   then refreshes the native clock probe and validates universal coverage,
  *   unresolved content/candidates and plugin environment/tree authority. A
  *   quiet stream does not make that delegated work constant or eliminate it.
- *   Inputs outside quiet coverage are found once per coverage state and each
+ *   Inputs outside silent coverage are found once per coverage state and each
  *   pays its own metadata or content proof.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Qualified current notification and universal authority permit sibling
@@ -128,9 +130,9 @@ export function notificationsProveProgramUnchanged(
     cached,
     hostValidation,
     {
-      project: quietTrackerCoverage(cached.projectMutationTracker),
-      host: quietTrackerCoverage(cached.hostInputMutationTracker),
-      candidate: quietTrackerCoverage(cached.candidateMutationTracker),
+      project: silentTrackerCoverage(cached.projectMutationTracker),
+      host: silentTrackerCoverage(cached.hostInputMutationTracker),
+      candidate: silentTrackerCoverage(cached.candidateMutationTracker),
     },
     false,
   ))

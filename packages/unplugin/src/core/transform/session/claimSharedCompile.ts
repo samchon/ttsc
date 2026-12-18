@@ -92,6 +92,12 @@ const PRUNED = new Set<string>();
 const MARKERS = new Map<string, string>();
 
 /**
+ * The marking in flight per store and identity, so a later marking replaces a
+ * marker only after the earlier one has written it.
+ */
+const MARKING = new Map<string, Promise<void>>();
+
+/**
  * Ask the session store for the compile named `identity` and `state`: another
  * worker's publication, or the lock to compile it here (samchon/ttsc#1390).
  *
@@ -760,14 +766,21 @@ async function markUsed(store: string, file: string): Promise<void> {
   const marker = path.join(uses, `${name}.${process.pid}`);
   // Only this process's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
-  const previous = MARKERS.get(owner);
-  MARKERS.set(owner, marker);
-  if (previous !== undefined && previous !== marker)
-    await fs.promises.rm(previous, { force: true }).catch(() => undefined);
-  await fs.promises
-    .mkdir(uses, { recursive: true })
-    .then(() => fs.promises.writeFile(marker, ""))
-    .catch(() => undefined);
+  // Markings of one identity run in turn: one that removed a marker an earlier
+  // one had yet to write would leave that stale marker live.
+  const marking = (MARKING.get(owner) ?? Promise.resolve()).then(async () => {
+    const previous = MARKERS.get(owner);
+    MARKERS.set(owner, marker);
+    if (previous !== undefined && previous !== marker)
+      await fs.promises.rm(previous, { force: true }).catch(() => undefined);
+    await fs.promises
+      .mkdir(uses, { recursive: true })
+      .then(() => fs.promises.writeFile(marker, ""))
+      .catch(() => undefined);
+  });
+  MARKING.set(owner, marking);
+  await marking;
+  if (MARKING.get(owner) === marking) MARKING.delete(owner);
 }
 
 /**

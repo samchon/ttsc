@@ -201,7 +201,12 @@ export function captureExternalInputSnapshot(
       }
       if (mismatches.length === 0) {
         record(input, before, after);
-        if (predicateObservation.readFile?.ok === true)
+        // A manifest projection hashes the projected manifest, not the text
+        // the compiler read, so it lends nothing to the replay.
+        if (
+          predicateObservation.readFile?.ok === true &&
+          predicateObservation.readFile.manifestProjection === undefined
+        )
           textHashes.set(spelling, predicateObservation.readFile.hash);
       }
       observations[spelling] = predicateObservation;
