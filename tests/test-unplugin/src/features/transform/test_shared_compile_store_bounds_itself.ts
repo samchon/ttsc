@@ -22,7 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Independently establish an exited child PID and live current PID. Publish 33
  *    other identities and require all kept while this process uses them; end
  *    their session by naming the gone process in their use markers, publish
- *    again, and require the four states plus the newest 32 others.
+ *    again, and require the identity's live state plus the newest 32 others,
+ *    since a process keeps only its latest state of an identity live.
  * 3. Require dead lock/write removal and preservation of live lock/old write.
  * 4. Publish two distinguishable states of one identity; refuse adoption of one
  *    while adopting the other state's exact serialized consumer data.
@@ -134,12 +135,13 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
   assert.deepEqual(
     published(),
     [
-      ...[states[0], states[2], states[3], states[4]].map(
-        (state) => `${identity}-${state}.json`,
-      ),
-      ...others.slice(1).map((other) => `${other}-${"f".repeat(32)}.json`),
+      // The identity's live state, then the newest 32 no live process uses:
+      // the adopted state and the 31 newest others. The process left its
+      // older states when it marked a newer one.
+      ...[states[0], states[4]].map((state) => `${identity}-${state}.json`),
+      ...others.slice(2).map((other) => `${other}-${"f".repeat(32)}.json`),
     ].sort(),
-    "the least recently used publications of ended sessions are gone",
+    "the least recently used publications no live process uses are gone",
   );
 
   // 3. What gone workers left behind.

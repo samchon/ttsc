@@ -45,10 +45,18 @@ const FORMAT = 2;
 const PAYLOADS = "payloads";
 
 /**
- * Directory of `<publication>.<pid>` markers: the publications a live process
- * published or adopted, which it may still request.
+ * Directory of `<publication>.<pid>` markers: the state of each identity a live
+ * process last published or adopted, which it may still request.
  */
 const USES = "uses";
+
+/**
+ * A payload a prune found unnamed is kept when a writer touched it since the
+ * prune began. Writers set the time explicitly, so this only absorbs the
+ * rounding of a time read back; a filesystem with coarser times can lose a
+ * payload a manifest names, which costs its adopters a compile.
+ */
+const PAYLOAD_TOUCH_MARGIN_MS = 1;
 
 /**
  * Retention budgets of the store; tests inject smaller ones.
@@ -79,6 +87,9 @@ export interface SharedCompileStoreLimits {
 
 /** Stores this process pruned on its first claim. */
 const PRUNED = new Set<string>();
+
+/** This process's use marker per store and identity, replaced on each use. */
+const MARKERS = new Map<string, string>();
 
 /**
  * Ask the session store for the compile named `identity` and `state`: another
@@ -165,7 +176,9 @@ const PRUNED = new Set<string>();
  *   subtree. Backoff intervals are capped, not iteration count or total time.
  *   Each valid read additionally hashes its serialized UTF-8 payload in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
- *   Publishing serializes the full payload before its UTF8 byte-budget check.
+ *   Publishing hashes each module text and source map once to name its
+ *   payload and touches a payload already stored instead of reading it;
+ *   adoption reads and hashes every payload its manifest names.
  *   Pruning materializes all N store names, launches concurrent stats for J
  *   JSON entries, sorts J last-use observations and scans names again for
  *   abandoned state. Text comparisons, encoded bytes, native IO and removed
@@ -185,8 +198,9 @@ const PRUNED = new Set<string>();
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Each successful publication best-effort prunes to four publications per
  *   identity, then 32 publications and 256 MiB of manifest and payload bytes
- *   among those no live process last used. A live process's publications are
- *   kept so its next claim adopts instead of compiling. Concurrent writes, failed removals or failed pruning
+ *   among those that are no live process's latest state of their identity.
+ *   Those are kept so a running session's next claim adopts instead of
+ *   compiling; each process marks one state per identity. Concurrent writes, failed removals or failed pruning
  *   can leave limits exceeded until a later successful prune. Limits do not
  *   bound live locks, partial-write bytes, waiting claims or concurrent IO.
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
@@ -467,23 +481,36 @@ function holdLock(
  * the ones a live process uses and the most recently used others within the
  * store's count and byte budgets. Remove the payloads no kept manifest names,
  * unless another worker is publishing, and the locks, partial writes and use
- * markers of processes that are gone.
+ * markers of processes that are gone or of publications that are.
+ *
+ * A payload is retired by renaming it aside first. A writer reusing it touches
+ * it, so one touched since the prune began goes back, and a writer that finds
+ * it gone writes it again; a manifest published meanwhile never names a removed
+ * payload (samchon/ttsc#2143).
  */
 async function prunePublications(
   store: string,
   limits: SharedCompileStoreLimits,
   ownLock: string | undefined,
 ): Promise<void> {
+  const started = Date.now();
   const entries = await fs.promises.readdir(store);
   const live = new Set<string>();
   const uses = path.join(store, USES);
   for (const marker of await fs.promises.readdir(uses).catch(() => [])) {
     const dot = marker.lastIndexOf(".");
-    if (processGone(Number(marker.slice(dot + 1))))
+    const name = marker.slice(0, dot);
+    if (
+      processGone(Number(marker.slice(dot + 1))) ||
+      !(await fs.promises
+        .access(path.join(store, `${name}.json`))
+        .then(() => true)
+        .catch(() => false))
+    )
       await fs.promises
         .rm(path.join(uses, marker), { force: true })
         .catch(() => undefined);
-    else live.add(marker.slice(0, dot));
+    else live.add(name);
   }
   const dated = await Promise.all(
     entries
@@ -599,16 +626,33 @@ async function prunePublications(
   if (publishing) return;
   const payloads = path.join(store, PAYLOADS);
   for (const entry of await fs.promises.readdir(payloads).catch(() => [])) {
-    if (
-      entry.endsWith(".tmp")
-        ? !processGone(Number(entry.split(".").at(-3)))
-        : kept.has(entry)
-    )
-      continue;
-    await fs.promises
-      .rm(path.join(payloads, entry), { force: true })
-      .catch(() => undefined);
+    const file = path.join(payloads, entry);
+    if (entry.endsWith(".tmp")) {
+      if (processGone(Number(entry.split(".").at(-3))))
+        await fs.promises.rm(file, { force: true }).catch(() => undefined);
+    } else if (!kept.has(entry)) await retirePayload(file, started);
   }
+}
+
+/**
+ * Remove an unnamed payload unless a writer touched it since `started`. The
+ * payload is renamed aside before its time is read, so a writer that touches it
+ * later finds it gone and writes it again.
+ */
+async function retirePayload(file: string, started: number): Promise<void> {
+  const aside = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.promises.rename(file, aside);
+  } catch {
+    return;
+  }
+  const touched = await fs.promises
+    .stat(aside)
+    .then((stat) => stat.mtimeMs >= started - PAYLOAD_TOUCH_MARGIN_MS)
+    .catch(() => false);
+  // A payload another writer stored again meanwhile has the same content.
+  if (touched) await fs.promises.rename(aside, file).catch(() => undefined);
+  await fs.promises.rm(aside, { force: true }).catch(() => undefined);
 }
 
 /** The content keys a manifest names, or undefined when it is not one. */
@@ -645,8 +689,9 @@ async function holdsPayload(file: string, key: string): Promise<boolean> {
 
 /**
  * Store each module text and source map of `value` under its content key and
- * return the manifest that names them. A stored payload that still matches its
- * key is kept; an altered one is replaced.
+ * return the manifest that names them. A payload already stored is touched and
+ * kept without being read: an adopter verifies every payload against its key,
+ * and removes one that fails, so the next publication writes it again.
  */
 async function writePayloads(
   store: string,
@@ -659,8 +704,15 @@ async function writePayloads(
   const write = async (text: string): Promise<string> => {
     const key = crypto.createHash("sha256").update(text).digest("hex");
     const target = path.join(directory, key);
-    // A payload already stored is kept only while its bytes match its key.
-    if (await holdsPayload(target, key)) return key;
+    // Touching a stored payload also tells a concurrent prune it is in use.
+    const now = new Date();
+    if (
+      await fs.promises.utimes(target, now, now).then(
+        () => true,
+        () => false,
+      )
+    )
+      return key;
     const temporary = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
       await fs.promises.writeFile(temporary, text, "utf8");
@@ -669,6 +721,8 @@ async function writePayloads(
         // payload it holds is trusted only when it matches its key.
         if (!(await holdsPayload(target, key))) throw error;
       });
+      const written = new Date();
+      await fs.promises.utimes(target, written, written);
     } finally {
       await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
     }
@@ -695,21 +749,24 @@ async function writePayloads(
 /**
  * Mark a publication used, so the store keeps the ones its processes still
  * adopt: its time orders the others, and this process's marker keeps it while
- * the process lives. Best effort: an unmarked publication is only pruned
- * sooner.
+ * the process lives and uses no other state of its identity. Best effort: an
+ * unmarked publication is only pruned sooner.
  */
 async function markUsed(store: string, file: string): Promise<void> {
   const now = new Date();
   await fs.promises.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
+  const name = path.basename(file, ".json");
+  const marker = path.join(uses, `${name}.${process.pid}`);
+  // Only this process's latest state of an identity stays live.
+  const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
+  const previous = MARKERS.get(owner);
+  MARKERS.set(owner, marker);
+  if (previous !== undefined && previous !== marker)
+    await fs.promises.rm(previous, { force: true }).catch(() => undefined);
   await fs.promises
     .mkdir(uses, { recursive: true })
-    .then(() =>
-      fs.promises.writeFile(
-        path.join(uses, `${path.basename(file, ".json")}.${process.pid}`),
-        "",
-      ),
-    )
+    .then(() => fs.promises.writeFile(marker, ""))
     .catch(() => undefined);
 }
 
@@ -776,9 +833,14 @@ async function resolvePayloads(
   const result = value.result as Record<string, unknown>;
   if (result.type === "exception") return value;
   const read = async (key: string): Promise<string> => {
-    const bytes = await fs.promises.readFile(path.join(store, PAYLOADS, key));
-    if (crypto.createHash("sha256").update(bytes).digest("hex") !== key)
+    const file = path.join(store, PAYLOADS, key);
+    const bytes = await fs.promises.readFile(file);
+    if (crypto.createHash("sha256").update(bytes).digest("hex") !== key) {
+      // Publishing keeps a stored payload unread, so its removal here is
+      // what lets the next publication write it again.
+      await fs.promises.rm(file, { force: true }).catch(() => undefined);
       throw new Error("altered shared compile payload");
+    }
     return bytes.toString("utf8");
   };
   const typescript: Record<string, string> = {};

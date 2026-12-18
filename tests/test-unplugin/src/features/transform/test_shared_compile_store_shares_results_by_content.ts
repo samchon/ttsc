@@ -23,15 +23,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    compile and the same text for the two adopters.
  * 2. Compile four more projects and ask for each again: require four compiles.
  * 3. Publish a second state that changes one of two modules: require one new
- *    payload and one new manifest.
- * 4. Corrupt one payload: require a compile instead of an adoption.
+ *    payload and one use marker for the identity, whose earlier state the
+ *    budgets then prune.
+ * 4. Corrupt one payload: require a compile instead of an adoption. Corrupt a
+ *    shared one and publish a state naming it: require it left unread, then
+ *    replaced once an adopter refuses it.
  * 5. End the session and publish once more: require the store within its budgets,
  *    every kept manifest adoptable, and an unchanged state adopted without a
  *    compile.
+ * 6. Leave two payloads no manifest names, one touched just now: require only the
+ *    untouched one removed by the next prune.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production claimSharedCompile publish and adopt over one real store; compiles are counted where a claim returns the compile kind, and the store is measured on disk.
  * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the injected byte budget; the counts follow from which states were published; the adopted texts are the authored ones.
- * @evidence contracts/testing.md#distinguishing-cases A result over the budget against the old refusal, live against ended sessions, a changed against an unchanged module, and an intact against an altered payload.
+ * @evidence contracts/testing.md#distinguishing-cases A result over the budget against the old refusal, live against ended sessions, a changed against an unchanged module, an intact against an altered payload, a publication against an adoption of an altered payload, and a recently touched against an untouched unnamed payload.
  * @evidence contracts/testing.md#execution-ownership In-process claims over a TestProject store; one exited Node child supplies a gone process id for the ended session.
  */
 export async function test_shared_compile_store_shares_results_by_content(): Promise<void> {
@@ -111,6 +116,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     manifests: before.manifests + 1,
     payloads: before.payloads + 2,
   });
+  const stored = new Set(payloads());
   await worker(
     id("f"),
     id("2"),
@@ -119,10 +125,21 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
       "b.ts": "export const b = 1;\n",
     }),
   );
+  assert.equal(
+    payloads().filter((name) => !stored.has(name)).length,
+    1,
+    "one edit writes one payload",
+  );
+  assert.ok(manifests().includes(`${id("f")}-${id("2")}.json`));
   assert.deepEqual(
-    { manifests: manifests().length, payloads: payloads().length },
-    { manifests: first.manifests + 1, payloads: first.payloads + 1 },
-    "one edit writes one payload and one manifest",
+    files(path.join(store, "uses")).filter((name) => name.startsWith(id("f"))),
+    [`${id("f")}-${id("2")}.${process.pid}`],
+    "a process keeps one live state per identity",
+  );
+  assert.equal(
+    manifests().includes(`${id("f")}-${id("1")}.json`),
+    false,
+    "the state it left is pruned within the budgets",
   );
 
   // 4. An altered payload is compiled again.
@@ -142,6 +159,26 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     }),
   );
   assert.equal(compiles, 8, "an altered payload is not adopted");
+  const shared = path.join(
+    store,
+    "payloads",
+    manifest.result.typescript["b.ts"],
+  );
+  fs.writeFileSync(shared, "export const b = 9;\n");
+  const third = publication({
+    "a.ts": "export const a = 4;\n",
+    "b.ts": "export const b = 1;\n",
+  });
+  await worker(id("f"), id("3"), third);
+  assert.equal(compiles, 9);
+  assert.equal(
+    fs.readFileSync(shared, "utf8"),
+    "export const b = 9;\n",
+    "publishing does not read a stored payload",
+  );
+  await worker(id("f"), id("3"), third);
+  assert.equal(compiles, 10, "an adopter refuses the altered payload");
+  assert.equal(fs.readFileSync(shared, "utf8"), "export const b = 1;\n");
 
   // 5. The session ends; the next publication brings the store within budget.
   const exited = spawnSync(process.execPath, ["-e", ""]);
@@ -172,4 +209,16 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     await worker(identity!, state!, publication({}));
   }
   assert.equal(compiles, compiled, "every kept result is adopted unchanged");
+
+  // 6. A payload a writer touched since the prune began is kept; a time
+  // ahead of the prune stands for a writer touching it while the prune runs.
+  const touched = path.join(store, "payloads", "1".repeat(64));
+  const untouched = path.join(store, "payloads", "2".repeat(64));
+  fs.writeFileSync(touched, "touched");
+  fs.writeFileSync(untouched, "untouched");
+  const ahead = new Date(Date.now() + 60_000);
+  fs.utimesSync(touched, ahead, ahead);
+  await worker(id("8"), id("1"), publication({ "y.ts": "export {};\n" }));
+  assert.equal(fs.existsSync(touched), true, "a touched payload is kept");
+  assert.equal(fs.existsSync(untouched), false, "an untouched one is removed");
 }
