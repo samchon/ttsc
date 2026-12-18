@@ -261,6 +261,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if parsed == nil {
     return nil, nil, fmt.Errorf("tsoptions: parsed command line was nil for %s", resolved)
   }
+  parseDiags = append(parseDiags, parsed.GetConfigFileParsingDiagnostics()...)
   if len(parseDiags) > 0 {
     return nil, parseDiags, nil
   }
@@ -377,6 +378,7 @@ func parseSemanticConfig(wrapper *tsoptions.ParsedCommandLine, semanticConfigPat
   if parsed == nil {
     return nil, nil, fmt.Errorf("tsoptions: parsed command line was nil for %s", string(semanticConfig))
   }
+  diagnostics = append(diagnostics, parsed.GetConfigFileParsingDiagnostics()...)
   if len(diagnostics) > 0 {
     return nil, diagnostics, nil
   }
@@ -1027,7 +1029,7 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
   // A save that left the text as parsed changes nothing; a new generation
   // would only re-parse the file and withdraw diagnostic reuse (#2011). The
   // read decodes the file as the host that parsed it did.
-  if file := p.sourceFileByPath(absPath); file != nil {
+  if file := p.findSourceFile(absPath); file != nil {
     if text, ok := p.readSource(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == shimast.SourceFileInputText(file) {
       return true
     }
@@ -1090,7 +1092,7 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
 // resident Program's own spelling wins; otherwise absPath resolves against the
 // Program's cwd. It reports false when no rooted name exists.
 func (p *program) changedFileName(absPath string) (shimtspath.RootedFilePath, bool) {
-  if file := p.sourceFileByPath(absPath); file != nil {
+  if file := p.findSourceFile(absPath); file != nil {
     return file.FileName(), true
   }
   cwd, ok := rootedDirectory(p.cwd)
@@ -1455,11 +1457,21 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
 // that conversion. Normalize both sides through tspath instead — the same gap
 // this closes in ttsc's resident serve host (samchon/ttsc#319).
 func (p *program) findSourceFile(target string) *shimast.SourceFile {
+  if p == nil || p.tsProgram == nil {
+    return nil
+  }
   want := shimtspath.NormalizePath(target)
   for _, file := range p.tsProgram.SourceFiles() {
     if shimtspath.NormalizePath(string(file.FileName())) == want {
       return file
     }
+  }
+  // A Windows 8.3 cwd or another link alias can give the Program a different
+  // spelling for the same physical file. Reconcile through physical identity
+  // only after the exact path misses, preserving the logical spelling for
+  // project-internal symlinks that the Program materialized under its own name.
+  if matched := p.matchingSourceFiles(p.tsProgram.SourceFiles(), target); len(matched) > 0 {
+    return matched[0]
   }
   return nil
 }

@@ -370,9 +370,8 @@ func borrowOverlayProgram(
       restore = func() {
         if had {
           _ = setOverlayText(acquired, target, prev)
-        } else if editorLint != nil && editorLint.overlay != nil {
-          editorLint.overlay.Unset(target)
-          delete(editorLint.overlaid, target)
+        } else {
+          unsetOverlayText(acquired, target)
         }
         acquired.applyChange(target)
       }
@@ -380,7 +379,9 @@ func borrowOverlayProgram(
     }
   }
   overlay := driver.NewOverlayFS(osvfs.FS())
-  overlay.Set(target, start)
+  for _, path := range lspOverlaySourcePaths(opts.cwd, target) {
+    overlay.Set(path, start)
+  }
   commandWork.load()
   loaded, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     fs:               overlay,
@@ -403,6 +404,49 @@ func borrowOverlayProgram(
   return loaded, restore, release, 0
 }
 
+// lspOverlaySourcePaths names the logical target and every alias spelling a
+// Program loaded from cwd may use, so an overlay set before the Program exists
+// reaches a Windows 8.3 cwd or a linked project root as well as the URI path.
+func lspOverlaySourcePaths(cwd string, target string) []string {
+  paths := []string{}
+  seen := map[string]struct{}{}
+  add := func(path string) {
+    if path == "" {
+      return
+    }
+    clean := filepath.Clean(path)
+    if _, ok := seen[clean]; ok {
+      return
+    }
+    seen[clean] = struct{}{}
+    paths = append(paths, clean)
+  }
+  add(target)
+  physicalCwd := realProjectPath(cwd)
+  physicalTarget := realProjectPath(target)
+  if rel, ok := projectRelativePath(physicalCwd, physicalTarget); ok {
+    add(filepath.Join(cwd, rel))
+    add(filepath.Join(physicalCwd, rel))
+  }
+  add(physicalTarget)
+  return paths
+}
+
+// overlayPathsForProgram pairs a caller spelling with the Program's own source
+// spelling when a Windows 8.3 or linked alias makes the two paths differ.
+func overlayPathsForProgram(prog *program, path string) []string {
+  paths := []string{path}
+  if prog != nil {
+    if file := prog.findSourceFile(path); file != nil {
+      name := filepath.Clean(string(file.FileName()))
+      if name != filepath.Clean(path) {
+        paths = append(paths, name)
+      }
+    }
+  }
+  return paths
+}
+
 // setOverlayText stores text for the path the compiler reads. The resident
 // overlay and a private program's source filesystem are the same OverlayFS
 // the host was loaded over.
@@ -411,11 +455,30 @@ func setOverlayText(prog *program, path string, text string) error {
   if !ok || overlay == nil {
     return errOverlayMissing
   }
-  overlay.Set(path, text)
+  for _, entry := range overlayPathsForProgram(prog, path) {
+    overlay.Set(entry, text)
+  }
   if editorLint != nil && editorLint.overlay == overlay {
     editorLint.overlaid[path] = text
   }
   return nil
+}
+
+// unsetOverlayText removes every spelling setOverlayText wrote for path.
+func unsetOverlayText(prog *program, path string) {
+  if prog == nil {
+    return
+  }
+  overlay, ok := prog.sourceFS.(*driver.OverlayFS)
+  if !ok || overlay == nil {
+    return
+  }
+  for _, entry := range overlayPathsForProgram(prog, path) {
+    overlay.Unset(entry)
+  }
+  if editorLint != nil && editorLint.overlay == overlay {
+    delete(editorLint.overlaid, path)
+  }
 }
 
 var errOverlayMissing = fmt.Errorf("@ttsc/lint: command program has no overlay filesystem")
