@@ -5,6 +5,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
 import { case_evidence_file_links_resolve_from_markdown_and_typescript } from "../features/evidence/scenes/case_evidence_file_links_resolve_from_markdown_and_typescript";
+import { case_evidence_graph_refreshes_a_document_edit_in_a_resident_graph_session } from "../features/evidence/scenes/case_evidence_graph_refreshes_a_document_edit_in_a_resident_graph_session";
 import { case_evidence_graph_severity_controls_exit_status } from "../features/evidence/scenes/case_evidence_graph_severity_controls_exit_status";
 import { FixtureFiles } from "../internal/FixtureFiles";
 import { Scenarios } from "../internal/Scenarios";
@@ -91,8 +92,13 @@ export async function test_e2e_evidence_boundary(
         case_evidence_file_links_resolve_from_markdown_and_typescript(project),
     ],
     ["compiler-option-profiles", () => compilerProfiles(project)],
-    // The resident Graph scene returns with @ttsc/graph once
-    // samchon/typia#2572 is released; the workspace builds no graph until then.
+    [
+      "resident-document",
+      () =>
+        case_evidence_graph_refreshes_a_document_edit_in_a_resident_graph_session(
+          project,
+        ),
+    ],
     ["watch", () => watch(project)],
     ["release", project.cleanup],
   ]);

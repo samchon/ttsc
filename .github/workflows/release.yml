@@ -66,11 +66,9 @@ jobs:
         continue-on-error: true
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      # @ttsc/graph cannot build until samchon/typia#2572 is released, so the
-      # publish steps skip graph and its platform packages for now.
-      - run: pnpm --filter=./packages/* --filter=!ttsc --filter=!@ttsc/graph --filter=!@ttsc/graph-* -r publish --tag latest --access public --no-git-checks --provenance && pnpm --filter ttsc publish --tag latest --access public --no-git-checks --provenance
+      - run: pnpm run package:latest:publish
         if: steps.channel.outputs.value == 'latest'
-      - run: pnpm --filter=./packages/* --filter=!ttsc --filter=!@ttsc/graph --filter=!@ttsc/graph-* --filter=!@ttsc/unplugin --filter=!@ttsc/metro -r publish --tag next --access public --no-git-checks --provenance && pnpm --filter ttsc publish --tag next --access public --no-git-checks --provenance && pnpm --filter @ttsc/unplugin publish --tag next --access public --no-git-checks --provenance && pnpm --filter @ttsc/metro publish --tag next --access public --no-git-checks --provenance
+      - run: pnpm run package:next:publish
         if: steps.channel.outputs.value == 'next'
       - run: pnpm dlx changelogithub
         if: steps.channel.outputs.value == 'latest'

@@ -8,10 +8,6 @@ concurrency:
 
 jobs:
   typia:
-    # Released typia cannot compile against the TypeScript 7.1.2 target until
-    # samchon/typia#2572 is released. Restore this job together with nestia,
-    # the website and @ttsc/graph once that release lands.
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
