@@ -56,7 +56,7 @@ export function test_buildsourceplugin_builds_against_the_compiler_source_a_proj
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   };
-  const module = SourcePluginAdmission.COMPILER_MODULE_7_0;
+  const module = SourcePluginAdmission.COMPILER_MODULE_7_1;
   write(
     path.join(plugin, "go.mod"),
     `module example.com/plugin\n\ngo 1.24\n\nrequire ${module} v0.0.0\n`,
@@ -84,7 +84,7 @@ export function test_buildsourceplugin_builds_against_the_compiler_source_a_proj
       quiet: true,
       env,
       ttscVersion: "1.0.0",
-      tsgoVersion: "7.0.0-dev",
+      tsgoVersion: "7.1.2",
     });
   };
   const run = (binary: string): string =>
