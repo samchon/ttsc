@@ -98,7 +98,7 @@ export namespace RuntimeBuildInputs {
         environmentValue: (name: string) => string | undefined;
       }
     | undefined {
-    const refuse = (reason: string): undefined => {
+    const refuse = (reason: string, detail?: string): undefined => {
       if (
         options.runtimeCacheDir !== undefined ||
         options.bundleRuntimeOutputs === true
@@ -107,6 +107,7 @@ export namespace RuntimeBuildInputs {
           outcome: "ineligible",
           project: execution.tsconfig,
           reason,
+          ...(detail === undefined ? {} : { detail }),
         });
       return undefined;
     };
@@ -169,15 +170,14 @@ export namespace RuntimeBuildInputs {
     }
     if (loaded !== undefined) {
       const deferred = new Set(loaded.deferredHostInputs);
-      if (
-        loaded.hostInputs.some(
-          (file) =>
-            !deferred.has(file) &&
-            (!Object.hasOwn(loaded.hostInputHashes, file) ||
-              !Object.hasOwn(loaded.hostInputRealpaths, file)),
-        )
-      )
-        return refuse("descriptor-input-proof-unavailable");
+      const unproven = loaded.hostInputs.find(
+        (file) =>
+          !deferred.has(file) &&
+          (!Object.hasOwn(loaded.hostInputHashes, file) ||
+            !Object.hasOwn(loaded.hostInputRealpaths, file)),
+      );
+      if (unproven !== undefined)
+        return refuse("descriptor-input-proof-unavailable", unproven);
     }
     const emitDir = options.isolateOutputsTo;
     const args = TsgoArguments.createTsgoBuildArgs(execution, options, {
