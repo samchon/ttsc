@@ -28,11 +28,13 @@ import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/worke
  * 2. Resolve undefined for a busy host and for a host that dies, then replace the
  *    dead host.
  * 3. Reach the same host synchronously from a worker through the channel.
- * 4. Start a separate host for a changed variable that is not request-scoped.
+ * 4. Start a separate host for a changed variable that is not request-scoped, and
+ *    share one host across worker processes through a pool opened in a
+ *    directory too deep for a Unix socket path.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production ResidentTransformServeHosts.run and ResidentTransformChannel open/call against a real Node `transform-serve` peer over stdin, stdout and stderr pipes, and asserts the reconstructed status, standard output and standard error, the request environment the peer saw, its process id and its own environment.
  * @evidence contracts/testing.md#independent-expectations The peer is authored here: its literal plugin output, status 3 and echoed request define the expected answer without reading registry internals; process ids come from the peer itself.
- * @evidence contracts/testing.md#distinguishing-cases Request-scoped changes keep the process while a non-scoped change replaces it; a busy host and a dead host each yield undefined, and a dead host's next call starts a new process rather than reusing it.
+ * @evidence contracts/testing.md#distinguishing-cases Request-scoped changes keep the process while a non-scoped change replaces it; a busy host and a dead host each yield undefined, and a dead host's next call starts a new process rather than reusing it. A pool opened below a directory too deep for a socket path still shares one host across three worker processes, and disposal removes the private socket directory it made.
  * @evidence contracts/testing.md#execution-ownership The case starts Node peer processes and one worker thread with no Go build or native compiler; dispose stops every host and the scratch directory is removed afterward.
  */
 export async function test_resident_transform_serve_hosts_answer_repeated_invocations_from_one_process(): Promise<void> {
@@ -179,14 +181,26 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
       );
       return parse(JSON.parse(stdout)).reply.pid;
     };
-    ResidentTransformServeHosts.openPool(root);
+    // A socket path below this directory is longer than macOS or Linux
+    // admits, as below a deep temporary directory, so the pool must place its
+    // socket elsewhere rather than not open.
+    const deep = path.join(root, "d".repeat(120));
+    fs.mkdirSync(deep);
+    ResidentTransformServeHosts.openPool(deep);
+    const endpoint = process.env.TTSC_TRANSFORM_POOL;
+    assert.ok(endpoint, "the pool opens below a deep directory");
+    const [address] = JSON.parse(endpoint) as [string, string];
     const owners = new Set<number>();
     for (let i = 0; i < 3; i++) owners.add(await worker("pooled"));
     assert.equal(owners.size, 1);
     assert.ok(!owners.has(await worker("isolated")));
-    const endpoint = process.env.TTSC_TRANSFORM_POOL;
-    assert.ok(endpoint);
     ResidentTransformServeHosts.dispose();
+    if (process.platform !== "win32")
+      assert.equal(
+        fs.existsSync(path.dirname(address)),
+        false,
+        "disposal removes the socket directory the pool made",
+      );
     assert.ok(
       !owners.has(await worker("pooled", endpoint)),
       "a lost owner falls back locally",

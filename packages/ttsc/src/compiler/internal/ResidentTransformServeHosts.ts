@@ -5,8 +5,9 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import fs from "node:fs";
 import net from "node:net";
-import { availableParallelism } from "node:os";
+import os, { availableParallelism } from "node:os";
 import path from "node:path";
 
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
@@ -431,17 +432,72 @@ export namespace ResidentTransformServeHosts {
   }
 
   const POOL = "TTSC_TRANSFORM_POOL";
-  let owner: { server: net.Server; channel: string } | undefined;
+  let owner:
+    | {
+        server: net.Server;
+        channel: string;
+        /** A private directory this process made for the socket. */
+        scratch: string | undefined;
+      }
+    | undefined;
+
+  /**
+   * The longest Unix socket path admitted, below the 104 bytes macOS allows
+   * (Linux allows 108) with room for the terminator.
+   */
+  const SOCKET_PATH_LIMIT = 100;
 
   function clearOwner(): void {
     if (owner === undefined) return;
     if (process.env[POOL] === owner.channel) delete process.env[POOL];
     process.removeListener("exit", closePool);
+    removeScratch(owner.scratch);
     owner = undefined;
   }
 
   function closePool(): void {
     owner?.server.close();
+    removeScratch(owner?.scratch);
+  }
+
+  function removeScratch(scratch: string | undefined): void {
+    if (scratch === undefined) return;
+    try {
+      fs.rmSync(scratch, { force: true, recursive: true });
+    } catch {
+      // The socket is closed either way; a leftover empty directory is inert.
+    }
+  }
+
+  /**
+   * Where the Unix socket goes: below `directory`, or, when that path is longer
+   * than a socket path may be, as below a deep macOS temporary directory, in a
+   * private directory this process makes below the system temporary directory
+   * or `/tmp`. `mkdtemp` creates that directory for this user alone, as the
+   * supplied directory is.
+   */
+  function socketAddress(
+    directory: string,
+    id: string,
+  ): { address: string; scratch: string | undefined } | undefined {
+    const preferred = path.join(directory, id);
+    if (Buffer.byteLength(preferred) <= SOCKET_PATH_LIMIT)
+      return { address: preferred, scratch: undefined };
+    for (const base of new Set([os.tmpdir(), "/tmp"])) {
+      const prefix = path.join(base, "ttsc-pool-");
+      // mkdtemp appends six characters.
+      if (
+        Buffer.byteLength(path.join(prefix + "XXXXXX", id)) > SOCKET_PATH_LIMIT
+      )
+        continue;
+      try {
+        const scratch = fs.mkdtempSync(prefix);
+        return { address: path.join(scratch, id), scratch };
+      } catch {
+        // Try the next base.
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -452,7 +508,7 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/common.md#clear-and-simple-design One connection carries one request and one answer. Busy hosts decline through the existing registry.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The session shares live hosts only. Each request retains its compiler identity, generation certificate and environment.
    * @evidence contracts/common.md#meaningful-documentation The caller opens the session before starting its pool of workers.
-   * @evidence contracts/portability.md#os-neutral-implementation Windows uses a named pipe. Unix uses a short socket name below the caller's private directory.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows uses a named pipe. Unix uses a short socket name below the caller's private directory, or below a private directory made under the system temporary directory or /tmp when that path exceeds the socket path limit, as below a deep macOS temporary directory; disposal and exit remove that directory.
    * @evidence contracts/performance.md#efficient-algorithms One framed request and answer cost linear work in their encoded bytes. The host registry still bounds admission.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated initialization keeps the inherited session and each worker reaches the same compiler registry.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The listener and accepted sockets are unreferenced. Exit and disposal close the listener and each connection ends after one exchange.
@@ -460,12 +516,15 @@ export namespace ResidentTransformServeHosts {
   export function openPool(directory: string): void {
     if (process.env[POOL] !== undefined || owner !== undefined) return;
     const id = randomBytes(9).toString("base64url");
-    const address =
+    const placed =
       process.platform === "win32"
-        ? path.win32.join("\\\\.\\pipe\\", "ttsc-" + id)
-        : path.join(directory, id);
-    if (process.platform !== "win32" && Buffer.byteLength(address) > 100)
-      return;
+        ? {
+            address: path.win32.join("\\\\.\\pipe\\", "ttsc-" + id),
+            scratch: undefined,
+          }
+        : socketAddress(directory, id);
+    if (placed === undefined) return;
+    const { address, scratch } = placed;
     const key = randomBytes(32);
     const channel = JSON.stringify([address, key.toString("hex")]);
     const server = net.createServer((socket) => {
@@ -479,11 +538,12 @@ export namespace ResidentTransformServeHosts {
     try {
       server.listen(address);
       server.unref();
-      owner = { server, channel };
+      owner = { server, channel, scratch };
       process.env[POOL] = channel;
       process.once("exit", closePool);
     } catch {
       server.close();
+      removeScratch(scratch);
     }
   }
 
