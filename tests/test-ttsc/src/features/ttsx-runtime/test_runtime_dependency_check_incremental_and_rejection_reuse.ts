@@ -9,6 +9,7 @@ import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/bui
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { runtimeCompilerArgs } from "../../../../../packages/ttsc/src/launcher/internal/runtimeCompilerArgs";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runtimeBuildProofFacts } from "../../internal/runtimeBuildProofFacts";
 
 /**
  * Verifies workspace-dependency builds with `@ttsc/lint` reuse unchanged builds
@@ -134,7 +135,7 @@ export async function test_runtime_dependency_check_incremental_and_rejection_re
     assert.equal(
       hit.result.lintedFiles,
       undefined,
-      "unchanged dependency hit must not run the check host again",
+      `unchanged dependency hit must not run the check host again; cold build: ${runtimeBuildProofFacts(cold.result, storeDir)}`,
     );
     assert.equal(Object.keys(hit.result.emittedSources ?? {}).length, 3);
 
@@ -149,7 +150,11 @@ export async function test_runtime_dependency_check_incremental_and_rejection_re
       0,
       leafEdit.result.stderr || leafEdit.result.stdout,
     );
-    assert.equal(leafEdit.result.checkedFiles, 1);
+    assert.equal(
+      leafEdit.result.checkedFiles,
+      1,
+      `private leaf edit must check one file; previous build: ${runtimeBuildProofFacts(hit.result, storeDir)}`,
+    );
     assert.equal(leafEdit.result.lintedFiles, 1);
     const leafEmitted = jsOutputs(leafEdit.result.emittedFiles);
     assert.equal(leafEmitted.length, 1);

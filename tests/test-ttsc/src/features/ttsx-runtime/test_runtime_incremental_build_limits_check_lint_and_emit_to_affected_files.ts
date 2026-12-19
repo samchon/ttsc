@@ -10,6 +10,7 @@ import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/bui
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { runtimeCompilerArgs } from "../../../../../packages/ttsc/src/launcher/internal/runtimeCompilerArgs";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runtimeBuildProofFacts } from "../../internal/runtimeBuildProofFacts";
 
 /**
  * Verifies cross-process incremental check, lint and emit reuse for private
@@ -378,7 +379,7 @@ export async function test_runtime_incremental_build_limits_check_lint_and_emit_
     assert.equal(
       lintLeaf.result.checkedFiles,
       1,
-      `expected 1 checked file on private leaf edit, got ${lintLeaf.result.checkedFiles}`,
+      `expected 1 checked file on private leaf edit, got ${lintLeaf.result.checkedFiles}; cold build: ${runtimeBuildProofFacts(lintCold.result, lintedStore)}`,
     );
     assert.equal(
       lintLeaf.result.lintedFiles,
