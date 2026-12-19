@@ -22,13 +22,13 @@ import path from "node:path";
  * product streams.
  *
  * @evidence contracts/common.md#principled-implementation Actual primitive call bounds and returned PID/status/signal/error/output remain separate from source-preparation inputs and caller-observed shutdown phases; failed admission or sink writes do not synthesize success or replace product results.
- * @evidence contracts/common.md#clear-and-simple-design A private token connects one attempt and returned result; per-process writer state owns serialization, payload budget and append-close IO.
+ * @evidence contracts/common.md#clear-and-simple-design A private token connects one attempt and returned result to the writer it was opened under; per-root writer state owns serialization, payload budget and append-close IO.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The helper neither patches child_process nor infers launches from wrapper call counts; no tests/utils or public product API is introduced.
  * @evidence contracts/common.md#meaningful-documentation Native prose separates observation from lifecycle ownership and documents opt-in failure and time-bound limitations.
  * @evidence contracts/portability.md#os-neutral-implementation Native Node path and filesystem APIs admit an absolute scratch root; argv/cwd retain selected representations and returned PID/signal are native observations, not shell syntax or OS defaults.
  * @evidence contracts/performance.md#efficient-algorithms Each event serializes its actual metadata and returned payload bytes. JSON encoding and string-to-byte conversion temporarily precede budget admission; encoded metadata and payload IO scale with those inputs and add synchronous latency.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each primitive invocation has independent effects; matching command/argv cannot share its observation as a new execution.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One writer retains root/nonce/counters until process exit. Each sink write closes in finally; payloads are capped at 64MiB each and writer output at 256MiB including reserved integrity metadata. Coordinator owns scratch reclamation and writer/child settlement; IO failure can leave partial files and missing evidence.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One writer per selected root retains its root/nonce/counters while that root stays selected; a newly selected root replaces it, and tokens keep only their own writer reachable. Each sink write closes in finally; payloads are capped at 64MiB each and writer output at 256MiB including reserved integrity metadata. Coordinator owns scratch reclamation and writer/child settlement; IO failure can leave partial files and missing evidence.
  */
 export namespace E2ETrace {
   /**
@@ -71,15 +71,15 @@ export namespace E2ETrace {
     const selected = process.env.TTSC_E2E_TRACE;
     if (!selected) return undefined;
     try {
-      if (!admit(selected)) return undefined;
-      const token: Token = {
-        invocation: String(++ordinal),
+      const writer = admit(selected);
+      if (writer === undefined) return undefined;
+      const token = open(writer, {
         argv: [...process.argv],
         cwd: process.cwd(),
         lower: new Date().toISOString(),
         origin,
         argv0: null,
-      };
+      });
       const record = (
         phase: string,
         ownership?: string,
@@ -118,13 +118,13 @@ export namespace E2ETrace {
             origin: token.origin,
           });
         } catch {
-          failed = true;
+          fail(token);
         }
       };
       record("attempt");
       return record;
     } catch {
-      failed = true;
+      fail(undefined, selected);
       return undefined;
     }
   }
@@ -153,22 +153,22 @@ export namespace E2ETrace {
     const selected = process.env.TTSC_E2E_TRACE;
     if (!selected) return;
     try {
-      if (!admit(selected)) return;
-      const token: Token = {
-        invocation: String(++ordinal),
+      const writer = admit(selected);
+      if (writer === undefined) return;
+      const token = open(writer, {
         argv: [...process.argv],
         cwd: process.cwd(),
         lower: new Date().toISOString(),
         origin: "ttsc-capability-resolution",
         argv0: null,
-      };
+      });
       event(token, "capability-resolution", process.pid, {
         ...data,
         phase,
         origin: token.origin,
       });
     } catch {
-      failed = true;
+      fail(undefined, selected);
     }
   }
 
@@ -197,22 +197,22 @@ export namespace E2ETrace {
     const selected = process.env.TTSC_E2E_TRACE;
     if (!selected) return;
     try {
-      if (!admit(selected)) return;
-      const token: Token = {
-        invocation: String(++ordinal),
+      const writer = admit(selected);
+      if (writer === undefined) return;
+      const token = open(writer, {
         argv: [...process.argv],
         cwd: process.cwd(),
         lower: new Date().toISOString(),
         origin: "ttsc-watch-shutdown",
         argv0: null,
-      };
+      });
       event(token, "watch-shutdown-phase", process.pid, {
         ...data,
         phase,
         origin: token.origin,
       });
     } catch {
-      failed = true;
+      fail(undefined, selected);
     }
   }
 
@@ -267,15 +267,15 @@ export namespace E2ETrace {
     const selected = process.env.TTSC_E2E_TRACE;
     if (!selected) return;
     try {
-      if (!admit(selected)) return;
-      const token: Token = {
-        invocation: String(++ordinal),
+      const writer = admit(selected);
+      if (writer === undefined) return;
+      const token = open(writer, {
         argv: [...process.argv],
         cwd: process.cwd(),
         lower: new Date().toISOString(),
         origin,
         argv0: null,
-      };
+      });
       if (emitAttribution?.nativeBuildFailure !== undefined) {
         const { nativeBuildFailure, ...coordinates } = emitAttribution;
         event(token, "runtime-source-preparation-failed", process.pid, {
@@ -318,7 +318,7 @@ export namespace E2ETrace {
         representation: "consumed-javascript-string",
       });
     } catch {
-      failed = true;
+      fail(undefined, selected);
     }
   }
 
@@ -340,13 +340,13 @@ export namespace E2ETrace {
     token: Token | undefined,
     child: ChildProcess,
   ): void {
-    if (token === undefined || failed) return;
+    if (token === undefined || writers.get(token)?.failed !== false) return;
     const upper = new Date().toISOString();
     const observe = (kind: string, data: Record<string, unknown>) => {
       try {
         event(token, kind, child.pid ?? null, data, upper);
       } catch {
-        failed = true;
+        fail(token);
       }
     };
     const onSpawn = () =>
@@ -464,15 +464,15 @@ export namespace E2ETrace {
   ): Token | undefined {
     if (!coordinatorRoot) return undefined;
     try {
-      if (!admit(coordinatorRoot)) return undefined;
-      const token: Token = {
-        invocation: String(++ordinal),
+      const writer = admit(coordinatorRoot);
+      if (writer === undefined) return undefined;
+      const token = open(writer, {
         argv: [command, ...args],
         cwd: options.cwd === undefined ? null : String(options.cwd),
         lower: new Date().toISOString(),
         origin,
         argv0: options.argv0 ?? null,
-      };
+      });
       event(token, "process-attempt", null, {
         origin,
         cwdInherited: options.cwd === undefined,
@@ -480,7 +480,7 @@ export namespace E2ETrace {
       });
       return token;
     } catch {
-      failed = true;
+      fail(undefined, coordinatorRoot);
       return undefined;
     }
   }
@@ -503,7 +503,7 @@ export namespace E2ETrace {
     token: Token | undefined,
     returned: SpawnSyncReturns<string | Buffer>,
   ): void {
-    if (token === undefined || failed) return;
+    if (token === undefined || writers.get(token)?.failed !== false) return;
     const upper = new Date().toISOString();
     try {
       const error = returned.error as NodeJS.ErrnoException | undefined;
@@ -535,7 +535,7 @@ export namespace E2ETrace {
         upper,
       );
     } catch {
-      failed = true;
+      fail(token);
     }
   }
 }
@@ -543,25 +543,75 @@ export namespace E2ETrace {
 const WRITER_LIMIT = 256 * 1024 * 1024;
 const PAYLOAD_LIMIT = 64 * 1024 * 1024;
 const FAILURE_RESERVE = 1024 * 1024;
-let root: string | undefined;
-let instance: string | undefined;
-let ordinal = 0;
-let sequence = 0;
-let bytes = 0;
-let failed = false;
-
-function admit(selected: string): boolean {
-  if (failed) return false;
-  if (root !== undefined) return true;
-  if (!path.isAbsolute(selected)) return false;
-  instance = crypto.randomBytes(16).toString("hex");
-  root = selected;
-  return true;
+/**
+ * One coordinator root's writer: its nonce, counters, budget and failure.
+ * Events of a token always go to the writer the token was opened under, so a
+ * root replaced mid-attempt never receives the rest of another root's attempt.
+ */
+interface Writer {
+  readonly root: string;
+  readonly instance: string;
+  ordinal: number;
+  sequence: number;
+  bytes: number;
+  failed: boolean;
 }
 
-function append(value: Buffer): void {
+/** The writer of the root `TTSC_E2E_TRACE` currently selects. */
+let active: Writer | undefined;
+
+/** The writer each token was opened under. */
+const writers = new WeakMap<E2ETrace.Token, Writer>();
+
+/**
+ * The writer for `selected`. A process keeps one writer while its root stays
+ * the same; a different root (an in-process test selecting its own scratch)
+ * starts a fresh writer there, as the test runtime's writer does, instead of
+ * appending to the first root for the rest of the process. A writer that failed
+ * stays failed while its root stays selected.
+ */
+function admit(selected: string): Writer | undefined {
+  if (active === undefined || active.root !== selected) {
+    if (!path.isAbsolute(selected)) return undefined;
+    active = {
+      root: selected,
+      instance: crypto.randomBytes(16).toString("hex"),
+      ordinal: 0,
+      sequence: 0,
+      bytes: 0,
+      failed: false,
+    };
+  }
+  return active.failed ? undefined : active;
+}
+
+/** Opens a token under `writer` with its next writer-local invocation. */
+function open(
+  writer: Writer,
+  fields: Omit<E2ETrace.Token, "invocation">,
+): E2ETrace.Token {
+  const token: E2ETrace.Token = {
+    invocation: String(++writer.ordinal),
+    ...fields,
+  };
+  writers.set(token, writer);
+  return token;
+}
+
+/** Marks the writer of `token`, or else of `root`, as failed. */
+function fail(token: E2ETrace.Token | undefined, root?: string): void {
+  const writer =
+    token !== undefined
+      ? writers.get(token)
+      : active?.root === root
+        ? active
+        : undefined;
+  if (writer !== undefined) writer.failed = true;
+}
+
+function append(writer: Writer, value: Buffer): void {
   const fd = fs.openSync(
-    path.join(root!, `${process.pid}-${instance}.jsonl`),
+    path.join(writer.root, `${process.pid}-${writer.instance}.jsonl`),
     "a",
     0o600,
   );
@@ -571,7 +621,7 @@ function append(value: Buffer): void {
       const written = fs.writeSync(fd, value, offset, value.length - offset);
       if (written <= 0) throw new Error("trace short write");
       offset += written;
-      bytes += written;
+      writer.bytes += written;
     }
   } finally {
     fs.closeSync(fd);
@@ -585,15 +635,16 @@ function event(
   data: Record<string, unknown>,
   upper?: string,
 ): void {
-  if (failed) return;
+  const writer = writers.get(token);
+  if (writer === undefined || writer.failed) return;
   const record = {
     schema: 1,
     event: kind,
     writerPid: process.pid,
-    instance,
-    sequence: ++sequence,
+    instance: writer.instance,
+    sequence: ++writer.sequence,
     at: new Date().toISOString(),
-    invocation: `${instance}:${token.invocation}`,
+    invocation: `${writer.instance}:${token.invocation}`,
     pid,
     argv: token.argv,
     cwd: token.cwd,
@@ -602,12 +653,12 @@ function event(
     data: { writerRuntime: process.version, ...data },
   };
   const encoded = Buffer.from(JSON.stringify(record) + "\n");
-  if (bytes + encoded.length > WRITER_LIMIT - FAILURE_RESERVE) {
+  if (writer.bytes + encoded.length > WRITER_LIMIT - FAILURE_RESERVE) {
     integrity(token, "writer-budget-exceeded");
     return;
   }
   try {
-    append(encoded);
+    append(writer, encoded);
   } catch {
     integrity(token, "sink-io-failed");
   }
@@ -618,7 +669,14 @@ function payload(
   label: string,
   value: string | Buffer | null | undefined,
 ) {
-  if (value === null || value === undefined || failed) return null;
+  const writer = writers.get(token);
+  if (
+    value === null ||
+    value === undefined ||
+    writer === undefined ||
+    writer.failed
+  )
+    return null;
   if (typeof value === "string") {
     if (Buffer.byteLength(value) > PAYLOAD_LIMIT) {
       integrity(token, "payload-budget-exceeded");
@@ -629,30 +687,32 @@ function payload(
   const content = value;
   if (
     content.length > PAYLOAD_LIMIT ||
-    bytes + content.length > WRITER_LIMIT - FAILURE_RESERVE
+    writer.bytes + content.length > WRITER_LIMIT - FAILURE_RESERVE
   ) {
     integrity(token, "payload-budget-exceeded");
     return null;
   }
-  const filename = `${process.pid}-${instance}-${token.invocation}-${label}.bin`;
+  const filename = `${process.pid}-${writer.instance}-${token.invocation}-${label}.bin`;
   try {
-    fs.writeFileSync(path.join(root!, filename), content, {
+    fs.writeFileSync(path.join(writer.root, filename), content, {
       flag: "wx",
       mode: 0o600,
     });
-    bytes += content.length;
+    writer.bytes += content.length;
     return { path: filename, bytes: content.length };
   } catch {
     // Charge the whole attempted payload conservatively even if its partial
     // write length cannot be recovered, leaving room only for failure metadata.
-    bytes += content.length;
+    writer.bytes += content.length;
     integrity(token, "payload-io-failed");
     return null;
   }
 }
 
 function integrity(token: E2ETrace.Token, reason: string): void {
-  failed = true;
+  const writer = writers.get(token);
+  if (writer === undefined) return;
+  writer.failed = true;
   try {
     const encoded = Buffer.from(
       "\n" +
@@ -660,10 +720,10 @@ function integrity(token: E2ETrace.Token, reason: string): void {
           schema: 1,
           event: "integrity-failure",
           writerPid: process.pid,
-          instance,
-          sequence: ++sequence,
+          instance: writer.instance,
+          sequence: ++writer.sequence,
           at: new Date().toISOString(),
-          invocation: `${instance}:${token.invocation}`,
+          invocation: `${writer.instance}:${token.invocation}`,
           pid: null,
           argv: [],
           cwd: null,
@@ -671,7 +731,7 @@ function integrity(token: E2ETrace.Token, reason: string): void {
         }) +
         "\n",
     );
-    if (bytes + encoded.length <= WRITER_LIMIT) append(encoded);
+    if (writer.bytes + encoded.length <= WRITER_LIMIT) append(writer, encoded);
   } catch {
     /* Missing/invalid sink remains a measurement failure. */
   }

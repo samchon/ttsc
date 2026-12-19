@@ -201,6 +201,51 @@ observations.push({
   events: rows().slice(-3),
   laterStatus: later.status,
 });
+// An in-process owner that selects its own scratch, as a unit case does, must
+// be observed there: a newly selected root starts its own writer even after the
+// first root failed, and an attempt settles under the root that opened it.
+const rowsIn = (directory: string): Row[] =>
+  fs
+    .readdirSync(directory)
+    .filter((name) => name.endsWith(".jsonl"))
+    .flatMap((name) =>
+      fs
+        .readFileSync(path.join(directory, name), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Row),
+    );
+const second = path.join(root, "second-trace");
+const third = path.join(root, "third-trace");
+fs.mkdirSync(second);
+fs.mkdirSync(third);
+process.env.TTSC_E2E_TRACE = second;
+const opened = E2ETrace.begin(process.execPath, ["-e", ""], {}, "root-switch");
+process.env.TTSC_E2E_TRACE = third;
+E2ETrace.capabilityResolution("root-switch-gate", { outcome: "observed" });
+E2ETrace.result(opened, childProcess.spawnSync(process.execPath, ["-e", ""]));
+process.env.TTSC_E2E_TRACE = trace;
+check("a newly selected root owns later observations", () => {
+  assert.ok(opened);
+  const secondRows = rowsIn(second);
+  const thirdRows = rowsIn(third);
+  assert.deepEqual(
+    secondRows.map((row) => row.event),
+    ["process-attempt", "process-result"],
+  );
+  assert.deepEqual(
+    thirdRows.map((row) => row.event),
+    ["capability-resolution"],
+  );
+  assert.equal(secondRows[0]!.invocation, secondRows[1]!.invocation);
+  assert.notEqual(secondRows[0]!.instance, thirdRows[0]!.instance);
+  assert.ok(
+    [...secondRows, ...thirdRows].every(
+      (row) => row.instance !== attempt?.instance,
+    ),
+  );
+  assert.deepEqual(rows(), before);
+});
 process.stdout.write(
   JSON.stringify({ pid: process.pid, observations, failures }) + "\n",
 );
