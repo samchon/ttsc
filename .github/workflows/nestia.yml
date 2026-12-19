@@ -8,6 +8,10 @@ concurrency:
 
 jobs:
   nestia:
+    # nestia builds released typia, which cannot compile against the
+    # TypeScript 7.1.2 target until samchon/typia#2572 is released. Restore
+    # this job together with @ttsc/graph once that release lands.
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

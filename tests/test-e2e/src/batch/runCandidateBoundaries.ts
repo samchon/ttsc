@@ -505,12 +505,10 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           await import("../boundaries/test_metro_worker_preserves_compiler_project_roots");
         await test_metro_worker_preserves_compiler_project_roots();
       });
-      const sdk = installed;
-      if (sdk)
-        await run("evidence.backend", async () => {
-          const test = await import("../features/test_e2e_evidence_batch");
-          return test.test_e2e_evidence_batch(sdk.archives);
-        });
+      if (installed)
+        await run("evidence.backend", () => ({
+          skip: InstalledSdk.TYPIA_SUSPENSION,
+        }));
     }
     if (selected === "linux-x64-typescript-7.1") {
       await group(async () => {
@@ -529,11 +527,9 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         }));
       }
       if (project) {
-        await run("evidence.backend", async () => {
-          assert.ok(sdk);
-          const test = await import("../features/test_e2e_evidence_batch");
-          return test.test_e2e_evidence_batch(sdk.archives);
-        });
+        await run("evidence.backend", () => ({
+          skip: InstalledSdk.TYPIA_SUSPENSION,
+        }));
         await group(async () => {
           assert.ok(
             compiler71Version,

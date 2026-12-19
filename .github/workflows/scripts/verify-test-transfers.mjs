@@ -13,6 +13,13 @@ const ledger = fs.readFileSync(
 );
 const expected = JSON.parse(ledger.toString("utf8"));
 const root = process.env.RUNNER_TEMP;
+// @ttsc/graph builds typia's transform, which cannot compile against the
+// TypeScript 7.1.2 target until samchon/typia#2572 is released, so pnpm run
+// test:units leaves its program out. Its migrated units are reported as
+// suspended instead of required until graph returns to the unit run.
+const suspended = [
+  ["tests/test-graph/", "@ttsc/graph waits for samchon/typia#2572"],
+];
 assert(path.isAbsolute(root ?? ""), "RUNNER_TEMP must be absolute");
 const failures = [];
 const report = {
@@ -122,6 +129,13 @@ for (const file of fs.readdirSync(traceRoot, { throwIfNoEntry: false }) ?? []) {
   }
 }
 for (const file of expected.typescript) {
+  const suspension = suspended.find(([prefix]) => file.startsWith(prefix));
+  if (suspension !== undefined) {
+    if (typescript.has(file))
+      failures.push(`${file}: ran while suspended (${suspension[1]})`);
+    report.typescript[file] = { suspended: suspension[1] };
+    continue;
+  }
   report.typescript[file] = verify(
     file,
     typescript.get(file) ?? [],

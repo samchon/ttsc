@@ -97,7 +97,9 @@
           "id": "evidence.consumer"
         },
         {
-          "id": "evidence.backend"
+          "id": "evidence.backend",
+          "skipReason": "The Evidence backend waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "packaging.unplugin-declarations"
@@ -473,7 +475,9 @@
           "id": "evidence.consumer"
         },
         {
-          "id": "evidence.backend"
+          "id": "evidence.backend",
+          "skipReason": "The Evidence backend waits for samchon/typia#2572",
+          "skipRequired": true
         },
         {
           "id": "utility/lint-transport"

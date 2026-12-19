@@ -20,6 +20,14 @@ export namespace InstalledSdk {
    */
   export const GRAPH_SUSPENSION = "@ttsc/graph waits for samchon/typia#2572";
 
+  /**
+   * Why the Evidence backend case is skipped: its generated workspace builds
+   * released typia's transform, which cannot compile against the TypeScript
+   * 7.1.2 target until samchon/typia#2572 is released.
+   */
+  export const TYPIA_SUSPENSION =
+    "The Evidence backend waits for samchon/typia#2572";
+
   export function prepare(
     consumer: string,
     repository: string,

@@ -60,9 +60,13 @@ jobs:
       - name: Build website dependencies
         id: build
         run: pnpm --filter ttsc --filter @ttsc/linux-x64 --filter @ttsc/wasm --filter @ttsc/playground -r build
+      # Rendering charts reaches no typia call, and released typia cannot
+      # compile against the TypeScript 7.1.2 target until samchon/typia#2572 is
+      # released, so the renderer compiles without plugins until then. A typia
+      # call the renderer did reach would throw instead of rendering.
       - name: Compile benchmark chart renderer
         working-directory: benchmarks/evidence
-        run: node ../../packages/ttsc/lib/launcher/ttsc.js --project tsconfig.json --noEmit false --outDir lib
+        run: node ../../packages/ttsc/lib/launcher/ttsc.js --project tsconfig.json --noEmit false --outDir lib --no-plugins
       - name: Render benchmark charts from compiled output
         run: node benchmarks/evidence/lib/executable/EvidenceBenchmarkChart.js
       - run: pnpm --filter @ttsc/website build
