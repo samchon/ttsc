@@ -119,7 +119,7 @@ export { web } from "../../packages/web/src/index";
     program := state.program
     report, err := linked.CheckLoadedProgram(program.tsProgram, program.parsed, nil, osvfs.FS(), []string{
       "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
-    })
+    }, LoadedProgramHistory{})
     if err != nil || len(report.WorkspaceConfigs) != 0 || len(report.Diagnostics) != 2-owned {
       t.Fatalf("borrowed check: diagnostics=%d want=%d configs=%v complete=%t err=%v", len(report.Diagnostics), 2-owned, report.WorkspaceConfigs, report.Observations.Complete, err)
     }

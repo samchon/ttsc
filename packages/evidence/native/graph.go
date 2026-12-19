@@ -35,7 +35,8 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   if ctx == nil {
     return
   }
-  cycle := &graphCycleState{}
+  // Without physical paths the matches below depend on links nobody confirms.
+  cycle := &graphCycleState{Dependencies: graphDependencies{unknown: ctx.PhysicalSource == nil}}
   // SetState survives a later project finding and belongs only to this
   // Program cycle. File rules can therefore coordinate diagnostics even when
   // the graph itself fails, while Hints remains protected by the host's
@@ -46,7 +47,8 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     reportProblems(ctx, problems)
     return
   }
-  config.inputs = evidenceInputReader{host: ctx.Inputs}
+  inputs := newGraphInputs(ctx.Inputs)
+  config.inputs = evidenceInputReader{host: inputs}
   resolveGraphSeverities(&config, ctx.Severity)
   config = enabledGraphConfig(config)
   if len(config.Claims) == 0 {
@@ -75,9 +77,11 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   // inactive claim cannot make its reference loaders perform work or report
   // diagnostics.
   sourcePaths := newTypeScriptSourcePaths(root, config.inputs)
+  sourcePaths.physical = ctx.PhysicalSource
   typescript := map[string]*artifactInventory{}
   governed := map[string]bool{}
   tsClaimConfig := claimPopulationConfig(config, artifactTypeScript)
+  cycle.Dependencies.include(tsClaimConfig, root, sourcePaths)
   extendTypeScriptInventoriesMatched(
     root,
     ctx.Sources,
@@ -118,6 +122,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   declared := config
   config = activeGraphConfig(config, markdownClaims, prismaClaims, typescript)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
+    cycle.Dependencies.include(tsRefConfig, root, sourcePaths)
     extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
   }
   markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
@@ -133,24 +138,23 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   diagnostics = append(diagnostics, prismaProblems...)
   diagnostics = append(diagnostics, swaggerProblems...)
   diagnostics = append(diagnostics, unreadableTypeScriptTags(typescript, governed, declared)...)
-  var evalDiagnostics graphDiagnostics
-  cacheable := canCacheGraphEvaluation(config, typescript, markdown, prisma)
-  var evalDigest [32]byte
-  if cacheable {
-    evalDigest = graphEvaluationDigest(
-      root,
-      ctx.Severity,
-      ctx.Options,
-      diagnostics,
-      typescript,
-      markdown,
-      prisma,
-      swagger,
-    )
-    if cached, hit := graphEvaluations.lookup(root, evalDigest); hit {
-      evalDiagnostics = cached
-    } else {
-      loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
+  evalDigest := graphEvaluationDigest(
+    root,
+    ctx.Severity,
+    ctx.Options,
+    diagnostics,
+    typescript,
+    markdown,
+    prisma,
+    swagger,
+  )
+  evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
+  if !hit || !proof.stands(root, ctx.Sources, ctx.PhysicalSource, inputs.base) {
+    graphEvaluations.count()
+    loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
+    loader.physical = ctx.PhysicalSource
+    evalDiagnostics = nil
+    trace := inputs.recorded(func() {
       states, stateProblems := materializeClaimStates(
         config,
         markdown,
@@ -161,21 +165,12 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
       )
       evalDiagnostics = append(evalDiagnostics, stateProblems...)
       evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
-      graphEvaluations.store(root, evalDigest, evalDiagnostics)
-    }
-  } else {
-    loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
-    states, stateProblems := materializeClaimStates(
-      config,
-      markdown,
-      prisma,
-      swagger,
-      typescript,
-      loader,
-    )
-    evalDiagnostics = append(evalDiagnostics, stateProblems...)
-    evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
+    })
+    proof = newGraphEvaluationProof(trace, loader.modules, ctx.Sources, ctx.PhysicalSource)
+    graphEvaluations.store(root, evalDigest, evalDiagnostics, proof)
   }
+  cycle.Dependencies.modules = &loadedModules{indexed: proof.indexed, names: proof.names}
+  cycle.Dependencies.unknown = cycle.Dependencies.unknown || inputs.unrepeatable
   diagnostics = append(diagnostics, evalDiagnostics...)
   diagnostics.report(ctx)
   if len(diagnostics) == 0 {

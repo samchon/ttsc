@@ -2,11 +2,11 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { matchesCachedExternalInputs } from "./matchesCachedExternalInputs";
 import { matchesExternalInputRealpaths } from "./matchesExternalInputRealpaths";
-import { matchesProjectWalkSnapshot } from "./matchesProjectWalkSnapshot";
 import { matchesUniversalHostInputEntries } from "./matchesUniversalHostInputEntries";
 import { matchesUniversalHostInputProbes } from "./matchesUniversalHostInputProbes";
 import { matchesUniversalHostInputTrees } from "./matchesUniversalHostInputTrees";
 import { nativeInputPredicatesHold } from "./nativeInputPredicatesHold";
+import { provesProjectWalk } from "./provesProjectWalk";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
 
 /**
@@ -29,7 +29,9 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *
  * Deliveries that joined one watcher drain round share one successful snapshot
  * that was read throughout; native config predicates and plugin trees are
- * proven by each delivery (samchon/ttsc#1967). A delivery that finds a
+ * proven by each delivery (samchon/ttsc#1967). When a member's host tracker
+ * vouched for an external input, the others still share its walk and repeat
+ * only the external comparison (samchon/ttsc#2169). A delivery that finds a
  * tracker's authority lost reads everything itself: its success restores that
  * authority, and another member's reads can precede the gap whose changes
  * nothing heard.
@@ -90,8 +92,12 @@ export function matchesCompleteInputSnapshot(
   // Another member of this delivery's drain round read the rest after the
   // round ended, which postdates this delivery's start.
   if (reading?.frontier?.snapshot === true) return true;
-  const current = matchesProjectWalkSnapshot(cached);
-  if (current === undefined) return false;
+  // A member whose host tracker proved an external input leaves the snapshot
+  // unshared, but its walk still stands for the round (samchon/ttsc#2169). The
+  // walk's signatures and directory witnesses become the generation's, newly
+  // observed directories with no program input included; that updates
+  // snapshot storage, not a native watcher (samchon/ttsc#1419).
+  if (!provesProjectWalk(cached, reading)) return false;
   // Re-hash the out-of-walk inputs the compiler reported for this generation
   // over exactly the recorded key universe, so an edit to a `node_modules`
   // declaration or a monorepo sibling source invalidates the entry even in a
@@ -127,14 +133,7 @@ export function matchesCompleteInputSnapshot(
   ) {
     return false;
   }
-  adoptProvenSignatures(cached, {
-    external: externalCurrent.signatures,
-    project: current.provenSignatures,
-  });
-  // Adopt current directory witnesses, including newly observed directories
-  // with no current program input. This assignment updates snapshot storage;
-  // it does not register or replace a native watcher (samchon/ttsc#1419).
-  cached.projectDirectories = current.projectDirectories;
+  adoptProvenSignatures(cached, externalCurrent.signatures);
   // Recorded inputs were proven by replay or qualified metadata, closing the
   // current notification gap. Failed flags and recorded changes remain for
   // later notification admission to judge (samchon/ttsc#1425).
@@ -151,8 +150,8 @@ export function matchesCompleteInputSnapshot(
 }
 
 /**
- * Adopt the signatures captured while this walk proved every recorded input
- * still carries its recorded content.
+ * Adopt the signatures captured while this comparison proved every recorded
+ * external input still carries its recorded content; the walk adopts its own.
  *
  * Without this, a metadata-only change — a touch, or a rewrite of identical
  * bytes — costs a re-read on every later delivery for the rest of the
@@ -166,17 +165,10 @@ export function matchesCompleteInputSnapshot(
  */
 function adoptProvenSignatures(
   cached: TtscCachedProjectTransform,
-  proven: {
-    external: Record<string, string>;
-    project: Record<string, string>;
-  },
+  external: Record<string, string>,
 ): void {
-  const projectSignatures = (cached.inputSignatures ??= {});
-  for (const [key, signature] of Object.entries(proven.project)) {
-    projectSignatures[key] = signature;
-  }
   const externalSignatures = (cached.externalInputSignatures ??= {});
-  for (const [spelling, signature] of Object.entries(proven.external)) {
+  for (const [spelling, signature] of Object.entries(external)) {
     externalSignatures[spelling] = signature;
   }
 }

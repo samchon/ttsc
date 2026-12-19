@@ -205,7 +205,7 @@ func printSwitchClause(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if node == nil {
     return Doc{}, true
   }
-  clause := node.AsCaseOrDefaultClause()
+  clause := node.CaseOrDefaultClauseData()
   start := shimscanner.SkipTrivia(ctx.Source, node.Pos())
   end := node.End()
   if clause == nil || clause.Statements == nil || start < 0 || end < start || end > len(ctx.Source) {

@@ -16,7 +16,8 @@ import (
 //  1. Build a temporary compiler module with an internal package and a bridge
 //     module below a shim root linking one function and one method of it.
 //  2. Require the gate to accept matching declarations.
-//  3. Change a parameter type, then drop a parameter, and require the gate to
+//  3. Check private receiver paths, including a nested field and wrong type.
+//  4. Change a parameter type, then drop a parameter, and require the gate to
 //     name each mismatched declaration.
 //
 // @evidence contracts/testing.md#behavioral-verification checkLinknameSignatures loads a real temporary module through go/packages and is required to accept matching declarations and reject each drifted one by name.
@@ -36,7 +37,7 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     }
   }
   write("compiler/go.mod", "module example.com/fixture\n\ngo 1.27\n")
-  write("compiler/internal/target/target.go", "package target\n\ntype Box struct{ n int }\n\nfunc join(a string, b int) string { return a }\n\nfunc (b *Box) grow(n int) int { return b.n + n }\n")
+  write("compiler/internal/target/target.go", "package target\n\ntype Box struct{ n int; state *state; other *other }\ntype state struct{ child child }\ntype other struct{}\ntype child struct{}\nfunc (*state) read(n int) int { return n }\nfunc (*child) value() int { return 1 }\n\nfunc join(a string, b int) string { return a }\n\nfunc (b *Box) grow(n int) int { return b.n + n }\n")
   bridge := func(joinParams, growParams string) string {
     return "package bridge\n\nimport (\n  _ \"unsafe\"\n\n  \"example.com/fixture/internal/target\"\n)\n\n" +
       "//go:linkname Join example.com/fixture/internal/target.join\nfunc Join(" + joinParams + ") string\n\n" +
@@ -49,6 +50,27 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
   write("shim/bridge/bridge.go", bridge("a string, b int", "b *target.Box, n int"))
   if err := checkLinknameSignatures(filepath.Join(root, "shim")); err != nil {
     t.Fatalf("matching declarations rejected: %v", err)
+  }
+
+  for _, test := range []struct {
+    path, target, args string
+    valid              bool
+  }{
+    {"Box.state", "state).read", ", n int", true},
+    {"&Box.state.child", "child).value", "", true},
+    {"Box.state.child", "child).value", "", false},
+    {"Box.other", "state).read", ", n int", false},
+    {"Box.missing", "state).read", ", n int", false},
+    {"Box.state", "state).read", ", n string", false},
+    {"Box.state", "Box).grow", ", n int", false},
+  } {
+    source := strings.Replace(bridge("a string, b int", "b *target.Box, n int"), `_ "unsafe"`, `"unsafe"`, 1)
+    source += "\n// ttsc:receiver " + test.path + "\n//go:linkname Read example.com/fixture/internal/target.(*" + test.target + "\nfunc Read(receiver unsafe.Pointer" + test.args + ") int\n"
+    write("shim/bridge/bridge.go", source)
+    err := checkLinknameSignatures(filepath.Join(root, "shim"))
+    if (err == nil) != test.valid || (err != nil && !strings.Contains(err.Error(), "Read ->")) {
+      t.Errorf("receiver %v: %v", test, err)
+    }
   }
 
   write("shim/bridge/bridge.go", bridge("a string, b string", "b *target.Box"))

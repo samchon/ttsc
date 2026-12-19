@@ -111,6 +111,13 @@ func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inpu
   return projects, nil
 }
 
+// standing prepares a retained index for another check, and reports whether the
+// workspace still has the packages the index was built on.
+func (p *workspaceProjects) standing() bool {
+  clear(p.delegated)
+  return p.pnpmMembership == nil || p.pnpmMembership.current(p.inputs.next)
+}
+
 // pnpmMembership is immutable after indexing. Only ownership of reached
 // sources, project config decisions and the delegation queue are per check.
 type pnpmMembership struct {

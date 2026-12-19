@@ -6,7 +6,9 @@ import { legacyProjectionOfGraphInputObservation } from "../envelope/legacyProje
 import type { TtscGenerationProofFailures } from "../generation/TtscGenerationProofFailures";
 import { createGenerationProofFailures } from "../generation/createGenerationProofFailures";
 import { recordGenerationProofFailure } from "../generation/recordGenerationProofFailure";
+import type { TtscProvenReadHash } from "../inputs/TtscProvenReadHash";
 import { graphInputObservationFailures } from "../inputs/graphInputObservationFailures";
+import { graphInputReadProof } from "../inputs/graphInputReadProof";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
@@ -33,6 +35,13 @@ import { isTransformScratchInput } from "../tsconfig/isTransformScratchInput";
  */
 export function compilerGraphInputProofFailures(
   cached: TtscCachedProjectTransform,
+  /**
+   * The hash a read after the compile proved for a path's current bytes, such
+   * as the capture's project walk or its external snapshot. One that lends and
+   * equals the compiler's holds the read without another; a read still made
+   * must agree with it (samchon/ttsc#2163).
+   */
+  proven?: (path: string) => TtscProvenReadHash | undefined,
 ): TtscGenerationProofFailures {
   const failures = createGenerationProofFailures(
     cached.snapshotFailureClassifier,
@@ -65,6 +74,7 @@ export function compilerGraphInputProofFailures(
       observation,
       filesystem,
       state.identityContext,
+      proven?.(spelling),
     )) {
       recordGenerationProofFailure(failures, {
         domain: "graph",
@@ -159,8 +169,17 @@ export function compilerGraphInputProofFailures(
       });
       continue;
     }
-    const currentHash = graphInputStateHash(proof.path, filesystem);
-    if (currentHash !== proof.hash) {
+    const replay = graphInputReadProof(
+      proof.path,
+      filesystem,
+      proof.hash,
+      proven?.(proof.path),
+    );
+    if (
+      replay.contradicted ||
+      (replay.hash ?? graphInputStateHash(proof.path, filesystem)) !==
+        proof.hash
+    ) {
       recordGenerationProofFailure(failures, {
         domain: "graph",
         kind: "content-changed",

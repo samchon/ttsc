@@ -450,6 +450,7 @@ func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
     dir:      filepath.Dir(string(ctx.File.FileName())),
     explicit: opts.PackageJSONLocation,
   }
+  ctx.readsUnwatchedState()
   var installed map[string]struct{}
   if cached, ok := ctx.cycleValue(key); ok {
     installed = cached.(map[string]struct{})

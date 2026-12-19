@@ -2,7 +2,7 @@ package utility
 
 import (
   "bufio"
-  "bytes"
+  "crypto/rand"
   "encoding/json"
   "fmt"
   "io"
@@ -42,17 +42,60 @@ type transformServeRequest struct {
   // Release names projects whose kept Programs the host closes before the
   // generation runs, because their next generation will run elsewhere.
   Release []string `json:"release,omitempty"`
+
+  // Generation names the answer the client still holds, as a response named
+  // it. The response then lists only the differences from that answer
+  // (transformDelta). Empty, or an answer the host does not hold, is answered
+  // in full (samchon/ttsc#2162).
+  Generation string `json:"generation,omitempty"`
+
+  // ProgramGeneration names the certified base when another worker holds
+  // the previous output. The requester needs the complete answer.
+  ProgramGeneration string `json:"programGeneration,omitempty"`
+
+  // Complete certifies that Changed and External list every input that changed
+  // since Generation: files whose content changed, and everything else. A host
+  // holding Generation then moves its Program to the Changed files instead of
+  // loading one. It loads when External is not empty, when Invalidate says the
+  // changes are unknown, and for any file its Program does not hold
+  // (samchon/ttsc#2164).
+  Changed    []string `json:"changed,omitempty"`
+  External   []string `json:"external,omitempty"`
+  Invalidate bool     `json:"invalidate,omitempty"`
+  Complete   bool     `json:"complete,omitempty"`
+
+  // WholeGraph keeps the graph complete in an answer that otherwise lists
+  // differences, for a client that joins it with another stage's.
+  WholeGraph bool `json:"wholeGraph,omitempty"`
+
+  // PublishSnapshot, when false, keeps the compilation snapshot in memory and
+  // does not write it. Absent publishes, as a one-shot stage does
+  // (samchon/ttsc#2165).
+  PublishSnapshot *bool `json:"publishSnapshot,omitempty"`
 }
 
-// transformServeResponse is a generation's answer on standard output. Stdout is
-// the envelope text the `transform` command writes; anything a plugin wrote to
-// standard output itself precedes this line, as it precedes the envelope of a
-// one-shot run. The generation's standard error ends with the line
-// transformServeStderrFrame names.
+// transformServeTelemetry counts the work of one resident generation.
+type transformServeTelemetry struct {
+  ProgramLoads      int `json:"programLoads"`
+  ProgramUpdates    int `json:"programUpdates"`
+  SourceReads       int `json:"sourceReads"`
+  ResolutionReplays int `json:"resolutionReplays"`
+  Prints            int `json:"prints"`
+  SnapshotWrites    int `json:"snapshotWrites"`
+  CheckedFiles      int `json:"checkedFiles"`
+  ParsedFiles       int `json:"parsedFiles"`
+}
+
+// transformServeResponse is the line that ends a generation's answer on
+// standard output. What the `transform` command would have written there, the
+// envelope included, precedes the line. The generation's standard error ends
+// with the line transformServeStderrFrame names. Generation names a successful
+// answer for later requests.
 type transformServeResponse struct {
-  Nonce  string `json:"ttscTransformServe"`
-  Status int    `json:"status"`
-  Stdout string `json:"stdout"`
+  Nonce      string                   `json:"ttscTransformServe"`
+  Status     int                      `json:"status"`
+  Generation string                   `json:"generation,omitempty"`
+  Telemetry  *transformServeTelemetry `json:"telemetry,omitempty"`
 }
 
 // transformServeStderrFrame returns the line that ends a generation's standard
@@ -65,9 +108,10 @@ func transformServeStderrFrame(nonce string) string {
 // newline-delimited transformServeRequest lines from in until EOF and answers
 // each with exactly what one `transform` run with the request's arguments and
 // environment would produce at that moment: the same status, envelope and
-// standard error. The envelope goes to out inside a transformServeResponse
-// line; standard error is written to errOut as the run would write it,
-// followed by the request's frame line. The request's environment is the
+// standard error. The envelope goes to out as the run would write it, followed
+// by a transformServeResponse line; standard error goes to errOut, followed by
+// the request's frame line. A request naming the Generation it holds receives
+// the differences from it instead. The request's environment is the
 // process environment while it runs, so plugins and the processes they start
 // see the invocation's temporary directory, and is restored afterwards.
 //
@@ -110,6 +154,27 @@ func transformServeStderrFrame(nonce string) string {
 // @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. Other loads retain parsed-file and diagnostic lending under the driver's and upstream's proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
+  return runTransformServe(in, out, errOut, args, nil)
+}
+
+type sourceResponse func(*driver.Program, []driver.Diagnostic, string, ...*driver.TransformGraph) int
+
+// RunSourceTransformServe answers the built-in compiler's api-transform calls.
+// The CLI writes its usual source envelope to the same streams as the server.
+//
+// @evidence contracts/common.md#principled-implementation The CLI response reads the actual Program and recovery graph under its no-emit policy.
+// @evidence contracts/common.md#clear-and-simple-design One server owns framing, sessions and cleanup for both source and plugin transforms.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Source text comes from the CLI writer without a printer or plugin substitution.
+// @evidence contracts/common.md#meaningful-documentation The stream requirement and source envelope distinguish this server from the linked transform.
+// @evidence contracts/portability.md#os-neutral-implementation The resident server resolves native working directories and frames responses on the supplied streams.
+// @evidence contracts/performance.md#efficient-algorithms Each request writes the complete source envelope and checks files through upstream incremental diagnostics.
+// @evidence contracts/performance.md#reuse-equivalent-work The session advances only with a matching generation and complete change evidence. Otherwise the loader checks lending eligibility.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The server closes displaced Programs, releases requested projects and closes the remaining sessions at EOF.
+func RunSourceTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse) int {
+  return runTransformServe(in, out, errOut, args, write)
+}
+
+func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse) int {
   if len(args) != 0 {
     fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
     return 2
@@ -120,12 +185,12 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
     return 2
   }
   state := &transformServeState{
+    source:    write,
     committed: make(map[string]*driver.Program),
     directory: directory,
     current:   directory,
   }
   defer state.close()
-  encoder := json.NewEncoder(out)
   // ReadString imposes no line-length limit; a cap would be an arbitrary
   // ceiling at which the resident host dies.
   reader := bufio.NewReader(in)
@@ -137,7 +202,7 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
         fmt.Fprintf(errOut, "ttsc utility transform-serve: invalid request: %q\n", line)
         return 2
       }
-      if answerErr := state.answer(request, encoder, errOut); answerErr != nil {
+      if answerErr := state.answer(request, out, errOut); answerErr != nil {
         fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", answerErr)
         return 2
       }
@@ -154,24 +219,31 @@ func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
 
 // transformServeState holds the Programs the next requests borrow from.
 type transformServeState struct {
+  source sourceResponse
   // committed is each project's last generation's Program, kept only when it
   // can lend.
   committed map[string]*driver.Program
+  // sessions holds the same Programs' sessions and delivered answers.
+  sessions map[string]*transformGeneration
   // parsedFiles is allocated when the first explicit project loads.
   parsedFiles *shimcompiler.ParsedFileCache
   // directory is the working directory the host started in; current is the
   // one it is in.
   directory string
   current   string
+  // host and serial name answers. host is random, so an answer of an earlier
+  // process never names one of this process.
+  host   string
+  serial int
 }
 
 // answer runs one generation under the request's environment and writes its
 // frame and response.
-func (s *transformServeState) answer(request transformServeRequest, encoder *json.Encoder, errOut io.Writer) error {
+func (s *transformServeState) answer(request transformServeRequest, out, errOut io.Writer) error {
   for _, project := range request.Release {
     s.release(project)
   }
-  status, envelope := 0, ""
+  response := transformServeResponse{Nonce: request.Nonce}
   if request.Args != nil {
     directory, err := residentcwd.Resolve(s.directory, request.Cwd, func() error { return s.enter(s.directory) })
     // An explicit path can be redirected between requests even when its
@@ -183,20 +255,20 @@ func (s *transformServeState) answer(request transformServeRequest, encoder *jso
       if _, err := fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", err); err != nil {
         return fmt.Errorf("write error: %w", err)
       }
-      status = 2
+      response.Status = 2
     } else {
       restore, err := applyRequestEnvironment(request.Environment)
       if err != nil {
         return err
       }
-      status, envelope = s.transform(request.Project, request.Args, errOut)
+      response.Status, response.Generation, response.Telemetry = s.transform(request, out, errOut)
       restore()
     }
   }
   if _, err := io.WriteString(errOut, transformServeStderrFrame(request.Nonce)); err != nil {
     return fmt.Errorf("write error: %w", err)
   }
-  if err := encoder.Encode(transformServeResponse{Nonce: request.Nonce, Status: status, Stdout: envelope}); err != nil {
+  if err := json.NewEncoder(out).Encode(response); err != nil {
     return fmt.Errorf("write error: %w", err)
   }
   return nil
@@ -211,35 +283,147 @@ func (s *transformServeState) enter(directory string) error {
   return nil
 }
 
-// transform runs `transform` with args, borrowing from the project's committed
-// Program and the shared parse cache, and commits the Program it loads.
-func (s *transformServeState) transform(project string, args []string, errOut io.Writer) (int, string) {
-  var envelope bytes.Buffer
-  opts, ok := parseHostOptions("transform", args, &envelope, errOut)
+// transform runs `transform` with args: over the project's committed Program
+// when the request certifies an edit it can follow, and otherwise over a new
+// one that borrows from it and from the shared parse cache. It commits the
+// Program and, after success, the answer.
+func (s *transformServeState) transform(request transformServeRequest, out, errOut io.Writer) (int, string, *transformServeTelemetry) {
+  opts, ok := parseHostOptions("transform", request.Args, out, errOut)
   if !ok {
-    return 2, envelope.String()
+    return 2, "", nil
   }
   opts.incrementalDiagnostics = true
   // The generated client carries this manifest once in --plugins-json.
   // Keep it visible to every hook, including those run after loading.
   opts.residentTransform = true
-  defer setLinkedPluginManifest(opts.pluginsJSON)()
-  opts.lendFrom = s.committed[project]
+  if s.source == nil {
+    defer setLinkedPluginManifest(opts.pluginsJSON)()
+  }
+  defer setSnapshotPublish(request.PublishSnapshot)()
+  project := request.Project
   if project != "" {
     if s.parsedFiles == nil {
       s.parsedFiles = shimcompiler.NewParsedFileCache()
     }
     opts.parsedFiles = s.parsedFiles
   }
-  status, prog := transformProject(opts)
-  if prog != nil {
-    // The invocation ends with this answer and its coordinator removes the
-    // document. A publication failure is not part of the answer, as a one-shot
-    // run discards the same failure from Close.
-    _ = prog.PublishCompilationSnapshot()
-    s.commit(project, prog)
+  held := s.sessions[project]
+  run := s.advance(held, request, opts)
+  next := &transformGeneration{args: request.Args, cwd: s.current}
+  if run != nil {
+    next.session = held.session
+  } else {
+    run = &transformRun{}
+    opts.lendFrom = s.committed[project]
   }
-  return status, envelope.String()
+  if held != nil {
+    // Until a generation succeeds the client keeps held's answer, so the
+    // Program's distance from it carries over (see transformGeneration).
+    next.id, next.answer = held.id, held.answer
+    if run.program != nil {
+      next.moved = run.moved
+    } else {
+      next.drifted = held.id != ""
+    }
+    if request.Generation != "" && request.Generation == held.id {
+      run.base, run.baseID, run.wholeGraph = &held.answer, held.id, request.WholeGraph
+    }
+  }
+  run.next.prints = map[string]printedSource{}
+  opts.run = run
+  overlay := driver.NewOverlayFS(driver.DefaultFS())
+  opts.fs = overlay
+  var status int
+  var prog *driver.Program
+  if s.source == nil {
+    status, prog = transformProject(opts)
+  } else {
+    prog = run.program
+    var diagnostics []driver.Diagnostic
+    var recovery *driver.TransformGraph
+    if prog == nil {
+      var err error
+      prog, diagnostics, err = driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
+        ForceNoEmit:            true,
+        SemanticConfigPath:     os.Getenv(driver.SemanticConfigPathEnv),
+        SingleThreaded:         opts.singleThreaded,
+        Checkers:               opts.checkers,
+        TsgoArgs:               opts.tsgoArgs,
+        OnFailureInputs:        func(graph *driver.TransformGraph) { recovery = graph },
+        FS:                     overlay,
+        IncrementalDiagnostics: true,
+        LendFrom:               opts.lendFrom,
+        ParsedFiles:            opts.parsedFiles,
+      })
+      if err != nil {
+        fmt.Fprintf(errOut, "ttsc api-transform: %v\n", err)
+        return 2, "", &run.telemetry
+      }
+    }
+    status = s.source(prog, diagnostics, opts.cwd, recovery)
+  }
+  if prog == nil {
+    return status, "", &run.telemetry
+  }
+  run.telemetry.CheckedFiles = prog.CheckedFiles()
+  if next.session == nil {
+    run.telemetry.ProgramLoads = 1
+    run.telemetry.ParsedFiles = parsedFileCount(lentProgram(opts.lendFrom), prog)
+    next.session = driver.NewSessionFromProgram(opts.cwd, overlay, prog)
+  }
+  // The invocation ends with this answer and its coordinator removes the
+  // document. A publication failure is not part of the answer, as a one-shot
+  // run discards the same failure from Close.
+  _ = prog.PublishCompilationSnapshot()
+  run.telemetry.SnapshotWrites = prog.CompilationSnapshotWrites()
+  next.graph = run.nextGraph
+  answered := ""
+  if status == 0 && prog.CanLend() {
+    s.serial++
+    next.id, next.answer = fmt.Sprintf("%s-%d", s.name(), s.serial), run.next
+    next.moved, next.drifted = nil, false
+    answered = next.id
+  }
+  s.commit(project, prog, next)
+  return status, answered, &run.telemetry
+}
+
+// name returns the host's random answer prefix.
+func (s *transformServeState) name() string {
+  if s.host == "" {
+    s.host = rand.Text()
+  }
+  return s.host
+}
+
+// lentProgram is the native Program behind prog, which may be nil.
+func lentProgram(prog *driver.Program) *shimcompiler.Program {
+  if prog == nil {
+    return nil
+  }
+  return prog.TSProgram
+}
+
+// setSnapshotPublish applies the request's publication choice for the load
+// and restores the previous value. A nil choice leaves the environment alone.
+func setSnapshotPublish(publish *bool) func() {
+  if publish == nil {
+    return func() {}
+  }
+  const name = "TTSC_COMPILATION_SNAPSHOT_PUBLISH"
+  previous, existed := os.LookupEnv(name)
+  if *publish {
+    _ = os.Setenv(name, "1")
+  } else {
+    _ = os.Setenv(name, "0")
+  }
+  return func() {
+    if existed {
+      _ = os.Setenv(name, previous)
+    } else {
+      _ = os.Unsetenv(name)
+    }
+  }
 }
 
 // commit makes prog the Program the project's next request borrows from, or
@@ -247,21 +431,30 @@ func (s *transformServeState) transform(project string, args []string, errOut io
 // last one, whose files are still lent only where their text is unchanged. A
 // kept Program's content mappers stop before the answer, as a one-shot run's
 // Close stops them before it exits: the next load opens its own.
-func (s *transformServeState) commit(project string, prog *driver.Program) {
-  s.release(project)
-  if prog.CanLend() {
-    _ = prog.ReleaseContentMappers()
-    if s.committed == nil {
-      s.committed = make(map[string]*driver.Program)
-    }
-    s.committed[project] = prog
+func (s *transformServeState) commit(project string, prog *driver.Program, next *transformGeneration) {
+  if old := s.committed[project]; old != nil && old != prog {
+    _ = old.Close()
+  }
+  delete(s.committed, project)
+  delete(s.sessions, project)
+  if !prog.CanLend() {
+    _ = prog.Close()
     return
   }
-  _ = prog.Close()
+  _ = prog.ReleaseContentMappers()
+  prog.ResetSourceProjection()
+  if s.committed == nil {
+    s.committed = make(map[string]*driver.Program)
+  }
+  if s.sessions == nil {
+    s.sessions = make(map[string]*transformGeneration)
+  }
+  s.committed[project], s.sessions[project] = prog, next
 }
 
 // release closes the project's committed Program.
 func (s *transformServeState) release(project string) {
+  delete(s.sessions, project)
   if prog, ok := s.committed[project]; ok {
     _ = prog.Close()
     delete(s.committed, project)

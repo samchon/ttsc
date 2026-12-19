@@ -134,15 +134,22 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
   };
   assert.equal(resolve(), "7.1");
   markAnswer("compiler-version", () => "Version 7.0.0");
-  assert.equal(resolve(), "7.0", "an unchanged binary serves its record");
+  assert.throws(
+    resolve,
+    /requires TypeScript 7\.1/,
+    "the cached version is checked",
+  );
   fs.appendFileSync(binary, "// rebuilt\n");
   assert.equal(resolve(), "7.1", "new bytes are asked again");
   const targetEnv = { PATH: process.env.PATH, TTSC_TSGO_BINARY: binary };
   assert.equal(CompilerTarget.resolve(root, targetEnv, store()), "7.1");
   fs.writeFileSync(binary, 'process.stdout.write("Version 7.0.0\\n");\n');
-  assert.equal(CompilerTarget.resolve(root, targetEnv, store()), "7.0");
+  assert.throws(
+    () => CompilerTarget.resolve(root, targetEnv, store()),
+    /requires TypeScript/,
+  );
   fs.writeFileSync(binary, "process.exitCode = 1;\n");
-  assert.equal(CompilerTarget.resolve(root, targetEnv), "7.0");
+  assert.equal(CompilerTarget.resolve(root, targetEnv), "7.1");
   fs.writeFileSync(binary, 'process.stdout.write("Version 7.1.0\\n");\n');
   assert.equal(CompilerTarget.resolve(root, targetEnv), "7.1");
 

@@ -17,6 +17,7 @@ import (
   "strings"
   "time"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
@@ -499,24 +500,23 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
       oldShapes[path] = shape
     }
   }
-  structure := true
+  // An update may change the import graph and drop a later member, which
+  // ApplyAll skips; the check below reloads.
+  edits := make([]driver.SessionEdit, 0, len(paths))
   for _, path := range paths {
-    // An earlier update may have changed the import graph and dropped this
-    // member. Apply requires a resident member; the check below reloads.
-    if s.compiler.Program().SourceFile(path) == nil {
-      continue
-    }
-    if reused := s.compiler.Apply(path, changed[path].text); !reused {
-      mode = serveModeRebuild
-      full = true
-      structure = false
-    }
+    edits = append(edits, driver.SessionEdit{Path: path, Content: changed[path].text})
+  }
+  _, loads := s.compiler.ApplyAll(edits)
+  structure := loads == 0
+  if !structure {
+    mode = serveModeRebuild
+    full = true
   }
   for _, path := range paths {
     edit := changed[path]
     source := s.compiler.Program().SourceFile(path)
     expected := driver.ApplySourcePreambleToFile(path, edit.text, s.compiler.Program().SourcePreamble)
-    if source == nil || sourceInputText(source) != expected {
+    if source == nil || shimast.SourceFileInputText(source) != expected {
       if err := s.reload(); err != nil {
         return nil, err
       }
@@ -905,7 +905,7 @@ func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string]
       return nil, nil, fmt.Errorf("ttscgraph: decode %s", source.FileName())
     }
     expected := driver.ApplySourcePreambleToFile(string(source.FileName()), decoded, program.SourcePreamble)
-    if sourceInputText(source) == expected {
+    if shimast.SourceFileInputText(source) == expected {
       hashes[string(source.FileName())] = rawHash
     } else {
       // Force the next snapshot to revisit a file that changed while the

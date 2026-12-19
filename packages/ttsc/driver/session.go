@@ -40,6 +40,8 @@ type Session struct {
   cwd     string
   overlay *OverlayFS
   prog    *Program
+  // checkerLeases counts the checkers ApplyAll acquired.
+  checkerLeases int
 }
 
 // NewSession loads the project over an overlay filesystem and keeps the
@@ -97,41 +99,119 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
   return &Session{cwd: cwd, overlay: overlay, prog: prog}
 }
 
-// Apply sets the in-memory content of one file and incrementally updates the
-// resident program. absPath must identify an existing resident member, and the
-// caller must satisfy native UpdateProgram's single-changed-file precondition.
-// True means the new generation reused old program data, or that the content
-// equals the parsed text and the generation stays; false selects full
-// reconstruction. Native parse/reference/package-redirect checks decide this,
-// not import graph equality alone. The driver facade itself remains stable.
+// SessionEdit is the new content of one file of a resident Program.
 //
-// @evidence contracts/common.md#principled-implementation The edited overlay is installed before UpdateProgram; a returned replacement checker and host replace the corresponding facade fields together.
-// @evidence contracts/common.md#clear-and-simple-design One operation owns buffer update, incremental compiler update and checker-lease replacement.
+// @evidence contracts/common.md#principled-implementation An edit is a path and its text, which is all UpdateProgram's host needs to read the file.
+// @evidence contracts/common.md#clear-and-simple-design Two fields name the pair ApplyAll consumes.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The type carries no reuse hint a caller could get wrong.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the unit of an edit.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type performs no operation.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ApplyAll owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ApplyAll documents what the overlay retains.
+type SessionEdit struct {
+  // Path identifies an existing resident member, as Apply's absPath does.
+  Path string
+  // Content is the file's whole new text.
+  Content string
+}
+
+// Apply is ApplyAll for one file. True means the new generation reused old
+// program data, or that the content equals the parsed text and the generation
+// stays; false selects full reconstruction. Native parse, reference and
+// package-redirect checks decide this, not import graph equality alone.
+//
+// @evidence contracts/common.md#principled-implementation One edit is a batch of one, so both entries follow the same update and reuse rules.
+// @evidence contracts/common.md#clear-and-simple-design The method only translates ApplyAll's counts into the single result.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's update result determines reuse, with no filename-specific bypass or invented success.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains true and false reuse results following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
-// @evidence contracts/performance.md#efficient-algorithms Overlay/key setup processes path bytes; SourceFile may run pending linked hooks before indexed lookup. Native update reads/parses the edited member and either clones file collections and initializes a new checker pool while sharing eligible data, or performs full reconstruction, which reads every member's text but parses only members whose text changed or that this generation lacked. File/reference/source populations and native host work therefore remain costs even on a reused-data result.
-// @evidence contracts/performance.md#reuse-equivalent-work Under the caller's existing-member/single-change contract, native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse. Every successful result other than an unchanged save is a new Program generation; transformed mutable AST reuse is not supported by this type-check session contract.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A returned replacement releases the old checker lease before acquiring/installing the new checker and host. Current native data and uncapped overlay text remain session-owned, with earlier generation data possibly shared or retained by other aliases; lease replacement does not bound bytes or reclaim all old state. Close and caller ownership govern later release.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains true and false reuse results.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation ApplyAll owns path handling.
+// @evidenceExclude contracts/performance.md#efficient-algorithms ApplyAll owns the processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ApplyAll owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ApplyAll owns generation replacement.
 func (s *Session) Apply(absPath, content string) bool {
-  s.overlay.Set(absPath, content)
-  name := absPath
-  // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
-  // pending ProgramPlugin and mutate the very generation being updated.
-  if file := s.sourceFile(absPath); file != nil {
-    // A save that left the text as parsed changes nothing; a new generation
-    // would only re-parse the file and withdraw diagnostic reuse (#2011). The
-    // disk read that parsed it dropped a UTF-8 byte order mark the buffer may
-    // keep.
-    if strings.TrimPrefix(file.Text(), sourcePreambleBOM) == strings.TrimPrefix(content, sourcePreambleBOM) {
-      return true
-    }
-    name = string(file.FileName())
+  _, loads := s.ApplyAll([]SessionEdit{{Path: absPath, Content: content}})
+  return loads == 0
+}
+
+// ApplyAll sets the in-memory content of every edited file and moves the
+// resident Program to them, replacing its generation-specific fields. The
+// driver facade itself remains stable.
+//
+// Every text is in the overlay before the first update, so an update that
+// reconstructs the Program reads the whole batch at its final text, and the
+// files after it already match and are skipped. A batch whose files change
+// nothing else meanwhile therefore reconstructs the Program at most once. The
+// checker is acquired once, over the last generation, and only when one was
+// built. Each edit whose path is no longer a member, because an earlier update
+// in the batch dropped it, is skipped.
+//
+// updates counts the edits that kept the Program's structure, unchanged texts
+// included, and loads counts full reconstructions.
+//
+// @evidence contracts/common.md#principled-implementation All overrides are installed before UpdateProgram runs, so no generation combines new and old texts of one batch; the replacement checker and host belong to the last generation.
+// @evidence contracts/common.md#clear-and-simple-design One operation owns buffer updates, incremental compiler updates and checker-lease replacement for any number of files.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's update result determines reuse, and a file is skipped only when the text it was parsed from equals the text the host would read now.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the install order, the single reconstruction and checker, the skipped members and both counts.
+// @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
+// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, one indexed lookup and one text comparison. A changed text adds one native update, which re-parses the member and copies the file list, or reconstructs the Program, which reads every member's text but parses only members whose text changed or that this generation lacked. One checker is built per batch.
+// @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. Overlay texts stay session-owned without a byte cap, and generations a later edit of the batch replaces become collectable at once.
+func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
+  members := make([]bool, len(edits))
+  for index, edit := range edits {
+    s.overlay.Set(edit.Path, edit.Content)
+    members[index] = s.Contains(edit.Path)
   }
+  replaced := false
+  for index, edit := range edits {
+    // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
+    // pending ProgramPlugin and mutate the very generation being updated.
+    file := s.sourceFile(edit.Path)
+    if file == nil && members[index] {
+      continue
+    }
+    if file != nil && s.parsedCurrentText(file) {
+      updates++
+      continue
+    }
+    name := edit.Path
+    if file != nil {
+      name = string(file.FileName())
+    }
+    built, reused := s.update(name)
+    replaced = replaced || built
+    if reused {
+      updates++
+    } else {
+      loads++
+    }
+  }
+  if replaced {
+    s.prog.Checker, s.prog.checkerRelease = s.prog.TSProgram.GetTypeChecker(context.Background())
+    s.checkerLeases++
+  }
+  return updates, loads
+}
+
+// parsedCurrentText reports whether file was parsed from the text the session's
+// filesystem returns now. A save that left the text as parsed changes nothing;
+// a new generation would only re-parse the file and withdraw diagnostic reuse
+// (#2011). The disk read that parsed it dropped a UTF-8 byte order mark the
+// buffer may keep.
+func (s *Session) parsedCurrentText(file *ast.SourceFile) bool {
+  text, ok := s.prog.compilerFS().ReadFile(file.FileName())
+  return ok && strings.TrimPrefix(ast.SourceFileInputText(file), sourcePreambleBOM) == strings.TrimPrefix(text, sourcePreambleBOM)
+}
+
+// update replaces the resident generation after the file called name changed.
+// It reports whether a new generation was installed and whether it reused the
+// old one's data, and leaves the session without a checker lease.
+func (s *Session) update(name string) (built, reused bool) {
   changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
-  newHost := projectHost(s.prog.hosts, s.cwd, s.prog.FS)
+  newHost := projectHost(s.prog.hosts, s.cwd, s.prog.compilerFS())
   // An edit that moves imports reconstructs the Program; it takes every file
   // this generation parsed that still reads the same, as tsc's watch does,
   // rather than parsing the whole Program again. The second result is the
@@ -140,22 +220,21 @@ func (s *Session) Apply(absPath, content string) bool {
   updateHost, endLending := s.prog.lend(newHost)
   newProg, _, reused := shimcompiler.UpdateProgram(s.prog.TSProgram, changed, updateHost)
   endLending()
-  if newProg != nil {
-    e2etrace.Program("program-construction", "driver-update", "constructor-returned", reused, newProg)
-    if s.prog.checkerRelease != nil {
-      s.prog.checkerRelease()
-    }
-    checker, release := newProg.GetTypeChecker(context.Background())
-    s.prog.TSProgram = newProg
-    // The previous generation's answer would keep its Program reachable.
-    s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
-    s.prog.InvalidateLinkedDiagnostics()
-    s.prog.Checker = checker
-    s.prog.checkerRelease = release
-    s.prog.Host = newHost
-    e2etrace.Program("program-load-outcome", "driver-update", "facade-installed", reused, newProg)
+  if newProg == nil {
+    return false, reused
   }
-  return reused
+  e2etrace.Program("program-construction", "driver-update", "constructor-returned", reused, newProg)
+  if s.prog.checkerRelease != nil {
+    s.prog.checkerRelease()
+  }
+  s.prog.Checker, s.prog.checkerRelease = nil, nil
+  s.prog.TSProgram = newProg
+  // The previous generation's answer would keep its Program reachable.
+  s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
+  s.prog.InvalidateLinkedDiagnostics()
+  s.prog.Host = newHost
+  e2etrace.Program("program-load-outcome", "driver-update", "facade-installed", reused, newProg)
+  return true, reused
 }
 
 // Contains reports whether absPath names a file of the resident Program. Unlike

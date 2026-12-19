@@ -9,12 +9,13 @@ import { E2eProcessTrace } from "../../../../utils/src/E2eProcessTrace";
  * Verifies the installed TypeScript 7.1 build refuses publisher sealing.
  *
  * 1. Reuse the installed project's verified compiler target and package helper.
- * 2. Request publisher recording with a cold plugin cache and no caller Go flags.
+ * 2. Request publisher recording with a cold plugin cache and a caller-supplied
+ *    build tag.
  * 3. Require the exact effective-Go-flags diagnostic and no published binary.
  *
  * @evidence contracts/testing.md#behavioral-verification The packed CLI chooses the verified project target and reaches the installed helper. Its real rejection must precede publication of the plugin executable or a sealed pack.
- * @evidence contracts/testing.md#independent-expectations The existing target probe establishes the installed 7.1 compiler and the publisher contract forbids nonempty effective GOFLAGS. The caller supplies empty flags, so a diagnostic from the real helper distinguishes the compiler target's injected tag.
- * @evidence contracts/testing.md#distinguishing-cases An ordinary 7.1 build and warm reuse succeed in the target probe. The cold publisher control uses the same project but rejects its publication. The separate 7.0 publisher case owns actual successful sealing and pack transport.
+ * @evidence contracts/testing.md#independent-expectations The existing target probe establishes the installed 7.1 compiler and the publisher contract forbids nonempty effective GOFLAGS. The caller supplies a build tag outside the supported tuple.
+ * @evidence contracts/testing.md#distinguishing-cases An ordinary 7.1 build and warm reuse succeed in the target probe. The cold publisher control uses the same project but rejects its publication. The separate publisher case owns actual successful sealing and pack transport.
  * @evidence contracts/testing.md#execution-ownership The installed compatibility runner calls this case with the already-verified 7.1 project and the packed platform helper. The case observes the selected CLI's joined status and its owned cache and publisher output directories.
  * @evidence contracts/e2e.md#necessary-boundary Only the installed CLI, target-selected Go build and actual cache helper can establish that the injected compiler tags survive into the publisher request and prevent publication.
  * @evidence contracts/e2e.md#shared-execution The precise 7.1 leaf and installed SDK are borrowed from the existing target verification. This adds a cold plugin build only because a binary cache hit bypasses publisher recording. Go objects remain eligible for normal reuse.
@@ -38,7 +39,7 @@ export function verifyInstalledPublisherRefusal(input: {
       CGO_ENABLED: "0",
       GOCACHEPROG: "",
       GOENV: "off",
-      GOFLAGS: "",
+      GOFLAGS: "-tags=publisher_probe",
       GOROOT: undefined,
       TTSC_BINARY: undefined,
       TTSC_CACHE_DIR: cache,

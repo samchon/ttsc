@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
+import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
 import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
@@ -160,6 +161,9 @@ export function loadProjectPlugins(options: {
 
   /** Resolve an owner's source registrations for one shared emit host. */
   workspaceOwner?: boolean;
+
+  /** A transform worker can run a lone check adapter in the source host. */
+  sourceTransform?: boolean;
 
   /**
    * Only a caller dispatching the linked adapter may omit its standalone
@@ -697,9 +701,7 @@ export namespace loadProjectPlugins {
     let overlayDirs: readonly string[];
     try {
       overlayDirs = SourcePluginWorkspace.withCompilerSource(
-        SourcePluginWorkspace.findTtscOverlayDirs(
-          CompilerTarget.ofEnv(effectiveEnv),
-        ),
+        SourcePluginWorkspace.findTtscOverlayDirs(),
         effectiveEnv,
       );
     } catch (error) {
@@ -878,7 +880,8 @@ export namespace loadProjectPlugins {
       (transformHosts.length === 0 && linkedContributors.length !== 0);
     const sharedCheck =
       !options.workspaceOwner &&
-      hasTransform &&
+      (hasTransform ||
+        (options.sourceTransform === true && transformHosts.length === 0)) &&
       checks.length === 1 &&
       checks[0]!.linkedCheckSource !== undefined &&
       records.every(
@@ -959,7 +962,7 @@ export namespace loadProjectPlugins {
     // a second executable host can select a genuinely different Go context.
     const admittedExecutables = new Set<string>();
     const utility =
-      transformHosts.length === 0 && linkedContributors.length !== 0
+      transformHosts.length === 0 && sharedLinkedContributors.length !== 0
         ? {
             source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
             label: "linked-plugin-host",
@@ -1195,7 +1198,7 @@ export namespace loadProjectPlugins {
         );
       }
       const fallbackDriverHost =
-        transformHosts.length === 0 && linkedContributors.length !== 0
+        transformHosts.length === 0 && sharedLinkedContributors.length !== 0
           ? link(sharedLinkedContributors)
           : undefined;
       const selectedTransformHost =
@@ -1206,7 +1209,9 @@ export namespace loadProjectPlugins {
       const selected = records.map((record) => {
         const describeRecord = describe(
           record,
-          record.kind === "linked" && fallbackDriverHost !== undefined,
+          (record.kind === "linked" ||
+            (record === sharedCheck && !hasTransform)) &&
+            fallbackDriverHost !== undefined,
         );
         const executable = () => {
           const binary =
@@ -1321,7 +1326,7 @@ export namespace loadProjectPlugins {
       discoveryInputsComplete: project.configInputsComplete === true,
       ...(identities === undefined ? {} : { identities }),
       nativePlugins,
-      compilerTarget: CompilerTarget.ofEnv(effectiveEnv),
+      compilerTarget: CompilerTarget.NEWEST,
       ...(options.workspaceOwner && transformHosts.length === 0
         ? {
             workspace: {
@@ -2130,12 +2135,7 @@ function loadCommonJsDescriptor(
   const bunConfig = path.join(dir, "bunfig.toml");
   // The runtime hooks recognize only this evaluator-owned output sibling.
   const shim = `${out}.cjs`;
-  const runtimeHookPreload = path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "launcher",
+  const runtimeHookPreload = packagedLauncherPath(
     "internal",
     "runtimeHookPreload.js",
   );
@@ -2913,14 +2913,7 @@ function withPluginLoaderEnv<T>(
   if (process.env.TTSC_NODE_BINARY === undefined && node !== undefined) {
     process.env.TTSC_NODE_BINARY = node;
   }
-  process.env.TTSC_TTSX_BINARY ??= path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "launcher",
-    "ttsx.js",
-  );
+  process.env.TTSC_TTSX_BINARY ??= packagedLauncherPath("ttsx.js");
   try {
     return run();
   } finally {

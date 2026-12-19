@@ -7,27 +7,15 @@ import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/i
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies `CompilerTarget.buildEnv` adds the `ttsc_compiler_batch` Go build
- * tag exactly when the compiler source declared in `TTSC_TSGO_SOURCE` contains
- * an `internal/batch` directory, while keeping caller `-tags`, the 7.1 target
- * tag, `ofEnv`, and `withoutTag` consistent.
+ * Verifies that a compiler batch hook adds only its own build tag.
  *
- * A declared compiler source may provide `internal/batch` to pace Go's
- * collector during one-shot batch compilations. When that directory is absent
- * or `TTSC_TSGO_SOURCE` is unset, `GOFLAGS` and cache keys must stay
- * untouched.
+ * 1. Distinguish absent sources, files and directories at internal/batch.
+ * 2. Merge the batch tag into caller and stored flags without mutation.
+ * 3. Remove the injected tag while preserving caller tags in cache inputs.
  *
- * 1. Check `buildEnv` without `TTSC_TSGO_SOURCE`, with a declared source lacking
- *    `internal/batch`, and with a regular file named `internal/batch`.
- * 2. Check `buildEnv` with a declared source holding an `internal/batch` directory
- *    across 7.0 and 7.1, caller `-tags`, stored `GOFLAGS`, and deduplication,
- *    and verify `ofEnv` reads back the compiler line.
- * 3. Verify `withoutTag` removes `ttsc_compiler_batch` alone and alongside
- *    `ttsc_typescript_7_1`, preserves lookalikes, and inverts `buildEnv`.
- *
- * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv, ofEnv and withoutTag over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and target line recovery.
+ * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv and withoutTag over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
  * @evidence contracts/testing.md#independent-expectations Expected GOFLAGS values, tag names (ttsc_compiler_batch and ttsc_typescript_7_1) and line results come directly from the compiler batch contract and Go's -tags=a,b flag syntax rather than the implementation under test.
- * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across 7.0, 7.1, caller tags, stored GOFLAGS, already-present tags and lookalike tags in withoutTag.
+ * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags and lookalike tags in withoutTag.
  * @evidence contracts/testing.md#execution-ownership A TypeScript unit test using temporary directories and a temporary GOENV file; Go runs only go env for stored GOFLAGS when needed, with no compilation or native host started.
  */
 export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): void {
@@ -54,36 +42,33 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
     { ...base, [variable]: withoutBatch },
     { ...base, [variable]: withFile },
   ]) {
-    assert.equal(CompilerTarget.buildEnv(env, "7.0", root), env);
-    const built71 = CompilerTarget.buildEnv(env, "7.1", root);
-    assert.equal(built71.GOFLAGS, "-tags=ttsc_typescript_7_1");
-    assert.equal(CompilerTarget.ofEnv(built71), "7.1");
+    assert.equal(CompilerTarget.buildEnv(env, "7.1", root), env);
   }
 
-  // Declared source with internal/batch adds ttsc_compiler_batch on both 7.0 and 7.1.
+  // Declared source with internal/batch adds ttsc_compiler_batch on 7.1.
   const declaredBase: NodeJS.ProcessEnv = { ...base, [variable]: withBatch };
   for (const [line, storedFlags, flags, expected] of [
-    ["7.0", undefined, undefined, "-tags=ttsc_compiler_batch"],
+    ["7.1", undefined, undefined, "-tags=ttsc_compiler_batch"],
     [
-      "7.0",
+      "7.1",
       undefined,
       "-mod=mod  -trimpath",
       "-mod=mod -trimpath -tags=ttsc_compiler_batch",
     ],
     [
-      "7.0",
+      "7.1",
       undefined,
       "-tags=netgo,osusergo -v",
       "-tags=netgo,osusergo,ttsc_compiler_batch -v",
     ],
     [
-      "7.0",
+      "7.1",
       undefined,
       "--tags=ttsc_compiler_batch",
       "--tags=ttsc_compiler_batch",
     ],
     [
-      "7.0",
+      "7.1",
       "-mod=mod -tags=netgo",
       undefined,
       "-mod=mod -tags=netgo,ttsc_compiler_batch",
@@ -91,40 +76,16 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
     [
       "7.1",
       undefined,
-      undefined,
-      "-tags=ttsc_typescript_7_1,ttsc_compiler_batch",
-    ],
-    [
-      "7.1",
-      undefined,
-      "-tags=netgo -v",
-      "-tags=netgo,ttsc_typescript_7_1,ttsc_compiler_batch -v",
-    ],
-    [
-      "7.1",
-      undefined,
-      "--tags=ttsc_typescript_7_1",
-      "--tags=ttsc_typescript_7_1,ttsc_compiler_batch",
-    ],
-    [
-      "7.1",
-      "-mod=mod -tags=netgo",
-      undefined,
-      "-mod=mod -tags=netgo,ttsc_typescript_7_1,ttsc_compiler_batch",
-    ],
-    [
-      "7.1",
-      undefined,
       "'-ldflags=-s  -w' \"--tags=old\" '-tags=netgo osusergo'",
-      "'-ldflags=-s  -w' \"--tags=old\" -tags=netgo,osusergo,ttsc_typescript_7_1,ttsc_compiler_batch",
+      "'-ldflags=-s  -w' \"--tags=old\" -tags=netgo,osusergo,ttsc_compiler_batch",
     ],
     [
-      "7.0",
+      "7.1",
       "'-tags=netgo osusergo'",
       undefined,
       "-tags=netgo,osusergo,ttsc_compiler_batch",
     ],
-    ["7.0", undefined, "-tags='netgo'", "-tags=netgo,ttsc_compiler_batch"],
+    ["7.1", undefined, "-tags='netgo'", "-tags=netgo,ttsc_compiler_batch"],
   ] as const) {
     if (storedFlags === undefined) fs.rmSync(stored, { force: true });
     else fs.writeFileSync(stored, `GOFLAGS=${storedFlags}\n`);
@@ -139,17 +100,19 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       `buildEnv(${line}, stored=${String(storedFlags)}, flags=${String(flags)})`,
     );
     assert.equal(input.GOFLAGS, flags, "buildEnv leaves its input unchanged");
-    assert.equal(CompilerTarget.ofEnv(built), line);
   }
   fs.rmSync(stored, { force: true });
 
   // withoutTag removes ttsc_compiler_batch alone and with ttsc_typescript_7_1, keeping lookalikes and caller flags.
   for (const [flags, expected] of [
     ["-tags=ttsc_compiler_batch", ""],
-    ["-tags=ttsc_typescript_7_1,ttsc_compiler_batch", ""],
+    [
+      "-tags=ttsc_typescript_7_1,ttsc_compiler_batch",
+      "-tags=ttsc_typescript_7_1",
+    ],
     [
       "-mod=mod -tags=netgo,ttsc_typescript_7_1,ttsc_compiler_batch -v",
-      "-mod=mod -tags=netgo -v",
+      "-mod=mod -tags=netgo,ttsc_typescript_7_1 -v",
     ],
     [
       "--tags=ttsc_compiler_batchx -trimpath",
@@ -157,7 +120,7 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
     ],
     [
       "'-ldflags=-s  -w' '-tags=netgo ttsc_typescript_7_1 ttsc_compiler_batch'",
-      "'-ldflags=-s  -w' -tags=netgo",
+      "'-ldflags=-s  -w' -tags=netgo,ttsc_typescript_7_1",
     ],
     ["-tags=old '-tags=ttsc_compiler_batch'", "-tags=old -tags="],
     ["'-tags=unclosed", "'-tags=unclosed"],
@@ -168,18 +131,10 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       `withoutTag(${flags})`,
     );
 
-  assert.equal(
-    CompilerTarget.ofEnv({ GOFLAGS: "'-tags=netgo ttsc_typescript_7_1'" }),
-    "7.1",
-  );
-  assert.equal(
-    CompilerTarget.ofEnv({ GOFLAGS: "-tags=ttsc_typescript_7_1 -tags=netgo" }),
-    "7.0",
-  );
   const malformed = { ...declaredBase, GOFLAGS: "'-tags=unclosed" };
   assert.equal(CompilerTarget.buildEnv(malformed, "7.1", root), malformed);
 
-  for (const line of ["7.0", "7.1"] as const)
+  for (const line of ["7.1"] as const)
     assert.equal(
       CompilerTarget.withoutTag(
         CompilerTarget.buildEnv(

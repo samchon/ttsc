@@ -34,7 +34,7 @@ export function test_watch_file_snapshot_seeds_every_admitted_key(): void {
       return {
         file,
         stamp: {
-          content: `${stat.mtimeNs}:${stat.size}`,
+          content: `${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}`,
           owner: `${stat.dev}:${stat.ino}`,
           fingerprint: crypto.createHash("sha256").update(bytes).digest("hex"),
         },

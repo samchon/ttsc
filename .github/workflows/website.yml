@@ -14,6 +14,11 @@ permissions:
 
 jobs:
   website:
+    # The playground compiles released typia into its WebAssembly compiler, and
+    # released typia cannot compile against the TypeScript 7.1.2 target until
+    # samchon/typia#2572 is released. Restore this job together with @ttsc/graph
+    # once that release lands; the deployed site stays as it is until then.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

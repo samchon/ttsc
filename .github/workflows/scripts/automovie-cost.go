@@ -51,7 +51,7 @@ func (p project) check(result *cycle, start time.Time) {
     return
   }
   start = time.Now()
-  lint, err := p.lint.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, program.FS, p.args)
+  lint, err := p.lint.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, program.FS, p.args, linthost.LoadedProgramHistory{Declarations: program.MovedDeclarations})
   if err != nil {
     panic(fmt.Errorf("%s: %w", p.config, err))
   }

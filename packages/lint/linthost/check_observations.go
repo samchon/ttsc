@@ -69,7 +69,7 @@ func (p *program) appendRuleConfigInputs(rules RuleResolver) {
     return
   }
   state := ruleConfigState(rules)
-  p.configInputs = append(p.configInputs, state.dependencies...)
+  p.configInputs = append(p.configInputs, currentConfigDirectories(state.dependencies)...)
   for _, tracked := range state.files {
     if !tracked {
       p.inputReader.Unavailable()
@@ -221,6 +221,45 @@ func (p *program) attachRulePredicates(observations map[string]transformInputObs
   return paths
 }
 
+// compilerObservations reports every filesystem predicate the compiler asked
+// while this Program was loaded and checked, keyed by the native absolute
+// spelling each path was first asked under, and whether that population is a
+// complete proof of the Program's inputs. It has the meaning and wire shape of
+// the ttsc driver's Program.CompilerObservations, which this standalone module
+// cannot import.
+//
+// The compiler reads the disk only through the observed filesystem, so a later
+// process that finds every predicate answering as before loads the same
+// Program. A host can then prove a stored check result without loading it.
+// Files embedded in the compiler binary are not filesystem inputs and are not
+// reported.
+//
+// complete is false without an observed Program, when any path's predicates
+// conflicted or failed, and when a content mapper declared dependencies or
+// failed to report them, because declarations are not observed reads. Rule
+// reads and lint configuration stay in their own host and graph witnesses.
+func (p *program) compilerObservations() (observations map[string]transformInputObservation, complete bool) {
+  if p == nil || p.tsProgram == nil || p.inputObserver == nil {
+    return nil, false
+  }
+  complete = true
+  if p.hosts != nil {
+    dependencies, err := p.hosts.Dependencies()
+    complete = len(dependencies) == 0 && err == nil
+  }
+  paths := p.inputObserver.observedPaths()
+  observations = make(map[string]transformInputObservation, len(paths))
+  for _, name := range paths {
+    observation, failure := p.inputObserver.predicateProof(name)
+    if failure != "" {
+      complete = false
+      continue
+    }
+    observations[name] = observation
+  }
+  return observations, complete
+}
+
 // writeCheckObservations publishes before the owning Program is released.
 // Absent Programs and withdrawn readers publish false, never invented true.
 // The invocation owns its temporary file through close/rename and reports
@@ -257,6 +296,15 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
     value := false
     unavailable = &value
   }
+  // Taken after the graph, so every predicate the projection asked is in it.
+  compiler, compilerComplete := p.compilerObservations()
+  var checkedFiles, lintedFiles *int
+  if p != nil && p.tsProgram != nil {
+    checked := p.checkedFiles
+    linted := p.lintedFiles
+    checkedFiles = &checked
+    lintedFiles = &linted
+  }
   data, err := json.Marshal(struct {
     Graph                *lintCheckGraph    `json:"graph,omitempty"`
     WorkspaceConfigs     []string           `json:"workspaceConfigs,omitempty"`
@@ -267,7 +315,13 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
     HostInputRealpaths   map[string]*string `json:"hostInputRealpaths"`
     ObservationsComplete *bool              `json:"observationsComplete,omitempty"`
     EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
-  }{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs()})
+    // CompilerObservations is every filesystem predicate the compiler asked
+    // for this Program. It is proof only while CompilerObservationsComplete.
+    CompilerObservations         map[string]transformInputObservation `json:"compilerObservations,omitempty"`
+    CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete,omitempty"`
+    CheckedFiles                 *int                                 `json:"checkedFiles,omitempty"`
+    LintedFiles                  *int                                 `json:"lintedFiles,omitempty"`
+  }{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs(), compiler, compilerComplete, checkedFiles, lintedFiles})
   if err != nil {
     return err
   }

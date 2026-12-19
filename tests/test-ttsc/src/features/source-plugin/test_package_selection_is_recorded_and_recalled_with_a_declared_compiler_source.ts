@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
-import { CompilerTarget } from "../../../../../packages/ttsc/src/plugin/internal/source/CompilerTarget";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
@@ -34,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    selection and recalls it after corruption.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls NativeSourcePackages.ownPackages with a real record store and the selected Go toolchain, asserting returned package records and on-disk selection answer files.
- * @evidence contracts/testing.md#independent-expectations The authored package main, the Go module path github.com/microsoft/typescript-go and the literal corrupted names are independent oracles; neither is read back from the functions under test.
+ * @evidence contracts/testing.md#independent-expectations The authored package main, the Go module path github.com/microsoft/TypeScript/tsc and the literal corrupted names are independent oracles; neither is read back from the functions under test.
  * @evidence contracts/testing.md#distinguishing-cases Declared compiler source recorded and recalled (standalone and with load-provided readings.overlays), edited declared source forcing fresh Go observation, and undeclared control recording and recalling a separate answer.
  * @evidence contracts/testing.md#execution-ownership A unit test that owns a temporary plugin module, declared compiler module and private cache and calls NativeSourcePackages directly; real go list metadata runs, no plugin binary is built and no product host starts.
  */
@@ -52,7 +51,7 @@ export function test_package_selection_is_recorded_and_recalled_with_a_declared_
   write(path.join(plugin, "main.go"), "package main\n\nfunc main() {}\n");
   write(
     path.join(compiler, "go.mod"),
-    "module github.com/microsoft/typescript-go\n\ngo 1.24\n",
+    "module github.com/microsoft/TypeScript/tsc\n\ngo 1.24\n",
   );
   const revision = path.join(compiler, "revision", "revision.go");
   write(revision, 'package revision\n\nconst Name = "declared-one"\n');
@@ -67,8 +66,7 @@ export function test_package_selection_is_recorded_and_recalled_with_a_declared_
   const cache = path.join(root, "cache");
   const answers = path.join(cache, SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME);
   const baseEnv = SidecarEnvironment.merge(process.env);
-  // Pin the 7.0 target and prevent ambient GOFLAGS (such as -mod=mod) from
-  // conflicting with Go workspace mode or switching the target to 7.1.
+  // Keep ambient module flags from overriding workspace mode.
   SidecarEnvironment.write(baseEnv, "GOFLAGS", "");
   SidecarEnvironment.write(
     baseEnv,
@@ -139,9 +137,7 @@ export function test_package_selection_is_recorded_and_recalled_with_a_declared_
     "unchanged declared compiler source recalls the recorded selection",
   );
   const loadOverlays = SourcePluginWorkspace.withCompilerSource(
-    SourcePluginWorkspace.findTtscOverlayDirs(
-      CompilerTarget.ofEnv(declaredEnv),
-    ),
+    SourcePluginWorkspace.findTtscOverlayDirs(),
     declaredEnv,
   );
   assert.equal(

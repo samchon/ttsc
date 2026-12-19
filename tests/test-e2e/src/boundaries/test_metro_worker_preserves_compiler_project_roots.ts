@@ -4,6 +4,7 @@ import {
   TestUnpluginRuntime,
 } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -193,7 +194,16 @@ export async function test_metro_worker_preserves_compiler_project_roots(): Prom
                 if (view.relativeKey === undefined)
                   assert.ok(path.isAbsolute(key));
                 else assert.equal(key, view.relativeKey);
-                assert.match(text, /["']A:PLUGIN:z["']/);
+                assert.equal(typeof text, "string");
+                assert.match(text as string, /^[a-f0-9]{64}$/);
+                const payload = fs.readFileSync(
+                  path.join(session, "payloads", text as string),
+                );
+                assert.equal(
+                  crypto.createHash("sha256").update(payload).digest("hex"),
+                  text,
+                );
+                assert.match(payload.toString("utf8"), /["']A:PLUGIN:z["']/);
                 assert.ok(Object.hasOwn(result.sourceMaps ?? {}, key));
                 const identity = file.slice(0, file.indexOf("-"));
                 assert.equal(

@@ -86,7 +86,7 @@ npx ttsc fix      # apply every fixable lint violation + format edits, then re-c
 npx ttsc format   # format edits only, never changes behavior
 ```
 
-In the editor, the [VS Code extension](/docs/setup/vscode) surfaces the same diagnostics live and formats on save with this same `format` block.
+In the editor, the [VS Code extension](/docs/setup/vscode) reports diagnostics for the open file, including text you have not saved, and Fix All returns an edit for the editor to apply. Format on save uses this same `format` block.
 
 ## Next
 

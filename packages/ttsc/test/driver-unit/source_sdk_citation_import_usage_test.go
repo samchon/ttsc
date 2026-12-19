@@ -54,7 +54,10 @@ func TestSourceSDKCitationImportUsage(t *testing.T) {
       if parsed == nil || len(parsed.Errors) != 0 {
         t.Fatalf("config parse failed: %#v", parsed)
       }
-      program := shimcompiler.NewProgram(shimcompiler.ProgramOptions{Config: parsed, SingleThreaded: core.TSTrue, Host: host, UseSourceOfProjectReference: true})
+      program, programErr := shimcompiler.NewProgram(context.Background(), shimcompiler.ProgramOptions{Config: parsed, SingleThreaded: core.TSTrue, Host: host, UseSourceOfProjectReference: true})
+      if programErr != nil {
+        t.Fatal(programErr)
+      }
       if program == nil {
         t.Fatal("NewProgram returned nil")
       }

@@ -167,6 +167,13 @@ func loadPrismaInventories(
   // Neither a memo hit nor a later disk hash proves those producer inputs.
   config.inputs.Unavailable()
   digest := prismaContentDigest(root, set.Sources, config.inputs)
+  // Two paths of one file count once, and a path can turn into a link to
+  // another while its text stays.
+  for _, spellings := range set.Spellings {
+    if len(spellings) != 1 {
+      config.inputs.unrepeatable()
+    }
+  }
   trace := newEvidenceBridgeTrace("prisma")
   if trace != nil {
     trace.nativeLookup = true
@@ -176,6 +183,9 @@ func loadPrismaInventories(
     })
   }
   if outcome, hit := prismaSchemas.lookup(digest); hit {
+    if outcome.Rejected && len(set.Sources) != 1 {
+      config.inputs.unrepeatable()
+    }
     if trace != nil {
       trace.record("bridge-cache-hit", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
     }
@@ -190,12 +200,14 @@ func loadPrismaInventories(
   }
   result, err := normalizePrismaSet(root, set.Sources, trace)
   if err != nil {
+    config.inputs.unrepeatable()
     message := "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
     return inventories, problems.add(severity, failPrismaSet(inventories, set, message))
   }
 
   outcome, problem := prismaOutcomeOf(result)
   if problem != "" {
+    config.inputs.unrepeatable()
     return inventories, problems.add(severity, failPrismaSet(inventories, set, problem))
   }
   problems = append(
@@ -203,6 +215,9 @@ func loadPrismaInventories(
     prismaUnitsFromOutcome(root, set, inventories, outcome, config)...,
   )
   rememberPrismaSchema(outcome.digest, outcome)
+  if outcome.digest != digest || outcome.Rejected && len(set.Sources) != 1 {
+    config.inputs.unrepeatable()
+  }
   return inventories, problems
 }
 

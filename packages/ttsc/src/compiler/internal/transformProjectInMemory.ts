@@ -18,6 +18,7 @@ import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscPa
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { CompilationSnapshot } from "./CompilationSnapshot";
 import { ResidentTransformChannel } from "./ResidentTransformChannel";
+import type { ResidentTransformDelta } from "./ResidentTransformDelta";
 import { NativePluginArguments } from "./build/NativePluginArguments";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
@@ -27,6 +28,7 @@ import { graphManifestProjections } from "./input/graphManifestProjections";
 import { mergeHostInputs } from "./mergeHostInputs";
 import { outputText } from "./outputText";
 import { packageRootDir } from "./packageRootDir";
+import { packagedLauncherPath } from "./packagedLauncherPath";
 import { parseNativeTransformOutput } from "./parseNativeTransformOutput";
 import { createNativeProjectContextArgs } from "./project/createNativeProjectContextArgs";
 import { resolveBinary } from "./resolveBinary";
@@ -46,9 +48,10 @@ import { spawnNative } from "./spawnNative";
 /**
  * Transform a project and capture TypeScript source output in memory.
  *
- * When no plugins are configured the native path spawns the native ttsc
- * compiler host (`cmd/ttsc api-transform`) which returns a JSON map of
- * transformed TypeScript sources. When plugins are present:
+ * Without plugins the native compiler returns the original TypeScript sources.
+ * Transform workers can reuse its resident Program. Direct calls and
+ * unavailable hosts use the same source response through `api-transform`. With
+ * plugins:
  *
  * 1. Check-stage plugins run first and stop on a nonzero accumulated status. A
  *    linked check instead runs on the transform host's Program before the
@@ -146,6 +149,8 @@ export function transformProjectInMemory(
 
   /** Sources the producer identifies as unsuitable for stable reuse. */
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const loaded = loadProjectPlugins({
@@ -161,6 +166,7 @@ export function transformProjectInMemory(
     env: inheritedSidecarEnv(options.env, options.binary),
     pluginConfigDir: options.pluginConfigDir,
     projectRoot: options.projectRoot,
+    sourceTransform: resident !== undefined,
     skipStandaloneCheck: (plugins) =>
       selectLinkedTransformCheck(plugins) !== undefined,
     tsconfig: options.tsconfig,
@@ -203,7 +209,13 @@ function transformWithSnapshot(
     };
   }
   const { nativeHostInputs, compilerLine, ...transformed } =
-    transformProjectWithNativeHost(options, loaded.project, loaded);
+    transformProjectWithNativeHost(
+      options,
+      loaded.project,
+      resident,
+      loaded.identities,
+      loaded,
+    );
   return {
     ...transformed,
     // The built-in host runs no plugin code in its Program, so the compiler
@@ -256,6 +268,8 @@ function discoveryManifestProjections(
 function transformProjectWithNativeHost(
   options: ITtscCompilerContext,
   project: ITtscParsedProjectConfig,
+  resident: ResidentTransformChannel.IEnd | undefined,
+  identities: PluginContentIdentities.Store | undefined,
   baseline?: {
     hostInputHashes: Readonly<Record<string, string | null>>;
     hostInputRealpaths: Readonly<Record<string, string | null>>;
@@ -284,6 +298,8 @@ function transformProjectWithNativeHost(
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   typescript: Record<string, string>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   // Capture the project inputs before the native host observes them. Pairing a
   // post-build hash with an earlier result can bless a torn generation when a
@@ -324,16 +340,32 @@ function transformProjectWithNativeHost(
     line,
     packageRoot: packageRootDir(),
   });
-  const res = spawnNative(
-    binary,
-    ["api-transform", "--cwd", project.root, "--tsconfig", project.path],
-    {
+  const args = ["--cwd", project.root, "--tsconfig", project.path];
+  const environment = SidecarEnvironment.merge(env, { [BATCH_ENV]: "1" });
+  // A custom compiler need not implement the resident source protocol.
+  const answer =
+    resident === undefined ||
+    SourcePluginWorkspace.compilerSourceDeclaration(env) !== undefined
+      ? undefined
+      : ResidentTransformChannel.call(
+          resident,
+          {
+            binary,
+            args,
+            cwd: project.root,
+            env: environment,
+            publishSnapshot: false,
+          },
+          identities,
+        );
+  const res =
+    answer ??
+    spawnNative(binary, ["api-transform", ...args], {
       additionalProjectRoots: [path.dirname(project.path)],
       cwd: project.root,
-      env: SidecarEnvironment.merge(env, { [BATCH_ENV]: "1" }),
-    },
-  );
-  if (res.error) {
+      env: CompilationSnapshot.lastStage(environment),
+    });
+  if ("error" in res && res.error) {
     throw new Error(
       `ttsc: failed to spawn native compiler host ${binary}: ${res.error.message}`,
     );
@@ -401,6 +433,8 @@ function transformProjectWithPlugins(
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   typescript: Record<string, string>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   const { project } = loaded;
   const { checks, executable, multipleExecutables, transformers } =
@@ -465,8 +499,13 @@ function transformProjectWithPlugins(
       typescript: {},
     };
   }
-  if (transformers.length === 0) {
-    const transformed = transformProjectWithNativeHost(options, project);
+  if (transformers.length === 0 && linkedCheck === undefined) {
+    const transformed = transformProjectWithNativeHost(
+      options,
+      project,
+      resident,
+      loaded.identities,
+    );
     const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
       checkProof,
       transformed,
@@ -502,7 +541,7 @@ function transformProjectWithPlugins(
   }
   if (multipleExecutables)
     assertSharedHostCompatibility(transformers, "source-to-source");
-  const plugin = executable ?? transformers[0]!;
+  const plugin = executable ?? transformers[0] ?? linkedCheck!;
   const transformOptions =
     linkedCheck === undefined
       ? options
@@ -527,7 +566,16 @@ function transformProjectWithPlugins(
   );
   const res = runNativeTransform(
     plugin,
-    createNativeArgs("transform", project, manifest.argv, plugin, configOrigin),
+    [
+      ...createNativeArgs(
+        "transform",
+        project,
+        manifest.argv,
+        plugin,
+        configOrigin,
+      ),
+      ...(transformers.length === 0 ? ["--source-only", "--noEmit"] : []),
+    ],
     project,
     nativePluginEnv(
       transformOptions,
@@ -627,6 +675,9 @@ function runNativeTransform(
         linkedProjects:
           plugin.kind === "linked" &&
           plugin.capabilities.residentTransformProjects === true,
+        // The transform is the last stage. It reports the snapshot identifier
+        // and does not write the document (samchon/ttsc#2165).
+        publishSnapshot: false,
       },
       identities,
     );
@@ -635,7 +686,8 @@ function runNativeTransform(
   return spawnNative(plugin.binary, args, {
     additionalProjectRoots: [path.dirname(project.path)],
     cwd: project.root,
-    env,
+    // The transform is the last stage (samchon/ttsc#2165).
+    env: CompilationSnapshot.lastStage(env),
   });
 }
 
@@ -707,12 +759,16 @@ function envelopeSideChannels(output: {
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 }): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
+  /** Present when the transform lists only differences from a held answer. */
+  delta?: ResidentTransformDelta;
 } {
   return {
     ...(output.dependencies === undefined
@@ -726,6 +782,7 @@ function envelopeSideChannels(output: {
       ? {}
       : { sourceMaps: output.sourceMaps }),
     ...(output.volatile === undefined ? {} : { volatile: output.volatile }),
+    ...(output.delta === undefined ? {} : { delta: output.delta }),
   };
 }
 
@@ -863,8 +920,7 @@ function nativePluginEnv(
         ? {}
         : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
       TTSC_TTSX_BINARY:
-        process.env.TTSC_TTSX_BINARY ??
-        path.join(__dirname, "..", "..", "launcher", "ttsx.js"),
+        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
     },
     options.env,
     { TTSC_TSGO_BINARY: tsgoBinary },
@@ -953,8 +1009,7 @@ function partitionNativePlugins(
 function selectLinkedTransformCheck(
   nativePlugins: readonly ITtscLoadedNativePlugin[],
 ): ITtscLoadedNativePlugin | undefined {
-  const { checks, executable, transformers } =
-    partitionNativePlugins(nativePlugins);
-  if (transformers.length === 0 || executable !== undefined) return undefined;
+  const { checks, executable } = partitionNativePlugins(nativePlugins);
+  if (executable !== undefined) return undefined;
   return checks.find((plugin) => plugin.linkedCheck);
 }

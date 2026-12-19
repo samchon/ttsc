@@ -85,6 +85,16 @@ export function appendBuildOutput(
     right.observationsComplete === false
       ? { observationsComplete: false as const }
       : {}),
+    ...(left.checkedFiles !== undefined || right.checkedFiles !== undefined
+      ? {
+          checkedFiles: (left.checkedFiles ?? 0) + (right.checkedFiles ?? 0),
+        }
+      : {}),
+    ...(left.lintedFiles !== undefined || right.lintedFiles !== undefined
+      ? {
+          lintedFiles: (left.lintedFiles ?? 0) + (right.lintedFiles ?? 0),
+        }
+      : {}),
     status: right.status !== 0 ? right.status : left.status,
     stdout: left.stdout + right.stdout,
     stderr: left.stderr + right.stderr,

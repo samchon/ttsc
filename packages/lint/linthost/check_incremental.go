@@ -1,0 +1,509 @@
+package linthost
+
+import (
+  "context"
+  "crypto/sha256"
+  "encoding/hex"
+  "encoding/json"
+  "os"
+  "path/filepath"
+  "slices"
+  "sort"
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
+)
+
+const lintIncrementalStateFormat = 1
+
+type persistedLintState struct {
+  Format     int                          `json:"format"`
+  ConfigHash string                       `json:"configHash"`
+  Files      map[string]persistedFileLint `json:"files"`
+}
+
+type persistedFileLint struct {
+  FileVersion           string                    `json:"fileVersion"`
+  ResolvedReferences    []string                  `json:"resolvedReferences,omitempty"`
+  MissingReference      bool                      `json:"missingReference,omitempty"`
+  Ignored               bool                      `json:"ignored,omitempty"`
+  AstFindings           []persistedFinding        `json:"astFindings,omitempty"`
+  TypeFindings          []persistedFinding        `json:"typeFindings,omitempty"`
+  TypeFindingsValid     bool                      `json:"typeFindingsValid,omitempty"`
+  HasTypeRules          bool                      `json:"hasTypeRules,omitempty"`
+  HasObservedRules      bool                      `json:"hasObservedRules,omitempty"`
+  HasUncacheableRules   bool                      `json:"hasUncacheableRules,omitempty"`
+  ObservedFindings      []persistedFinding        `json:"observedFindings,omitempty"`
+  ObservedTargets       []persistedObservedTarget `json:"observedTargets,omitempty"`
+  ObservedUnwatched     bool                      `json:"observedUnwatched,omitempty"`
+  UnknownDirectiveRules []string                  `json:"unknownDirectiveRules,omitempty"`
+}
+
+type persistedObservedTarget struct {
+  Query string `json:"query"`
+  Path  string `json:"path,omitempty"`
+  OK    bool   `json:"ok,omitempty"`
+}
+
+type persistedFinding struct {
+  Rule               string                          `json:"rule"`
+  Severity           Severity                        `json:"severity"`
+  Pos                int                             `json:"pos"`
+  End                int                             `json:"end"`
+  Message            string                          `json:"message"`
+  IsFormat           bool                            `json:"isFormat,omitempty"`
+  Tags               []publicrule.DiagnosticTag      `json:"tags,omitempty"`
+  RelatedInformation []publicrule.RelatedInformation `json:"relatedInformation,omitempty"`
+  Fix                []TextEdit                      `json:"fix,omitempty"`
+  Suggestions        []Suggestion                    `json:"suggestions,omitempty"`
+}
+
+type incrementalCheckSession struct {
+  dir              string
+  logicalBuildInfo string
+  prog             *program
+  engine           *Engine
+  configHash       string
+  canPersistLint   bool
+  fileVersions     map[shimtspath.PathKey]string
+  fileRefs         map[shimtspath.PathKey]resolvedRefSnapshot
+}
+
+type resolvedRefSnapshot struct {
+  keys    []string
+  missing bool
+}
+
+// prepareIncrementalCheck seeds a one-shot check invocation with persisted
+// TypeScript build information and per-file lint state from opts.checkIncrementalDir.
+// Reading from the private directory bypasses the compiler's observed host VFS so
+// transient incremental artifacts never enter check observations.
+func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleResolver, engine *Engine) *incrementalCheckSession {
+  if opts == nil || opts.checkIncrementalDir == "" || prog == nil || prog.tsProgram == nil {
+    return nil
+  }
+  logicalBuildInfo := filepath.Join(opts.cwd, ".ttsc-lint-check.tsbuildinfo")
+  buildInfoPath := filepath.Join(opts.checkIncrementalDir, "check.tsbuildinfo")
+  buildInfoBytes, _ := os.ReadFile(buildInfoPath)
+  loadedBuildInfo := prog.incremental.LoadBuildInfo(prog.parsed, prog.tsProgram.Host(), logicalBuildInfo, buildInfoBytes)
+  prog.retainIncremental = true
+
+  configHash, configStable := lintIncrementalConfigHash(opts, prog, rules, engine)
+  session := &incrementalCheckSession{
+    dir:              opts.checkIncrementalDir,
+    logicalBuildInfo: logicalBuildInfo,
+    prog:             prog,
+    engine:           engine,
+    configHash:       configHash,
+    canPersistLint:   configStable,
+    fileVersions:     map[shimtspath.PathKey]string{},
+    fileRefs:         map[shimtspath.PathKey]resolvedRefSnapshot{},
+  }
+  if !configStable {
+    return session
+  }
+
+  prog.fileCache = &residentFileLintCache{}
+  prog.fileCache.prepare(engine, opts.cwd)
+  if prog.importTargets == nil {
+    prog.importTargets = newImportTargets()
+  }
+
+  // Record every non-bundled source's text hash and resolved references once.
+  for _, sf := range prog.tsProgram.SourceFiles() {
+    if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
+      continue
+    }
+    key := sf.PathKey()
+    sum := sha256.Sum256([]byte(sf.Text()))
+    session.fileVersions[key] = hex.EncodeToString(sum[:])
+    session.fileRefs[key] = snapshotResolvedReferences(prog.tsProgram, sf)
+  }
+
+  if !loadedBuildInfo {
+    return session
+  }
+
+  statePath := filepath.Join(opts.checkIncrementalDir, "lint-state.json")
+  rawState, err := os.ReadFile(statePath)
+  if err != nil || len(rawState) == 0 {
+    return session
+  }
+  var persisted persistedLintState
+  if err := json.Unmarshal(rawState, &persisted); err != nil {
+    return session
+  }
+  if persisted.Format != lintIncrementalStateFormat || persisted.ConfigHash != configHash || persisted.Files == nil {
+    return session
+  }
+
+  // Pre-populate the file cache for unchanged source files.
+  changedOrNew := map[*shimast.SourceFile]struct{}{}
+  for _, sf := range prog.tsProgram.SourceFiles() {
+    if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
+      continue
+    }
+    key := sf.PathKey()
+    saved, ok := persisted.Files[string(key)]
+    if !ok || saved.FileVersion != session.fileVersions[key] {
+      changedOrNew[sf] = struct{}{}
+      continue
+    }
+    refs := session.fileRefs[key]
+    if saved.MissingReference || refs.missing || !slices.Equal(saved.ResolvedReferences, refs.keys) {
+      changedOrNew[sf] = struct{}{}
+    }
+    entry := cachedFileLint{
+      ignored:             saved.Ignored,
+      astFindings:         hydrateFindings(sf, saved.AstFindings),
+      typeFindings:        hydrateFindings(sf, saved.TypeFindings),
+      typeFindingsValid:   saved.TypeFindingsValid,
+      hasTypeRules:        saved.HasTypeRules,
+      hasObservedRules:    saved.HasObservedRules,
+      hasUncacheableRules: saved.HasUncacheableRules,
+      observedUnwatched:   saved.ObservedUnwatched,
+    }
+    if len(saved.UnknownDirectiveRules) > 0 {
+      entry.directives = &lintInlineDirectives{
+        records:     []lintDirectiveRecord{{ruleList: slices.Clone(saved.UnknownDirectiveRules)}},
+        summaryOnly: true,
+      }
+    } else {
+      entry.directives = &lintInlineDirectives{summaryOnly: true}
+    }
+    if saved.HasObservedRules && !saved.ObservedUnwatched {
+      allMatch := true
+      targets := make([]*importTarget, 0, len(saved.ObservedTargets))
+      for _, savedTarget := range saved.ObservedTargets {
+        if savedTarget.Query == "" {
+          allMatch = false
+          break
+        }
+        resolved := prog.importTargets.resolve(savedTarget.Query)
+        if resolved.ok != savedTarget.OK || resolved.path != savedTarget.Path {
+          allMatch = false
+          break
+        }
+        targets = append(targets, resolved)
+      }
+      if allMatch {
+        entry.observedFindings = hydrateFindings(sf, saved.ObservedFindings)
+        entry.observedTargets = targets
+        entry.observedIndex = prog.importTargets
+        entry.observedVersion = prog.importTargets.version
+        entry.observedTypesValid = true
+      }
+    }
+    prog.fileCache.store(sf, entry)
+  }
+
+  // Affected files are computed lazily after programDiagnostics settles the
+  // upstream incremental comparison.
+  prog.affectedFn = func() affectedFileSet {
+    if prog.incremental.CheckedWholeProgram() {
+      return allFilesAffected()
+    }
+    affected := make(map[*shimast.SourceFile]struct{}, len(changedOrNew)+len(prog.incremental.CheckedPaths()))
+    for sf := range changedOrNew {
+      affected[sf] = struct{}{}
+    }
+    for _, key := range prog.incremental.CheckedPaths() {
+      if sf := prog.tsProgram.GetSourceFileByPath(key); sf != nil {
+        affected[sf] = struct{}{}
+      }
+    }
+    return affectedFileSet{files: affected}
+  }
+  return session
+}
+
+// finish atomically persists updated build information and per-file lint state
+// into the caller-owned private incremental directory. Errors are ignored so
+// incremental-cache IO cannot alter check diagnostics or exit status.
+func (s *incrementalCheckSession) finish() {
+  if s == nil || s.prog == nil || s.prog.tsProgram == nil {
+    return
+  }
+  if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 {
+    _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data)
+  }
+  if !s.canPersistLint || s.prog.fileCache == nil {
+    return
+  }
+  if s.prog.inputReader != nil {
+    s.prog.inputReader.mu.Lock()
+    incomplete := s.prog.inputReader.incomplete
+    s.prog.inputReader.mu.Unlock()
+    if incomplete {
+      return
+    }
+  }
+  state := persistedLintState{
+    Format:     lintIncrementalStateFormat,
+    ConfigHash: s.configHash,
+    Files:      make(map[string]persistedFileLint, len(s.fileVersions)),
+  }
+  for _, sf := range s.prog.tsProgram.SourceFiles() {
+    if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
+      continue
+    }
+    entry, ok := s.prog.fileCache.lookup(sf)
+    if !ok {
+      continue
+    }
+    key := sf.PathKey()
+    refs := s.fileRefs[key]
+    saved := persistedFileLint{
+      FileVersion:           s.fileVersions[key],
+      ResolvedReferences:    refs.keys,
+      MissingReference:      refs.missing,
+      Ignored:               entry.ignored,
+      AstFindings:           dehydrateFindings(entry.astFindings),
+      TypeFindings:          dehydrateFindings(entry.typeFindings),
+      TypeFindingsValid:     entry.typeFindingsValid,
+      HasTypeRules:          entry.hasTypeRules,
+      HasObservedRules:      entry.hasObservedRules,
+      HasUncacheableRules:   entry.hasUncacheableRules,
+      ObservedUnwatched:     entry.observedUnwatched,
+      UnknownDirectiveRules: extractUnknownDirectiveRules(entry.directives),
+    }
+    if entry.hasObservedRules && !entry.observedUnwatched {
+      saved.ObservedFindings = dehydrateFindings(entry.observedFindings)
+      if len(entry.observedTargets) > 0 {
+        targets := make([]persistedObservedTarget, 0, len(entry.observedTargets))
+        validTargets := true
+        for _, target := range entry.observedTargets {
+          if target == nil || target.query == "" {
+            validTargets = false
+            break
+          }
+          targets = append(targets, persistedObservedTarget{
+            Query: target.query,
+            Path:  target.path,
+            OK:    target.ok,
+          })
+        }
+        if validTargets {
+          saved.ObservedTargets = targets
+        } else {
+          saved.ObservedUnwatched = true
+          saved.ObservedFindings = nil
+        }
+      }
+    }
+    state.Files[string(key)] = saved
+  }
+  if encoded, err := json.Marshal(state); err == nil {
+    _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "lint-state.json"), encoded)
+  }
+}
+
+func snapshotResolvedReferences(program *shimcompiler.Program, file *shimast.SourceFile) resolvedRefSnapshot {
+  refs, missing := shimcompiler.GetResolvedReferences(program, file)
+  if len(refs) == 0 {
+    return resolvedRefSnapshot{missing: missing}
+  }
+  seen := make(map[string]struct{}, len(refs))
+  keys := make([]string, 0, len(refs))
+  for _, ref := range refs {
+    if ref == nil {
+      continue
+    }
+    k := string(ref.PathKey())
+    if _, ok := seen[k]; !ok {
+      seen[k] = struct{}{}
+      keys = append(keys, k)
+    }
+  }
+  sort.Strings(keys)
+  return resolvedRefSnapshot{keys: keys, missing: missing}
+}
+
+func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleResolver, engine *Engine) (string, bool) {
+  state := ruleConfigState(rules)
+  for _, tracked := range state.files {
+    if !tracked {
+      return "", false
+    }
+  }
+  deps := slices.Clone(state.dependencies)
+  for _, dep := range deps {
+    if !dep.IdentityStable {
+      return "", false
+    }
+  }
+  sort.Slice(deps, func(i, j int) bool {
+    if deps[i].Path != deps[j].Path {
+      return deps[i].Path < deps[j].Path
+    }
+    if deps[i].Kind != deps[j].Kind {
+      return deps[i].Kind < deps[j].Kind
+    }
+    return deps[i].Scope < deps[j].Scope
+  })
+
+  type ruleKey struct {
+    Name  string     `json:"name"`
+    Scope ruleScopes `json:"scope"`
+    Order int32      `json:"order"`
+  }
+  activeRules := make([]ruleKey, 0, len(engine.allRules))
+  for _, r := range engine.allRules {
+    activeRules = append(activeRules, ruleKey{Name: r.name, Scope: r.scope, Order: r.order})
+  }
+
+  var compilerOpts *shimcore.CompilerOptions
+  if prog.parsed != nil && prog.parsed.CompilerOptions() != nil {
+    compilerOpts = prog.parsed.CompilerOptions().Clone()
+    compilerOpts.Incremental = shimcore.TSUnknown
+    compilerOpts.TsBuildInfoFile = ""
+    compilerOpts.NoEmit = shimcore.TSUnknown
+    // Output locations decide where emitted files go, not what a rule reads.
+    // A runtime build gives each run its own private output directory.
+    compilerOpts.OutDir = ""
+    compilerOpts.DeclarationDir = ""
+  }
+
+  payload, err := json.Marshal(struct {
+    Version                 string                        `json:"version"`
+    Cwd                     string                        `json:"cwd"`
+    Tsconfig                string                        `json:"tsconfig"`
+    WorkspaceProjects       bool                          `json:"workspaceProjects"`
+    ProjectIdentity         publicrule.ProjectIdentity    `json:"projectIdentity"`
+    PluginsJSON             string                        `json:"pluginsJSON"`
+    Dependencies            []configDependencyFingerprint `json:"dependencies"`
+    Environment             map[string]*string            `json:"environment"`
+    ActiveRules             []ruleKey                     `json:"activeRules"`
+    Enabled                 map[string]Severity           `json:"enabled"`
+    Unknown                 []string                      `json:"unknown"`
+    ProjectSettings         map[string]ProjectRuleSetting `json:"projectSettings"`
+    HasContributorFileRules bool                          `json:"hasContributorFileRules"`
+    HasActiveProjectRules   bool                          `json:"hasActiveProjectRules"`
+    CompilerOptions         *shimcore.CompilerOptions     `json:"compilerOptions"`
+  }{
+    Version:                 "ttsc-lint-incremental-v1",
+    Cwd:                     opts.cwd,
+    Tsconfig:                opts.tsconfig,
+    WorkspaceProjects:       opts.workspaceProjects,
+    ProjectIdentity:         opts.projectIdentity,
+    PluginsJSON:             opts.pluginsJSON,
+    Dependencies:            deps,
+    Environment:             lintEnvironmentInputs(),
+    ActiveRules:             activeRules,
+    Enabled:                 engine.enabled,
+    Unknown:                 engine.unknown,
+    ProjectSettings:         engine.projectSettings,
+    HasContributorFileRules: engine.hasContributorFileRules,
+    HasActiveProjectRules:   engine.hasActiveProjectRules,
+    CompilerOptions:         compilerOpts,
+  })
+  if err != nil {
+    return "", false
+  }
+  sum := sha256.Sum256(payload)
+  return hex.EncodeToString(sum[:]), true
+}
+
+func dehydrateFindings(in []*Finding) []persistedFinding {
+  if len(in) == 0 {
+    return nil
+  }
+  out := make([]persistedFinding, 0, len(in))
+  for _, f := range in {
+    if f == nil || f.engineFailure {
+      continue
+    }
+    out = append(out, persistedFinding{
+      Rule:               f.Rule,
+      Severity:           f.Severity,
+      Pos:                f.Pos,
+      End:                f.End,
+      Message:            f.Message,
+      IsFormat:           f.IsFormat,
+      Tags:               slices.Clone(f.Tags),
+      RelatedInformation: slices.Clone(f.RelatedInformation),
+      Fix:                slices.Clone(f.Fix),
+      Suggestions:        slices.Clone(f.Suggestions),
+    })
+  }
+  return out
+}
+
+func hydrateFindings(file *shimast.SourceFile, in []persistedFinding) []*Finding {
+  if len(in) == 0 {
+    return nil
+  }
+  out := make([]*Finding, 0, len(in))
+  for _, f := range in {
+    out = append(out, &Finding{
+      Rule:               f.Rule,
+      Severity:           f.Severity,
+      File:               file,
+      Pos:                f.Pos,
+      End:                f.End,
+      Message:            f.Message,
+      IsFormat:           f.IsFormat,
+      Tags:               slices.Clone(f.Tags),
+      RelatedInformation: slices.Clone(f.RelatedInformation),
+      Fix:                slices.Clone(f.Fix),
+      Suggestions:        slices.Clone(f.Suggestions),
+    })
+  }
+  return out
+}
+
+func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
+  if directives == nil || len(directives.records) == 0 {
+    return nil
+  }
+  seen := map[string]struct{}{}
+  var out []string
+  for _, rec := range directives.records {
+    for _, raw := range rec.ruleList {
+      name := normalizeDirectiveRuleName(raw)
+      if name == "" {
+        continue
+      }
+      if _, ok := registered.rules[name]; ok {
+        continue
+      }
+      if _, ok := seen[name]; !ok {
+        seen[name] = struct{}{}
+        out = append(out, name)
+      }
+    }
+  }
+  sort.Strings(out)
+  return out
+}
+
+func atomicWriteIncrementalFile(target string, data []byte) error {
+  dir := filepath.Dir(target)
+  temp, err := os.CreateTemp(dir, ".lint-inc-*")
+  if err != nil {
+    return err
+  }
+  name := temp.Name()
+  cleanup := true
+  defer func() {
+    if cleanup {
+      _ = os.Remove(name)
+    }
+  }()
+  if _, err := temp.Write(data); err != nil {
+    _ = temp.Close()
+    return err
+  }
+  if err := temp.Close(); err != nil {
+    return err
+  }
+  if err := os.Rename(name, target); err != nil {
+    return err
+  }
+  cleanup = false
+  return nil
+}

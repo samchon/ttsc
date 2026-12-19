@@ -1,6 +1,7 @@
 export * from "./ITtscCompilerContext";
 export * from "./ITtscCompilerDiagnostic";
 export * from "./ITtscCompilerResult";
+export * from "./ITtscCompilerTransformReuse";
 export * from "./ITtscCompilerTransformation";
 export * from "./ITtscPlugin";
 export * from "./ITtscPluginCapabilities";

@@ -21,18 +21,6 @@ export const RESOLUTION_INPUT_RECORDER_PATH: string = path.resolve(
   "recorder.cjs",
 );
 
-/** The owning runtime's observation status module, shared with isolated writers. */
-export const PLUGIN_INPUT_OBSERVATION_PATH: string = path.resolve(
-  __dirname,
-  "..",
-  "..",
-  "..",
-  "launcher",
-  "internal",
-  "runtime",
-  "PluginDescriptorInputObservation.js",
-);
-
 /** Compiled trusted-preload graph helper shared with the isolated CJS evaluator. */
 export const TRUSTED_PRELOAD_GRAPH_PATH: string = path.resolve(
   __dirname,

@@ -27,6 +27,7 @@ type TtscPluginContributor = {
 /** Descriptor shape returned to ttsc's plugin builder by the factory. */
 type TtscPluginDescriptor = {
   capabilities?: {
+    checkIncrementalState?: true;
     checkObservations?: true;
     compilerArgsCwd?: true;
     diagnosticsTiming?: boolean;
@@ -37,6 +38,7 @@ type TtscPluginDescriptor = {
     projectDiagnostics?: boolean;
     projectInputs?: boolean;
     residentCheck?: boolean;
+    residentCheckCandidates?: boolean;
     residentCheckProjects?: boolean;
     threadingArgs?: boolean;
     workspaceProjectChecks?: true;
@@ -147,6 +149,7 @@ export default function createTtscPlugin(
   // tests) see the same surface as before this feature shipped.
   const descriptor: TtscPluginDescriptor = {
     capabilities: {
+      checkIncrementalState: true,
       checkObservations: true,
       compilerArgsCwd: true,
       diagnosticsTiming: true,
@@ -163,6 +166,7 @@ export default function createTtscPlugin(
       projectDiagnostics: true,
       projectInputs: true,
       residentCheck: true,
+      residentCheckCandidates: true,
       residentCheckProjects: true,
       threadingArgs: true,
       workspaceProjectChecks: true,
@@ -2264,12 +2268,18 @@ function evaluateTtsxConfigPlugins(
     // against this deliberately lenient loader tsconfig and fail the
     // build — e.g. `@nestia/core` rejects the loader's `strict: false`.
     // The bootstrap is unique to this evaluation and is removed afterward.
-    // It has no reusable project generation or persistent-cache lifetime.
+    // It has no reusable project generation or persistent-cache lifetime, so
+    // its runtime storage stays inside the scratch too. ttsx would otherwise
+    // place it below the nearest installation, which is the project's own
+    // `node_modules` linked above: writing there moves a directory the host's
+    // descriptor proof observed while this evaluation ran.
     const args = [
       "--project",
       tsconfigPath,
       "--cwd",
       tempDir,
+      "--cache-dir",
+      path.join(tempDir, "cache"),
       "--no-plugins",
       "--no-cache",
       loaderPath,

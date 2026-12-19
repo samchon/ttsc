@@ -22,6 +22,9 @@ type checkServeRequest struct {
   Invalidate bool     `json:"invalidate,omitempty"`
   Changed    []string `json:"changed,omitempty"`
   External   []string `json:"external,omitempty"`
+  // Complete certifies that Changed names every change since the previous
+  // request, so a linked check may keep what it learned about other files.
+  Complete bool `json:"complete,omitempty"`
 }
 
 // checkServeTelemetry reports how the resident Program served the cycle.
@@ -33,6 +36,9 @@ type checkServeTelemetry struct {
   // IncrementalDiagnostics reports that the resident Program carries per-file
   // semantic diagnostics to its next generation (#2011).
   IncrementalDiagnostics bool `json:"incrementalDiagnostics,omitempty"`
+  // CheckedFiles counts the files this cycle type-checked; an edit costs the
+  // files it affects, not the project.
+  CheckedFiles int `json:"checkedFiles"`
 }
 
 // checkServeResponse is one cycle's answer, the same shape `@ttsc/lint`'s
@@ -94,7 +100,7 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read with os.ReadFile; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   base, ok := parseHostOptions("check-serve", args, io.Discard, os.Stderr)
   if !ok {
@@ -193,6 +199,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   if s.session == nil {
     return false
   }
+  s.session.Program().ReportChanges(req.Changed, req.Complete)
   if len(req.External) != 0 {
     s.session.Program().InvalidateLinkedDiagnostics()
   }
@@ -202,7 +209,9 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       external[filepath.Clean(resolved)] = struct{}{}
     }
   }
-  reused := true
+  // Every file is read before the first one is applied, so a file that cannot be
+  // read leaves the resident generation untouched for the reload.
+  edits := make([]driver.SessionEdit, 0, len(req.Changed))
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
     if err != nil {
@@ -222,15 +231,13 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       s.retire()
       return false
     }
-    if s.session.Apply(resolved, string(content)) {
-      s.updates++
-    } else {
-      // UpdateProgram reconstructed the Program: a real load, not a reuse.
-      s.loads++
-      reused = false
-    }
+    edits = append(edits, driver.SessionEdit{Path: resolved, Content: string(content)})
   }
-  return reused
+  // A load here is UpdateProgram reconstructing the Program, not a reuse.
+  updates, loads := s.session.ApplyAll(edits)
+  s.updates += updates
+  s.loads += loads
+  return loads == 0
 }
 
 // check reports the current Program as one-shot check does, loading it first
@@ -276,6 +283,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     TypeScriptDiagnosticsReported: true,
   }
   response.Telemetry.Reused = reused
+  response.Telemetry.CheckedFiles = prog.CheckedFiles()
   response.Status = reportAnalysisCheck(opts, prog, diags)
   response.WorkspaceOwner, response.WorkspaceConfigs, response.WorkspaceInputs = prog.LinkedWorkspaceChecks()
   // Read after the plugins ran: a hook that applies linked plugins withdraws

@@ -6,6 +6,7 @@ import (
   "fmt"
   "os"
   "path/filepath"
+  "slices"
   "sync"
   "time"
   "unicode/utf8"
@@ -29,6 +30,11 @@ type compilationSnapshotFS struct {
   path            string
   data            compilationSnapshotData
   dirty           bool
+  // publish is false when no later stage will read the document. The
+  // in-memory answers and their identifier stay; save writes nothing
+  // (samchon/ttsc#2165).
+  publish bool
+  writes  int
 }
 
 type compilationSnapshotData struct {
@@ -119,7 +125,102 @@ func openCompilationSnapshot(inner vfs.FS, path string) (*compilationSnapshotFS,
     caseSensitivity: vfs.CaseSensitivityOf(inner),
     path:            path,
     data:            data,
+    publish:         os.Getenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH") != "0",
   }, nil
+}
+
+// Writes reports how many times this document was written. A stage that
+// retains its answers writes none (samchon/ttsc#2165).
+func (s *compilationSnapshotFS) Writes() int {
+  if s == nil {
+    return 0
+  }
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  return s.writes
+}
+
+// advance makes this view the one a new invocation's document describes, with
+// the current text of the files at paths. It returns those texts.
+//
+// An earlier stage of the invocation may have recorded answers. They join this
+// view only if every one agrees with the answer already held, so one
+// identifier never names two states; otherwise advance reports false and
+// keeps its answers. It may have added a realpath answer it looked up, as any
+// first lookup of that path would. A document that would be published is
+// refused too: its reader needs every answer, and this stage adds only the
+// moved files.
+func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.RootedFilePath, disk vfs.FS) ([]string, bool) {
+  next, err := openCompilationSnapshot(disk, document)
+  if err != nil || next.publish {
+    return nil, false
+  }
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  moved := map[string]struct{}{}
+  texts := make([]string, len(paths))
+  for index, path := range paths {
+    text, ok := next.ReadFile(path)
+    if !ok || string(next.realpath(shimtspath.RootedPath(path))) != string(s.realpath(shimtspath.RootedPath(path))) {
+      return nil, false
+    }
+    texts[index] = text
+    moved[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = struct{}{}
+  }
+  if !s.agrees(next, moved) {
+    return nil, false
+  }
+  // Every spelling of a moved file holds its text, so all of them go.
+  for key := range s.data.Reads {
+    if _, stale := moved[s.physicalKey(key)]; stale {
+      delete(s.data.Reads, key)
+    }
+  }
+  for index, path := range paths {
+    value := compilationSnapshotRead{Text: texts[index], OK: true}
+    s.data.Reads[s.key(string(path))] = value
+    s.data.Reads[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = value
+  }
+  s.path, s.publish, s.data.ID, s.writes = next.path, next.publish, next.data.ID, 0
+  return texts, true
+}
+
+// agrees reports whether every answer next holds about something this view
+// answered is the same answer, except the text of the moved files.
+func (s *compilationSnapshotFS) agrees(next *compilationSnapshotFS, moved map[string]struct{}) bool {
+  for key, value := range next.data.Reads {
+    if _, changed := moved[s.physicalKey(key)]; changed {
+      continue
+    }
+    if held, found := s.data.Reads[key]; found && held != value {
+      return false
+    }
+  }
+  return sharedEntriesEqual(s.data.Files, next.data.Files, equalValue[bool]) &&
+    sharedEntriesEqual(s.data.Directories, next.data.Directories, equalValue[bool]) &&
+    sharedEntriesEqual(s.data.Realpaths, next.data.Realpaths, equalValue[string]) &&
+    sharedEntriesEqual(s.data.Entries, next.data.Entries, func(left, right vfs.Entries) bool {
+      return slices.Equal(left.Files, right.Files) && slices.Equal(left.Directories, right.Directories)
+    })
+}
+
+func equalValue[T comparable](left, right T) bool { return left == right }
+
+func sharedEntriesEqual[T any](held, next map[string]T, equal func(T, T) bool) bool {
+  for key, value := range next {
+    if known, found := held[key]; found && !equal(known, value) {
+      return false
+    }
+  }
+  return true
+}
+
+// physicalKey names the file a recorded key was resolved to, or key itself.
+func (s *compilationSnapshotFS) physicalKey(key string) string {
+  if physical, found := s.data.Realpaths[key]; found {
+    return s.key(physical)
+  }
+  return key
 }
 
 func (s *compilationSnapshotFS) key(path string) string {
@@ -145,25 +246,47 @@ func (s *compilationSnapshotFS) Realpath(path shimtspath.RootedPath) shimtspath.
 
 func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
   s.mu.Lock()
-  defer s.mu.Unlock()
   key := s.key(string(path))
   if value, ok := s.data.Reads[key]; ok {
+    s.mu.Unlock()
     return value.Text, value.OK
   }
-  physical := s.realpath(shimtspath.RootedPath(path))
+  if cached, ok := s.data.Realpaths[key]; ok {
+    physicalKey := s.key(cached)
+    if value, found := s.data.Reads[physicalKey]; found {
+      s.data.Reads[key] = value
+      s.dirty = true
+      s.mu.Unlock()
+      return value.Text, value.OK
+    }
+  }
+  s.mu.Unlock()
+  // The disk read stays outside the lock so two files do not wait for each
+  // other. The first store wins if they race on one path (samchon/ttsc#2165).
+  physical := s.FS.Realpath(shimtspath.RootedPath(path))
+  text, ok := s.FS.ReadFile(path)
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  if value, found := s.data.Reads[key]; found {
+    return value.Text, value.OK
+  }
   physicalKey := s.key(string(physical))
-  if value, ok := s.data.Reads[physicalKey]; ok {
+  if value, found := s.data.Reads[physicalKey]; found {
     s.data.Reads[key] = value
     s.dirty = true
+    if _, seen := s.data.Realpaths[key]; !seen {
+      s.data.Realpaths[key] = string(physical)
+    }
     return value.Text, value.OK
   }
-  text, ok := s.FS.ReadFile(path)
   value := compilationSnapshotRead{Text: text, OK: ok}
   s.data.Reads[key] = value
   s.dirty = true
+  if _, seen := s.data.Realpaths[key]; !seen {
+    s.data.Realpaths[key] = string(physical)
+  }
   if ok && filepath.IsAbs(string(physical)) {
     s.data.Reads[physicalKey] = value
-    s.dirty = true
   }
   return text, ok
 }
@@ -254,7 +377,7 @@ func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirec
 func (s *compilationSnapshotFS) save() error {
   s.mu.Lock()
   defer s.mu.Unlock()
-  if !s.dirty {
+  if !s.dirty || !s.publish {
     return nil
   }
   bytes, err := json.Marshal(s.data)
@@ -269,5 +392,6 @@ func (s *compilationSnapshotFS) save() error {
     return err
   }
   s.dirty = false
+  s.writes++
   return nil
 }

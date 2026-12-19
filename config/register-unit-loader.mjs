@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -21,9 +21,121 @@ const commonjsSources = [
   "evidence",
 ]
   .map((owner) => new URL(`../packages/${owner}/src/`, import.meta.url).href)
-  .concat(
-    new URL("../benchmarks/evidence/src/", import.meta.url).href,
-  );
+  .concat(new URL("../benchmarks/evidence/src/", import.meta.url).href);
+
+const RE_EXPORT_STAR =
+  /__exportStar\(require\(("[^"]+"|'[^']+')\)\s*,\s*exports\)/g;
+const exportNameCache = new Map();
+
+function transpileCommonjs(filename, inlineSourceMap) {
+  return ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    compilerOptions: {
+      esModuleInterop: true,
+      ...(inlineSourceMap
+        ? { inlineSourceMap: true, inlineSources: true }
+        : {}),
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ESNext,
+    },
+    fileName: filename,
+  }).outputText;
+}
+
+function typescriptReExportTarget(filename, specifier) {
+  if (!specifier.startsWith(".")) return undefined;
+  const base = path.resolve(path.dirname(filename), specifier);
+  const extensions = [".ts", ".tsx", ".mts", ".cts"];
+  const javascript = base.match(/\.(?:js|mjs|cjs)$/);
+  if (javascript !== null) {
+    for (const extension of extensions) {
+      const candidate = base.slice(0, -javascript[0].length) + extension;
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return undefined;
+  }
+  for (const extension of extensions) {
+    if (fs.existsSync(base + extension)) return base + extension;
+  }
+  for (const extension of extensions) {
+    const index = path.join(base, `index${extension}`);
+    if (fs.existsSync(index)) return index;
+  }
+  return undefined;
+}
+
+function directExportNames(output) {
+  const names = new Set();
+  for (const match of output.matchAll(
+    /(?:^|[^\w$.])exports\.([A-Za-z_$][\w$]*)\s*=|Object\.defineProperty\(exports,\s*["']([^"']+)["']/g,
+  )) {
+    const name = match[1] ?? match[2];
+    if (name !== "__esModule" && name !== "default") names.add(name);
+  }
+  return names;
+}
+
+function collectExportNames(filename, visiting = new Set()) {
+  const cached = exportNameCache.get(filename);
+  if (cached !== undefined) return cached;
+  if (visiting.has(filename)) return [];
+  visiting.add(filename);
+  const output = transpileCommonjs(filename, false);
+  const names = directExportNames(output);
+  for (const match of output.matchAll(RE_EXPORT_STAR)) {
+    const target = typescriptReExportTarget(filename, match[1].slice(1, -1));
+    if (target === undefined) continue;
+    for (const name of collectExportNames(target, visiting)) names.add(name);
+  }
+  visiting.delete(filename);
+  const result = [...names];
+  exportNameCache.set(filename, result);
+  return result;
+}
+
+// Node discovers a CommonJS module's ESM named exports from static `exports`
+// patterns and re-export resolution. Its re-export resolution does not follow
+// authored extensionless TypeScript targets, so lower each `export * from`
+// into explicit live getters here; runtime requires still resolve through the
+// registered `.ts` extension below.
+function rewriteCommonJsReExports(filename, source) {
+  const used = directExportNames(source);
+  let ordinal = 0;
+  return source.replace(RE_EXPORT_STAR, (match, literal) => {
+    const specifier = literal.slice(1, -1);
+    const target = typescriptReExportTarget(filename, specifier);
+    if (target === undefined) return match;
+    const binding = `__ttscReexport${ordinal++}`;
+    const lines = [`var ${binding} = require(${literal});`];
+    for (const name of collectExportNames(target)) {
+      if (used.has(name)) continue;
+      used.add(name);
+      const access = /^[A-Za-z_$][\w$]*$/.test(name)
+        ? `.${name}`
+        : `[${JSON.stringify(name)}]`;
+      lines.push(
+        `Object.defineProperty(exports, ${JSON.stringify(name)}, { enumerable: true, get: function () { return ${binding}${access}; } });`,
+      );
+    }
+    return lines.join("\n");
+  });
+}
+
+function compileCommonjs(filename) {
+  const output = transpileCommonjs(filename, true);
+  return rewriteCommonJsReExports(filename, output);
+}
+
+// A `require()` inside a CommonJS module does not pass through registerHooks,
+// so the hook above cannot resolve or compile the extensionless relative
+// imports of the CommonJS sources it serves. Node's own TypeScript support
+// loads an exactly named `.ts` file in strip-only mode, which rejects the
+// namespaces these sources use. Registering the extension lets the ordinary
+// CommonJS resolver find `name.ts` for `require("name")` and gives that module
+// the same compilation as the import path.
+createRequire(import.meta.url).extensions[".ts"] = (module, filename) => {
+  module._compile(compileCommonjs(filename), filename);
+};
+
 registerHooks({
   load(url, context, nextLoad) {
     // These owners emit CommonJS. Preserve their dependency export conditions,
@@ -33,20 +145,10 @@ registerHooks({
       commonjsSources.some((prefix) => url.startsWith(prefix))
     ) {
       const filename = fileURLToPath(url);
-      const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-        compilerOptions: {
-          esModuleInterop: true,
-          inlineSourceMap: true,
-          inlineSources: true,
-          module: ts.ModuleKind.CommonJS,
-          target: ts.ScriptTarget.ESNext,
-        },
-        fileName: filename,
-      });
       return {
         format: "commonjs",
         shortCircuit: true,
-        source: output.outputText,
+        source: compileCommonjs(filename),
       };
     }
     return load(url, context, nextLoad);

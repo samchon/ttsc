@@ -7,6 +7,7 @@ import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 
 /**
@@ -123,6 +124,9 @@ export class AsyncWatchTopology {
         case "topology":
           this.observedMembershipRevision = reply.membershipRevision;
           this.callbacks.onTopologyChange();
+          break;
+        case "candidates":
+          void this.answer(reply.question, reply.paths);
           break;
         case "debug":
           if (this.callbacks.onDebug !== undefined)
@@ -278,6 +282,28 @@ export class AsyncWatchTopology {
   public close(): Promise<void> {
     this.closing ??= this.finishClose();
     return this.closing;
+  }
+
+  /**
+   * Put one of the worker's membership questions to the launcher. A launcher
+   * without a host to ask, or whose host failed, does not know.
+   */
+  private async answer(
+    question: number,
+    paths: readonly string[],
+  ): Promise<void> {
+    let answer: WatchMembershipAnswer = "unknown";
+    try {
+      answer =
+        (await this.callbacks.onMembershipCandidates?.(paths)) ?? "unknown";
+    } catch {
+      // The worker lists the Program itself.
+    }
+    // A closing or failed worker waits for no answer.
+    if (this.failed || this.closing !== undefined) return;
+    await this.request({ method: "answerCandidates", question, answer }).catch(
+      () => {},
+    );
   }
 
   private async finishClose(): Promise<void> {

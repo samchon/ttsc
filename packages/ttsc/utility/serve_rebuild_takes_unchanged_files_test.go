@@ -59,6 +59,11 @@ func TestServeRebuildTakesUnchangedFiles(t *testing.T) {
   writeCheckServeFile(t, main, edited)
   cold := newTestServeState(t, root)
   defer cold.close()
+  for _, file := range []string{main, other} {
+    if !serveFile(t, state, file) || !serveFile(t, cold, file) {
+      t.Fatalf("missing %s", file)
+    }
+  }
   if !maps.Equal(state.cache, cold.cache) {
     t.Fatalf("resident/cold mismatch\nresident=%#v\ncold=%#v", state.cache, cold.cache)
   }
@@ -86,6 +91,7 @@ func newTestServeState(t *testing.T, root string) *serveState {
   if !ok {
     t.Fatal("serve options rejected")
   }
+  opts.incrementalDiagnostics = true
   overlay := driver.NewOverlayFS(driver.DefaultFS())
   opts.fs = overlay
   incomplete := false
@@ -113,6 +119,23 @@ func serveUpdate(t *testing.T, state *serveState, file, content string) bool {
     t.Fatalf("decode %q: %v", out.String(), err)
   }
   return reply.Updated
+}
+
+func serveFile(t *testing.T, state *serveState, file string) bool {
+  t.Helper()
+  line, err := json.Marshal(serveRequest{File: file})
+  if err != nil {
+    t.Fatal(err)
+  }
+  var out bytes.Buffer
+  if err := state.handle(string(line), json.NewEncoder(&out)); err != nil {
+    t.Fatal(err)
+  }
+  var reply serveResponse
+  if err := json.Unmarshal(out.Bytes(), &reply); err != nil {
+    t.Fatal(err)
+  }
+  return reply.Found && reply.TypeScript != ""
 }
 
 // servedFile is the committed Program's parsed file for name.

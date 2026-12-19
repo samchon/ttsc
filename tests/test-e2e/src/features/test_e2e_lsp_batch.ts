@@ -1019,7 +1019,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
           );
 
           // The advertised native command receives malformed semantic arguments,
-          // exits through its real stderr path, and must not retire this session.
+          // fails with its real stderr text, and must not retire this session.
           await assert.rejects(
             client.request("workspace/executeCommand", {
               arguments: [],
@@ -1246,8 +1246,10 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
               );
               assert.deepEqual(cleanEdit, []);
               assert.equal(fs.readFileSync(controlFile, "utf8"), FORMAT_DISK);
-              // These are this session's completed native invocation buffers,
-              // not JSON-RPC replies interpreted as raw sidecar stdout.
+              // The resident daemon serves both formatting requests over the
+              // Program it holds, the buffer text riding in the request, so
+              // neither starts a one-shot native command. These rows are this
+              // session's actual process observations, not JSON-RPC replies.
               const isRecord = (
                 value: unknown,
               ): value is Record<string, unknown> =>
@@ -1267,49 +1269,42 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
                   rows.push(row);
                 }
               }
-              const formatOutputs = rows.filter(
-                (row) =>
-                  row.event === "process-output" &&
-                  Array.isArray(row.argv) &&
-                  row.argv.includes("--command=ttsc.format.document") &&
-                  row.argv.includes(
-                    "--arguments-json=" + JSON.stringify([controlUri]),
-                  ),
+              const argvOf = (row: Record<string, unknown>): string[] => {
+                const argv = row.argv;
+                return Array.isArray(argv) &&
+                  argv.every((argument) => typeof argument === "string")
+                  ? argv
+                  : [];
+              };
+              assert.deepEqual(
+                rows.filter((row) =>
+                  argvOf(row).includes("--command=ttsc.format.document"),
+                ),
+                [],
+                "formatting starts no one-shot native command",
               );
-              assert.equal(formatOutputs.length, 3);
-              const selectedOutputs = formatOutputs.filter(
-                (row) =>
-                  Array.isArray(row.argv) &&
-                  row.argv.includes("--content-stdin"),
-              );
-              assert.equal(formatOutputs.length - selectedOutputs.length, 1);
-              assert.equal(
-                selectedOutputs.length,
-                2,
-                "the supported dirty and clean formatting requests each have one actual stdin invocation",
-              );
-              const outputs: string[] = [];
-              for (const output of selectedOutputs) {
-                assert.ok(
-                  typeof output.invocation === "string" &&
-                    typeof output.pid === "number" &&
-                    output.pid > 0,
-                );
-                assert.ok(Array.isArray(output.argv));
-                const argv = output.argv;
-                assert.ok(
-                  argv.every((argument) => typeof argument === "string"),
-                );
-                assert.equal(argv[1], "lsp-execute-command");
-                assert.ok(argv.includes("--content-stdin"));
-                const nativeRoot = fs.realpathSync.native(project.tmpdir);
-                assert.ok(argv.includes("--cwd=" + nativeRoot));
-                assert.ok(
+              const nativeRoot = fs.realpathSync.native(project.tmpdir);
+              const daemons = rows.filter((row) => {
+                const argv = argvOf(row);
+                return (
+                  row.event === "process-start" &&
+                  argv[1] === "lsp-serve" &&
+                  argv.includes("--cwd=" + nativeRoot) &&
                   argv.includes(
                     "--tsconfig=" + path.join(nativeRoot, "tsconfig.json"),
-                  ),
+                  )
                 );
-                const manifest = argv.find((argument: string) =>
+              });
+              assert.ok(
+                daemons.length > 0,
+                "a resident native daemon of this project served formatting",
+              );
+              for (const daemon of daemons) {
+                assert.ok(
+                  typeof daemon.pid === "number" && daemon.pid > 0,
+                  "the daemon start names its process",
+                );
+                const manifest = argvOf(daemon).find((argument) =>
                   argument.startsWith("--plugins-json="),
                 );
                 assert.ok(typeof manifest === "string");
@@ -1320,66 +1315,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
                   Array.isArray(parsedManifest) && parsedManifest.length > 0,
                   "the actual opaque plugin manifest remains on argv",
                 );
-                const results = rows.filter(
-                  (row) =>
-                    row.event === "process-result" &&
-                    row.invocation === output.invocation &&
-                    row.pid === output.pid,
-                );
-                assert.equal(results.length, 1);
-                const result = results[0];
-                assert.ok(result && isRecord(result.data));
-                assert.deepEqual(result.argv, argv);
-                assert.equal(result.data.status, 0);
-                assert.equal(result.data.exitObserved, true);
-                assert.ok(isRecord(output.data));
-                const data = output.data;
-                assert.equal(data.outcome, "complete");
-                assert.equal(data.stdoutTruncated, false);
-                assert.equal(data.stderrTruncated, false);
-                const readStream = (key: "stdout" | "stderr"): Buffer => {
-                  const stream: unknown = data[key];
-                  assert.ok(isRecord(stream) && isRecord(stream.raw));
-                  assert.ok(
-                    typeof stream.raw.path === "string" &&
-                      typeof stream.raw.bytes === "number",
-                  );
-                  const payload = path.resolve(
-                    runtimeTraceRoot,
-                    stream.raw.path,
-                  );
-                  assert.equal(path.dirname(payload), runtimeTraceRoot);
-                  const body = fs.readFileSync(payload);
-                  assert.equal(body.length, stream.raw.bytes);
-                  assert.equal(
-                    createHash("sha256").update(body).digest("hex"),
-                    stream.sha256,
-                  );
-                  return body;
-                };
-                assert.equal(readStream("stderr").length, 0);
-                outputs.push(readStream("stdout").toString("utf8"));
               }
-              const cleanOutputs = outputs.filter(
-                (body) => body.trim() === "null",
-              );
-              assert.equal(
-                cleanOutputs.length,
-                1,
-                "the clean native sidecar emits literal null",
-              );
-              const dirtyOutputs = outputs.filter(
-                (body) => body.trim() !== "null",
-              );
-              assert.equal(dirtyOutputs.length, 1);
-              const dirtyBody = dirtyOutputs[0];
-              assert.ok(typeof dirtyBody === "string");
-              const rawDirty: unknown = JSON.parse(dirtyBody);
-              assert.deepEqual(
-                rawDirty,
-                { changes: { [controlUri]: dirtyEdits } },
-                "the raw native URI edit projects to this same formatting response",
-              );
             }
           } catch (error) {
             populationFailures.push(
@@ -1550,14 +1486,14 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
 /**
  * Join ordinary editor behavior and independent terminal selections.
  *
- * @evidence contracts/testing.md#behavioral-verification One real editor session preserves merged initialize capabilities, publishes Evidence missing-export and missing-file failures, clears them after native watched repairs, publishes the exact var range/severity/message, suppresses dirty findings, republishes on save and reports a real native command stderr failure before returning a targeted let fix without writing disk. The existing configured-removal lifetime separately owns cascade const/equality fixed-point edits with UTF-16 end coordinates; this ordinary editor retains format-only semicolon edits that retain var while independently authored disk999 bytes stay unchanged. The saved action and workspace command first consume the original unformatted disk and preserve its bytes. The harness then saves disk999 and uses supported textDocument/formatting for the unchanged dirty buffer and its formatted replacement: exact dirty TextEdit and public clean [] are joined to native URI edits and literal raw null; same-invocation raw output, empty stderr, nontruncation, actual argv and successful native status distinguish sidecar transport from JSON-RPC interpretation. The original editor body retains all diagnostic/edit/capability assertions; the selection body retains actual native restart notifications and terminal outcomes. Both results are collected even if one body fails. The await document obtains one real suggestion action, executes its unchanged command arguments, applies its sole URI edit and runs original and actual edited bytes in two fresh Node children, while disk stays original.
- * @evidence contracts/testing.md#independent-expectations Literal capability ids/kinds, authored source/append range, var underline/severity and expected let rewrite independently prescribe every original editor transition. Literal disk999, FORMAT_SOURCE/FORMAT_FIXED, one URI/one edit and trimmed raw null independently prescribe both formatting calls; saved buffer SHA and byte counts bind raw output to its actual result invocation. Each owning body supplies authored diagnostics, source coordinates and literal native outcomes; this collector does not reinterpret failure as acceptance. ECMAScript await continuation ordering independently requires before,sync,after for the original and before,after,sync for the actual suggestion result.
- * @evidence contracts/testing.md#distinguishing-cases Separates upstream capability preservation from native actions, dirty suppression from absence by retaining var, and returned WorkspaceEdit from sidecar disk mutation after save. Dirty stdin differs from already formatted disk, then clean stdin differs from dirty output; raw null, empty stderr and actual status0 remain required. Ordinary supported shutdown and five intentionally terminal selection changes are different lifetimes, all required to settle. The await source retains its asynchronous boundary until explicit suggestion execution; one targeted edit changes the runtime order without saving the file.
- * @evidence contracts/testing.md#execution-ownership The shared DAG runner selects this one actual initialized editor session; an actual Evidence missing-export/repair/deletion/restoration chain joins the existing no-var lifecycle without another server. It sends actual initialize/didOpen/incremental didChange/didSave/codeAction/executeCommand across the native proxy and lint producer; it does not launch VS Code itself. This is the single selected LSP entry. The actual initial-generation native producer terminal precedes each corpus completion assertion; pending work waits without a positive deadline, failed publication rejects, and completion request errors are not retried. On failure, its completion terminal records, bounded formatting invocation records and verified raw payloads are copied into an explicitly retained tracked prefix under the configured absolute trace sink, or the original retained allocation when no sink is configured, before shared-cache cleanup; the same actual rows and bounded SHA-verified raw bytes are preserved for CI collection. The new tracked target is retained before copying so a partial copy remains diagnosable; retention failures remain alongside the original failure. It acquires no host itself beyond the explicit bodies and aggregates every rejection. The ordinary editor body additionally owns the suggestion protocol and two traced Node children; the tagged Go donor remains selected until this carrier is actually accepted.
+ * @evidence contracts/testing.md#behavioral-verification One real editor session preserves merged initialize capabilities, publishes Evidence missing-export and missing-file failures, clears them after native watched repairs, publishes the exact var range/severity/message, suppresses dirty findings, republishes on save and reports a real native command stderr failure before returning a targeted let fix without writing disk. The existing configured-removal lifetime separately owns cascade const/equality fixed-point edits with UTF-16 end coordinates; this ordinary editor retains format-only semicolon edits that retain var while independently authored disk999 bytes stay unchanged. The saved action and workspace command first consume the original unformatted disk and preserve its bytes. The harness then saves disk999 and uses supported textDocument/formatting for the unchanged dirty buffer and its formatted replacement: exact dirty TextEdit and public clean [] are the resident daemon's replies; no one-shot format command starts, and the daemon's start row carries this project's cwd, tsconfig and plugin manifest. The original editor body retains all diagnostic/edit/capability assertions; the selection body retains actual native restart notifications and terminal outcomes. Both results are collected even if one body fails. The await document obtains one real suggestion action, executes its unchanged command arguments, applies its sole URI edit and runs original and actual edited bytes in two fresh Node children, while disk stays original.
+ * @evidence contracts/testing.md#independent-expectations Literal capability ids/kinds, authored source/append range, var underline/severity and expected let rewrite independently prescribe every original editor transition. Literal disk999, FORMAT_SOURCE/FORMAT_FIXED and one URI/one edit independently prescribe both formatting calls. Each owning body supplies authored diagnostics, source coordinates and literal native outcomes; this collector does not reinterpret failure as acceptance. ECMAScript await continuation ordering independently requires before,sync,after for the original and before,after,sync for the actual suggestion result.
+ * @evidence contracts/testing.md#distinguishing-cases Separates upstream capability preservation from native actions, dirty suppression from absence by retaining var, and returned WorkspaceEdit from sidecar disk mutation after save. The dirty buffer differs from already formatted disk, then the clean buffer from dirty output; a one-shot format process fails the resident assertion. Ordinary supported shutdown and five intentionally terminal selection changes are different lifetimes, all required to settle. The await source retains its asynchronous boundary until explicit suggestion execution; one targeted edit changes the runtime order without saving the file.
+ * @evidence contracts/testing.md#execution-ownership The shared DAG runner selects this one actual initialized editor session; an actual Evidence missing-export/repair/deletion/restoration chain joins the existing no-var lifecycle without another server. It sends actual initialize/didOpen/incremental didChange/didSave/codeAction/executeCommand across the native proxy and lint producer; it does not launch VS Code itself. This is the single selected LSP entry. The actual initial-generation native producer terminal precedes each corpus completion assertion; pending work waits without a positive deadline, failed publication rejects, and completion request errors are not retried. On failure, its completion terminal records, process records and verified raw payloads are copied into an explicitly retained tracked prefix under the configured absolute trace sink, or the original retained allocation when no sink is configured, before shared-cache cleanup; the same actual rows and bounded SHA-verified raw bytes are preserved for CI collection. The new tracked target is retained before copying so a partial copy remains diagnosable; retention failures remain alongside the original failure. It acquires no host itself beyond the explicit bodies and aggregates every rejection. The ordinary editor body additionally owns the suggestion protocol and two traced Node children; the tagged Go donor remains selected until this carrier is actually accepted.
  * @evidence contracts/e2e.md#necessary-boundary Direct rule or synthetic publication units cannot establish ordered editor notifications, dirty-buffer suppression, saved revalidation and actual command manifest routing, bounded stdout decoding and native stderr failure adaptation across the native bridge. Editor notifications and native termination are actual process boundaries owned by the invoked bodies, not mocked policy calls. Actual native suggestion selection/hash validation, WorkspaceEdit transport and execution of those produced bytes detect connections that direct rule units do not exercise.
  * @evidence contracts/e2e.md#shared-execution One workspace snapshot producer prepares a dedicated editor island with the complete original src/native-errors/docs population, actual module links and lint/Evidence configuration. Transform-only producers and other actors' tools/outputs are outside this command-copy root; their emission assertions remain in their owning batches. This same launcher inherits the island as process cwd and omits --cwd, exercising native Getwd admission through actual initialize, project diagnostics and joined shutdown. The malformed command, ordinary fix and formatter retain their real native requests and complete checker Programs; the cascade transfers its existing requests to the configured-removal lifetime and retains its three fresh fix cycles; positive replies wait for actual completion and no rule is weakened. The five terminal-selection lifetimes remain intact; two additional initialized launch-authority sessions use upfront A/B inputs and the same installed lint producer/cache; an isolated initialized empty-project control adds one native LSP lifetime without installation or a plugin build. Both bodies borrow the same preparation and source producer/cache; shared availability does not certify packed installation, cache hits, child/build totals or Program reuse. Await adds two requests, open/close notifications, actual checker/sidecar work and two Node oracles to the existing editor lifetime; the ordinary editor and five terminal sessions remain intact, the two initialized launch-authority sessions and one initialized empty-project control bring the selected LSP total to nine, and shared preparation remains one, and Node oracle count remains two rather than claiming process savings.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Only the temporary source is intentionally saved by the harness; dirty edits remain buffer-only until save and command nonmutation is checked against saved bytes. Successful supported shutdown/direct close precedes cleanup, with a separate SHUTDOWN_TIMEOUT shutdown bound. Startup/body/shutdown failure retains the tracked consumer and already-owned snapshot/cache, preserving retention errors. An independently unmatched notification waiter must reject when that same child actually closes, releasing its owned listener on both body failure and normal close. Timeout does not force termination or certify arbitrary descendant closure. Promise.allSettled joins both owners before error propagation. Each body alone owns its shutdown and restoration; failed or unknown closure retains shared inputs. The authored await document is copied before startup, opened and closed in the same editor, never saved, and each Node child receives only its own source with a fresh log and microtask queue.
- * @evidence contracts/e2e.md#preserved-coverage Keeps every capability, range, severity, message, dirty/saved predicate, action target and exact WorkspaceEdit/disk assertion. Upfront disjoint alias islands preserve boolean/string and number/string native rejection plus a valid numeric twin; actual source wrapper units own leaf/JSONC/package-preset configuration derivation. This shared checker session does not claim it replays each original wrapper profile. Upfront LF/CR/CRLF saved documents retain buffer-only param/returns, exact edit and resolution, unchanged disk and outside-block negatives. The same upstream retains inferred legacy number, greet symbol, legacy references (declaration and read) and non-plugin completion after capability registration. Explicit configuration competes with discovered no-console-only JSON after the shared base is moved outside discovery names; positive no-var and negative no-console distinguish the handoff. Necessary internal checker updates are not old per-project launcher recipes, and their total is not asserted to be one. Retains the complete ordinary editor body and original config/dependency/source/descriptor selection terminal assertions. Saved code-action/workspace-command eligibility and live-buffer formatting are distinct supported inputs: replacing the saved control only after the original command completes preserves both without bypassing dirty/generation or suggestion validation. Three actual sidecar executions replace the donor two plus the existing one; the donor private build/root retire. This saved edit and extra formatting request are real watcher/checker work, not zero Program cost. Actual extra LSP launcher sessions number eight, including two initialized argument-authority sessions and one initialized empty-project control; native/descendant totals remain unmeasured. The new sessions require final B plugin/upstream contexts, logical alias diagnostic URI and project-relative Node evaluation while preserving original argv and private-manifest consumption. TestAwaitThenableAwaitExpressionOffersExactSuggestion owns finding/suggestion cardinality, automatic-fix zero with unchanged source and exact token/trivia edits; this body owns actual suggestion-to-runtime ordering. No Await donor is removed before actual carrier acceptance.
+ * @evidence contracts/e2e.md#preserved-coverage Keeps every capability, range, severity, message, dirty/saved predicate, action target and exact WorkspaceEdit/disk assertion. Upfront disjoint alias islands preserve boolean/string and number/string native rejection plus a valid numeric twin; actual source wrapper units own leaf/JSONC/package-preset configuration derivation. This shared checker session does not claim it replays each original wrapper profile. Upfront LF/CR/CRLF saved documents retain buffer-only param/returns, exact edit and resolution, unchanged disk and outside-block negatives. The same upstream retains inferred legacy number, greet symbol, legacy references (declaration and read) and non-plugin completion after capability registration. Explicit configuration competes with discovered no-console-only JSON after the shared base is moved outside discovery names; positive no-var and negative no-console distinguish the handoff. Necessary internal checker updates are not old per-project launcher recipes, and their total is not asserted to be one. Retains the complete ordinary editor body and original config/dependency/source/descriptor selection terminal assertions. Saved code-action/workspace-command eligibility and live-buffer formatting are distinct supported inputs: replacing the saved control only after the original command completes preserves both without bypassing dirty/generation or suggestion validation. The resident daemon serves the donor two formatting requests and the existing one; the donor private build/root retire. This saved edit and extra formatting request are real watcher/checker work, not zero Program cost. Actual extra LSP launcher sessions number eight, including two initialized argument-authority sessions and one initialized empty-project control; native/descendant totals remain unmeasured. The new sessions require final B plugin/upstream contexts, logical alias diagnostic URI and project-relative Node evaluation while preserving original argv and private-manifest consumption. TestAwaitThenableAwaitExpressionOffersExactSuggestion owns finding/suggestion cardinality, automatic-fix zero with unchanged source and exact token/trivia edits; this body owns actual suggestion-to-runtime ordering. No Await donor is removed before actual carrier acceptance.
  */
 export async function test_e2e_lsp_batch(
   prepared?: test_e2e_lsp_batch.Workspace & { retain(reason: string): void },

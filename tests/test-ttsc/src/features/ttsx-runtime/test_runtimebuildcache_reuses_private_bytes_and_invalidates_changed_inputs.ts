@@ -84,6 +84,44 @@ export function test_runtimebuildcache_reuses_private_bytes_and_invalidates_chan
     assert.equal(builds, 4);
     execute("unproved", true, false);
     assert.equal(builds, 5);
+
+    // A rejected check has diagnostics but no output to materialize. Its
+    // owner removes the failed build directory as soon as run returns.
+    let checks = 0;
+    const reject = (name: string) => {
+      const emitDir = path.join(root, name);
+      fs.mkdirSync(emitDir);
+      const result = RuntimeBuildCache.run({
+        directory,
+        emitDir,
+        bundle: true,
+        capture: () => "dependency-" + snapshot,
+        admit: () => true,
+        storable: (value) => value.checkFailed === true,
+        defer: () => assert.fail("no program will run after rejection"),
+        build: () => {
+          checks++;
+          return {
+            checkFailed: true,
+            processCompletedNormally: true,
+            status: 1,
+            diagnostics: [],
+            stdout: "",
+            stderr: "dependency rejected",
+          };
+        },
+      });
+      assert.equal(result.stderr, "dependency rejected");
+      assert.equal(result.checkFailed, true);
+      assert.deepEqual(fs.readdirSync(emitDir), []);
+      fs.rmdirSync(emitDir);
+    };
+    reject("rejected");
+    reject("replayed");
+    assert.equal(checks, 1);
+    snapshot = "v3";
+    reject("changed-rejection");
+    assert.equal(checks, 2);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

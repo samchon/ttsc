@@ -21,7 +21,7 @@ func (unicornSwitchCaseBraces) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCaseClause, shimast.KindDefaultClause}
 }
 func (unicornSwitchCaseBraces) Check(ctx *Context, node *shimast.Node) {
-  clause := node.AsCaseOrDefaultClause()
+  clause := node.CaseOrDefaultClauseData()
   if clause == nil || clause.Statements == nil {
     return
   }

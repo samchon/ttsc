@@ -185,7 +185,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
 
 (Each step expanded in [`packages/lint/linthost/host.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/host.go).)
 
-Type-aware built-in file rules borrow the Program checker assigned to each source file for semantic diagnostics. The walk holds that checker exclusively and releases it when the file is done. Files assigned to different checkers can run in parallel, and `--singleThreaded` keeps the walk serial. Type-aware contributor file rules keep their shared standalone checker and serial walk.
+Syntax rules run without a checker, beside the type-aware lanes. A built-in type-aware rule borrows the checker assigned to its file only for that pass, and files of different checkers run together. A contributor rule that shares one checker walks its files one at a time. `--singleThreaded` keeps every file in one walk.
 
 Two design decisions worth highlighting:
 

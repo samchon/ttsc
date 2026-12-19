@@ -96,7 +96,15 @@ func linknameSignatureProblems(dir string) ([]string, error) {
         }
         position := pkg.Fset.Position(fn.Pos())
         local := pkg.TypesInfo.Defs[fn.Name].Type().(*types.Signature)
-        want, err := linknameTargetSignature(all, target)
+        receiver := ""
+        if fn.Doc != nil {
+          for _, comment := range fn.Doc.List {
+            if rest, ok := strings.CutPrefix(comment.Text, "// ttsc:receiver "); ok {
+              receiver = strings.TrimSpace(rest)
+            }
+          }
+        }
+        want, err := linknameTargetSignature(all, target, receiver)
         if err != nil {
           problems = append(problems, fmt.Sprintf("%s: %s -> %s: %v", position, fn.Name.Name, target, err))
           continue
@@ -112,7 +120,7 @@ func linknameSignatureProblems(dir string) ([]string, error) {
 
 // linknameTargetSignature resolves "path.name" or "path.(*T).name" against the
 // loaded dependency graph. A method's receiver becomes the first parameter.
-func linknameTargetSignature(all map[string]*types.Package, target string) (*types.Signature, error) {
+func linknameTargetSignature(all map[string]*types.Package, target, fieldPath string) (*types.Signature, error) {
   slash := strings.LastIndexByte(target, '/')
   dot := strings.IndexByte(target[slash+1:], '.')
   if dot < 0 {
@@ -124,6 +132,9 @@ func linknameTargetSignature(all map[string]*types.Package, target string) (*typ
     return nil, fmt.Errorf("package %s is not compiled into the bridge", path)
   }
   if !strings.HasPrefix(rest, "(") {
+    if fieldPath != "" {
+      return nil, errors.New("receiver path requires a method")
+    }
     fn, ok := pkg.Scope().Lookup(rest).(*types.Func)
     if !ok {
       return nil, fmt.Errorf("no function %s", rest)
@@ -145,7 +156,20 @@ func linknameTargetSignature(all map[string]*types.Package, target string) (*typ
     return nil, fmt.Errorf("no method %s", name)
   }
   signature := method.Signature()
-  params := []*types.Var{signature.Recv()}
+  recv := signature.Recv()
+  if fieldPath != "" {
+    // Go cannot name a private receiver outside its package. Only erase its
+    // pointer after proving the bridge's field path against this compiler.
+    if typeName.Exported() || !strings.HasPrefix(rest, "(*") ||
+      !types.Identical(recv.Type(), types.NewPointer(typeName.Type())) {
+      return nil, errors.New("receiver path requires a private pointer receiver")
+    }
+    if err := checkReceiverPath(pkg, fieldPath, recv.Type()); err != nil {
+      return nil, err
+    }
+    recv = types.NewParam(recv.Pos(), pkg, recv.Name(), types.Typ[types.UnsafePointer])
+  }
+  params := []*types.Var{recv}
   for i := range signature.Params().Len() {
     params = append(params, signature.Params().At(i))
   }
@@ -175,4 +199,32 @@ func compareLinkedSignatures(local, want *types.Signature) string {
     return "variadic parameter differs from the target"
   }
   return ""
+}
+
+// checkReceiverPath follows direct fields from an exported compiler type.
+// A leading & takes the address of an embedded value. Pointer fields already
+// carry their address, so a change in indirection must fail the audit.
+func checkReceiverPath(pkg *types.Package, path string, receiver types.Type) error {
+  name, address := strings.CutPrefix(path, "&")
+  parts := strings.Split(name, ".")
+  root, ok := pkg.Scope().Lookup(parts[0]).(*types.TypeName)
+  if !ok || !root.Exported() || len(parts) < 2 {
+    return fmt.Errorf("invalid receiver path %s", path)
+  }
+  current := root.Type()
+  for _, part := range parts[1:] {
+    field, index, _ := types.LookupFieldOrMethod(current, false, pkg, part)
+    member, ok := field.(*types.Var)
+    if !ok || !member.IsField() || len(index) != 1 {
+      return fmt.Errorf("missing direct field %s in %s", part, path)
+    }
+    current = member.Type()
+  }
+  if address {
+    current = types.NewPointer(current)
+  }
+  if !types.Identical(current, receiver) {
+    return fmt.Errorf("receiver path %s gives %s, target has %s", path, current, receiver)
+  }
+  return nil
 }

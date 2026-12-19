@@ -138,6 +138,21 @@ export interface TtscBuildResult {
    */
   processCompletedNormally?: boolean;
 
+  /** A check rejected the project before emit. A root emit cannot repair it. */
+  checkFailed?: true;
+
+  /**
+   * Files semantically checked by this build when reported by an incremental
+   * producer.
+   */
+  checkedFiles?: number;
+
+  /**
+   * Files walked by file-level lint rules when reported by an incremental check
+   * host.
+   */
+  lintedFiles?: number;
+
   /** Process-style exit status. `0` means success. */
   status: number;
 

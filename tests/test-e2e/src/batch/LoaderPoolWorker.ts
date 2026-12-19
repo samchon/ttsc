@@ -486,9 +486,11 @@ export function createLoaderPoolWorker(props: {
       },
       graphProof?: { api: string; session: string; programRunLog: string },
       phase = "delivery",
+      /** Metro module to deliver instead of the startup resource. */
+      resource?: string,
     ) =>
       send(
-        { sourceSuffix, deliveredSource, descriptorFlow, graphProof },
+        { sourceSuffix, deliveredSource, descriptorFlow, graphProof, resource },
         phase.slice(0, 128),
       ),
     diagnostics,

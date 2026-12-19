@@ -1,0 +1,92 @@
+package main
+
+import (
+  "bytes"
+  "encoding/json"
+  "io"
+  "path/filepath"
+  "strings"
+  "testing"
+)
+
+type nextSourceRequest func() (io.Reader, error)
+
+func (next nextSourceRequest) Read(dst []byte) (int, error) {
+  reader, err := next()
+  if err != nil {
+    return 0, err
+  }
+  return reader.Read(dst)
+}
+
+// TestAPITransformResident retains original formatting and compiler diagnostics.
+//
+// @evidence contracts/testing.md#behavioral-verification Three framed requests pass through the real CLI dispatch and the TypeScript compiler.
+// @evidence contracts/testing.md#independent-expectations The one-shot command supplies the full source envelope and the unchanged second request needs no new parse.
+// @evidence contracts/testing.md#distinguishing-cases Irregular spacing and a comment distinguish original source from printer output. The unchanged request and a type-breaking edit must both agree with the one-shot command.
+// @evidence contracts/testing.md#execution-ownership The test restores the CLI streams and owns its temporary project. EOF releases the resident host.
+func TestAPITransformResident(t *testing.T) {
+  root := t.TempDir()
+  writeCommandProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"types":[]},"files":["a.ts"]}`)
+  writeCommandProjectFile(t, root, "a.ts", "export   const a:number=1; // retained\n")
+  args := []string{"--cwd", root, "--tsconfig", "tsconfig.json"}
+  status, expected, diagnostics := captureCommand(t, func() int { return runAPITransform(args) })
+  if status != 0 {
+    t.Fatalf("one-shot: %d %s %s", status, expected, diagnostics)
+  }
+  frame, err := json.Marshal(map[string]any{"nonce": "test", "args": args})
+  if err != nil {
+    t.Fatal(err)
+  }
+  previous := stdin
+  defer func() { stdin = previous }()
+  var step int
+  var edited string
+  stdin = io.MultiReader(strings.NewReader(strings.Repeat(string(frame)+"\n", 2)), nextSourceRequest(func() (io.Reader, error) {
+    if step != 0 {
+      return nil, io.EOF
+    }
+    step++
+    lines := strings.Split(strings.TrimSpace(stdout.(*bytes.Buffer).String()), "\n")
+    if len(lines) != 4 {
+      t.Fatalf("missing initial replies: %d", len(lines))
+    }
+    var previous struct{ Generation string }
+    if err := json.Unmarshal([]byte(lines[3]), &previous); err != nil {
+      t.Fatal(err)
+    }
+    writeCommandProjectFile(t, root, "a.ts", "export const a:number='bad';\n")
+    code, cold, _ := captureCommand(t, func() int { return runAPITransform(args) })
+    if code != 2 {
+      t.Fatalf("cold error status %d", code)
+    }
+    edited = strings.TrimSpace(cold)
+    request, err := json.Marshal(map[string]any{"nonce": "edit", "args": args, "generation": previous.Generation, "changed": []string{filepath.Join(root, "a.ts")}, "complete": true})
+    return strings.NewReader(string(request) + "\n"), err
+  }))
+  code, out, stderrText := captureCommand(t, func() int { return run([]string{"transform-serve"}) })
+  lines := strings.Split(strings.TrimSpace(out), "\n")
+  if code != 0 || len(lines) != 6 {
+    t.Fatalf("serve: %d lines=%d %s", code, len(lines), stderrText)
+  }
+  for i, want := range []string{strings.TrimSpace(expected), strings.TrimSpace(expected), edited} {
+    if lines[i*2] != want {
+      t.Fatalf("generation %d differs from api-transform", i)
+    }
+    var reply struct {
+      Status     int
+      Generation string
+      Telemetry  struct{ ParsedFiles, ProgramLoads, CheckedFiles int }
+    }
+    if err := json.Unmarshal([]byte(lines[i*2+1]), &reply); err != nil {
+      t.Fatal(err)
+    }
+    if i < 2 {
+      if reply.Status != 0 || reply.Generation == "" || (i == 0) == (reply.Telemetry.ParsedFiles == 0) {
+        t.Fatalf("generation %d: %s", i, lines[i*2+1])
+      }
+    } else if reply.Status != 2 || reply.Telemetry.ProgramLoads != 0 || reply.Telemetry.ParsedFiles != 1 || reply.Telemetry.CheckedFiles != 1 {
+      t.Fatalf("edit: %s", lines[i*2+1])
+    }
+  }
+}

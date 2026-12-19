@@ -34,33 +34,32 @@ func TestResidentGraphReusesPathIndex(t *testing.T) {
   }
   defer p.close()
   var graph residentProgramGraph
-  graph.update(p.tsProgram, false)
-  index := graph.filesByPath
+  graph.update(programGeneration{program: p.tsProgram})
+  index := graph.nodes
   for _, path := range []string{a, b} {
     writeFile(t, path, "export const value = 2;")
     if !p.applyChange(path) {
       t.Fatal("expected in-place replacement")
     }
   }
-  affected := graph.update(p.tsProgram, true)
+  affected := graph.update(programGeneration{program: p.tsProgram})
   for _, path := range []string{a, b, main} {
     file := p.sourceFileByPath(path)
     if !affected.contains(file) || affected.contains(p.sourceFileByPath(other)) {
       t.Fatalf("unexpected dependency closure for %s", path)
     }
-    if index[shimcompiler.ProgramPathKey(p.tsProgram, file.FileName())] != file {
+    if index[shimcompiler.ProgramPathKey(p.tsProgram, file.FileName())].file != file {
       t.Fatalf("original index did not advance at %s", path)
     }
   }
   writeFile(t, main, `import "./b";`)
   p.applyChange(main)
-  graph.markStructureChanged()
-  graph.update(p.tsProgram, true)
+  graph.update(programGeneration{program: p.tsProgram})
   writeFile(t, a, "export const value = 3;")
   if !p.applyChange(a) {
     t.Fatal("expected another in-place replacement")
   }
-  affected = graph.update(p.tsProgram, true)
+  affected = graph.update(programGeneration{program: p.tsProgram})
   if !affected.contains(p.sourceFileByPath(a)) || affected.contains(p.sourceFileByPath(main)) {
     t.Fatal("removed import still invalidated the importer")
   }

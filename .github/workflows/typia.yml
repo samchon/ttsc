@@ -8,6 +8,10 @@ concurrency:
 
 jobs:
   typia:
+    # Released typia cannot compile against the TypeScript 7.1.2 target until
+    # samchon/typia#2572 is released. Restore this job together with nestia,
+    # the website and @ttsc/graph once that release lands.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -52,10 +56,13 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
-      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
+      # typia lints and documents itself with @ttsc/lint and @ttsc/evidence, whose
+      # native hosts build against this checkout's shims, so the candidate packs them too.
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
       - run: >-
           node .github/workflows/scripts/consumer.cjs experimental/typia
+          --package=@ttsc/lint --package=@ttsc/evidence
           --go=experimental/typia/packages/typia/native --go=experimental/typia/packages/typia/test
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/typia
@@ -69,13 +76,3 @@ jobs:
         working-directory: experimental/typia
         env:
           GOWORK: ${{ github.workspace }}/experimental/typia/go.work
-
-  # typia's native code compiles against the TypeScript 7.0 target only, so
-  # this consumer stays on the 7.0 lane until typia ships native code that
-  # compiles on both targets (samchon/ttsc#1804).
-  typia-typescript-7-1:
-    name: typia (TypeScript 7.1, skipped)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Skip until typia's native code compiles on the TypeScript 7.1 target
-        run: echo "typia runs on the TypeScript 7.0 lane only; see samchon/ttsc#1804."

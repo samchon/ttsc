@@ -70,6 +70,7 @@ export namespace RuntimeBuildInputs {
   ):
     | {
         capture: () => string | undefined;
+        storable: (result: TtscBuildResult) => boolean;
         admit: (result: TtscBuildResult, emitDir: string) => boolean;
         record: (result: TtscBuildResult) => TtscBuildResult;
         identity?: () => string | undefined;
@@ -97,7 +98,7 @@ export namespace RuntimeBuildInputs {
         environmentValue: (name: string) => string | undefined;
       }
     | undefined {
-    const refuse = (reason: string): undefined => {
+    const refuse = (reason: string, detail?: string): undefined => {
       if (
         options.runtimeCacheDir !== undefined ||
         options.bundleRuntimeOutputs === true
@@ -106,6 +107,7 @@ export namespace RuntimeBuildInputs {
           outcome: "ineligible",
           project: execution.tsconfig,
           reason,
+          ...(detail === undefined ? {} : { detail }),
         });
       return undefined;
     };
@@ -168,15 +170,14 @@ export namespace RuntimeBuildInputs {
     }
     if (loaded !== undefined) {
       const deferred = new Set(loaded.deferredHostInputs);
-      if (
-        loaded.hostInputs.some(
-          (file) =>
-            !deferred.has(file) &&
-            (!Object.hasOwn(loaded.hostInputHashes, file) ||
-              !Object.hasOwn(loaded.hostInputRealpaths, file)),
-        )
-      )
-        return refuse("descriptor-input-proof-unavailable");
+      const unproven = loaded.hostInputs.find(
+        (file) =>
+          !deferred.has(file) &&
+          (!Object.hasOwn(loaded.hostInputHashes, file) ||
+            !Object.hasOwn(loaded.hostInputRealpaths, file)),
+      );
+      if (unproven !== undefined)
+        return refuse("descriptor-input-proof-unavailable", unproven);
     }
     const emitDir = options.isolateOutputsTo;
     const args = TsgoArguments.createTsgoBuildArgs(execution, options, {
@@ -902,12 +903,25 @@ export namespace RuntimeBuildInputs {
           return refuse("input-snapshot-failed");
         }
       },
+      // A checked build is kept only when it passed. An emit-only build that
+      // completed normally is kept with its status and diagnostics, because
+      // its JavaScript is served whatever they say (samchon/ttsc#2159).
+      storable: (result) =>
+        result.status === 0 ||
+        (options.skipDiagnosticsCheck === true &&
+          result.processCompletedNormally === true &&
+          (!result.checkFailed ||
+            (result.typeScriptDiagnosticsReported === true &&
+              result.compilerObservations !== undefined &&
+              result.observationsComplete !== false))),
       admit: (result, emitDir) => {
         if (
-          result.status !== 0 ||
-          result.emittedSources === undefined ||
+          (result.status !== 0 &&
+            (options.skipDiagnosticsCheck !== true ||
+              result.processCompletedNormally !== true)) ||
+          (!result.checkFailed && result.emittedSources === undefined) ||
           Object.keys(result.emittedSourceProofFailures ?? {}).length !== 0 ||
-          !Object.values(result.emittedSources).every(
+          !Object.values(result.emittedSources ?? {}).every(
             (sources) =>
               Array.isArray(sources) &&
               sources.length > 0 &&

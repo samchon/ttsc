@@ -13,17 +13,18 @@
 //
 // Rules are stateless across files: each file/rule pair gets a fresh Context
 // and may not retain references to the previous file. This keeps the
-// file walks independent. A file can use its compiler pool checker while
-// other files run. A checker shared by contributor rules requires a serial walk.
+// file walks independent. Syntax rules run without a checker, beside the
+// type-aware lanes. A checker shared by contributor rules walks those files
+// one at a time.
 package linthost
 
 import (
   "encoding/json"
   "errors"
   "fmt"
+  "math/bits"
   "os"
   "reflect"
-  "runtime"
   "sort"
   "sync"
 
@@ -249,6 +250,7 @@ type Context struct {
   fileMemo       *fileMemo
   cycleMemo      *cycleMemo
   astCache       *fileASTCache
+  external       *externalReads
   patterns       *userPatternCache
 }
 
@@ -260,7 +262,19 @@ type cycleMemo struct {
   values sync.Map
   // Only a physical index created in this cycle can answer config matches.
   // Selection populates it before parallel file rules start.
-  freshPhysicalPaths map[string]string
+  freshPhysicalPaths *physicalPaths
+  // targets is the resident host's index, or one made for this cycle.
+  targets     *importTargets
+  targetsOnce sync.Once
+}
+
+func (m *cycleMemo) importTargets() *importTargets {
+  m.targetsOnce.Do(func() {
+    if m.targets == nil {
+      m.targets = newImportTargets()
+    }
+  })
+  return m.targets
 }
 
 func (c *Context) cycleValue(key any) (any, bool) {
@@ -937,9 +951,10 @@ func isBuiltInFileRule(name string, rule Rule) bool {
   return implementation.PkgPath() == reflect.TypeFor[Engine]().PkgPath()
 }
 
-// externalStateRule marks built-in AST rules that read state outside the
-// SourceFile AST (such as disk manifests, sibling file existence, or the clock)
-// and therefore cannot reuse per-file pure-AST lint cache entries across cycles.
+// externalStateRule marks built-in rules that read state outside the source (such
+// as disk manifests, sibling file existence, or the clock). Such a rule reports
+// each read through its Context, with importTarget or readsUnwatchedState, so the
+// findings of a file stand until something it read can have moved.
 type externalStateRule interface {
   ReadsExternalState() bool
 }
@@ -957,7 +972,8 @@ func ruleReadsExternalState(r Rule) bool {
 //   - FileCacheTypes: findings depend additionally on the file's transitive
 //     TypeScript type environment via Checker, with no external state.
 //   - FileCacheNone: findings may depend on external filesystem/clock state or
-//     project-rule results and must re-run on every cycle.
+//     project-rule results. The engine re-runs such a contributor rule on every
+//     cycle, and a built-in one when a read it recorded can have moved.
 func ruleFileCacheScope(name string, rule Rule) publicrule.FileCacheScope {
   if isBuiltInFileRule(name, rule) {
     if ruleReadsExternalState(rule) {
@@ -1002,6 +1018,7 @@ type Engine struct {
   allRules                   []engineRule
   astRules                   []engineRule
   typeRules                  []engineRule
+  observedRules              []engineRule
   uncacheableRules           []engineRule
   enabled                    map[string]Severity
   unknown                    []string
@@ -1014,12 +1031,20 @@ type Engine struct {
   hasContributorFileRules    bool
   hasActiveProjectRules      bool
   hasTypeScopedRules         bool
+  hasObservedRules           bool
   hasUncacheableRules        bool
-  serial                     bool
-  projectSettings            map[string]ProjectRuleSetting
-  configError                error
-  currentDirectory           string
-  patterns                   *userPatternCache
+  // observedReadsTypes marks an observed rule that also uses the checker, whose
+  // findings move with the file's types too.
+  observedReadsTypes bool
+  serial             bool
+  projectSettings    map[string]ProjectRuleSetting
+  projectSelection   projectSourceSelection
+  configError        error
+  currentDirectory   string
+  // scopePasses holds the walks of each cache scope's rules, indexed by the
+  // scope's bit.
+  scopePasses [4]rulePasses
+  patterns    *userPatternCache
 }
 
 type engineRuleSlot struct {
@@ -1032,12 +1057,14 @@ type engineRuleSlot struct {
 // cache scopes without map probes or per-file interface type assertions.
 type engineRule struct {
   name         string
-  scope        publicrule.FileCacheScope
+  scope        ruleScopes
   isFormat     bool
   tags         []publicrule.DiagnosticTag
   needsChecker bool
   visitsDecl   bool
   sourceOnly   bool
+  order        int32
+  pass         rulePasses
   slots        []engineRuleSlot
 }
 
@@ -1123,7 +1150,7 @@ func NewEngine(config RuleConfig) *Engine {
 // tables exist only during construction; dispatch buckets live with Engine.
 //
 // @evidence contracts/common.md#principled-implementation Project resolution establishes valid global state before metadata projection; option validation excludes invalid bindings, and deduplicated Kind subscriptions preserve one invocation per rule/node.
-// @evidence contracts/common.md#clear-and-simple-design Construction owns resolver validation, checker requirements and dispatch binding; per-file resolution remains in runFile rather than copied into global settings.
+// @evidence contracts/common.md#clear-and-simple-design Construction owns resolver validation, checker requirements and dispatch binding; per-file resolution remains in fileLint rather than copied into global settings.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid project resolution returns at the owning boundary rather than deriving metadata from an invalid configuration; legacy option fallback is restricted to resolvers lacking per-file option resolution.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state file-scoped policy, initial failure effects, accumulated option errors and stable-input ownership before the tags.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Construction defines name, option and kind binding without its own native path or process policy. Resolver and rule callbacks own any supported native input operations they perform.
@@ -1240,11 +1267,19 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
       }
     }
     eng.enabled[name] = displaySeverities.Severity(name)
-    scope := ruleFileCacheScope(name, rule)
+    scope := scopesOf(ruleFileCacheScope(name, rule))
+    if isBuiltInFileRule(name, rule) && ruleReadsExternalState(rule) {
+      scope = observedScope
+    }
     switch scope {
-    case publicrule.FileCacheTypes:
+    case typeScope:
       eng.hasTypeScopedRules = true
-    case publicrule.FileCacheNone:
+    case observedScope:
+      eng.hasObservedRules = true
+      if needsChecker {
+        eng.observedReadsTypes, eng.hasTypeScopedRules = true, true
+      }
+    case uncacheableScope:
       eng.hasUncacheableRules = true
     }
     // Dedup kinds per rule so a contributor that accidentally lists the
@@ -1277,14 +1312,22 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
       needsChecker: needsChecker,
       visitsDecl:   ruleVisitsDeclarationFiles(rule),
       sourceOnly:   len(slots) == 1 && slots[0].kind == shimast.KindSourceFile,
+      order:        int32(len(eng.allRules)),
+      pass:         syntaxPass,
       slots:        slots,
     }
+    if needsChecker {
+      er.pass = typedPass
+    }
+    eng.scopePasses[bits.TrailingZeros8(uint8(scope))] |= er.pass
     eng.allRules = append(eng.allRules, er)
     switch scope {
-    case publicrule.FileCacheAST:
+    case astScope:
       eng.astRules = append(eng.astRules, er)
-    case publicrule.FileCacheTypes:
+    case typeScope:
       eng.typeRules = append(eng.typeRules, er)
+    case observedScope:
+      eng.observedRules = append(eng.observedRules, er)
     default:
       eng.uncacheableRules = append(eng.uncacheableRules, er)
     }
@@ -1443,7 +1486,7 @@ func (e *Engine) EnabledRules() map[string]Severity { return e.enabled }
 
 // Run walks the source files supplied by the caller and returns the collected
 // findings. By default files are processed in parallel, bounded by
-// `runtime.NumCPU()`; the engine falls back to a serial walk when
+// GOMAXPROCS; the engine falls back to a serial walk when
 // SetSerial(true) was called or when a type-aware rule is active. Findings are
 // merged in source-file order so the diagnostic stream is deterministic across
 // runs even when the per-file work happens out of order.
@@ -1460,105 +1503,47 @@ func (e *Engine) EnabledRules() map[string]Severity { return e.enabled }
 // lifetime. Returned findings remain owned by the caller.
 //
 // @evidence contracts/common.md#principled-implementation A project cycle precedes file checks so file rules can read its results; per-file buckets are merged in input order, and shared checker use forces serial execution.
-// @evidence contracts/common.md#clear-and-simple-design Run coordinates project evaluation, directory context and file execution; runFiles owns scheduling and runFile owns one walk's bindings and directives.
+// @evidence contracts/common.md#clear-and-simple-design Run coordinates project evaluation, directory context and file execution; lintPackages owns scheduling and fileLint owns one file's passes and directives.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Serial and parallel paths invoke the same rules; os.Getwd supplies native cwd without platform-specific constants or global cwd mutation.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain scheduling, ordering, checker and configuration preconditions, cwd fallback, file memo validity and returned-data lifetime before the tags.
 // @evidence contracts/portability.md#os-neutral-implementation The working directory comes from SetCurrentDirectory or, when unset, os.Getwd and is passed to the per-file pass as native path data; Run itself compares and normalizes no path.
 // @evidence contracts/performance.md#efficient-algorithms With f file slots, b binding subscriptions scanned across files, n walked nodes, c subscribed checks and d findings, local scheduling/binding/dispatch/merge work is O(f+b+n+c+d). Resolver calls, directive processing, rule and memo algorithms add their costs; project evaluation/finalization sorts registered names and each reporter's unique messages. Delegating those operations does not remove their cost.
 // @evidence contracts/performance.md#reuse-equivalent-work One project cycle for the supplied source set, checker and stable settings precedes file dispatch; every file reads that same cycle-scoped result population, with live reporting until finalization. New Run calls evaluate again. Per-file invariant memos share only within that file's bound source/checker context, never effectful Check results.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Host parallel file workers are bounded by max(1, runtime.NumCPU()) and all are joined before normal return. Per-file buckets retain O(f+d) slots/findings plus in-flight bindings/memos; project reporters close after file dispatch and their state/messages belong to one cycle. Returned findings transfer to the caller; externally retained contributor contexts/state remain their owner's responsibility, and Run owns no historical-cycle cache or native handle. The Engine separately retains unique discovered unknown-directive names across calls without a per-run reset or explicit cardinality cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Host parallel file workers are bounded by GOMAXPROCS and all are joined before normal return. Per-file buckets retain O(f+d) slots/findings plus in-flight bindings/memos; project reporters close after file dispatch and their state/messages belong to one cycle. Returned findings transfer to the caller; externally retained contributor contexts/state remain their owner's responsibility, and Run owns no historical-cycle cache or native handle. The Engine separately retains unique discovered unknown-directive names across calls without a per-run reset or explicit cardinality cap.
 func (e *Engine) Run(files []*shimast.SourceFile, checker *shimchecker.Checker) []*Finding {
   cycle := e.evaluateProject(publicrule.ProjectIdentity{}, files, checker)
   currentDirectory := e.currentDirectory
   if currentDirectory == "" {
     currentDirectory, _ = os.Getwd()
   }
-  memo := &cycleMemo{}
-  fileFindings := e.runFiles(files, func(file *shimast.SourceFile) []*Finding {
-    return e.runFileWithCache(file, checker, nil, cycle.results, currentDirectory, nil, true, memo)
-  }, e.runsSerial())
+  fileFindings := lintPackages([]*packageLint{{
+    engine:           e,
+    files:            files,
+    checkers:         fileCheckers{shared: checker, inOrder: e.runsSerial()},
+    results:          cycle.results,
+    currentDirectory: currentDirectory,
+    affected:         allFilesAffected(),
+    cycle:            &cycleMemo{},
+  }}, lintWorkers())[0]
   return append(cycle.finalize(), fileFindings...)
 }
 
-// borrowFileChecker returns the Program's checker for a file with an exclusive
-// lease. The walk must release it before another file uses the same checker.
-type borrowFileChecker func(*shimast.SourceFile) (*shimchecker.Checker, func())
-
-func (e *Engine) runFiles(
-  files []*shimast.SourceFile,
-  walk func(*shimast.SourceFile) []*Finding,
-  serial bool,
-) []*Finding {
-  if serial {
-    var findings []*Finding
-    for _, file := range files {
-      if file == nil {
-        continue
-      }
-      findings = append(findings, walk(file)...)
-    }
-    return findings
-  }
-
-  perFile := make([][]*Finding, len(files))
-  var wg sync.WaitGroup
-  workers := runtime.NumCPU()
-  if workers < 1 {
-    workers = 1
-  }
-  sem := make(chan struct{}, workers)
-  for i, file := range files {
-    if file == nil {
-      continue
-    }
-    wg.Add(1)
-    sem <- struct{}{}
-    go func(idx int, f *shimast.SourceFile) {
-      defer wg.Done()
-      defer func() { <-sem }()
-      perFile[idx] = walk(f)
-    }(i, file)
-  }
-  wg.Wait()
-
-  total := 0
-  for _, fs := range perFile {
-    total += len(fs)
-  }
-  if total == 0 {
-    return nil
-  }
-  findings := make([]*Finding, 0, total)
-  for _, fs := range perFile {
-    findings = append(findings, fs...)
-  }
-  return findings
-}
-
 // boundRule pairs an active rule with the Context the engine reuses for
-// every node it dispatches to that rule within one file. See runFile.
+// every node it dispatches to that rule within one walk. See filePass.
 type boundRule struct {
   rule Rule
   ctx  *Context
-}
-
-// check invokes one bound rule unless an earlier invocation panicked in this
-// file. Context is shared by every kind bucket for the same file/rule pair, so
-// the quarantine covers later nodes and later registered kinds without leaking
-// into the next source file.
-func (b boundRule) check(node *shimast.Node, collect func(*Finding)) {
-  if b.ctx == nil || b.ctx.quarantined {
-    return
-  }
-  if runRuleCheck(b.rule, b.ctx, node, collect) {
-    b.ctx.quarantined = true
-  }
+  // order is the rule's position among the engine's rules, which orders the
+  // findings of one node.
+  order int32
+  scope ruleScopes
 }
 
 // lintFileWalker drives the per-file AST traversal. The ForEachChild callback
 // is bound once as childCB and reused throughout the walk, keeping callback
 // construction out of recursion.
 type lintFileWalker struct {
+  pass    *filePass
   byKind  [][]boundRule
   childCB func(*shimast.Node) bool
 }
@@ -1569,9 +1554,11 @@ func (w *lintFileWalker) walk(node *shimast.Node) {
   if node == nil {
     return
   }
+  w.pass.visit++
   if k := int(node.Kind); k >= 0 && k < len(w.byKind) {
-    for _, bound := range w.byKind[k] {
-      bound.check(node, bound.ctx.collect)
+    bound := w.byKind[k]
+    for i := range bound {
+      w.pass.check(&bound[i], node)
     }
   }
   node.ForEachChild(w.childCB)
@@ -1589,13 +1576,13 @@ func (w *lintFileWalker) visitChild(child *shimast.Node) bool {
 // statement list using the prepared kind-indexed bindings. When every bound
 // rule subscribes only to KindSourceFile, byKind is nil and the AST walk is
 // skipped completely without allocating a lintFileWalker.
-func walkBoundFileRules(file *shimast.SourceFile, binding fileRuleBinding) {
+func walkBoundFileRules(file *shimast.SourceFile, pass *filePass, binding fileRuleBinding) {
   // SourceFile dispatches into its statement list directly; we walk
   // statements explicitly so the file node itself can be inspected by
   // rules (e.g., `ban-ts-comment` scans the file's comment tokens once
   // per SourceFile).
-  for _, bound := range binding.sourceRules {
-    bound.check(file.AsNode(), bound.ctx.collect)
+  for i := range binding.sourceRules {
+    pass.check(&binding.sourceRules[i], file.AsNode())
   }
   if binding.byKind == nil {
     return
@@ -1605,40 +1592,28 @@ func walkBoundFileRules(file *shimast.SourceFile, binding fileRuleBinding) {
   if statements == nil || len(statements.Nodes) == 0 {
     return
   }
-  w := &lintFileWalker{byKind: binding.byKind}
+  w := &lintFileWalker{pass: pass, byKind: binding.byKind}
   w.childCB = w.visitChild
   for _, stmt := range statements.Nodes {
     w.walk(stmt)
   }
 }
 
-// fileRuleBinding summarizes the dispatch bindings built for one file walk
-// across selected cache scopes.
+// fileRuleBinding holds the dispatch tables of one walk and the cache scopes
+// its rules belong to.
 type fileRuleBinding struct {
-  sourceRules         []boundRule
-  byKind              [][]boundRule
-  checkerContexts     []*Context
-  bound               int
-  hasTypeRules        bool
-  hasUncacheableRules bool
+  sourceRules     []boundRule
+  byKind          [][]boundRule
+  checkerContexts []*Context
+  bound           int
+  scopes          ruleScopes
 }
 
-// bindFileRules builds one Context per active rule for `file` matching the
-// requested scope flags and populates only the needed dispatch tables.
-func (e *Engine) bindFileRules(
-  file *shimast.SourceFile,
-  resolved ResolvedRuleConfig,
-  results publicrule.ProjectResultReader,
-  currentDirectory string,
-  cycle *cycleMemo,
-  astCache *fileASTCache,
-  includeAST bool,
-  includeTypes bool,
-  includeUncacheable bool,
-  collectAST func(*Finding),
-  collectType func(*Finding),
-  collectUncacheable func(*Finding),
-) fileRuleBinding {
+// bindFileRules builds one Context per active rule of f that belongs to passes
+// and to a scope f still needs, and populates only the needed dispatch tables.
+// Every Context reports through pass.
+func (e *Engine) bindFileRules(f *fileLint, pass *filePass, passes rulePasses) fileRuleBinding {
+  file, resolved := f.file, f.entry.resolved
   // Bind each active rule to one Context per file. Its source, checker,
   // resolved policy, options and metadata remain invariant during that walk,
   // so each kind bucket can reuse the binding. Quarantine is the shared
@@ -1651,10 +1626,11 @@ func (e *Engine) bindFileRules(
   var binding fileRuleBinding
   var memo *fileMemo
 
+  collect := pass.collect
   bindList := func(list []engineRule) {
     for i := range list {
       er := &list[i]
-      if declarationFile && !er.visitsDecl {
+      if er.pass&passes == 0 || er.scope&f.scopes == 0 || (declarationFile && !er.visitsDecl) {
         continue
       }
       severity := resolved.ruleSeverity(er.name)
@@ -1668,76 +1644,89 @@ func (e *Engine) bindFileRules(
         // options, their file-agnostic RuleOptions method remains active.
         options = e.config.RuleOptions(er.name)
       }
-      var collect func(*Finding)
-      switch er.scope {
-      case publicrule.FileCacheAST:
-        collect = collectAST
-      case publicrule.FileCacheTypes:
-        binding.hasTypeRules = true
-        collect = collectType
-      default:
-        binding.hasUncacheableRules = true
-        collect = collectUncacheable
-      }
+      scope := er.scope
+      binding.scopes |= scope
       if memo == nil {
-        // One memo per file, shared by every rule's Context below, so
+        // One memo per walk, shared by every rule's Context below, so
         // file-invariant tables (security bindings, declared JSX names) are
-        // built once per file instead of once per visited node.
+        // built once per walk instead of once per visited node. The two
+        // walks of a file can overlap, so they do not share it.
         memo = &fileMemo{}
       }
       first := er.slots[0]
       primaryRule := e.rules[first.kind][first.idx]
       ctx := &Context{
         File:             file,
-        CurrentDirectory: currentDirectory,
+        CurrentDirectory: f.lint.currentDirectory,
         Severity:         severity,
         Options:          options,
         rule:             primaryRule,
         isFormat:         er.isFormat,
         tags:             er.tags,
         collect:          collect,
-        projectResults:   results,
+        projectResults:   f.lint.results,
         fileMemo:         memo,
-        cycleMemo:        cycle,
-        astCache:         astCache,
+        cycleMemo:        f.lint.cycle,
+        astCache:         f.entry.astCache,
+        external:         &pass.external,
         patterns:         e.patterns,
       }
       if er.needsChecker {
         binding.checkerContexts = append(binding.checkerContexts, ctx)
       }
       if er.sourceOnly {
-        binding.sourceRules = append(binding.sourceRules, boundRule{rule: primaryRule, ctx: ctx})
+        binding.sourceRules = append(binding.sourceRules, boundRule{rule: primaryRule, ctx: ctx, order: er.order, scope: scope})
       } else {
         for _, slot := range er.slots {
           r := e.rules[slot.kind][slot.idx]
           if slot.kind == shimast.KindSourceFile {
-            binding.sourceRules = append(binding.sourceRules, boundRule{rule: r, ctx: ctx})
+            binding.sourceRules = append(binding.sourceRules, boundRule{rule: r, ctx: ctx, order: er.order, scope: scope})
             continue
           }
           if binding.byKind == nil {
             binding.byKind = make([][]boundRule, len(e.rules))
           }
-          binding.byKind[slot.kind] = append(binding.byKind[slot.kind], boundRule{rule: r, ctx: ctx})
+          binding.byKind[slot.kind] = append(binding.byKind[slot.kind], boundRule{rule: r, ctx: ctx, order: er.order, scope: scope})
         }
       }
       binding.bound++
     }
   }
 
-  if includeAST && includeTypes && includeUncacheable {
+  // Findings of one node follow the rules' order, which the scope lists keep
+  // each for itself only.
+  switch f.scopes {
+  case astScope:
+    bindList(e.astRules)
+  case typeScope:
+    bindList(e.typeRules)
+  case observedScope:
+    bindList(e.observedRules)
+  case uncacheableScope:
+    bindList(e.uncacheableRules)
+  default:
     bindList(e.allRules)
-  } else {
-    if includeAST {
-      bindList(e.astRules)
-    }
-    if includeTypes {
-      bindList(e.typeRules)
-    }
-    if includeUncacheable {
-      bindList(e.uncacheableRules)
-    }
   }
   return binding
+}
+
+// passesOf returns the walks that contain a rule of scopes.
+func (e *Engine) passesOf(scopes ruleScopes) rulePasses {
+  var passes rulePasses
+  for i, pass := range e.scopePasses {
+    if scopes&(1<<i) != 0 {
+      passes |= pass
+    }
+  }
+  return passes
+}
+
+// readsProjectState reports whether a contributor file rule can read what an
+// active project rule published. Such a package keeps its project rules and
+// file rules together, and its files follow each other when one checker serves
+// them, because the published state can use that checker.
+func (e *Engine) readsProjectState() bool {
+  return e.hasContributorFileRules && e.hasActiveProjectRules
 }
 
 // attachFileChecker assigns the checker to bound type-aware rule contexts,
@@ -1745,16 +1734,16 @@ func (e *Engine) bindFileRules(
 // rule actually needs a type checker.
 func attachFileChecker(
   file *shimast.SourceFile,
-  checker *shimchecker.Checker,
-  borrow borrowFileChecker,
+  checkers fileCheckers,
   checkerContexts []*Context,
 ) func() {
   if len(checkerContexts) == 0 {
     return nil
   }
+  checker := checkers.shared
   var release func()
-  if borrow != nil {
-    checker, release = borrow(file)
+  if checkers.borrow != nil {
+    checker, release = checkers.borrow(file)
   }
   for _, ctx := range checkerContexts {
     ctx.Checker = checker
@@ -1762,235 +1751,17 @@ func attachFileChecker(
   return release
 }
 
-// runFile is the per-file driver. The visitor is allocated once per file
-// to reuse its child callback; it dispatches each parent before its children.
-func (e *Engine) runFile(
-  file *shimast.SourceFile,
-  checker *shimchecker.Checker,
-  borrow borrowFileChecker,
-  results publicrule.ProjectResultReader,
-  currentDirectory string,
-) []*Finding {
-  return e.runFileWithCache(file, checker, borrow, results, currentDirectory, nil, true, &cycleMemo{})
-}
-
-// runFileWithCache runs per-file lint rules, reusing cached pure-AST findings,
-// parsed inline directives, resolved per-file rules, and (when !fileAffected)
-// type-scoped findings from cache when the exact *ast.SourceFile was already
-// checked under this (Engine, currentDirectory) generation.
-func (e *Engine) runFileWithCache(
-  file *shimast.SourceFile,
-  checker *shimchecker.Checker,
-  borrow borrowFileChecker,
-  results publicrule.ProjectResultReader,
-  currentDirectory string,
-  cache *residentFileLintCache,
-  fileAffected bool,
-  cycle *cycleMemo,
-) []*Finding {
-  if cache != nil {
-    if entry, ok := cache.lookup(file); ok {
-      cache.hits.Add(1)
-      if entry.ignored {
-        return nil
-      }
-      e.collectUnknownDirectiveRules(entry.directives)
-      needTypes := entry.hasTypeRules && (fileAffected || !entry.typeFindingsValid)
-      needUncacheable := entry.hasUncacheableRules
-      var typeFindings []*Finding
-      if entry.hasTypeRules && !needTypes {
-        cache.typeHits.Add(1)
-        typeFindings = entry.typeFindings
-      }
-      var uncacheableFindings []*Finding
-      if needTypes || needUncacheable {
-        runTypes, runUncacheable, hadFailure := e.runSelectedFileRules(
-          file,
-          entry.resolved,
-          entry.astCache,
-          checker,
-          borrow,
-          results,
-          currentDirectory,
-          cycle,
-          needTypes,
-          needUncacheable,
-        )
-        if needTypes {
-          typeFindings = filterInlineDisabledFindingsWithDirectives(file, runTypes, entry.directives)
-          if !hadFailure {
-            cache.updateTypeFindings(file, typeFindings)
-          }
-        }
-        if needUncacheable {
-          uncacheableFindings = filterInlineDisabledFindingsWithDirectives(file, runUncacheable, entry.directives)
-        }
-      }
-      return mergeFindingBuckets(entry.astFindings, typeFindings, uncacheableFindings)
-    }
-    cache.misses.Add(1)
-  }
-
-  resolved, hasEnabled := resolveRulesSharedOf(e.config, string(file.FileName()), cycle)
-  if resolved.Ignored || !hasEnabled {
-    if cache != nil {
-      cache.store(file, cachedFileLint{ignored: true})
-    }
-    return nil
-  }
-
-  var collected []*Finding
-  var astCollected []*Finding
-  var typeCollected []*Finding
-  var uncacheableCollected []*Finding
-  hadEngineFailure := false
-  recordFailure := func(f *Finding) {
-    if f != nil && f.engineFailure {
-      hadEngineFailure = true
-    }
-  }
-  collectAST := func(f *Finding) {
-    recordFailure(f)
-    if cache != nil {
-      astCollected = append(astCollected, f)
-    } else {
-      collected = append(collected, f)
-    }
-  }
-  collectType := func(f *Finding) {
-    recordFailure(f)
-    if cache != nil {
-      typeCollected = append(typeCollected, f)
-    } else {
-      collected = append(collected, f)
-    }
-  }
-  collectUncacheable := func(f *Finding) {
-    recordFailure(f)
-    if cache != nil {
-      uncacheableCollected = append(uncacheableCollected, f)
-    } else {
-      collected = append(collected, f)
-    }
-  }
-
-  var astCache *fileASTCache
-  if cache != nil {
-    astCache = &fileASTCache{}
-  }
-  binding := e.bindFileRules(
-    file,
-    resolved,
-    results,
-    currentDirectory,
-    cycle,
-    astCache,
-    true,
-    true,
-    true,
-    collectAST,
-    collectType,
-    collectUncacheable,
-  )
-  // With no bound rules at all (every active rule was filtered out, e.g.
-  // a declaration file where nothing opted in) the walk cannot produce a
-  // finding, so it is skipped entirely; inline directives are still
-  // parsed below so unknown-directive warnings stay file-complete.
-  if binding.bound != 0 {
-    if release := attachFileChecker(file, checker, borrow, binding.checkerContexts); release != nil {
-      defer release()
-    }
-    walkBoundFileRules(file, binding)
-  }
-  directives := parseLintInlineDirectives(file)
-  e.collectUnknownDirectiveRules(directives)
-  if cache == nil {
-    // Apply inline-disable filtering even for files with no statement
-    // list. A SourceFile-level rule that fires on a `// ttsc-lint-disable`
-    // comment must still honor the directive; early-returning before
-    // the filter would silently leak those findings into the diagnostic
-    // stream.
-    return filterInlineDisabledFindingsWithDirectives(file, collected, directives)
-  }
-  filteredAST := filterInlineDisabledFindingsWithDirectives(file, astCollected, directives)
-  filteredType := filterInlineDisabledFindingsWithDirectives(file, typeCollected, directives)
-  filteredUncacheable := filterInlineDisabledFindingsWithDirectives(file, uncacheableCollected, directives)
-  if !hadEngineFailure {
-    cache.store(file, cachedFileLint{
-      resolved:            resolved,
-      astCache:            astCache,
-      directives:          directives,
-      astFindings:         append([]*Finding(nil), filteredAST...),
-      typeFindings:        append([]*Finding(nil), filteredType...),
-      typeFindingsValid:   true,
-      hasTypeRules:        binding.hasTypeRules,
-      hasUncacheableRules: binding.hasUncacheableRules,
-    })
-  }
-  return mergeFindingBuckets(filteredAST, filteredType, filteredUncacheable)
-}
-
-// runSelectedFileRules executes only the requested dynamic scopes (type-scoped
-// and/or uncacheable) in one single AST walk for a file whose pure-AST findings
-// and directives were served from cache, reusing its immutable resolved rule
-// config and pure-AST cache for this (Engine, cwd) generation.
-func (e *Engine) runSelectedFileRules(
-  file *shimast.SourceFile,
-  resolved ResolvedRuleConfig,
-  astCache *fileASTCache,
-  checker *shimchecker.Checker,
-  borrow borrowFileChecker,
-  results publicrule.ProjectResultReader,
-  currentDirectory string,
-  cycle *cycleMemo,
-  includeTypes bool,
-  includeUncacheable bool,
-) (typeFindings []*Finding, uncacheableFindings []*Finding, hadFailure bool) {
-  collectType := func(f *Finding) {
-    if f != nil && f.engineFailure {
-      hadFailure = true
-    }
-    typeFindings = append(typeFindings, f)
-  }
-  collectUncacheable := func(f *Finding) {
-    if f != nil && f.engineFailure {
-      hadFailure = true
-    }
-    uncacheableFindings = append(uncacheableFindings, f)
-  }
-  binding := e.bindFileRules(
-    file,
-    resolved,
-    results,
-    currentDirectory,
-    cycle,
-    astCache,
-    false,
-    includeTypes,
-    includeUncacheable,
-    nil,
-    collectType,
-    collectUncacheable,
-  )
-  if binding.bound != 0 {
-    if release := attachFileChecker(file, checker, borrow, binding.checkerContexts); release != nil {
-      defer release()
-    }
-    walkBoundFileRules(file, binding)
-  }
-  return typeFindings, uncacheableFindings, hadFailure
-}
-
 // mergeFindingBuckets combines cached/fresh buckets into a caller-owned slice
 // without aliasing any cached slice backing array.
-func mergeFindingBuckets(astFindings, typeFindings, uncacheableFindings []*Finding) []*Finding {
-  total := len(astFindings) + len(typeFindings) + len(uncacheableFindings)
+func mergeFindingBuckets(astFindings, typeFindings, observedFindings, uncacheableFindings []*Finding) []*Finding {
+  total := len(astFindings) + len(typeFindings) + len(observedFindings) + len(uncacheableFindings)
   if total == 0 {
     return nil
   }
   merged := make([]*Finding, 0, total)
   merged = append(merged, astFindings...)
   merged = append(merged, typeFindings...)
+  merged = append(merged, observedFindings...)
   merged = append(merged, uncacheableFindings...)
   return merged
 }

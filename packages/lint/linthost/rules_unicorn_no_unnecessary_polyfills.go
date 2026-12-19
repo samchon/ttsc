@@ -112,14 +112,14 @@ func (unicornNoUnnecessaryPolyfills) Check(ctx *Context, node *shimast.Node) {
     // configuration error; stay side-effect-free here.
     return
   }
-  unavailable, ok := unicornNoUnnecessaryPolyfillsUnavailableSet(ctx, options)
-  if !ok {
-    return
-  }
 
   data := loadPolyfillData()
   coreJsModule := strings.Replace(importedModule, "core-js-pure", "core-js", 1)
   if features, isEntry := data.Entries[coreJsModule]; isEntry {
+    unavailable, ok := unicornNoUnnecessaryPolyfillsUnavailableSet(ctx, options)
+    if !ok {
+      return
+    }
     if len(features) > 1 {
       if unicornNoUnnecessaryPolyfillsFeaturesAvailable(features, unavailable) {
         ctx.Report(literal, unicornNoUnnecessaryPolyfillsCoreJsMessage(importedModule))
@@ -137,6 +137,10 @@ func (unicornNoUnnecessaryPolyfills) Check(ctx *Context, node *shimast.Node) {
   }
   polyfill := polyfillBestMatch(candidates, importedModule)
   if polyfill == nil {
+    return
+  }
+  unavailable, ok := unicornNoUnnecessaryPolyfillsUnavailableSet(ctx, options)
+  if !ok {
     return
   }
 
@@ -216,6 +220,7 @@ func unicornNoUnnecessaryPolyfillsSpecifier(node *shimast.Node) *shimast.Node {
 // no targets resolve, which silences the rule like upstream's early returns
 // and catch blocks.
 func unicornNoUnnecessaryPolyfillsUnavailableSet(ctx *Context, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
+  ctx.readsUnwatchedState()
   dirname := filepath.Dir(string(ctx.File.FileName()))
   browserslistOptions := browserslistOpts{path: dirname, env: "production"}
 

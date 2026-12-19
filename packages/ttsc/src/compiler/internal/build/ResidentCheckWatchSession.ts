@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import type { WatchMembershipAnswer } from "../../../launcher/internal/watch/WatchMembershipAnswer";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
@@ -27,6 +28,7 @@ import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequ
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
+import { residentCheckNeedsRecovery } from "./residentCheckNeedsRecovery";
 import { residentCheckRequest } from "./residentCheckRequest";
 import { shouldRefreshProjectInputTopology } from "./shouldRefreshProjectInputTopology";
 import { takeResidentCheckEntryRequest } from "./takeResidentCheckEntryRequest";
@@ -100,6 +102,12 @@ export class ResidentCheckWatchSession {
   private retirement: Promise<void> = Promise.resolve();
   private closed = false;
   private generation = 0;
+
+  /**
+   * The resident host that can tell whether a path moves its Program's
+   * membership, once one answered a check with its Program files.
+   */
+  private membershipHost: ResidentCheckProcessPool.Process | undefined;
 
   /**
    * Private directory of the upstream incremental state (`check.tsbuildinfo`
@@ -363,7 +371,12 @@ export class ResidentCheckWatchSession {
       this.assertOpen(generation);
       let analyzed = checked;
       if (checked.status !== 0) {
-        if (checked.typeScriptDiagnosticsReported !== true) {
+        if (
+          residentCheckNeedsRecovery(
+            checked.status,
+            checked.typeScriptDiagnosticsReported,
+          )
+        ) {
           if (process.env.TTSC_WATCH_DEBUG_INPUTS)
             process.stdout.write(`[ttsc:debug] recovery check\n`);
           analyzed =
@@ -488,12 +501,20 @@ export class ResidentCheckWatchSession {
     this.assertOpen(generation);
     if (
       checked.status !== 0 &&
-      checked.typeScriptDiagnosticsReported === true
+      !residentCheckNeedsRecovery(
+        checked.status,
+        checked.typeScriptDiagnosticsReported,
+      )
     ) {
       // The failing resident host acknowledged its loaded Program's complete
       // report, so a recovery check would only re-derive it (#1869).
       result = checked;
-    } else if (checked.status !== 0) {
+    } else if (
+      residentCheckNeedsRecovery(
+        checked.status,
+        checked.typeScriptDiagnosticsReported,
+      )
+    ) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         process.stdout.write(`[ttsc:debug] recovery check\n`);
       result = BuildExecution.appendTypeScriptDiagnosticsAfterPluginFailure(
@@ -649,6 +670,36 @@ export class ResidentCheckWatchSession {
     return this.retirement;
   }
 
+  /**
+   * Ask the resident host whether paths outside its Program could move the
+   * Program's files, so a watch needs no listing to learn it (#2145).
+   *
+   * The question takes its place behind a check the host is serving. Without a
+   * host that declares `residentCheckCandidates` and holds this project's
+   * Program, or after its transport failed, nobody knows; the next cycle then
+   * retires and replaces the host.
+   *
+   * @param paths Absolute paths that appeared, left or changed.
+   * @evidence contracts/common.md#principled-implementation Only the host whose reply reported this project's Program answers, and every missing or failed answer is `unknown`.
+   * @evidence contracts/common.md#clear-and-simple-design One retained host and one request; the host owns the decision.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is guessed from names or extensions.
+   * @evidence contracts/common.md#meaningful-documentation Prose states ordering, the unknown cases and who repairs a failed transport.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths cross unchanged; the host owns case policy.
+   * @evidence contracts/performance.md#efficient-algorithms One request carries the whole batch.
+   * @evidence contracts/performance.md#reuse-equivalent-work The loaded Program's own lookups answer in place of another Program load.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the host already; reset drops this reference with the others.
+   */
+  public async membership(
+    paths: readonly string[],
+  ): Promise<WatchMembershipAnswer> {
+    try {
+      const reply = await this.membershipHost?.request({ candidates: paths });
+      return reply?.membership ?? "unknown";
+    } catch {
+      return "unknown";
+    }
+  }
+
   private assertOpen(generation = this.generation): void {
     if (this.closed)
       throw new Error("ttsc: resident check watch session closed");
@@ -699,6 +750,7 @@ export class ResidentCheckWatchSession {
     );
     void this.retirement.catch(() => {});
     this.processes.clear();
+    this.membershipHost = undefined;
     this.pendingChanges.clear();
     this.execution = undefined;
     this.binaries.clear();
@@ -1080,6 +1132,11 @@ export class ResidentCheckWatchSession {
     let result: TtscBuildResult;
     try {
       const reply = await resident.request(props.request());
+      if (
+        plugin.capabilities?.residentCheckCandidates === true &&
+        reply.programFiles !== undefined
+      )
+        this.membershipHost = resident;
       if (process.env.TTSC_WATCH_DEBUG_INPUTS) {
         process.stdout.write(
           `[ttsc:debug] resident reply ${JSON.stringify({
@@ -1124,6 +1181,7 @@ export class ResidentCheckWatchSession {
       }
       resident.dispose();
       this.processes.delete(key);
+      if (this.membershipHost === resident) this.membershipHost = undefined;
       const previousRetirement = this.retirement;
       this.retirement = Promise.allSettled([
         previousRetirement,
@@ -1243,7 +1301,12 @@ function projectInputSnapshotsEqual(
     leftReloadDirectories.every(
       (value, index) => value === rightReloadDirectories[index],
     ) &&
-    leftReloadFiles.every((value, index) => value === rightReloadFiles[index])
+    leftReloadFiles.every(
+      (value, index) => value === rightReloadFiles[index],
+    ) &&
+    // Both operands come from the same merger, which orders every member.
+    JSON.stringify(left.reloadDirectoryEntries) ===
+      JSON.stringify(right.reloadDirectoryEntries)
   );
 }
 

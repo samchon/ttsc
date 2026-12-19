@@ -199,6 +199,18 @@ export namespace ITtscCompilerTransformation {
       files: string[];
     };
 
+    /**
+     * Extensions the recorded file list was filtered to. Absent means the raw
+     * listing, which is what an older record and an unreadable config keep.
+     */
+    rootExtensions?: readonly string[];
+
+    /**
+     * Derived source root of a referenced project whose config does not fix
+     * one. An unmatched file in that project does not change it.
+     */
+    sourceRoot?: string;
+
     /** Result returned by `DirectoryExists`, when the compiler called it. */
     directoryExists?: boolean;
 

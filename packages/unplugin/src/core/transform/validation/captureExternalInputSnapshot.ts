@@ -104,6 +104,13 @@ export function captureExternalInputSnapshot(
 
   /** Separable metadata witnesses earned around successful comparisons. */
   signatures: Record<string, string>;
+
+  /**
+   * Compiler text hashes this snapshot just proved current, by lexical
+   * spelling, which the graph replay takes in place of reading the same files
+   * again (samchon/ttsc#2163).
+   */
+  textHashes: Map<string, string>;
 } {
   const state = envelopeDerivation(cached);
   const filesystem = resultFilesystem(cached.result);
@@ -126,6 +133,7 @@ export function captureExternalInputSnapshot(
   > = {};
   const realpaths: Record<string, string | null> = {};
   const signatures: Record<string, string> = {};
+  const textHashes = new Map<string, string>();
   const failures = createGenerationProofFailures(
     cached.snapshotFailureClassifier,
   );
@@ -191,7 +199,16 @@ export function captureExternalInputSnapshot(
           path: input,
         });
       }
-      if (mismatches.length === 0) record(input, before, after);
+      if (mismatches.length === 0) {
+        record(input, before, after);
+        // A manifest projection hashes the projected manifest, not the text
+        // the compiler read, so it lends nothing to the replay.
+        if (
+          predicateObservation.readFile?.ok === true &&
+          predicateObservation.readFile.manifestProjection === undefined
+        )
+          textHashes.set(spelling, predicateObservation.readFile.hash);
+      }
       observations[spelling] = predicateObservation;
       continue;
     }
@@ -254,6 +271,7 @@ export function captureExternalInputSnapshot(
         // A path with no readable content has no bytes to stand for: it can
         // hold stable metadata while becoming readable, so it keeps the read.
         record(input, before, after);
+        textHashes.set(spelling, currentHash);
       }
       hashes[identity] = proof.hash ?? MISSING_INPUT_STATE;
       realpaths[identity] = proof.realpath;
@@ -318,5 +336,6 @@ export function captureExternalInputSnapshot(
     observations,
     realpaths,
     signatures,
+    textHashes,
   };
 }

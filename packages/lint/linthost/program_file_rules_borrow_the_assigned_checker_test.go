@@ -31,7 +31,7 @@ func (r checkerAffinityRule) Check(ctx *Context, node *shimast.Node) {
 //
 // @evidence contracts/testing.md#behavioral-verification Wraps the actual await-thenable check to observe its checker and asserts independent diagnostics. Reacquiring the checkers after the walk requires the leases to have been released.
 // @evidence contracts/testing.md#independent-expectations The upstream exclusive API supplies each expected checker. The authored invalid assignment and awaits independently specify the compiler error and two lint warnings.
-// @evidence contracts/testing.md#distinguishing-cases Parallel and single-threaded configurations run the same checks; the Promise is an adjacent allowed case and the other two awaits must report in input order.
+// @evidence contracts/testing.md#distinguishing-cases Parallel, single-threaded and one-checker configurations run the same checks; the Promise is an adjacent allowed case and the other two awaits must report in input order.
 // @evidence contracts/testing.md#execution-ownership The Go unit exercises the actual Program and lint engine over temporary files without installing or launching a host.
 func TestProgramFileRulesBorrowTheAssignedChecker(t *testing.T) {
   root := t.TempDir()
@@ -40,10 +40,14 @@ func TestProgramFileRulesBorrowTheAssignedChecker(t *testing.T) {
   writeFile(t, filepath.Join(root, "b.ts"), "export async function b() { await Promise.resolve(1); }\n")
   writeFile(t, filepath.Join(root, "c.ts"), "export async function c() { await false; }\nconst invalid: string = 1;\n")
   const name = "typescript/await-thenable"
-  for _, single := range []bool{false, true} {
+  for _, pool := range []struct {
+    checkers int
+    single   bool
+  }{{4, false}, {4, true}, {1, false}} {
+    single := pool.single
     engine := NewEngine(RuleConfig{name: SeverityWarn})
     prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
-      checkers: 4, singleThreaded: single, needsRuleChecker: engine.needsStandalone,
+      checkers: pool.checkers, singleThreaded: single, needsRuleChecker: engine.needsStandalone,
     })
     if err != nil || len(diags) != 0 || prog == nil {
       t.Fatalf("load (single=%v): program=%v diagnostics=%v error=%v", single, prog, diags, err)

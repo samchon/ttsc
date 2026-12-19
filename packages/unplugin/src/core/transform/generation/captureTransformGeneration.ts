@@ -9,7 +9,9 @@ import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPoli
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../cache/TRANSFORM_RESULT_FILESYSTEM";
 import { TRANSFORM_RESULT_MEMBERSHIP } from "../cache/TRANSFORM_RESULT_MEMBERSHIP";
+import { TransformOutputSpill } from "../cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { TtscTransformPredecessors } from "../cache/TtscTransformPredecessors";
 import { refreshFilesystemClockReference } from "../clock/refreshFilesystemClockReference";
 import { reportDivergentDelivery } from "../diagnostics/reportDivergentDelivery";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
@@ -58,6 +60,8 @@ import { captureFailedGenerationInputStates } from "./captureFailedGenerationInp
 import { captureTransformSourceHashes } from "./captureTransformSourceHashes";
 import { compilerSnapshotFailureClassifier } from "./compilerSnapshotFailureClassifier";
 import { createGenerationProofFailures } from "./createGenerationProofFailures";
+import { graphReplayProof } from "./graphReplayProof";
+import { inheritedProjectWalkProof } from "./inheritedProjectWalkProof";
 import { mergeGenerationProofFailures } from "./mergeGenerationProofFailures";
 import { primeCompilerMembership } from "./primeCompilerMembership";
 import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
@@ -199,6 +203,19 @@ export async function captureTransformGeneration(props: {
   witnessedDependencies?: readonly string[];
 
   /**
+   * The project's last accepted generation and the owner that leases the
+   * resident hosts, for a persistent cache. The compile names the generation's
+   * result to the resident transform host; `certify` also sends the files
+   * changed since, which the first attempt does and a retry, whose earlier
+   * answer failed its proof, does not (samchon/ttsc#2164).
+   */
+  predecessor?: {
+    cached: TtscCachedProjectTransform;
+    certify: boolean;
+    lease?: object;
+  };
+
+  /**
    * The case policy an earlier compile of this project reported
    * (samchon/ttsc#1545), which primes this attempt's walk before its own
    * compile reports one.
@@ -300,11 +317,24 @@ export async function captureTransformGeneration(props: {
           projectRoot,
         }),
     };
+    const inherited = inheritedProjectWalkProof(
+      props.predecessor?.cached,
+      projectRoot,
+      primedPolicy.useCaseSensitiveFileNames,
+    );
+    // A signature stands for its hash only against a reference minted since
+    // any clock rollback, so a walk reusing proofs mints one first.
+    if (inherited !== undefined)
+      refreshFilesystemClockReference(
+        clockReferenceDirectory ?? scratchDirectory,
+        props.filesystem,
+        projectRoot,
+      );
     const before = collectProjectInputSnapshot(
       projectRoot,
       identities,
       props.filesystem,
-      undefined,
+      inherited,
       { policy: primedPolicy },
     );
     tracker = props.trackProjectMembership
@@ -447,7 +477,27 @@ export async function captureTransformGeneration(props: {
           projectRoot,
           tsconfig: configured.path,
           env: compilerEnvironment,
-        }).transformAsync();
+        }).transformAsync(
+          props.predecessor === undefined
+            ? undefined
+            : props.predecessor.certify
+              ? TtscTransformPredecessors.certify(
+                  props.predecessor.cached,
+                  before,
+                  projectRoot,
+                  props.predecessor.lease,
+                )
+              : {
+                  previous: props.predecessor.cached.result,
+                  invalidate: true,
+                  ...(props.predecessor.lease === undefined
+                    ? {}
+                    : { lease: props.predecessor.lease }),
+                },
+        );
+        // Modules joined from the predecessor read from its spill file, which
+        // must stay open while this result can be delivered.
+        TransformOutputSpill.adopt(result);
         compileTrace?.("bridge-result", {
           pid: process.pid,
           data: {
@@ -664,11 +714,14 @@ export async function captureTransformGeneration(props: {
               },
       },
     });
+    // The walk before the compile read under the same rule, and the clock
+    // reference minted above decides again which of its signatures still stand
+    // for content; any write since then moved the signature it compares.
     const inputSnapshot = collectProjectInputSnapshot(
       projectRoot,
       identities,
       props.filesystem,
-      undefined,
+      { hashes: before.hashes, signatures: before.provenSignatures },
       { policy: membershipPolicy },
     );
     // Whether the recorded snapshot describes one coherent state of the
@@ -723,7 +776,12 @@ export async function captureTransformGeneration(props: {
       ? inputSnapshot.hashes[currentFileKey]
       : undefined;
     const projectInputHashes = { ...inputSnapshot.hashes };
+    const programGeneration =
+      adopted?.programGeneration ?? TtscCompiler.transformGeneration(result);
+    const nativeBase =
+      programGeneration === undefined ? {} : { programGeneration };
     const cached: TtscCachedProjectTransform = {
+      ...nativeBase,
       compilerArguments: captureCompilerArguments(
         compilerEnvironment,
         props.runExternalCode,
@@ -842,7 +900,18 @@ export async function captureTransformGeneration(props: {
         path: adoptionFailure,
       });
     }
-    const graphFailures = compilerGraphInputProofFailures(cached);
+    // The walk after the compile read each project file once, and the
+    // external snapshot each input outside it; a compiler read either proved
+    // needs no third read (samchon/ttsc#2163).
+    const graphFailures = compilerGraphInputProofFailures(
+      cached,
+      graphReplayProof({
+        external: externalInputSnapshot,
+        identities,
+        projectRoot,
+        walk: inputSnapshot,
+      }),
+    );
     mergeGenerationProofFailures(failures, graphFailures);
     mergeGenerationProofFailures(failures, externalInputSnapshot.failures);
     // Recorded environment reads must hold under the environment this worker
@@ -1020,6 +1089,7 @@ export async function captureTransformGeneration(props: {
           data: { action: "publish-attempt", state, resultType: result.type },
         });
         await sharedClaim.publish({
+          ...nativeBase,
           externalInputHashes: externalInputSnapshot.hashes,
           externalInputRealpaths: externalInputSnapshot.realpaths,
           result,

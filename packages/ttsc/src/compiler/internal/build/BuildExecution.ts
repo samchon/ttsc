@@ -19,6 +19,7 @@ import type { TtscPluginSourceInputsHandler } from "../../../structures/internal
 import { CompilationSnapshot } from "../CompilationSnapshot";
 import { compileProjectInMemory } from "../compileProjectInMemory";
 import { outputText } from "../outputText";
+import { packagedLauncherPath } from "../packagedLauncherPath";
 import { CompilerProjectSelection } from "../project/CompilerProjectSelection";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { readEffectiveCompilerOptions } from "../readEffectiveCompilerOptions";
@@ -47,6 +48,7 @@ import { NativePluginArguments } from "./NativePluginArguments";
 import { PassthroughFlags } from "./PassthroughFlags";
 import { PluginFailureDiagnostics } from "./PluginFailureDiagnostics";
 import type { RunBuildOptions } from "./RunBuildOptions";
+import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 import { TsgoArguments } from "./TsgoArguments";
 import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
@@ -57,7 +59,11 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { parseProjectInputSnapshot } from "./parseProjectInputSnapshot";
-import { runExternalEmitProvenance } from "./runExternalEmitProvenance";
+import { privateRuntimeRootDir } from "./privateRuntimeRootDir";
+import {
+  predictCompiledOutputs,
+  runExternalEmitProvenance,
+} from "./runExternalEmitProvenance";
 
 /**
  * The shared runBuild execution engine: resolve the project and plugins, then
@@ -170,8 +176,7 @@ export namespace BuildExecution {
           ? {}
           : { TTSC_PLUGIN_CONFIG_DIR: execution.pluginConfigDir }),
         TTSC_TTSX_BINARY:
-          process.env.TTSC_TTSX_BINARY ??
-          path.join(__dirname, "..", "..", "..", "launcher", "ttsx.js"),
+          process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
       },
       execution.projectRoot,
       execution.identities,
@@ -273,11 +278,11 @@ export namespace BuildExecution {
       clearInheritedTsgoArgs(env, extra);
     }
     clearInheritedSemanticConfigPath(env, extra);
-    SidecarEnvironment.write(
-      env,
+    for (const name of [
       CompilationSnapshot.ENV,
-      SidecarEnvironment.read(extra, CompilationSnapshot.ENV),
-    );
+      CompilationSnapshot.PUBLISH_ENV,
+    ])
+      SidecarEnvironment.write(env, name, SidecarEnvironment.read(extra, name));
     // The anchor is per-invocation state owned by this host: when this run
     // declared none (and the caller's env does not name one), drop any value
     // inherited from an ancestor ttsc process so a nested build never
@@ -513,13 +518,16 @@ export namespace BuildExecution {
               runTsgo(execution, ["--noEmit"], buildOptions),
             );
         }
-        return completeWorkspaceChecks(
+        const completed = completeWorkspaceChecks(
           analyzed,
           consumer,
           buildOptions,
           execution.tsconfig,
           execution.projectRoot,
         );
+        return completed.status === 0
+          ? completed
+          : { ...completed, checkFailed: true };
       }
 
       const checked = completeWorkspaceChecks(
@@ -529,7 +537,7 @@ export namespace BuildExecution {
         execution.tsconfig,
         execution.projectRoot,
       );
-      if (checked.status !== 0) return checked;
+      if (checked.status !== 0) return { ...checked, checkFailed: true };
 
       return runPreparedEmitPhase(
         buildOptions,
@@ -770,8 +778,24 @@ export namespace BuildExecution {
       checked.status === 0 &&
       checked.typeScriptDiagnosticsReported === true &&
       checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
+    // The snapshot emit is the runtime lane (`forceEmitProvenance`). It takes
+    // the same passed check as the transform and ordinary lanes, or a lint
+    // host's complete report is followed by a second semantic check of every
+    // file (samchon/ttsc#2155).
+    const reportedOptions = reported
+      ? { ...buildOptions, programChecked: true }
+      : buildOptions;
+    // In the snapshot lane the transform host's build is one spawn and the
+    // invocation's last stage (samchon/ttsc#2165).
     const compiled = yield* workspaceEmit(
-      reported ? { ...buildOptions, programChecked: true } : buildOptions,
+      buildOptions.forceEmitProvenance === true &&
+        compilers.length !== 0 &&
+        reportedOptions.env !== undefined
+        ? {
+            ...reportedOptions,
+            env: CompilationSnapshot.lastStage(reportedOptions.env),
+          }
+        : reportedOptions,
       execution,
       compilers,
       timing,
@@ -800,7 +824,7 @@ export namespace BuildExecution {
     ) {
       return appendBuildOutput(
         checked,
-        runSnapshotCompilerBuild(execution, buildOptions),
+        runSnapshotCompilerBuild(execution, reportedOptions),
         execution.projectRoot,
       );
     }
@@ -1576,48 +1600,149 @@ export namespace BuildExecution {
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
   ): TtscBuildResult {
-    const forwarded = TsgoArguments.createNativeBuildTsgoArgs(
-      execution,
-      options,
-    );
-    const env = SidecarEnvironment.merge(options.env, {
-      // createNativeBuildTsgoArgs already returns JSON-encoded argv. Forward
-      // it unchanged: encoding it again sends a JSON string to the Go driver's
-      // []string decoder and prevents every nonempty snapshot emit payload.
-      [TSGO_ARGS_ENV]: forwarded,
-      [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
-    });
-    const compiled = compileProjectInMemory({
-      cwd: execution.projectRoot,
-      projectRoot: execution.projectRoot,
-      tsconfig: execution.tsconfig,
-      env,
-      plugins: [],
-      cacheDir: options.cacheDir,
-    });
-    const rendered =
-      compiled.result.stderr.length === 0 &&
-      compiled.result.stdout.length === 0 &&
-      compiled.result.diagnostics.length > 0
-        ? {
-            ...compiled.result,
-            stderr: `${CompilerDiagnostics.formatDiagnostics(compiled.result.diagnostics)}\n`,
-          }
-        : compiled.result;
-    const emittedFiles: string[] = [];
-    if (
-      SidecarEnvironment.read(options.env, PRIVATE_CONFIG_OVERLAY_ENV) &&
-      options.skipDiagnosticsCheck !== true &&
-      rendered.status !== 0
-    )
-      return { ...rendered, emittedFiles };
-    for (const [name, text] of Object.entries(compiled.output)) {
-      const output = path.resolve(execution.projectRoot, name);
-      fs.mkdirSync(path.dirname(output), { recursive: true });
-      fs.writeFileSync(output, text);
-      emittedFiles.push(output);
+    const emitDir =
+      typeof options.isolateOutputsTo === "string"
+        ? path.resolve(options.isolateOutputsTo)
+        : undefined;
+    const useIncremental =
+      options.runtimeIncrementalEmit === true &&
+      emitDir !== undefined &&
+      !PassthroughFlags.forwardsTerminalTsgoFlag(options);
+    const seed = useIncremental
+      ? options.runtimeIncrementalSeedEmit?.()
+      : undefined;
+    if (useIncremental && seed === undefined)
+      options.runtimeIncrementalSeedCheckOnly?.();
+    const runOnce = (
+      incremental: boolean,
+      activeSeed: RuntimeIncrementalState.EmitSeed | undefined,
+    ): {
+      result: TtscBuildResult;
+      seedFailed: boolean;
+    } => {
+      const forwarded = TsgoArguments.createNativeBuildTsgoArgs(
+        execution,
+        incremental
+          ? {
+              ...options,
+              passthrough: [
+                ...(options.passthrough ?? []),
+                "--incremental",
+                "true",
+              ],
+            }
+          : options,
+      );
+      // The emit is the invocation's last stage (samchon/ttsc#2165).
+      const env = CompilationSnapshot.lastStage(
+        SidecarEnvironment.merge(options.env, {
+          // createNativeBuildTsgoArgs already returns JSON-encoded argv. Forward
+          // it unchanged: encoding it again sends a JSON string to the Go driver's
+          // []string decoder and prevents every nonempty snapshot emit payload.
+          [TSGO_ARGS_ENV]: forwarded,
+          [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
+        }),
+      );
+      const compiled = compileProjectInMemory({
+        cwd: execution.projectRoot,
+        projectRoot: execution.projectRoot,
+        tsconfig: execution.tsconfig,
+        env,
+        plugins: [],
+        cacheDir: options.cacheDir,
+        incrementalEmit: incremental,
+      });
+      const rendered =
+        compiled.result.stderr.length === 0 &&
+        compiled.result.stdout.length === 0 &&
+        compiled.result.diagnostics.length > 0
+          ? {
+              ...compiled.result,
+              stderr: `${CompilerDiagnostics.formatDiagnostics(compiled.result.diagnostics)}\n`,
+            }
+          : compiled.result;
+      const emittedFiles: string[] = [];
+      if (
+        SidecarEnvironment.read(options.env, PRIVATE_CONFIG_OVERLAY_ENV) &&
+        options.skipDiagnosticsCheck !== true &&
+        rendered.status !== 0
+      ) {
+        if (activeSeed !== undefined && emitDir !== undefined)
+          RuntimeIncrementalState.clearSeededOutputsKeepingBuildInfo(
+            emitDir,
+            activeSeed.seededFiles,
+          );
+        return { result: { ...rendered, emittedFiles }, seedFailed: false };
+      }
+      const buildInfoFile =
+        emitDir === undefined
+          ? undefined
+          : path.join(emitDir, RuntimeIncrementalState.BUILD_INFO_FILENAME);
+      const writtenOutputs = new Set<string>();
+      for (const [name, text] of Object.entries(compiled.output)) {
+        const output = path.resolve(execution.projectRoot, name);
+        fs.mkdirSync(path.dirname(output), { recursive: true });
+        fs.writeFileSync(output, text);
+        if (buildInfoFile !== undefined && output === buildInfoFile) continue;
+        emittedFiles.push(output);
+        if (/\.(?:js|jsx|mjs|cjs|json)$/i.test(output))
+          writtenOutputs.add(output);
+      }
+      let emittedSources = rendered.emittedSources;
+      if (activeSeed !== undefined && emitDir !== undefined) {
+        const listed = compiled.result.programFiles;
+        if (listed === undefined || listed.length === 0) {
+          return { result: { ...rendered, emittedFiles }, seedFailed: true };
+        }
+        const rootDir =
+          options.privateEmitRootDir ??
+          (typeof execution.project.compilerOptions.rootDir === "string"
+            ? execution.project.compilerOptions.rootDir
+            : options.pinInferredRootDir === true
+              ? privateRuntimeRootDir(
+                  execution.projectRoot,
+                  undefined,
+                  execution.project.compilerOptions.composite,
+                )
+              : undefined);
+        const verified = RuntimeIncrementalState.verifyCarriedOutputs({
+          emitDir,
+          seed: activeSeed,
+          listed,
+          written: writtenOutputs,
+          predictOutputs: predictCompiledOutputs(
+            {
+              compilerOptions: {
+                ...execution.project.compilerOptions,
+                noEmit: false,
+                emitDeclarationOnly: false,
+                outDir: emitDir,
+                ...(rootDir === undefined ? {} : { rootDir }),
+              },
+            },
+            path.dirname(execution.tsconfig),
+          ),
+          status: rendered.status,
+          skipDiagnosticsCheck: options.skipDiagnosticsCheck === true,
+        });
+        if (!verified.ok)
+          return { result: { ...rendered, emittedFiles }, seedFailed: true };
+        emittedSources = {
+          ...verified.carriedSources,
+          ...(emittedSources ?? {}),
+        };
+      }
+      return {
+        result: { ...rendered, emittedFiles, emittedSources },
+        seedFailed: false,
+      };
+    };
+    const first = runOnce(useIncremental, seed);
+    if (first.seedFailed && seed !== undefined && emitDir !== undefined) {
+      RuntimeIncrementalState.clearSeededFiles(emitDir, seed.seededFiles);
+      return runOnce(useIncremental, undefined).result;
     }
-    return { ...rendered, emittedFiles };
+    return first.result;
   }
 
   /**
@@ -1654,6 +1779,28 @@ export namespace BuildExecution {
       traced === undefined &&
       options.forceEmitProvenance !== true &&
       userOptions?.("explainFiles") !== true;
+    const runtimeEmitDir =
+      typeof options.isolateOutputsTo === "string"
+        ? path.resolve(options.isolateOutputsTo)
+        : undefined;
+    const runtimeIncremental =
+      options.runtimeIncrementalEmit === true &&
+      runtimeEmitDir !== undefined &&
+      !PassthroughFlags.forwardsTerminalTsgoFlag(options) &&
+      userOptions !== null &&
+      userOptions("outFile") === undefined &&
+      userOptions("listEmittedFiles") !== true &&
+      userOptions("explainFiles") !== true &&
+      userOptions("incremental") !== false;
+    const runtimeSeed = runtimeIncremental
+      ? options.runtimeIncrementalSeedEmit?.()
+      : undefined;
+    if (runtimeIncremental && runtimeSeed === undefined)
+      options.runtimeIncrementalSeedCheckOnly?.();
+    const runtimeBuildInfoFile =
+      runtimeIncremental && runtimeEmitDir !== undefined
+        ? path.join(runtimeEmitDir, RuntimeIncrementalState.BUILD_INFO_FILENAME)
+        : undefined;
     const incrementalArgs =
       options.watchBuildInfoFile !== undefined &&
       traced === undefined &&
@@ -1663,7 +1810,9 @@ export namespace BuildExecution {
             userOptions,
             options.watchBuildInfoFile,
           )
-        : [];
+        : runtimeIncremental
+          ? ["--incremental", "true"]
+          : [];
     const readGuard = CompilerProjectSelection.readGuard(
       execution.compilerSelection,
       options.passthrough,
@@ -1748,7 +1897,8 @@ export namespace BuildExecution {
         },
       };
     };
-    const result =
+    let seedVerificationFailed = false;
+    let result =
       options.forceEmitProvenance === true
         ? runExternalEmitProvenance({
             args,
@@ -1761,15 +1911,47 @@ export namespace BuildExecution {
             env,
             pipe: execution.tsgo.packageJson !== "",
             reportProgramFiles: options.reportProgramFiles,
+            seededEmit: runtimeSeed,
+            skipDiagnosticsCheck: options.skipDiagnosticsCheck,
+            onSeedVerificationFailed: () => {
+              seedVerificationFailed = true;
+            },
             run,
           })
         : run(args).result;
+    if (
+      seedVerificationFailed &&
+      runtimeSeed !== undefined &&
+      runtimeEmitDir !== undefined &&
+      options.forceEmitProvenance === true
+    ) {
+      RuntimeIncrementalState.clearSeededFiles(
+        runtimeEmitDir,
+        runtimeSeed.seededFiles,
+      );
+      result = runExternalEmitProvenance({
+        args,
+        binary: execution.tsgo.binary,
+        cwd: execution.compilerSelection.compilerArgsCwd,
+        additionalProjectRoots: [
+          execution.projectRoot,
+          path.dirname(execution.tsconfig),
+        ],
+        env,
+        pipe: execution.tsgo.packageJson !== "",
+        reportProgramFiles: options.reportProgramFiles,
+        skipDiagnosticsCheck: options.skipDiagnosticsCheck,
+        run,
+      });
+    }
     const displayed = applyEmittedFileListing(result, userListedEmitted);
+    const privateBuildInfoFile =
+      options.watchBuildInfoFile ?? runtimeBuildInfoFile;
     const emittedFiles =
       incrementalArgs.length !== 0
         ? WatchIncrementalArgs.filterEmittedFiles(
             displayed.emittedFiles ?? [],
-            options.watchBuildInfoFile,
+            privateBuildInfoFile,
           )
         : (displayed.emittedFiles ?? []);
     const finalResult =
@@ -1904,6 +2086,15 @@ export namespace BuildExecution {
         plugin,
         pluginsJSON,
       );
+      if (
+        args[0] === "check" &&
+        plugin.capabilities?.checkIncrementalState === true &&
+        options.runtimeIncrementalCheckDir !== undefined
+      ) {
+        args.push(
+          `--check-incremental-dir=${options.runtimeIncrementalCheckDir}`,
+        );
+      }
       const result = runNativeCheckWithObservations(
         plugin,
         (extraArgs) =>

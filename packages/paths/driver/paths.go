@@ -156,6 +156,23 @@ func (plugin) CheckProgram(*driver.Program, driver.PluginContext) error {
   return nil
 }
 
+// SourceTransform projects path aliases onto new trees. The parsed Program
+// stays unchanged, so a later generation can reuse it (samchon/ttsc#2161).
+// An unchanged file is returned as itself. The checker is only read.
+func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
+  prog := ctx.Program()
+  if prog == nil {
+    return nil, nil
+  }
+  rewriter := newRewriter(prog)
+  if len(rewriter.patterns) == 0 || rewriter.outDir == "" || rewriter.rootDir == "" {
+    return nil, nil
+  }
+  return func(file *shimast.SourceFile) *shimast.SourceFile {
+    return rewriter.project(file)
+  }, nil
+}
+
 // rewriter holds the resolved tsconfig paths configuration used to rewrite
 // module specifiers across an entire program.
 type rewriter struct {
@@ -273,6 +290,45 @@ func fileSystemCaseSensitivity(prog *driver.Program) shimtspath.CaseSensitivity 
     return shimtspath.CaseSensitive
   }
   return shimvfs.CaseSensitivityOf(prog.FS)
+}
+
+// project returns file, or a new tree whose module specifiers were rewritten.
+// The parsed nodes are not modified.
+func (r *rewriter) project(file *shimast.SourceFile) *shimast.SourceFile {
+  if r == nil || file == nil || len(r.patterns) == 0 || r.outDir == "" || r.rootDir == "" {
+    return file
+  }
+  fromOut := r.outputPathForSource(string(file.FileName()))
+  if fromOut == "" {
+    return file
+  }
+  fromDir := filepath.Dir(fromOut)
+  replacements := map[*shimast.Node]string{}
+  visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
+    if lit == nil || lit.Kind != shimast.KindStringLiteral {
+      return
+    }
+    spec := lit.Text()
+    rewritten, ok := r.rewriteFromDir(fromDir, spec)
+    if ok && rewritten != spec {
+      replacements[lit] = rewritten
+    }
+  })
+  if len(replacements) == 0 {
+    return file
+  }
+  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+  var visitor *shimast.NodeVisitor
+  visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
+    if text, ok := replacements[node]; ok {
+      created := factory.NewStringLiteral(text, shimast.TokenFlagsNone)
+      created.Flags |= shimast.NodeFlagsSynthesized
+      created.Loc = shimcore.UndefinedTextRange()
+      return created
+    }
+    return visitor.VisitEachChild(node)
+  }, factory, shimast.NodeVisitorHooks{})
+  return visitor.VisitSourceFile(file)
 }
 
 // apply rewrites all module specifiers in file that match a tsconfig paths pattern.

@@ -152,7 +152,7 @@ func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
   if matched := prog.matchingSourceFiles(prog.userSourceFiles(), unrelatedTarget); len(matched) != 0 {
     t.Fatalf("matchingSourceFiles(%q) = %#v, want empty", unrelatedTarget, matched)
   }
-  if _, leaked := prog.physicalPaths[absoluteProjectPath(prog.cwd, unrelatedTarget)]; leaked {
+  if _, leaked := prog.physicalPaths.known(absoluteProjectPath(prog.cwd, unrelatedTarget)); leaked {
     t.Fatalf("matchingSourceFiles leaked arbitrary target %q into physicalPaths", unrelatedTarget)
   }
 

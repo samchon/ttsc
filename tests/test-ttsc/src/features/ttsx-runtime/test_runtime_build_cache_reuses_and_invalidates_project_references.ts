@@ -24,10 +24,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without recompiling.
  * 3. Edit `packages/lib/tsconfig.json` and verify the next run invalidates and
  *    recompiles instead of serving stale output.
+ * 4. Add a source that `apps/api` does not import to the referenced project and
+ *    verify the next run reuses the record (samchon/ttsc#2154); then edit the
+ *    declaration its import is redirected to and verify the next run
+ *    recompiles.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production prepareExecution and runBuild with real TypeScript-Go compilation, real project references and real RuntimeBuildCache persistence/replay.
  * @evidence contracts/testing.md#independent-expectations Cache records on disk, captured TTSC_EXPLAIN_CACHE outcomes (`recorded` then `reused` then `miss`) and emitted JavaScript content are checked directly.
- * @evidence contracts/testing.md#distinguishing-cases Covers cold record, warm reuse with zero source changes, and invalidation when a referenced project's `tsconfig.json` or source changes.
+ * @evidence contracts/testing.md#distinguishing-cases Covers cold record, warm reuse with zero source changes, invalidation when a referenced project's `tsconfig.json` or redirected declaration changes, and reuse when it gains a source this project does not import.
  * @evidence contracts/testing.md#execution-ownership Temporary workspace and cache roots live under os.tmpdir(), package links are unlinked before cleanup, and every created directory is removed in finally.
  */
 export async function test_runtime_build_cache_reuses_and_invalidates_project_references(): Promise<void> {
@@ -248,7 +252,8 @@ export async function test_runtime_build_cache_reuses_and_invalidates_project_re
       `expected third run to re-record after referenced tsconfig change, got: ${JSON.stringify(third)}`,
     );
 
-    // 4. Add a file to referenced project's include directory: must invalidate
+    // 4. A referenced project's source this project does not import is not
+    // an input of its Program: the record is reused (samchon/ttsc#2154).
     fs.writeFileSync(
       path.join(root, "packages", "lib", "src", "added.ts"),
       "export const added = 2;\n",
@@ -257,8 +262,21 @@ export async function test_runtime_build_cache_reuses_and_invalidates_project_re
     const fourth = runCachedApi("4");
     assert.equal(
       fourth.some((event) => event.outcome === "reused"),
+      true,
+      `expected an unimported referenced source to keep the record, got: ${JSON.stringify(fourth)}`,
+    );
+    // The declaration the reference redirects the import to is: editing it
+    // must invalidate.
+    fs.appendFileSync(
+      path.join(root, "packages", "lib", "dist", "index.d.ts"),
+      "export declare const added: number;\n",
+    );
+    await waitFilesystemTick();
+    const edited = runCachedApi("4b");
+    assert.equal(
+      edited.some((event) => event.outcome === "reused"),
       false,
-      `expected adding file under referenced project's include dir to invalidate cache, got: ${JSON.stringify(fourth)}`,
+      `expected editing the redirected declaration to invalidate cache, got: ${JSON.stringify(edited)}`,
     );
 
     // 5. prepareExecution on apps/api also caches and reuses

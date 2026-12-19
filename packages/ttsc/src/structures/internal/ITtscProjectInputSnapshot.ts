@@ -23,6 +23,13 @@ export interface ITtscProjectInputSnapshot {
   /** Directories whose immediate topology changes execution selection. */
   reloadDirectories?: readonly string[];
 
+  /**
+   * The immediate entries that count in a reload directory, keyed by its
+   * spelling in `reloadDirectories`. Every entry counts in a directory this
+   * omits.
+   */
+  reloadDirectoryEntries?: Readonly<Record<string, readonly string[]>>;
+
   /** Selected root identity, with unresolved spelling where proof is absent. */
   root: string;
 
@@ -48,5 +55,8 @@ export interface ITtscProjectInputSnapshot {
 
     /** Original directory inputs that alter execution selection. */
     reloadDirectories?: readonly string[];
+
+    /** The entries that count in them, keyed by those spellings. */
+    reloadDirectoryEntries?: Readonly<Record<string, readonly string[]>>;
   };
 }

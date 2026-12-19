@@ -33,7 +33,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * 1. Load the project's plugins with the actual loader, which finds none, and
  *    build two envelopes from its host inputs: one whose manifest only
  *    discovery read, and one whose graph also records the compiler's read of it
- *    as package metadata under 7.0.
+ *    as package metadata under 7.1.
  * 2. Edit `description`, then `scripts`: the actual admission selector serves both
  *    generations.
  * 3. Edit `devDependencies`, which only discovery reads: both are captured. Edit
@@ -41,7 +41,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    whose compiler read the manifest is captured.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual plugin loader records the discovery proof of a real manifest, and the actual admission selector judges real edits of it on disk against that proof and the compiler read beside it.
- * @evidence contracts/testing.md#independent-expectations Which members each reader reads is written literally from the discovery code and the compiler's 7.0 manifest decoder; each expectation is a literal serve or capture.
+ * @evidence contracts/testing.md#independent-expectations Which members each reader reads is written literally from the discovery code and the compiler's 7.1 manifest decoder; each expectation is a literal serve or capture.
  * @evidence contracts/testing.md#distinguishing-cases Unread members serve, a member only discovery reads captures both, and a member only the compiler reads captures only the generation the compiler read the manifest for, so each reader's proof is exercised alone and beside the other.
  * @evidence contracts/testing.md#execution-ownership Unit test: the loader runs in process on a project without plugins, so no descriptor is evaluated and nothing is built; the compiler's read is a prepared graph record and no compiler, watcher or host runs. Each cache is reset in finally.
  */
@@ -94,7 +94,7 @@ export function test_manifest_edits_no_reader_reads_serve_the_generation(): void
         "package.json": {
           readFile: {
             hash: compilerInputTextHash(original),
-            manifestProjection: packageManifestProjection(original, "7.0"),
+            manifestProjection: packageManifestProjection(original, "7.1"),
             ok: true,
           },
           realpath: { ok: true, path: fs.realpathSync.native(manifestFile) },
@@ -169,6 +169,11 @@ export function test_manifest_edits_no_reader_reads_serve_the_generation(): void
       judge({ devDependencies: { "left-pad": "1.0.0" } }),
       "capture",
       `${label}: discovery reads devDependencies`,
+    );
+    assert.equal(
+      judge({ typescript: { contentMapper: "./mapper.js" } }),
+      result === compiled ? "capture" : "serve",
+      `${label}: TypeScript 7.1 reads the content mapper`,
     );
     assert.equal(
       judge({ peerDependencies: { dep: "^1.0.0" } }),

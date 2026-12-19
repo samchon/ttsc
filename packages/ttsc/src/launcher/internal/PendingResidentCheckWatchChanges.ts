@@ -8,6 +8,10 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
  * distinct so compiler or project-input membership changes can cold-load the
  * Program without discarding the selected execution or restarting the sidecar.
  *
+ * A batch whose every event named its path is `complete`: nothing else changed
+ * since the previous batch. A watcher that failed may never report again, so
+ * {@link lose} withdraws that certification for good.
+ *
  * @evidence contracts/common.md#principled-implementation Two path sets preserve changed versus declared external inputs, while reload dominates and clears narrower state; program invalidation remains a separate supported signal.
  * @evidence contracts/common.md#clear-and-simple-design push folds event precedence and take transfers one deterministic batch then resets; callers own the scheduling and native path identity supplied here.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The reload/compiler/config distinctions come from watcher protocol semantics rather than an event-count threshold or fixture-specific path.
@@ -22,7 +26,9 @@ export class PendingResidentCheckWatchChanges {
   private readonly external = new Set<string>();
   private delegated = false;
   private invalidate = false;
+  private lost = false;
   private reload = false;
+  private unnamed = false;
   /** Whether anything but a delegated project's change arrived. */
   private root = false;
 
@@ -56,6 +62,7 @@ export class PendingResidentCheckWatchChanges {
     if (this.reload) return;
     if (change?.invalidate === true) this.invalidate = true;
     if (change?.path === undefined) {
+      this.unnamed = true;
       if (change?.kind === "compiler" && change.invalidate !== true) {
         this.reload = true;
         this.invalidate = false;
@@ -87,6 +94,23 @@ export class PendingResidentCheckWatchChanges {
   }
 
   /**
+   * Record that a watcher failed or a path cannot be watched, so later batches
+   * may miss a change.
+   *
+   * @evidence contracts/common.md#principled-implementation Nothing proves that coverage returned, so the withdrawal lasts as long as the watch.
+   * @evidence contracts/common.md#clear-and-simple-design One flag that take reads and never resets.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No time limit or retry count restores the certification.
+   * @evidence contracts/common.md#meaningful-documentation The comment states both causes and the lasting effect.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It sets a flag without touching a path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host decides what an uncertified batch makes it read again.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources One boolean held as long as the accumulator.
+   */
+  public lose(): void {
+    this.lost = true;
+  }
+
+  /**
    * Return everything accumulated since the last call, with paths sorted, and
    * reset to empty.
    *
@@ -108,10 +132,14 @@ export class PendingResidentCheckWatchChanges {
       ...(this.external.size === 0
         ? {}
         : { external: [...this.external].sort() }),
+      ...(this.lost || this.unnamed || this.reload || this.changed.size === 0
+        ? {}
+        : { complete: true as const }),
     };
     this.delegated = false;
     this.reload = false;
     this.root = false;
+    this.unnamed = false;
     this.invalidate = false;
     this.changed.clear();
     this.external.clear();

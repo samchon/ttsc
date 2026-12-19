@@ -1,0 +1,341 @@
+package linthost
+
+import (
+  "bytes"
+  "encoding/json"
+  "maps"
+  "slices"
+  "sync"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
+)
+
+// projectEvaluation is the input of one package's project rules in one cycle.
+type projectEvaluation struct {
+  identity publicrule.ProjectIdentity
+  files    []*shimast.SourceFile
+  checker  *shimchecker.Checker
+  // reader records the reads of the cycle; nil reads without recording.
+  reader *projectInputReader
+  // results keeps the results between cycles; nil keeps none.
+  results *projectResults
+  // physical resolves a file of the Program; nil leaves it to the rules.
+  physical func(fileName string) string
+  memo     *cycleMemo
+  // standing holds the results a caller already took over for this cycle.
+  standing map[string]projectCycleResult
+
+  selected       bool
+  projectSources []*shimast.SourceFile
+  linked         map[string]string
+}
+
+// sources returns the rules' sources and the physical paths that differ from
+// their names.
+func (e *projectEvaluation) sources(engine *Engine) ([]*shimast.SourceFile, map[string]string) {
+  if !e.selected {
+    e.selected = true
+    e.projectSources = engine.projectSources(e.files, e.memo)
+    if e.physical != nil {
+      e.linked = linkedSources(e.projectSources, e.physical)
+    }
+  }
+  return e.projectSources, e.linked
+}
+
+// standingProjectResult takes over the previous result of one rule.
+func (e *Engine) standingProjectResult(adapter projectRuleAdapter, setting ProjectRuleSetting, evaluation *projectEvaluation) (projectCycleResult, bool) {
+  if evaluation.results == nil {
+    return projectCycleResult{}, false
+  }
+  reporter, ok := evaluation.results.reuse(adapter, setting, evaluation, e)
+  if !ok {
+    return projectCycleResult{}, false
+  }
+  return projectCycleResult{
+    severity: setting.Severity,
+    reporter: reporter,
+    identity: evaluation.identity,
+    options:  setting.Options,
+  }, true
+}
+
+// standingProjectResults takes over the results of every active project rule, or
+// returns nil when one of them has to run. The evaluation keeps what it took.
+func (e *Engine) standingProjectResults(evaluation *projectEvaluation) bool {
+  if evaluation.results == nil {
+    return false
+  }
+  evaluation.results.prepare(e)
+  evaluation.standing = map[string]projectCycleResult{}
+  all := true
+  for _, name := range allProjectRuleNames() {
+    setting := e.projectSettings[name]
+    adapter, exists := registeredProjectRules[name]
+    if !setting.Declared || setting.Severity == SeverityOff || !exists {
+      continue
+    }
+    standing, ok := e.standingProjectResult(adapter, setting, evaluation)
+    if ok {
+      evaluation.standing[name] = standing
+    }
+    all = all && ok
+  }
+  return all
+}
+
+// projectResults keeps the results of one package's project rules between the
+// cycles of a resident host. A rule that implements ProjectResultReuseRule runs
+// again only if something it consumed moved; every other rule always runs.
+type projectResults struct {
+  engine *Engine
+  byName map[string]*projectResult
+  // checks, reuses and replays count Checks that ran, results that stood and
+  // results whose reads were repeated.
+  checks, reuses, replays int
+}
+
+// projectResult is what one Check consumed and produced.
+type projectResult struct {
+  identity publicrule.ProjectIdentity
+  severity Severity
+  options  json.RawMessage
+  sources  []*shimast.SourceFile
+  // linked holds the physical paths of the sources that differ from the name.
+  linked map[string]string
+
+  trace *publicrule.ProjectInputTrace
+  // proof holds the records of the trace for the host's published inputs.
+  proof *projectInputReader
+  // unconfirmed asks for the recorded reads to be repeated.
+  unconfirmed bool
+
+  state    any
+  messages map[string]publicrule.Severity
+  failed   bool
+}
+
+func (r *projectResults) clear() {
+  r.engine, r.byName = nil, nil
+}
+
+// follow applies the changes reported since the previous cycle. The recorded
+// reads are repeated unless complete certifies that changed names every change
+// and all of them are source files that no read can depend on.
+func (r *projectResults) follow(complete bool, changed []string) {
+  for _, result := range r.byName {
+    if result.unconfirmed {
+      continue
+    }
+    if !complete {
+      result.unconfirmed = true
+      continue
+    }
+    for _, location := range changed {
+      path, ok := residentCheckPath(location)
+      if !ok || !isLintSourceFileName(path) || result.trace.Touches(path) {
+        result.unconfirmed = true
+        break
+      }
+    }
+  }
+}
+
+// prepare binds the results to the engine whose rules produced them.
+func (r *projectResults) prepare(engine *Engine) {
+  if r.engine != engine {
+    r.engine, r.byName = engine, map[string]*projectResult{}
+  }
+}
+
+// linkedSources returns the physical paths that differ from the source's name.
+func linkedSources(sources []*shimast.SourceFile, physical func(string) string) map[string]string {
+  linked := map[string]string{}
+  for _, source := range sources {
+    name := string(source.FileName())
+    if path := physical(name); path != absoluteProjectPath("", name) {
+      linked[name] = path
+    }
+  }
+  return linked
+}
+
+// sourceChanges compares two source lists. It reports false when a source that
+// both hold is reached through another physical path.
+func sourceChanges(before, after []*shimast.SourceFile, linkedBefore, linkedAfter map[string]string) (publicrule.ProjectSourceChanges, bool) {
+  var changes publicrule.ProjectSourceChanges
+  if slices.Equal(before, after) {
+    return changes, maps.Equal(linkedBefore, linkedAfter)
+  }
+  describe := func(source *shimast.SourceFile, linked map[string]string) publicrule.ProjectSource {
+    name := string(source.FileName())
+    path, ok := linked[name]
+    if !ok {
+      path = absoluteProjectPath("", name)
+    }
+    return publicrule.ProjectSource{FileName: name, PhysicalName: path}
+  }
+  known := make(map[string]*shimast.SourceFile, len(before))
+  for _, source := range before {
+    known[string(source.FileName())] = source
+  }
+  for _, source := range after {
+    name := string(source.FileName())
+    prior, held := known[name]
+    if !held {
+      changes.Entered = append(changes.Entered, describe(source, linkedAfter))
+      continue
+    }
+    delete(known, name)
+    if linkedBefore[name] != linkedAfter[name] {
+      return changes, false
+    }
+    if prior != source {
+      changes.Replaced = append(changes.Replaced, describe(source, linkedAfter))
+    }
+  }
+  for _, source := range before {
+    if known[string(source.FileName())] == source {
+      changes.Left = append(changes.Left, describe(source, linkedBefore))
+    }
+  }
+  return changes, true
+}
+
+// begin records the reads of one Check that is about to run.
+func (r *projectResults) begin(e *projectEvaluation, context *publicrule.ProjectContext, linked map[string]string) *projectResult {
+  proof := e.proof()
+  trace := publicrule.NewProjectInputTrace(projectInputs(proof))
+  context.Inputs = trace
+  r.checks++
+  return &projectResult{trace: trace, proof: proof, linked: linked}
+}
+
+// store publishes the reads of a Check and keeps what it produced, before file
+// rules add their reports. An interrupted Check leaves no result.
+func (r *projectResults) store(name string, result *projectResult, completed bool, setting ProjectRuleSetting, e *projectEvaluation, reporter *projectReporter) {
+  if e.reader != nil {
+    e.reader.mergeFrom(result.proof)
+  }
+  if !completed {
+    delete(r.byName, name)
+    return
+  }
+  reporter.mu.Lock()
+  defer reporter.mu.Unlock()
+  result.identity, result.sources = e.identity, e.projectSources
+  result.severity, result.options = setting.Severity, setting.Options
+  result.state, result.messages, result.failed = reporter.state, maps.Clone(reporter.messages), reporter.failed
+  r.byName[name] = result
+}
+
+// keeps reports whether the results of every active project rule were kept.
+func (r *projectResults) keeps(engine *Engine) bool {
+  if !engine.hasActiveProjectRules {
+    return true
+  }
+  if r.engine != engine {
+    return false
+  }
+  for name, setting := range engine.projectSettings {
+    if _, exists := registeredProjectRules[name]; exists && setting.Declared && setting.Severity != SeverityOff && r.byName[name] == nil {
+      return false
+    }
+  }
+  return true
+}
+
+// sameProject compares two identities without the per-cycle LifecycleID.
+func sameProject(a, b publicrule.ProjectIdentity) bool {
+  a.LifecycleID, b.LifecycleID = "", ""
+  return a == b
+}
+
+// reuse returns the cycle result of a rule whose previous Check still stands.
+func (r *projectResults) reuse(adapter projectRuleAdapter, setting ProjectRuleSetting, e *projectEvaluation, engine *Engine) (*projectReporter, bool) {
+  result := r.byName[adapter.name]
+  if result == nil {
+    return nil, false
+  }
+  if !sameProject(result.identity, e.identity) || result.severity != setting.Severity || !bytes.Equal(result.options, setting.Options) {
+    return nil, false
+  }
+  sources, linked := e.sources(engine)
+  changes, ok := sourceChanges(result.sources, sources, result.linked, linked)
+  if !ok {
+    return nil, false
+  }
+  next, ok := reuseProjectState(adapter, result.state, changes)
+  if !ok {
+    return nil, false
+  }
+  if result.unconfirmed || (e.reader != nil && result.proof == nil) {
+    r.replays++
+    proof := e.proof()
+    if !result.trace.Stands(projectInputs(proof)) {
+      return nil, false
+    }
+    result.proof, result.unconfirmed = proof, false
+  }
+  if e.reader != nil {
+    e.reader.mergeFrom(result.proof)
+  }
+  r.reuses++
+  result.identity, result.sources, result.linked, result.state = e.identity, sources, linked, next
+  return &projectReporter{
+    active:   true,
+    severity: publicrule.Severity(setting.Severity),
+    messages: maps.Clone(result.messages),
+    failed:   result.failed,
+    state:    next,
+  }, true
+}
+
+// reuseProjectState asks the rule; a panic only repeats its Check, which reports
+// the panic as a finding.
+func reuseProjectState(adapter projectRuleAdapter, state any, changes publicrule.ProjectSourceChanges) (next any, ok bool) {
+  defer func() {
+    if recover() != nil {
+      next, ok = nil, false
+    }
+  }()
+  return adapter.inner.(publicrule.ProjectResultReuseRule).ReuseProjectState(state, changes)
+}
+
+// proof returns a recorder for one rule's reads, or nil when the cycle publishes
+// none. A kept result publishes them again in every later cycle.
+func (e *projectEvaluation) proof() *projectInputReader {
+  if e.reader == nil {
+    return nil
+  }
+  return newProjectInputReader(newInputObservationFS(e.reader.compiler.FS))
+}
+
+func projectInputs(reader *projectInputReader) publicrule.ProjectInputReader {
+  if reader == nil {
+    return nil
+  }
+  return reader
+}
+
+// physicalSources returns ProjectContext.PhysicalSource over sources.
+func physicalSources(sources []*shimast.SourceFile, linked map[string]string) func(string) (string, bool) {
+  names := sync.OnceValue(func() map[string]struct{} {
+    names := make(map[string]struct{}, len(sources))
+    for _, source := range sources {
+      names[string(source.FileName())] = struct{}{}
+    }
+    return names
+  })
+  return func(fileName string) (string, bool) {
+    if path, ok := linked[fileName]; ok {
+      return path, true
+    }
+    if _, ok := names()[fileName]; !ok {
+      return "", false
+    }
+    return absoluteProjectPath("", fileName), true
+  }
+}

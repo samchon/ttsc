@@ -28,7 +28,7 @@ import type { InstalledSdk } from "./InstalledSdk";
  */
 export function verifyInstalledCompilerOutputs(
   sdk: InstalledSdk.Workspace,
-  projects: Readonly<Record<"7.0" | "7.1", string>>,
+  projects: Readonly<Record<"direct" | "7.1", string>>,
 ): void {
   const { resolveTsgo } = sdk.fromSdk(
     path.join(sdk.sdk, "lib/compiler/internal/resolveTsgo.js"),
@@ -44,10 +44,10 @@ export function verifyInstalledCompilerOutputs(
         ].includes(key.toUpperCase()),
     ),
   );
-  for (const line of ["7.0", "7.1"] as const) {
+  for (const line of ["direct", "7.1"] as const) {
     const project = projects[line];
-    const anchor = line === "7.0" ? sdk.root : project;
-    const name = line === "7.0" ? "typescript" : "@typescript/native";
+    const anchor = line === "direct" ? sdk.root : project;
+    const name = line === "direct" ? "typescript" : "@typescript/native";
     const manifest = fs.realpathSync.native(
       path.join(anchor, "node_modules", name, "package.json"),
     );
@@ -67,7 +67,7 @@ export function verifyInstalledCompilerOutputs(
     );
 
     // An absent init probe belongs outside the configured dual-target leaves.
-    const cwd = path.join(line === "7.0" ? sdk.root : project, "emit-probe");
+    const cwd = path.join(line === "direct" ? sdk.root : project, "emit-probe");
     fs.mkdirSync(cwd);
     const config = path.join(cwd, "tsconfig.json");
     const file = path.join(cwd, "main.cts");
@@ -100,7 +100,7 @@ export function verifyInstalledCompilerOutputs(
       reported.stdout.includes(`(Version ${version})`),
       `${line} probe reported ${reported.stdout}`,
     );
-    if (line === "7.0") {
+    if (line === "direct") {
       const initialized = cli("--init");
       assert.equal(
         initialized.status,
@@ -120,7 +120,7 @@ export function verifyInstalledCompilerOutputs(
       files: ["main.cts", "helper.cts"],
     });
     fs.writeFileSync(config, authored);
-    if (line === "7.0") {
+    if (line === "direct") {
       const untouched = cli("--init");
       assert.equal(untouched.status, 0, untouched.stdout + untouched.stderr);
       assert.equal(fs.readFileSync(config, "utf8"), authored);

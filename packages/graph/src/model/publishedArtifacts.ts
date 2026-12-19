@@ -495,8 +495,19 @@ function unpublished<
  * plugin's own configuration files, and the globs the rules declared — so a
  * configuration edit and a document edit are noticed by the same state rather
  * than by two mechanisms that could disagree.
+ *
+ * @param outputs Each sidecar's printed snapshot, or null where it printed
+ *   none.
+ * @evidence contracts/common.md#principled-implementation The sidecars' own snapshots name every input; a reload directory counts by the entries its producer names, or whole when it names none.
+ * @evidence contracts/common.md#clear-and-simple-design One pass turns every snapshot into exact paths and directories to walk.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An undecodable snapshot contributes nothing; no path is guessed for it.
+ * @evidence contracts/common.md#meaningful-documentation Native prose explains the snapshot's halves, its base and the recursion and entry rules.
+ * @evidence contracts/portability.md#os-neutral-implementation Node path operations resolve declared paths against the snapshot's own root.
+ * @evidence contracts/performance.md#efficient-algorithms Declared paths are visited once and the merged lists sorted once; nothing is read here.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each publication decodes the snapshots it was given.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned lists belong to the caller.
  */
-function readInputs(
+export function readInputs(
   outputs: readonly (string | null)[],
   options: { cwd: string; tsconfig: string },
 ): IArtifactInputs {
@@ -510,6 +521,7 @@ function readInputs(
       globs?: string[];
       reloadFiles?: string[];
       reloadDirectories?: string[];
+      reloadDirectoryEntries?: Record<string, string[]>;
     };
     try {
       snapshot = JSON.parse(output) as typeof snapshot;
@@ -538,8 +550,15 @@ function readInputs(
     // LSP host watches exactly `<dir>/*` for that reason. Walking them
     // recursively both over-invalidates, restarting on any descendant edit, and
     // states the whole dependency tree before every graph request.
-    for (const directory of snapshot.reloadDirectories ?? [])
-      directories.push({ path: absolute(directory, base), recursive: false });
+    // Where the sidecar names the entries a resolution tried, only those can
+    // move it: a log file beside the config states nothing (#2146).
+    for (const directory of snapshot.reloadDirectories ?? []) {
+      const location = absolute(directory, base);
+      const names = snapshot.reloadDirectoryEntries?.[directory];
+      if (names === undefined)
+        directories.push({ path: location, recursive: false });
+      else files.push(...names.map((name) => path.join(location, name)));
+    }
   }
   // A directory named twice is walked once, and a recursive claim wins: two
   // patterns over one tree, one descending and one not, must not leave the

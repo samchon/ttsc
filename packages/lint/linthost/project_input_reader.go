@@ -11,6 +11,8 @@ import (
   "path/filepath"
   "sort"
   "sync"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 // projectInputReader records only contributor operations actually performed in
@@ -58,6 +60,39 @@ func (r *projectInputReader) record(name string, digest *string, physical *strin
   }
   r.inputs[name] = digest
   r.realpaths[name] = physical
+}
+
+// mergeFrom joins the records of a reader whose answers this check used. A path
+// both readers saw differently withdraws the proof.
+func (r *projectInputReader) mergeFrom(other *projectInputReader) {
+  if other == nil {
+    return
+  }
+  other.mu.Lock()
+  defer other.mu.Unlock()
+  r.compiler.mergeFrom(other.compiler)
+  r.mu.Lock()
+  defer r.mu.Unlock()
+  r.incomplete = r.incomplete || other.incomplete
+  for name, digest := range other.inputs {
+    if prior, seen := r.inputs[name]; seen &&
+      (!equalObservedString(prior, digest) || !equalObservedString(r.realpaths[name], other.realpaths[name])) {
+      r.incomplete = true
+    }
+    r.inputs[name], r.realpaths[name] = digest, other.realpaths[name]
+  }
+  r.mergePredicates(r.nativeInputs, other.nativeInputs)
+  r.mergePredicates(r.directoryInputs, other.directoryInputs)
+}
+
+func (r *projectInputReader) mergePredicates(into, from map[string]nativeInputPredicate) {
+  for name, predicate := range from {
+    if prior, seen := into[name]; seen &&
+      (prior.Digest != predicate.Digest || !equalObservedString(prior.Realpath, predicate.Realpath)) {
+      r.incomplete = true
+    }
+    into[name] = predicate
+  }
 }
 
 // equalObservedString distinguishes absent identity/content from present empty
@@ -294,46 +329,7 @@ func (r *projectInputReader) EvalSymlinks(name string) (string, error) {
 // WalkDir mirrors filepath.WalkDir using this reader's actual Lstat and ReadDir
 // results. It does not enumerate a skipped directory or follow a linked entry.
 func (r *projectInputReader) WalkDir(root string, visit fs.WalkDirFunc) error {
-  info, err := r.Lstat(root)
-  if err != nil {
-    err = visit(root, nil, err)
-  } else {
-    err = r.walk(root, fs.FileInfoToDirEntry(info), visit)
-  }
-  if err == fs.SkipDir || err == fs.SkipAll {
-    return nil
-  }
-  return err
-}
-
-// walk visits before listing a directory, so SkipDir prevents observing its
-// children. Recursive frames follow selected depth; native sorted listings
-// preserve WalkDir order, and callbacks retain error/SkipAll control.
-func (r *projectInputReader) walk(name string, entry fs.DirEntry, visit fs.WalkDirFunc) error {
-  if err := visit(name, entry, nil); err != nil || !entry.IsDir() {
-    if err == fs.SkipDir && entry.IsDir() {
-      return nil
-    }
-    return err
-  }
-  children, err := r.ReadDir(name)
-  if err != nil {
-    if err = visit(name, entry, err); err != nil {
-      if err == fs.SkipDir {
-        return nil
-      }
-      return err
-    }
-  }
-  for _, child := range children {
-    if err := r.walk(filepath.Join(name, child.Name()), child, visit); err != nil {
-      if err == fs.SkipDir {
-        break
-      }
-      return err
-    }
-  }
-  return nil
+  return publicrule.WalkProjectInputs(r, root, visit)
 }
 
 // absoluteInputName records the same address the OS call resolved against its

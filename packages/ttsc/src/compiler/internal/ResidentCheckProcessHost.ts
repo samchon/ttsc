@@ -455,6 +455,11 @@ function parseResidentCheckResult(
       : {};
   return {
     diagnostics: [],
+    ...(value.membership === "moved" ||
+    value.membership === "same" ||
+    value.membership === "unknown"
+      ? { membership: value.membership }
+      : {}),
     ...(programFiles === undefined ? {} : { programFiles }),
     ...workspace,
     ...reported,

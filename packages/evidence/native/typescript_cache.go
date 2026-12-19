@@ -60,18 +60,10 @@ type typeScriptInventoryKey struct {
   file    *shimast.SourceFile
 }
 
-type cachedSourcePath struct {
-  directory   string
-  physicalDir string
-  resolved    string
-}
-
 type typeScriptProjectBucket struct {
-  project       string
-  live          map[typeScriptInventoryKey]*artifactInventory
-  previous      map[typeScriptInventoryKey]*artifactInventory
-  livePaths     map[*shimast.SourceFile]cachedSourcePath
-  previousPaths map[*shimast.SourceFile]cachedSourcePath
+  project  string
+  live     map[typeScriptInventoryKey]*artifactInventory
+  previous map[typeScriptInventoryKey]*artifactInventory
 }
 
 func newTypeScriptInventoryCache() *typeScriptInventoryCache {
@@ -96,9 +88,8 @@ type typeScriptInventoryCache struct {
 func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptProjectBucket {
   return cache.getOrCreateLocked(project, func() *typeScriptProjectBucket {
     return &typeScriptProjectBucket{
-      project:   project,
-      live:      map[typeScriptInventoryKey]*artifactInventory{},
-      livePaths: map[*shimast.SourceFile]cachedSourcePath{},
+      project: project,
+      live:    map[typeScriptInventoryKey]*artifactInventory{},
     }
   })
 }
@@ -120,57 +111,6 @@ func (cache *typeScriptInventoryCache) beginProjectCycle(project string) {
   bucket := cache.bucketLocked(project)
   bucket.previous = bucket.live
   bucket.live = map[typeScriptInventoryKey]*artifactInventory{}
-  bucket.previousPaths = bucket.livePaths
-  bucket.livePaths = map[*shimast.SourceFile]cachedSourcePath{}
-}
-
-// lookupSourcePath returns a cached resolved path for an unchanged SourceFile
-// whose parent directory still resolves to the same physical directory.
-func (cache *typeScriptInventoryCache) lookupSourcePath(
-  project string,
-  file *shimast.SourceFile,
-  directory string,
-  physicalDir string,
-) (string, bool) {
-  if cache == nil || file == nil {
-    return "", false
-  }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  bucket := cache.bucketLocked(project)
-  if entry, hit := bucket.livePaths[file]; hit &&
-    entry.directory == directory &&
-    entry.physicalDir == physicalDir {
-    return entry.resolved, true
-  }
-  if entry, hit := bucket.previousPaths[file]; hit &&
-    entry.directory == directory &&
-    entry.physicalDir == physicalDir {
-    bucket.livePaths[file] = entry
-    return entry.resolved, true
-  }
-  return "", false
-}
-
-// storeSourcePath records one resolved path in the project's live generation.
-func (cache *typeScriptInventoryCache) storeSourcePath(
-  project string,
-  file *shimast.SourceFile,
-  directory string,
-  physicalDir string,
-  resolved string,
-) {
-  if cache == nil || file == nil {
-    return
-  }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  bucket := cache.bucketLocked(project)
-  bucket.livePaths[file] = cachedSourcePath{
-    directory:   directory,
-    physicalDir: physicalDir,
-    resolved:    resolved,
-  }
 }
 
 // scan returns the inventory of one parsed source in the default bucket,

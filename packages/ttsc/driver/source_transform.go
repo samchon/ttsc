@@ -6,6 +6,7 @@ import (
   "slices"
 
   "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
@@ -21,35 +22,113 @@ type sourceTransformPlugin interface {
   SourceTransform(PluginContext) (func(*ast.SourceFile) *ast.SourceFile, error)
 }
 
-func (state linkedPluginState) sourceTransforms() []sourceTransformPlugin {
+// sourceTransformSlot is one projecting plugin and its manifest index.
+type sourceTransformSlot struct {
+  index  int
+  plugin sourceTransformPlugin
+}
+
+func (state linkedPluginState) sourceTransforms() []sourceTransformSlot {
   if state.transformScopes != nil || len(state.entries) == 0 {
     return nil
   }
-  transforms := make([]sourceTransformPlugin, len(state.entries))
+  var transforms []sourceTransformSlot
   for index, entry := range state.entries {
     plugin, found := state.pluginAt(index)
-    transform, supported := plugin.(sourceTransformPlugin)
-    _, preamble := plugin.(SourcePreamblePlugin)
-    if !found || !supported || preamble || entry.Stage != "transform" {
+    if !found {
       return nil
     }
-    transforms[index] = transform
+    // A preamble is parsed text, not a mutation. A check that does not mutate
+    // leaves the trees alone. Either may sit beside a projecting transform
+    // (samchon/ttsc#2161).
+    if _, preamble := plugin.(SourcePreamblePlugin); preamble && entry.Stage != "transform" {
+      continue
+    }
+    if entry.Stage == "check" {
+      if _, checking := plugin.(CheckingProgramPlugin); checking {
+        continue
+      }
+      if _, diagnostic := plugin.(linkedDiagnosticPlugin); diagnostic {
+        continue
+      }
+      if _, programPlugin := plugin.(ProgramPlugin); programPlugin {
+        return nil
+      }
+      continue
+    }
+    if entry.Stage != "transform" {
+      return nil
+    }
+    if _, preamble := plugin.(SourcePreamblePlugin); preamble {
+      if _, programPlugin := plugin.(ProgramPlugin); !programPlugin {
+        continue
+      }
+    }
+    transform, supported := plugin.(sourceTransformPlugin)
+    if !supported {
+      return nil
+    }
+    transforms = append(transforms, sourceTransformSlot{index: index, plugin: transform})
+  }
+  if len(transforms) == 0 {
+    return nil
   }
   return transforms
 }
 
+// sourceProjection is one projecting plugin's work on a resident Program.
+//
+// A plugin that declared every file complete and named no other file computes
+// each output from that file and the host inputs. The trees it produced
+// therefore stay valid for every file an edit did not replace; a changed host
+// input loads a new Program, which starts without them. Its transform is bound
+// to the compiler Program it was created for, whose checker it may have kept,
+// so an edit that replaces that Program creates the transform again. Any other
+// plugin projects every file again.
+type sourceProjection struct {
+  plugin  sourceTransformPlugin
+  context PluginContext
+  project func(*ast.SourceFile) *ast.SourceFile
+  bound   *shimcompiler.Program
+  settled bool
+  results map[*ast.SourceFile]*ast.SourceFile
+}
+
 func (p *Program) projectSources() error {
+  if p.sourceProjections == nil {
+    for _, slot := range p.sourceTransforms {
+      p.sourceProjections = append(p.sourceProjections, &sourceProjection{
+        plugin:  slot.plugin,
+        context: p.plugins.contextAt(slot.index, p.plugins.entries[slot.index]),
+      })
+    }
+  }
   files := p.sourceFilesRaw()
-  for index, plugin := range p.sourceTransforms {
-    project, err := plugin.SourceTransform(p.plugins.contextAt(index, p.plugins.entries[index]))
-    if err != nil {
-      return err
+  for index, projection := range p.sourceProjections {
+    if !projection.settled || projection.bound != p.TSProgram {
+      // The projection may read the clean Program's checker. It must not keep
+      // a node from it (samchon/ttsc#2161).
+      projection.context.program = p
+      project, err := projection.plugin.SourceTransform(projection.context)
+      if err != nil {
+        return err
+      }
+      projection.project, projection.bound = project, p.TSProgram
     }
-    if project == nil {
-      continue
+    results := map[*ast.SourceFile]*ast.SourceFile{}
+    if projection.project != nil {
+      for i, source := range files {
+        result, kept := projection.results[source]
+        if !kept {
+          result = projection.project(source)
+        }
+        results[source] = result
+        files[i] = result
+      }
     }
-    for i, source := range files {
-      files[i] = project(source)
+    projection.settled = p.plugins.declarations.lookup(p.sourceTransforms[index].index).coversEveryFile()
+    if projection.settled {
+      projection.results = results
     }
   }
   p.projectedSources = files
@@ -58,10 +137,11 @@ func (p *Program) projectSources() error {
 
 // The serial serve loop owns the previous generation until the new facade
 // commits. Keep its checked Program only when the fresh config has identical
-// roots and compiler semantics. Config names may differ within one directory.
-// References, mappers, check plugins and preambles never enter this path.
-func (p *Program) reuseSourceProgram(cwd string, parsed *tsoptions.ParsedCommandLine, snapshot *compilationSnapshotFS) bool {
-  if p == nil || p.sourceInputs == nil || p.plugins.cwd != cwd ||
+// roots, preamble and compiler semantics. Config names may differ within one
+// directory. Content mappers never enter this path: their host replaces text
+// after the snapshot read, and retaining the Program releases those processes.
+func (p *Program) reuseSourceProgram(cwd string, parsed *tsoptions.ParsedCommandLine, snapshot *compilationSnapshotFS, preamble string) bool {
+  if p == nil || p.sourceInputs == nil || p.plugins.cwd != cwd || p.SourcePreamble != preamble ||
     p.wholeDiagnosticsOf != p.TSProgram || len(p.wholeDiagnostics) != 0 ||
     !slices.Equal(p.ParsedConfig.FileNames(), parsed.FileNames()) {
     return false

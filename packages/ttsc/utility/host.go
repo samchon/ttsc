@@ -9,6 +9,7 @@ import (
   "path/filepath"
   "strings"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -24,6 +25,7 @@ type hostOptions struct {
   cwd            string
   emit           bool
   noEmit         bool
+  sourceOnly     bool
   outDir         string
   pluginsJSON    string
   quiet          bool
@@ -70,6 +72,9 @@ type hostOptions struct {
   // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
   // resident transform-serve shares among the projects it serves.
   parsedFiles *shimcompiler.ParsedFileCache
+  // run is the resident generation this transform answers. A one-shot command
+  // has none.
+  run *transformRun
 }
 
 // transformResult is the JSON envelope written to stdout by RunTransform.
@@ -103,6 +108,9 @@ type transformResult struct {
   // ObservationsComplete is present only as false when a linked hook explicitly
   // could not observe its input population. Absence is not completeness proof.
   ObservationsComplete *bool `json:"observationsComplete,omitempty"`
+
+  // Delta marks a resident answer that lists only differences.
+  Delta *transformDelta `json:"delta,omitempty"`
 
   SourceMaps map[string]json.RawMessage `json:"sourceMaps,omitempty"`
   TypeScript map[string]string          `json:"typescript"`
@@ -423,14 +431,29 @@ func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
 func transformProject(opts hostOptions) (int, *driver.Program) {
   out := transformResult{TypeScript: map[string]string{}}
   opts.failureInputs = func(graph *driver.TransformGraph) { out.Graph = graph }
-  prog, _, diags, ok := loadUtilityProgramWithDiagnostics(opts)
+  var prog *driver.Program
+  var diags []driver.Diagnostic
+  var ok bool
+  run := opts.run
+  if run != nil && run.program != nil {
+    prog = run.program
+    diags = prog.Diagnostics()
+    ok = true
+  } else {
+    prog, _, diags, ok = loadUtilityProgramWithDiagnostics(opts)
+  }
   if !ok {
     return 2, nil
   }
   if prog != nil {
     // The same failed Program owns the missing resolution candidates needed
     // for recovery. Capture them before closing it or applying mutations.
-    out.Graph = driver.NewTransformGraph(prog, opts.cwd)
+    if run == nil {
+      out.Graph = driver.NewTransformGraph(prog, opts.cwd)
+    } else {
+      out.Graph, run.telemetry.ResolutionReplays = driver.UpdateTransformGraph(prog, opts.cwd, run.changed, run.graph)
+      run.nextGraph = out.Graph
+    }
   } else {
     unavailable := false
     out.ObservationsComplete = &unavailable
@@ -447,26 +470,22 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
     } else {
       out.SourceMaps = map[string]json.RawMessage{}
       for _, file := range prog.SourceFiles() {
-        // The map carries the source text it was generated from, so a
-        // consumer can tell whether it describes the text it was handed.
-        text, sourceMap := shimprinter.EmitSourceFileWithSourceMap(
-          shimprinter.PrinterOptions{InlineSources: true},
-          shimprinter.PrintHandlers{},
-          nil,
-          file,
-        )
         key := apiOutputKey(opts.cwd, string(file.FileName()))
+        text, sourceMap, publish := run.printSource(prog, key, file, opts.sourceOnly)
+        if !publish {
+          continue
+        }
         out.TypeScript[key] = text
-        // A source preamble sits in the parsed text, not in the author's
-        // file, so both the comparison and the map use the authored text.
-        authored, corrected, ok := prog.AuthoredSourceMap(file, sourceMap)
-        if ok && text != authored {
-          out.SourceMaps[key] = json.RawMessage(corrected)
+        if len(sourceMap) != 0 {
+          out.SourceMaps[key] = sourceMap
         }
       }
       dependencies := prog.TransformDependenciesFor(opts.cwd)
       out.Dependencies = dependencies.Dependencies
       out.DependenciesComplete = dependencies.Complete
+      if run != nil {
+        run.settle(&out)
+      }
     }
   }
   if prog != nil {
@@ -510,6 +529,25 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   return 0, prog
 }
 
+// printTransformedSource prints file's tree and, when the text differs from the
+// authored text, the source map back to it.
+//
+// A source preamble sits in the parsed text, not in the author's file, so both
+// the comparison and the map use the authored text.
+func printTransformedSource(prog *driver.Program, file *shimast.SourceFile) (string, json.RawMessage) {
+  text, sourceMap := shimprinter.EmitSourceFileWithSourceMap(
+    shimprinter.PrinterOptions{InlineSources: true},
+    shimprinter.PrintHandlers{},
+    nil,
+    file,
+  )
+  authored, corrected, ok := prog.AuthoredSourceMap(file, sourceMap)
+  if !ok || text == authored {
+    return text, nil
+  }
+  return text, json.RawMessage(corrected)
+}
+
 // parseHostOptions parses the standard flag set for the given subcommand name.
 // Unknown flags forwarded from the JS launcher are stripped by filterHostArgs
 // before flag.FlagSet sees them, so spurious "flag provided but not defined"
@@ -534,6 +572,10 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
   singleThreaded := fs.Bool("singleThreaded", false, "run TypeScript-Go single-threaded")
   checkers := fs.Int("checkers", 0, "type-checker pool size (0 = TypeScript-Go default)")
   tsgoArgsRaw := fs.String("tsgo-args", "", "JSON array of forwarded tsgo CLI flags")
+  sourceOnly := false
+  if command == "transform" {
+    fs.BoolVar(&sourceOnly, "source-only", false, "return source text from a check-only host")
+  }
   provenanceJSON := ""
   checkObservationsJSON := ""
   emitObservationsJSON := ""
@@ -595,6 +637,7 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
     cwd:                   filepath.Clean(resolvedCwd),
     emit:                  *emit,
     noEmit:                *noEmit,
+    sourceOnly:            sourceOnly,
     outDir:                *outDir,
     pluginsJSON:           *pluginsJSON,
     quiet:                 *quiet,
@@ -707,6 +750,10 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
   entries, err := parsePluginEntries(opts.pluginsJSON)
   if err != nil {
     fmt.Fprintln(opts.stderr, err)
+    return nil, nil, nil, false
+  }
+  if opts.sourceOnly && (len(entries) != 1 || entries[0].Stage != "check") {
+    fmt.Fprintln(opts.stderr, "ttsc utility: source-only requires one check adapter")
     return nil, nil, nil, false
   }
   if !opts.residentTransform {

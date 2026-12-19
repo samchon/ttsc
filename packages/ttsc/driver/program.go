@@ -9,6 +9,7 @@ import (
   "path/filepath"
   "slices"
   "strings"
+  "weak"
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -331,7 +332,10 @@ type Program struct {
   Host shimcompiler.CompilerHost
   // hosts builds every generation's Host and owns the content-mapper processes
   // those hosts share; Close releases it.
-  hosts                  *shimcompiler.ProjectHosts
+  hosts *shimcompiler.ProjectHosts
+  // mapped records that content mappers parsed this Program, also after their
+  // processes stopped.
+  mapped                 bool
   mapperDependencies     []string
   mapperDependencyError  error
   compilerArgumentInputs []string
@@ -340,9 +344,11 @@ type Program struct {
   // FS is the input-observing filesystem, including any source preamble layer.
   FS                  vfs.FS
   compilationSnapshot *compilationSnapshotFS
+  snapshotWrites      int
   inputObserver       *inputObservationFS
   sourceInputs        *inputObservationFS
-  sourceTransforms    []sourceTransformPlugin
+  sourceTransforms    []sourceTransformSlot
+  sourceProjections   []*sourceProjection
   projectedSources    []*ast.SourceFile
 
   // SourcePreamble is the injected text used when correcting authored positions.
@@ -358,10 +364,13 @@ type Program struct {
 
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
   incrementalDiagnostics bool
-  // incremental wraps the generation whole-Program diagnostics last answered
-  // for, and keeps that generation's Program reachable until the next answer
-  // replaces it; Close drops it.
-  incremental *shimcompiler.IncrementalProgram
+  // incremental carries the generation whole-Program diagnostics last answered
+  // for. It keeps that generation's Program reachable until the next answer
+  // starts; Close drops it.
+  incremental shimcompiler.ResidentDiagnostics
+  // checkedFiles counts the files the latest whole-Program answer type-checked
+  // under incrementalDiagnostics; a repeated answer checks none.
+  checkedFiles int
   // wholeDiagnostics is the compiler's whole-Program report for the
   // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
   // when asked again after its checking found a global diagnostic, so a
@@ -371,6 +380,7 @@ type Program struct {
   // Linked checks also read external inputs outside the AST generation.
   linkedDiagnostics        []Diagnostic
   linkedDiagnosticsCurrent bool
+  reportedChanges          reportedChanges
   linkedWorkspaceChecks    linkedWorkspaceChecks
   linkedCheckInputProof    LinkedCheckInputProof
 }
@@ -538,7 +548,6 @@ func (p *Program) CanLend() bool {
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
-  p.projectedSources, p.sourceTransforms = nil, nil
   hosts := p.hosts
   p.hosts = nil
   return hosts.Close()
@@ -557,7 +566,7 @@ func (p *Program) ReleaseContentMappers() error {
 // @evidence contracts/performance.md#reuse-equivalent-work Detaching publication ownership prevents repeated Close from overwriting a later stage; a clean snapshot avoids repeated serialization. This does not establish output-cache freshness.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program owns the checker lease, project hosts and one snapshot publication owner; Close detaches them once. The FS stack and caller aliases can still retain captured text and predicate maps until released; invocation storage cleanup belongs to the coordinator, and publication failure can leave staging for that cleanup.
 func (p *Program) Close() error {
-  p.incremental = nil
+  p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
@@ -592,7 +601,69 @@ func (p *Program) PublishCompilationSnapshot() error {
     return nil
   }
   p.compilationSnapshot = nil
-  return snapshot.save()
+  err := snapshot.save()
+  p.snapshotWrites = snapshot.Writes()
+  return err
+}
+
+// CompilationSnapshotWrites reports how many times this Program's document was
+// written. Zero means the stage kept its answers in memory (samchon/ttsc#2165).
+//
+// @evidence contracts/common.md#principled-implementation It reports the counter of the document, attached or published.
+// @evidence contracts/common.md#clear-and-simple-design One accessor.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A nil Program reports zero rather than failing.
+// @evidence contracts/common.md#meaningful-documentation The comment states what zero means.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No path is involved.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant work.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The count shares no work.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+func (p *Program) CompilationSnapshotWrites() int {
+  if p == nil {
+    return 0
+  }
+  if p.compilationSnapshot != nil {
+    return p.compilationSnapshot.Writes()
+  }
+  return p.snapshotWrites
+}
+
+// ResetSourceProjection drops the projected trees, so the next
+// ApplyLinkedPlugins projects again and an idle Program keeps only what a
+// later projection can reuse. A Program whose plugins apply in place is left
+// alone: its hooks must not run twice over one set of trees.
+//
+// @evidence contracts/common.md#principled-implementation Only projected trees are dropped; a Program that applied its plugins in place keeps its state, so no hook runs twice.
+// @evidence contracts/common.md#clear-and-simple-design One reset of the projection fields.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An in-place Program is left alone rather than re-applied.
+// @evidence contracts/common.md#meaningful-documentation The comment states which Programs it acts on.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No path is involved.
+// @evidence contracts/performance.md#efficient-algorithms Constant work.
+// @evidence contracts/performance.md#reuse-equivalent-work A settled projection keeps its factory and results for the next projection.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The projected trees are released until the next projection.
+func (p *Program) ResetSourceProjection() {
+  if p == nil || p.sourceInputs == nil {
+    return
+  }
+  p.pluginsApplied = false
+  p.pluginsApplyErr = nil
+  p.projectedSources = nil
+}
+
+// compilerFS is the filesystem this generation's compiler host reads through.
+func (p *Program) compilerFS() vfs.FS {
+  if p.sourceInputs != nil {
+    return projectionFS(p.sourceInputs, p.SourcePreamble)
+  }
+  return p.FS
+}
+
+// projectionFS adds the source preamble outside inputs, so the recorded digest
+// is of the authored text a consumer can hash, as it is without a projection.
+func projectionFS(inputs *inputObservationFS, preamble string) vfs.FS {
+  if preamble == "" {
+    return inputs
+  }
+  return sourcePreambleFS{FS: inputs, preamble: preamble}
 }
 
 // ParseTSConfig parses a tsconfig.json file via tsgo's native JSONC parser.
@@ -725,16 +796,17 @@ func CreateProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompi
     return nil, nil, fmt.Errorf("driver: nil parsed command line")
   }
   forceSingleChecker(parsed)
-  return createProgramFromConfig(parsed, host), nil, nil
+  program, err := createProgramFromConfig(parsed, host)
+  return program, nil, err
 }
 
-func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost) *shimcompiler.Program {
+func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompiler.CompilerHost) (*shimcompiler.Program, error) {
   opts := shimcompiler.NewProgramOptions(parsed, host, true)
-  p := shimcompiler.NewProgram(opts)
+  p, err := shimcompiler.NewProgram(context.Background(), opts)
   if p != nil {
     e2etrace.Program("program-construction", "driver-create", "constructor-returned", false, p)
   }
-  return p
+  return p, err
 }
 
 // forceSingleChecker pins the TypeScript-Go checker pool to a single checker.
@@ -844,15 +916,10 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     }
     fs = snapshot
     defer func() {
-      if err := snapshot.save(); err != nil {
-        if program != nil {
-          program.Close()
-          program = nil
-        }
-        loadError = errors.Join(loadError, fmt.Errorf("compilation snapshot publication: %w", err))
-      } else if program != nil && program.sourceInputs != nil {
-        // Transfer a reused compiler's backing store only after publication.
-        // A failed load leaves the lender on its previous snapshot.
+      // Publication waits until Close. A load that wrote here and again after
+      // the graph and the plugins encoded the whole document three times
+      // (samchon/ttsc#2165). The reused compiler still reads this snapshot.
+      if program != nil && program.sourceInputs != nil {
         program.sourceInputs.FS = snapshot
       }
     }()
@@ -949,19 +1016,25 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
-  var sourceTransforms []sourceTransformPlugin
-  if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil && options.SourcePreamble == "" && len(parsed.ProjectReferences()) == 0 {
+  var sourceTransforms []sourceTransformSlot
+  // Content mappers stay off this path. Their host replaces file text after
+  // the snapshot read, and a retained Program releases those processes, so a
+  // later generation cannot prove the mapped text from the snapshot
+  // (samchon/ttsc#2161). Project references are ordinary reads of this host,
+  // so an unchanged reference keeps the Program and a changed one fails the
+  // snapshot comparison.
+  if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil {
     sourceTransforms = pluginState.sourceTransforms()
   }
   var sourceInputs *inputObservationFS
   var tsProgram *shimcompiler.Program
   lender := options.LendFrom
   if len(sourceTransforms) != 0 {
-    if lender.reuseSourceProgram(cwd, parsed, snapshot) {
+    if lender.reuseSourceProgram(cwd, parsed, snapshot, options.SourcePreamble) {
       sourceInputs, tsProgram, host = lender.sourceInputs, lender.TSProgram, lender.Host
     } else {
       sourceInputs = newInputObservationFS(snapshot)
-      host = DefaultHost(cwd, sourceInputs)
+      host = DefaultHost(cwd, projectionFS(sourceInputs, options.SourcePreamble))
     }
   } else {
     host = projectHost(hosts, cwd, fs)
@@ -986,8 +1059,12 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
       }
     }
     constructionHost, endLending := lender.lend(constructionHost)
-    tsProgram = createProgramFromConfig(parsed, constructionHost)
+    var constructionErr error
+    tsProgram, constructionErr = createProgramFromConfig(parsed, constructionHost)
     endLending()
+    if constructionErr != nil {
+      return nil, nil, constructionErr
+    }
     if onProgramBound != nil && tsProgram != nil {
       tsProgram.BindSourceFiles()
       onProgramBound()
@@ -1004,6 +1081,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     pooled:                 pooled,
     Host:                   host,
     hosts:                  hosts,
+    mapped:                 hosts != nil,
     mapperDependencies:     mapperDependencies,
     mapperDependencyError:  mapperDependencyError,
     compilerArgumentInputs: compilerArgumentInputs,
@@ -1551,6 +1629,88 @@ func (p *Program) IncrementalDiagnostics() bool {
   return p != nil && p.incrementalDiagnostics && p.astsClean()
 }
 
+// CheckedFiles returns how many files the latest whole-Program Diagnostics call
+// type-checked under IncrementalDiagnostics. It is zero when the call repeated
+// its generation's answer, and when the Program is not on that path. Resident
+// hosts report it in their telemetry, so a cycle that checked more than its
+// edit affects is visible.
+//
+// @evidence contracts/common.md#principled-implementation The count comes from the resident diagnostic state that answered the call.
+// @evidence contracts/common.md#clear-and-simple-design One accessor over a recorded value.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The value is never estimated from changed paths.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the zero cases and the consumer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Reading a field performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant field read.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor retains nothing.
+func (p *Program) CheckedFiles() int {
+  if p == nil {
+    return 0
+  }
+  return p.checkedFiles
+}
+
+// reportedChanges accumulates what a host reported since the last linked check.
+type reportedChanges struct {
+  paths    []string
+  reported bool
+  partial  bool
+}
+
+// ReportChanges tells the next linked check which paths changed on disk since
+// the previous request. complete certifies that changed names all of them. The
+// reports of several requests add up until a linked check runs.
+//
+// @evidence contracts/common.md#principled-implementation Only the host that watches the filesystem knows the change set, and one partial report makes the sum partial.
+// @evidence contracts/common.md#clear-and-simple-design One append beside the Session's own source updates, which it does not replace.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is inferred from the changed source files.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the period, the certification and how reports add up.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are passed on as the caller spelled them.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One append.
+// @evidence contracts/performance.md#reuse-equivalent-work The report lets a linked check keep answers about files outside the Program.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The next whole-Program diagnostic query releases the paths.
+func (p *Program) ReportChanges(changed []string, complete bool) {
+  p.reportedChanges.paths = append(p.reportedChanges.paths, changed...)
+  p.reportedChanges.reported = true
+  p.reportedChanges.partial = p.reportedChanges.partial || !complete
+}
+
+// ReportedChanges returns the paths reported since the previous linked check,
+// and whether they name every change. Without a report the answer is unknown.
+//
+// @evidence contracts/common.md#principled-implementation Completeness requires at least one report and no partial one.
+// @evidence contracts/common.md#clear-and-simple-design One accessor over the recorded reports.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A missing report is unknown, never an empty change set.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the period and the unknown answer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The accessor performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant field reads.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The consumer decides what its answers allow it to keep.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result borrows the Program's slice until the linked check ends.
+func (p *Program) ReportedChanges() (changed []string, complete bool) {
+  return p.reportedChanges.paths, p.reportedChanges.reported && !p.reportedChanges.partial
+}
+
+// MovedDeclarations returns the files of this generation whose declaration
+// output differs from base's, and whether the latest whole-Program Diagnostics
+// call compared exactly these two generations. A linked check reads it to run
+// its type-aware rules on the files an edit affects. The caller must not modify
+// the result.
+//
+// @evidence contracts/common.md#principled-implementation The diagnostic stage compared the signatures; another path to the diagnostics or another base is reported as unknown.
+// @evidence contracts/common.md#clear-and-simple-design The Program forwards one decision of the state it owns.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown answer is never replaced by an empty set.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the pair of generations, the unknown answer, the consumer and the borrowed result.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Comparing generation identities performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant comparison over recorded state.
+// @evidence contracts/performance.md#reuse-equivalent-work No declaration is emitted again for the linked check.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The diagnostic state owns the set and replaces it with the next comparison.
+func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (map[tspath.PathKey]struct{}, bool) {
+  if !p.IncrementalDiagnostics() {
+    return nil, false
+  }
+  return p.incremental.MovedDeclarations(base)
+}
+
 // DiagnosticsForFiles selects native diagnostic queries for the supplied files,
 // including program/global findings when the native syntax/options stages reach
 // them. Type resolution can still inspect dependencies outside that selection.
@@ -1617,12 +1777,13 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     // Asking upstream again would skip the semantic stage once its checking
     // found a global diagnostic; the generation's answer has not moved.
     raw = slices.Clone(p.wholeDiagnostics)
+    p.checkedFiles = 0
   } else if files == nil && p.IncrementalDiagnostics() {
-    // An updated generation re-checks only what upstream marks affected,
-    // unless a reused diagnostic names a file this generation does not hold.
-    // Text versions are what upstream compares, so ASTs a linked plugin
-    // mutated never reuse.
-    p.incremental, raw = shimcompiler.IncrementalDiagnostics(ctx, p.TSProgram, p.incremental)
+    // An updated generation re-checks only what upstream marks affected and
+    // the files whose stored diagnostics name a replaced file. Text versions
+    // are what upstream compares, so ASTs a linked plugin mutated never reuse.
+    raw = p.incremental.Diagnostics(ctx, p.TSProgram)
+    p.checkedFiles = p.incremental.Checked()
   } else if files == nil {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
@@ -1644,7 +1805,7 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
-      p.incremental = nil
+      p.incremental = shimcompiler.ResidentDiagnostics{}
     }
   }
   raw = filterDiagnostics(raw)
@@ -1656,6 +1817,7 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   if files == nil && !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
       p.linkedDiagnostics = p.plugins.diagnostics(p)
+      p.reportedChanges = reportedChanges{}
       p.linkedDiagnosticsCurrent = true
     }
     out = append(out, p.linkedDiagnostics...)

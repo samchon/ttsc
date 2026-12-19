@@ -19,8 +19,10 @@ import (
   "flag"
   "fmt"
   "io"
+  "maps"
   "os"
   "path/filepath"
+  "reflect"
   "strings"
   "sync"
   "time"
@@ -289,6 +291,7 @@ type subcommandOpts struct {
   tsgoArgsCwd           string
   projectIdentity       publicrule.ProjectIdentity
   checkObservationsJSON string
+  checkIncrementalDir   string
   workspaceProjects     bool
   diagnosticReport      diagnosticcompletion.Request
   batch                 bool
@@ -334,10 +337,11 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   checkers := fs.Int("checkers", 0, "")
   tsgoArgsRaw := fs.String("tsgo-args", "", "")
   checkObservationsJSON := ""
+  checkIncrementalDir := ""
   workspaceProjects := false
   known := LintFlagAllowList
   if name == "check" || name == "check-serve" {
-    known = make(map[string]bool, len(LintFlagAllowList)+2)
+    known = make(map[string]bool, len(LintFlagAllowList)+3)
     for key, value := range LintFlagAllowList {
       known[key] = value
     }
@@ -347,12 +351,17 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   if name == "check" {
     fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
     known["check-observations-json"] = true
+    fs.StringVar(&checkIncrementalDir, "check-incremental-dir", "", "private absolute incremental check state directory")
+    known["check-incremental-dir"] = true
   }
   if err := fs.Parse(filterKnownFlags(args, known)); err != nil {
     return nil, err
   }
   if checkObservationsJSON != "" && !filepath.IsAbs(checkObservationsJSON) {
     return nil, errors.New("@ttsc/lint: check observations path must be absolute")
+  }
+  if checkIncrementalDir != "" && !filepath.IsAbs(checkIncrementalDir) {
+    return nil, errors.New("@ttsc/lint: check incremental directory must be absolute")
   }
   if *emit && *noEmit {
     return nil, errors.New("@ttsc/lint: --emit and --noEmit are mutually exclusive")
@@ -386,6 +395,7 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
     tsgoArgsCwd:           decodeTsgoArgsCwd(*tsgoArgsRaw, tsgoArgs),
     projectIdentity:       projectIdentity,
     checkObservationsJSON: checkObservationsJSON,
+    checkIncrementalDir:   checkIncrementalDir,
     // A one-shot check reports delegated projects in its observation file; a
     // resident check-serve reports them in each response.
     workspaceProjects: workspaceProjects && (checkObservationsJSON != "" || name == "check-serve"),
@@ -499,12 +509,18 @@ func runProject(opts *subcommandOpts) (code int) {
   }
   observedProgram = prog
   prog.recordRuleConfigInputs(rules)
+  incrementalSession := prepareIncrementalCheck(opts, prog, rules, engine)
 
   astDiags, lintDiags, diagnosticsTiming, err := collectScopedDiagnostics(prog, engine, opts.workspaceProjects, prog.inputReader)
   if err != nil {
+    // Only lint failed; the collected TypeScript batch is still complete.
     fmt.Fprintln(opts.stderr, err)
+    opts.diagnosticReport.Report(opts.stderr, func(w io.Writer) {
+      shimdw.FormatMixedDiagnostics(w, astDiags, nil, opts.cwd)
+    })
     return 2
   }
+  incrementalSession.finish()
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
   warnUnknownRules(opts.stderr, prog.unknownRules(engine))
   var errCount int
@@ -710,12 +726,37 @@ func (cache *residentRuleCache) acquireEntry(
     cache.generation = 0
     return resolver, 0, nil
   }
+  // An input can move without moving the rules: an imported package reinstalled
+  // with the same content decides nothing anew. The generation names a policy,
+  // so what was found under an equal one still stands.
+  same := cache.resolver != nil && cache.generation != 0 && cache.key == key &&
+    sameRulePolicy(cache.resolver, resolver)
   cache.key = key
   cache.resolver = resolver
   cache.configs = snapshot
-  cache.nextGeneration++
-  cache.generation = cache.nextGeneration
+  if !same {
+    cache.nextGeneration++
+    cache.generation = cache.nextGeneration
+  }
   return resolver, cache.generation, nil
+}
+
+// sameRulePolicy reports whether two loaded configurations decide every file and
+// project rule alike. It compares what resolution reads, not the inputs the
+// configurations came from. Resolvers of another shape are never called equal.
+func sameRulePolicy(left, right RuleResolver) bool {
+  leftBound, leftOK := left.(boundProjectRuleResolver)
+  rightBound, rightOK := right.(boundProjectRuleResolver)
+  if !leftOK || !rightOK || !reflect.DeepEqual(leftBound.settings, rightBound.settings) {
+    return false
+  }
+  leftStore, leftOK := leftBound.RuleResolver.(*ConfigStore)
+  rightStore, rightOK := rightBound.RuleResolver.(*ConfigStore)
+  return leftOK && rightOK &&
+    leftStore.resolutionRoot == rightStore.resolutionRoot &&
+    reflect.DeepEqual(leftStore.entries, rightStore.entries) &&
+    maps.Equal(leftStore.pluginNamespaces, rightStore.pluginNamespaces) &&
+    maps.Equal(leftStore.pluginRules, rightStore.pluginRules)
 }
 
 // inspectAutoDiscoveredConfigForEntry checks whether loading entry will use
@@ -968,7 +1009,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
 
 func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
   prog.workspaceUnknownRules = nil
-  prog.cycleMemo = &cycleMemo{}
+  prog.cycleMemo = &cycleMemo{targets: prog.importTargets}
   defer func() { prog.cycleMemo = nil }()
   if !delegateWorkspace {
     return prog.runLintCycle(engine), nil
@@ -981,7 +1022,7 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   partition := prog.partitionWorkspaceLintSources(func(physical string, caseSensitive bool) (string, bool) {
     if consulted == nil {
       consulted = newConsultedWorkspaceInputs(reader)
-      workspace, err = discoverWorkspaceProjects(prog.identity.LogicalConfigPath, consulted, prog.discovery)
+      workspace, err = prog.ownership.acquire(prog.identity.LogicalConfigPath, consulted, prog.discovery)
     }
     return workspace.assignImplicitSource(physical, caseSensitive)
   })
@@ -995,26 +1036,19 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
       prog.reachedSiblings[config] = struct{}{}
     }
   }
-  findings := prog.runCycleOver(engine, partition.consumer)
-  if len(partition.siblings) > 0 {
-    sibFindings, sibUnknown, sibErr := runSiblingWorkspaceLint(
-      prog,
-      engine,
-      workspace,
-      consulted,
-      partition.siblings,
-    )
+  if len(partition.siblings) == 0 {
+    findings := prog.runCycleOver(engine, partition.consumer)
     prog.workspaceInputs = consulted.snapshot()
-    if sibErr != nil {
-      return nil, sibErr
-    }
     prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
-    prog.workspaceUnknownRules = sibUnknown
-    findings = append(findings, sibFindings...)
     return findings, nil
   }
+  findings, unknown, err := runWorkspaceLint(prog, engine, partition.consumer, workspace, consulted, partition.siblings)
   prog.workspaceInputs = consulted.snapshot()
+  if err != nil {
+    return nil, err
+  }
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+  prog.workspaceUnknownRules = unknown
   return findings, nil
 }
 

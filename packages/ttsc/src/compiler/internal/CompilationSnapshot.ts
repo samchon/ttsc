@@ -23,10 +23,36 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 export namespace CompilationSnapshot {
   export const ENV = "TTSC_COMPILATION_SNAPSHOT";
 
+  /** Set to `"0"` when no later stage will read the document. */
+  export const PUBLISH_ENV = "TTSC_COMPILATION_SNAPSHOT_PUBLISH";
+
+  /**
+   * The environment of an invocation's last native stage. That stage reads the
+   * document the earlier stages published but writes none of its own, because
+   * no stage reads after it; it still reports the document's identifier
+   * (samchon/ttsc#2165). An environment without a document is returned as is.
+   *
+   * @param environment The stage's environment, with or without a document.
+   * @evidence contracts/common.md#principled-implementation Only the caller knows that no stage follows, so the last stage's caller states it.
+   * @evidence contracts/common.md#clear-and-simple-design Every last stage takes its environment from this one function.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The answers stay in the stage's memory; only the write that nobody reads is skipped.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what the last stage reads, writes and reports.
+   * @evidence contracts/portability.md#os-neutral-implementation Names are read and written through the native environment-name rules.
+   * @evidence contracts/performance.md#efficient-algorithms One environment copy.
+   * @evidence contracts/performance.md#reuse-equivalent-work A one-shot transform or emit no longer encodes and writes every source text it read, up to three times.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned environment is the caller's.
+   */
+  export function lastStage(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    return SidecarEnvironment.read(environment, ENV) === undefined
+      ? environment
+      : SidecarEnvironment.merge(environment, { [PUBLISH_ENV]: "0" });
+  }
+
   /**
    * Run sequential native stages with a new invocation-owned input document.
-   * The supplied environment is copied; same-directory identity guards cleanup,
-   * and cleanup failure retains the operation error or completed result.
+   * The supplied environment is copied without a publication switch, which
+   * belongs to an outer invocation; same-directory identity guards cleanup, and
+   * cleanup failure retains the operation error or completed result.
    *
    * @evidence contracts/common.md#principled-implementation A unique invocation ID and versioned private document share first-read answers through the driver's supported VFS, without changing source paths or the selected compiler.
    * @evidence contracts/common.md#clear-and-simple-design One synchronous owner brackets the sequential compiler operation and its transport cleanup.
@@ -68,6 +94,8 @@ export namespace CompilationSnapshot {
         }),
       );
       const env = SidecarEnvironment.merge(environment, { [ENV]: file });
+      // Only this invocation's own last stage may switch publication off.
+      SidecarEnvironment.write(env, PUBLISH_ENV, undefined);
       completed = operation(env);
       return completed;
     } catch (error) {

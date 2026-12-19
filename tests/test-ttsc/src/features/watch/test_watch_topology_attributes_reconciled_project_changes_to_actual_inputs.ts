@@ -9,22 +9,26 @@ import { settleWatchEvents } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a population scan reports its actual deltas instead of a stale name.
+ * Verifies a project-input event reports what its own path changed, never
+ * another input's change under a stale name.
  *
- * A late event for admitted bytes can discover a different member's change.
- * Advancing the complete snapshot must not attribute that member to the old
- * event or let a stale selection filename turn ordinary data into a reload.
+ * A late event for admitted bytes can arrive while a different member has
+ * changed. It must neither attribute that member to the old event nor let a
+ * stale selection filename turn ordinary data into a reload, and the member's
+ * own event must still find the change (samchon/ttsc#2148).
  *
- * 1. Deliver a stale file event before the actual changed member's event.
- * 2. Keep stale selection events warm and multiple unrelated deltas unnamed.
+ * 1. Deliver a stale event for an admitted file, also one that is a reload file:
+ *    nothing is reported.
+ * 2. Deliver each changed member's own event: each is reported once under its own
+ *    path, also when two members changed together.
  * 3. Preserve a directory event that contains all newly created glob members,
  *    including the resolution-directory digest its creation also moves.
- * 4. Retain an unselected immediate-entry name only for its own directory and
- *    leave independent directory and mixed member/directory deltas unnamed.
+ * 4. Report an unselected entry of a reload directory for its own directory only,
+ *    beside another changed directory and beside a changed member.
  *
- * @evidence contracts/testing.md#behavioral-verification Real project-input scans over authored file bytes report another changed member once, preserve warm data under a stale selection event, report multiple deltas without a false single path and retain actual directory causality.
+ * @evidence contracts/testing.md#behavioral-verification Real project-input scans over authored file bytes report nothing for a stale name, each changed member once under its own path, and retain actual directory causality.
  * @evidence contracts/testing.md#independent-expectations Literal file paths, authored byte transitions and explicit event delivery order establish the changed inputs; expected project versus config events do not derive from topology output.
- * @evidence contracts/testing.md#distinguishing-cases Existing-byte changes, a newly created exact member, stale selection names, multiple sibling deltas and a glob-directory creation with an ancestor resolution digest distinguish notification causality from observer attention. Unselected immediate entries retain their own native cause; unrelated directory-only and mixed member/directory deltas cannot share that single name.
+ * @evidence contracts/testing.md#distinguishing-cases Existing-byte changes, a newly created exact member, stale selection names, multiple sibling deltas and a glob-directory creation with an ancestor resolution digest distinguish notification causality from observer attention. Entries of two reload directories and a member beside one keep separate reports.
  * @evidence contracts/testing.md#execution-ownership This source unit invokes the actual WatchTopology with owned subscription operations and real temporary input files. It performs no compiler refresh, native build or real filesystem subscription.
  */
 export async function test_watch_topology_attributes_reconciled_project_changes_to_actual_inputs(): Promise<void> {
@@ -166,36 +170,54 @@ async function verifyScenario(
       fs.writeFileSync(second, "after\n");
     if (scenario === "mixed")
       fs.writeFileSync(path.join(resolutionRoot, "unselected.md"), "after\n");
-    deliver(
-      directoryOnly || scenario === "mixed"
-        ? first
-        : scenario === "directory"
-          ? dataRoot
-          : attention,
-    );
-    await settleWatchEvents();
-    const expectedPath =
-      scenario === "multiple" ||
-      scenario === "unrelated-directories" ||
-      scenario === "mixed"
-        ? undefined
-        : scenario === "directory"
-          ? dataRoot
-          : first;
-    const expectedKind =
-      directoryOnly || scenario === "mixed" ? "config" : "project";
-    assert.deepEqual(changes, [{ kind: expectedKind, path: expectedPath }]);
-    deliver(first);
-    if (
-      scenario === "multiple" ||
-      scenario === "directory" ||
-      scenario === "unrelated-directories"
-    )
-      deliver(second);
+    // Attention for admitted bytes claims no other member's change.
+    if (scenario !== "directory" && scenario !== "mixed" && !directoryOnly) {
+      deliver(attention);
+      await settleWatchEvents();
+      assert.deepEqual(changes, [], "a stale event must report nothing");
+    }
+    const unselected = path.join(resolutionRoot, "unselected.md");
+    // Each changed path's own event, and what it must report.
+    const events: [string, WatchInputChange][] =
+      scenario === "directory"
+        ? [[dataRoot, { kind: "project", path: dataRoot }]]
+        : directoryOnly
+          ? [
+              [first, { kind: "config", path: first }],
+              ...(scenario === "unrelated-directories"
+                ? ([[second, { kind: "config", path: second }]] as [
+                    string,
+                    WatchInputChange,
+                  ][])
+                : []),
+            ]
+          : [
+              [first, { kind: "project", path: first }],
+              ...(scenario === "multiple"
+                ? ([[second, { kind: "project", path: second }]] as [
+                    string,
+                    WatchInputChange,
+                  ][])
+                : scenario === "mixed"
+                  ? ([[unselected, { kind: "config", path: unselected }]] as [
+                      string,
+                      WatchInputChange,
+                    ][])
+                  : []),
+            ];
+    const expected: WatchInputChange[] = [];
+    for (const [location, change] of events) {
+      deliver(location);
+      await settleWatchEvents();
+      expected.push(change);
+      assert.deepEqual(changes, expected, `the event of ${location}`);
+    }
+    for (const location of [first, second])
+      if (fs.existsSync(location)) deliver(location);
     await settleWatchEvents();
     assert.deepEqual(
       changes,
-      [{ kind: expectedKind, path: expectedPath }],
+      expected,
       "later member notifications must not repeat admitted bytes",
     );
   } finally {

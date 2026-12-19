@@ -56,6 +56,8 @@ export namespace LSPProjectInputDigest {
    * link target, resolved through the directory's physical identity. Content of
    * the children is not part of it.
    *
+   * @param names The children that count, when the contributor names them.
+   *   Those missing contribute nothing.
    * @evidence contracts/common.md#principled-implementation The frame combines the available directory identity and sorted immediate name/kind/link-target observations; ordinary child content is excluded. These sequential native reads are not an atomic topology snapshot.
    * @evidence contracts/common.md#clear-and-simple-design Physical identity and immediate topology have separate private readers and combine at one documented protocol boundary.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Any failed directory listing uses the missing topology marker, without certifying absence or distinguishing permission failure; unreadable link targets have a separate marker and supported filesystem APIs remain unchanged.
@@ -68,6 +70,7 @@ export namespace LSPProjectInputDigest {
    */
   export function lspProjectInputReloadDirectoryDigest(
     location: string,
+    names?: readonly string[],
   ): string {
     const identities = createProjectInputPathIdentityContext();
     const identity = lspProjectInputPhysicalPathIdentity(location, identities);
@@ -82,6 +85,7 @@ export namespace LSPProjectInputDigest {
               process.platform === "win32"
                 ? identities.resolve(location).path
                 : identity,
+              names,
             ),
           ),
         ]),
@@ -133,69 +137,69 @@ export namespace LSPProjectInputDigest {
 
   function lspProjectInputDirectoryTopologyDigest(
     location: string | Buffer,
+    names: readonly string[] | undefined,
   ): string {
-    const entries: Buffer[] = [];
-    try {
-      if (process.platform === "win32") {
-        const directory =
-          typeof location === "string" ? location : location.toString("utf8");
-        for (const entry of fs.readdirSync(directory, {
-          withFileTypes: true,
-        })) {
-          let target = Buffer.alloc(0);
-          if (entry.isSymbolicLink()) {
-            try {
-              target = Buffer.from(
-                fs.readlinkSync(path.join(directory, entry.name)),
-                "utf8",
-              );
-            } catch {
-              target = Buffer.from("<unreadable>");
-            }
-          }
-          entries.push(
-            lspProjectInputDirectoryRecord(
-              Buffer.from(entry.name),
-              entry,
-              target,
-            ),
-          );
-        }
-      } else {
-        for (const entry of fs.readdirSync(location, {
-          encoding: "buffer",
-          withFileTypes: true,
-        })) {
-          let target = Buffer.alloc(0);
-          if (entry.isSymbolicLink()) {
-            try {
-              target = fs.readlinkSync(
-                Buffer.concat([
-                  Buffer.isBuffer(location) ? location : Buffer.from(location),
-                  Buffer.from(path.sep),
-                  entry.name,
-                ]),
-                { encoding: "buffer" },
-              );
-            } catch {
-              target = Buffer.from("<unreadable>");
-            }
-          }
-          entries.push(
-            lspProjectInputDirectoryRecord(entry.name, entry, target),
-          );
+    // Windows names are text; POSIX ones are bytes that need not decode.
+    const text = process.platform === "win32";
+    const directory = text ? location.toString() : Buffer.from(location);
+    const record = (
+      name: Buffer,
+      entry: Parameters<typeof lspProjectInputDirectoryRecord>[1],
+    ): Buffer => {
+      let target = Buffer.alloc(0);
+      if (entry.isSymbolicLink()) {
+        try {
+          const child = childOf(directory, name);
+          target = text
+            ? Buffer.from(fs.readlinkSync(child), "utf8")
+            : fs.readlinkSync(child, { encoding: "buffer" });
+        } catch {
+          target = Buffer.from("<unreadable>");
         }
       }
-    } catch {
-      return createHash("sha256").update("missing\0").digest("hex");
+      return lspProjectInputDirectoryRecord(name, entry, target);
+    };
+    const entries: Buffer[] = [];
+    if (names !== undefined) {
+      const counted = [...new Set(names)].map((name) => Buffer.from(name));
+      for (const name of counted.sort(Buffer.compare)) {
+        try {
+          entries.push(record(name, fs.lstatSync(childOf(directory, name))));
+        } catch {
+          // A missing entry contributes nothing, as in the Go peer.
+        }
+      }
+    } else {
+      try {
+        if (text)
+          for (const entry of fs.readdirSync(directory, {
+            withFileTypes: true,
+          }))
+            entries.push(record(Buffer.from(entry.name), entry));
+        else
+          for (const entry of fs.readdirSync(directory, {
+            encoding: "buffer",
+            withFileTypes: true,
+          }))
+            entries.push(record(entry.name, entry));
+      } catch {
+        return createHash("sha256").update("missing\0").digest("hex");
+      }
+      entries.sort(Buffer.compare);
     }
-    entries.sort(Buffer.compare);
     const serialized = Buffer.concat(
       entries.flatMap((entry, index) =>
         index === 0 ? [entry] : [Buffer.from([0]), entry],
       ),
     );
     return createHash("sha256").update(serialized).digest("hex");
+  }
+
+  /** The path of one directory entry, in the form its directory is in. */
+  function childOf(directory: string | Buffer, name: Buffer): string | Buffer {
+    return typeof directory === "string"
+      ? path.join(directory, name.toString("utf8"))
+      : Buffer.concat([directory, Buffer.from(path.sep), name]);
   }
 
   function lspProjectInputDirectoryRecord(

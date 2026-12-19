@@ -1,6 +1,7 @@
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
+import { isReloadDirectoryEntries } from "./isReloadDirectoryEntries";
 
 /**
  * Parse and validate the JSON a native host printed for `project-inputs`.
@@ -10,7 +11,8 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * and Windows device namespaces are rejected with the plugin's name. This is
  * native namespace admission, not an existence, access or watcher-capability
  * check; silently dropping rejected declarations would hide an unsupported
- * dependency. Optional reload lists default to empty.
+ * dependency. Optional reload lists default to empty, and a reload directory
+ * without entry names counts whole.
  *
  * These checks cover host-published input lists; the later merge reconstructs
  * declared alias lists from these spellings rather than trusting extra JSON.
@@ -51,7 +53,10 @@ export function parseProjectInputSnapshot(
         (value as { reloadDirectories?: unknown }).reloadDirectories,
       )) ||
     ((value as { reloadFiles?: unknown }).reloadFiles !== undefined &&
-      !isStringArray((value as { reloadFiles?: unknown }).reloadFiles))
+      !isStringArray((value as { reloadFiles?: unknown }).reloadFiles)) ||
+    !isReloadDirectoryEntries(
+      (value as { reloadDirectoryEntries?: unknown }).reloadDirectoryEntries,
+    )
   ) {
     throw new Error(
       `ttsc.project-inputs: ${plugin.name ?? plugin.binary} returned an invalid snapshot`,

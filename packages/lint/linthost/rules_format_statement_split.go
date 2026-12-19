@@ -174,7 +174,7 @@ func statementListHasInterStatementComment(src string, parent *shimast.Node) boo
   case shimast.KindSourceFile, shimast.KindBlock, shimast.KindModuleBlock:
     statements = parent.Statements()
   case shimast.KindCaseClause, shimast.KindDefaultClause:
-    clause := parent.AsCaseOrDefaultClause()
+    clause := parent.CaseOrDefaultClauseData()
     if clause != nil && clause.Statements != nil {
       statements = clause.Statements.Nodes
     }
@@ -268,7 +268,7 @@ func firstStatementAfterCaseLabel(stmt *shimast.Node) bool {
   if parent.Kind != shimast.KindCaseClause && parent.Kind != shimast.KindDefaultClause {
     return false
   }
-  clause := parent.AsCaseOrDefaultClause()
+  clause := parent.CaseOrDefaultClauseData()
   if clause == nil || clause.Statements == nil || len(clause.Statements.Nodes) == 0 {
     return false
   }
@@ -419,7 +419,7 @@ func walkStatementLists(node *shimast.Node, src string, depth int, fn func(stmt 
       }
     case shimast.KindCaseClause, shimast.KindDefaultClause:
       childDepth = depth + 1
-      clause := child.AsCaseOrDefaultClause()
+      clause := child.CaseOrDefaultClauseData()
       if clause != nil && clause.Statements != nil {
         for _, stmt := range clause.Statements.Nodes {
           if stmt == nil {

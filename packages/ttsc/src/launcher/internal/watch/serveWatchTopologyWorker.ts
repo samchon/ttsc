@@ -1,6 +1,7 @@
 import type { MessagePort } from "node:worker_threads";
 
 import { serializeCompilerError } from "../../../internal/serializeCompilerError";
+import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopology } from "./WatchTopology";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 
@@ -12,7 +13,9 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * those earlier barriers to answer before closing the callback channel. The
  * revision reader observes notifications sent even while the launcher is still
  * processing an older build, and the time it last moved, which a matching
- * report carries as a bound on its build's reads.
+ * report carries as a bound on its build's reads. The launcher's answer to a
+ * membership question arrives as an operation too, so it keeps its order among
+ * the publications around it.
  *
  * @evidence contracts/common.md#principled-implementation FIFO requests invoke actual core operations in order. An expected membership revision must match the worker's notifications before a build can publish. Close releases subscriptions before outstanding idle barriers finish and the reply port retires.
  * @evidence contracts/common.md#clear-and-simple-design One dispatcher owns operation correlation and answer lifetime; core callbacks and filesystem decisions remain separate.
@@ -27,6 +30,7 @@ export function serveWatchTopologyWorker(
   topology: WatchTopology,
   port: MessagePort,
   readMembershipRevision: () => { revision: number; since: number },
+  answerCandidates: (question: number, answer: WatchMembershipAnswer) => void,
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
@@ -34,7 +38,7 @@ export function serveWatchTopologyWorker(
     const answering = (
       closing
         ? Promise.reject(new Error("ttsc: watch topology is closing"))
-        : execute(topology, request, readMembershipRevision)
+        : execute(topology, request, readMembershipRevision, answerCandidates)
     ).then(
       () => port.postMessage({ id: request.id, ok: true }),
       (error: unknown) =>
@@ -59,6 +63,7 @@ async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
   readMembershipRevision: () => { revision: number; since: number },
+  answerCandidates: (question: number, answer: WatchMembershipAnswer) => void,
 ): Promise<void> {
   switch (request.method) {
     case "refresh": {
@@ -90,6 +95,9 @@ async function execute(
       break;
     case "setProjectInputs":
       topology.setProjectInputs(request.inputs);
+      break;
+    case "answerCandidates":
+      answerCandidates(request.question, request.answer);
       break;
     case "whenIdle":
       await topology.whenIdle();

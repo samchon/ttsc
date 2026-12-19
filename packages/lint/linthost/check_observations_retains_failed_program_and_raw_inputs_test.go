@@ -227,7 +227,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
     }
   })
   supportedEngine := NewEngineWithResolver(InlineRuleResolver{Rules: RuleConfig{supportedAdapter.name: SeverityError}})
-  supportedCycle := supportedEngine.evaluateProject(prog.identity, prog.userSourceFiles(), prog.checker, prog.inputReader)
+  supportedCycle := supportedEngine.evaluateProjectCycle(prog.projectEvaluation(prog.identity, prog.userSourceFiles(), nil))
   supportedCycle.finalize()
   state, ok := supportedCycle.results.ProjectResult(supportedAdapter.name).State.(struct {
     Body []byte
@@ -255,7 +255,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if err := engine.ConfigError(); err != nil {
     t.Fatal(err)
   }
-  engine.evaluateProject(prog.identity, prog.userSourceFiles(), prog.checker, prog.inputReader).finalize()
+  engine.evaluateProjectCycle(prog.projectEvaluation(prog.identity, prog.userSourceFiles(), nil)).finalize()
   if !prog.inputReader.incomplete {
     t.Fatal("topology-only contributor gained input proof")
   }

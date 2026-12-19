@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { PLUGIN_INPUT_OBSERVATION_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH";
+import { PLUGIN_INPUT_OBSERVATION_PATH } from "./PLUGIN_INPUT_OBSERVATION_PATH";
 
 /**
  * The descriptor shim's emitted source.

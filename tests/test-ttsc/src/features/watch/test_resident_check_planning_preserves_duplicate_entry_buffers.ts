@@ -20,7 +20,7 @@ import { takeResidentCheckEntryRequest } from "../../../../../packages/ttsc/src/
  *
  * @evidence contracts/testing.md#behavioral-verification Calls planResidentCheckEntries, bufferResidentCheckEntryRequests and takeResidentCheckEntryRequest to preserve separate entry positions and change delivery despite equal process keys.
  * @evidence contracts/testing.md#independent-expectations Literal initial/next path lists establish exactly what each independently indexed entry receives. Duplicate-path union, sticky invalidation and compiler-argument key differences follow the delivery/process-identity contract rather than mirroring key construction.
- * @evidence contracts/testing.md#distinguishing-cases Duplicate entries share a key but retain separate pending deltas; consumption releases only its slot, missing consumption rejects, duplicate paths collapse and invalidation stays sticky. Transform entries are filtered; nonresident check entries retain their position and args but acquire no delivery slot. Empty and singleton plans and changed binary/name/argv/compiler payload contrast startup identities.
+ * @evidence contracts/testing.md#distinguishing-cases Duplicate entries share a key but retain separate pending deltas; consumption releases only its slot, missing consumption rejects, duplicate paths collapse, invalidation stays sticky and a merged request is complete only if both were. Transform entries are filtered; nonresident check entries retain their position and args but acquire no delivery slot. Empty and singleton plans and changed binary/name/argv/compiler payload contrast startup identities.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it uses a synthetic plugin description and a local pending map to call planResidentCheckEntries, bufferResidentCheckEntryRequests and takeResidentCheckEntryRequest. No resident process, native binary or file is involved.
  */
 export const test_resident_check_planning_preserves_duplicate_entry_buffers =
@@ -102,6 +102,22 @@ export const test_resident_check_planning_preserves_duplicate_entry_buffers =
       changed: ["/virtual/src/once.ts"],
       invalidate: true,
     });
+    const certified = {
+      changed: ["/virtual/src/a.ts"],
+      complete: true as const,
+    };
+    bufferResidentCheckEntryRequests(pending, checks, certified);
+    assert.deepEqual(takeResidentCheckEntryRequest(pending, 0), certified);
+    bufferResidentCheckEntryRequests(pending, checks, certified);
+    assert.deepEqual(takeResidentCheckEntryRequest(pending, 1), certified);
+    bufferResidentCheckEntryRequests(pending, checks, {
+      changed: ["/virtual/src/a.ts"],
+    });
+    assert.deepEqual(
+      [0, 1].map((entry) => takeResidentCheckEntryRequest(pending, entry)),
+      [{ changed: ["/virtual/src/a.ts"] }, { changed: ["/virtual/src/a.ts"] }],
+      "one uncertified request leaves the merged request uncertified",
+    );
     assert.notEqual(
       planResidentCheckEntries([plugin], () => [...args], '["--strict"]')[0]!
         .key,

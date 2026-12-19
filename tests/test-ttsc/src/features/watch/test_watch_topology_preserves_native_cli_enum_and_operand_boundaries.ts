@@ -112,7 +112,11 @@ export async function test_watch_topology_preserves_native_cli_enum_and_operand_
       fs.readdirSync,
       (project, options) => {
         assert.equal(project.root, root, profile.name);
-        assert.deepEqual(options.files, [], profile.name);
+        assert.deepEqual(
+          options.passthrough,
+          profile.passthrough,
+          profile.name,
+        );
         return inputs;
       },
     );

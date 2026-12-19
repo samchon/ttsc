@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ResidentTransformLineage } from "./compiler/internal/ResidentTransformLineage";
+import { ResidentTransformServeHosts } from "./compiler/internal/ResidentTransformServeHosts";
 import { compileProjectInMemory } from "./compiler/internal/compileProjectInMemory";
 import { resolveProjectConfig } from "./compiler/internal/project/resolveProjectConfig";
 import { resolveBinary } from "./compiler/internal/resolveBinary";
@@ -27,7 +29,17 @@ import { resolveCleanTargets } from "./plugin/internal/source/resolveCleanTarget
 import { resolveSourceBuildCachePaths } from "./plugin/internal/source/resolveSourceBuildCachePaths";
 import type { ITtscCompilerContext } from "./structures/ITtscCompilerContext";
 import type { ITtscCompilerResult } from "./structures/ITtscCompilerResult";
+import type { ITtscCompilerTransformReuse } from "./structures/ITtscCompilerTransformReuse";
 import type { ITtscCompilerTransformation } from "./structures/ITtscCompilerTransformation";
+
+/**
+ * The sections of each result a resident host named, which its next answer of
+ * differences joins to. Weak, so a result the caller drops frees them.
+ */
+const LINEAGE = new WeakMap<
+  ITtscCompilerTransformation,
+  ResidentTransformLineage.IHeld
+>();
 
 /**
  * Programmatic compiler host for the `ttsc` TypeScript-Go pipeline.
@@ -340,6 +352,15 @@ export class TtscCompiler {
    * the `transform` command's own; a busy or failed host runs the command
    * instead.
    *
+   * With `reuse`, the caller names a result this compiler returned and the
+   * files changed since. A resident host that still holds that result and can
+   * follow the certificate updates its Program by those files and answers with
+   * what differs; the returned result is joined to the named one and equals the
+   * whole answer. Any compiler can name a result another one returned: a host
+   * that does not hold it answers in full. `reuse.lease` keeps the hosts this
+   * call reaches past their idle time until {@link TtscCompiler.release}.
+   *
+   * @param reuse The held result and the change certificate since it.
    * @returns Transformation result containing TypeScript text or diagnostics.
    * @evidence contracts/common.md#principled-implementation The worker executes the same synchronous transform under the invocation environment; separate selector/payload transfer preserves constructor JSON conversion, and success/failure/exception adaptation matches the synchronous API.
    * @evidence contracts/common.md#clear-and-simple-design The method owns only asynchronous outcome adaptation; the worker owner handles exclusive checkout, environment adoption and terminal settlement while the snapshot owner handles transport-safe plugin meaning.
@@ -347,14 +368,43 @@ export class TtscCompiler {
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain whole-transform offloading, invocation environment isolation, warm reuse and active/idle limits following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Worker-owned native paths and canonical environment-name merging preserve platform authority; JSON plugin payload travels separately from structured-cloned host selectors, avoiding unsupported function cloning.
    * @evidence contracts/performance.md#efficient-algorithms One transform runs on one checked-out worker, with delegated source/native costs. Context copying, environment merge, encoding/structured transfer and response cloning follow payload bytes on their owning threads; result envelopes retain returned maps and inspect diagnostics rather than recompiling or rescanning all returned text.
-   * @evidence contracts/performance.md#reuse-equivalent-work Warm workers retain validated loader caches and the constructor's captured JSON is reused; every invocation still adopts its own environment and performs its own transform.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The worker owner releases exclusive listeners on terminal settlement, retires failed/excess workers and bounds idle retention by CPU budget; active requests and their data scale with concurrency and have no implicit deadline.
+   * @evidence contracts/performance.md#reuse-equivalent-work Warm workers retain validated loader caches and the constructor's captured JSON is reused; every invocation adopts its own environment, and a named previous result lets the resident host update its Program by the certified files and send only what differs.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The worker owner releases exclusive listeners on terminal settlement, retires failed/excess workers and bounds idle retention by CPU budget; active requests and their data scale with concurrency and have no implicit deadline. Joined sections are held in a weak map per returned result, and leases last until release.
    */
-  public async transformAsync(): Promise<ITtscCompilerTransformation> {
+  public async transformAsync(
+    reuse?: ITtscCompilerTransformReuse,
+  ): Promise<ITtscCompilerTransformation> {
     try {
-      return toCompilerTransformation(
-        await transformProjectInWorker(this.compilerContext()),
+      const held =
+        reuse === undefined ? undefined : LINEAGE.get(reuse.previous);
+      const { generation, ...output } = await transformProjectInWorker(
+        this.compilerContext(),
+        reuse === undefined
+          ? undefined
+          : {
+              ...(held !== undefined
+                ? { generation: held.generation }
+                : reuse.programGeneration === undefined
+                  ? {}
+                  : { programGeneration: reuse.programGeneration }),
+              ...(reuse.changed === undefined
+                ? {}
+                : { changed: reuse.changed }),
+              ...(reuse.complete === undefined
+                ? {}
+                : { complete: reuse.complete }),
+              ...(reuse.invalidate === undefined
+                ? {}
+                : { invalidate: reuse.invalidate }),
+              ...(reuse.lease === undefined ? {} : { lease: reuse.lease }),
+            },
       );
+      const whole = ResidentTransformLineage.join(output, held);
+      const result = toCompilerTransformation(whole);
+      if (generation !== undefined && result.type === "success") {
+        LINEAGE.set(result, ResidentTransformLineage.hold(generation, whole));
+      }
+      return result;
     } catch (error) {
       return {
         error: normalizeError(error),
@@ -362,6 +412,63 @@ export class TtscCompiler {
         type: "exception",
       };
     }
+  }
+
+  /**
+   * End the lease `transformAsync` took for `owner` with `reuse.lease`. An
+   * owner holds one resident host, the one its latest call reached: a call that
+   * reaches another, such as after a rebuilt plugin, moves the lease. The
+   * released host then retires after the idle time unless another owner still
+   * holds it, such as an overlapping dev-server instance.
+   *
+   * @param owner The object given as `reuse.lease`.
+   * @evidence contracts/common.md#principled-implementation Only the owner's lease ends.
+   * @evidence contracts/common.md#clear-and-simple-design The host registry owns the bookkeeping.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host is not stopped at once; it keeps the idle time.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the effect on shared hosts.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work.
+   * @evidence contracts/performance.md#reuse-equivalent-work A released host can still answer during its idle time.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Ends the retention a lease added.
+   */
+  public static release(owner: object): void {
+    ResidentTransformServeHosts.release(owner);
+  }
+
+  /**
+   * Open a shared native transform session before forking bundler workers. The
+   * supplied directory belongs to this user and holds the Unix socket.
+   *
+   * @evidence contracts/common.md#principled-implementation Workers reach the initiating process's registry through their inherited connection details.
+   * @evidence contracts/common.md#clear-and-simple-design The registry owns transport and admission.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The same host eligibility and invocation checks apply to worker requests.
+   * @evidence contracts/common.md#meaningful-documentation The caller supplies private storage before worker launch.
+   * @evidence contracts/portability.md#os-neutral-implementation The registry selects the platform transport.
+   * @evidence contracts/performance.md#efficient-algorithms Only initial setup creates a listener.
+   * @evidence contracts/performance.md#reuse-equivalent-work Repeated calls preserve the current session.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced listener closes on process exit or registry disposal.
+   */
+  public static openTransformPool(directory: string): void {
+    ResidentTransformServeHosts.openPool(directory);
+  }
+
+  /**
+   * Return the native generation for publication alongside a verified result. A
+   * peer may certify edits against it but must request a complete answer.
+   *
+   * @evidence contracts/common.md#principled-implementation Only a successful result named by its host has a generation.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup returns the opaque name.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing lineage stays absent.
+   * @evidence contracts/common.md#meaningful-documentation The summary describes how peers may use the name.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No paths or environment inputs are involved.
+   * @evidence contracts/performance.md#efficient-algorithms The weak map lookup takes constant expected time.
+   * @evidence contracts/performance.md#reuse-equivalent-work A peer can advance the same native Program.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Reading the name retains no result.
+   */
+  public static transformGeneration(
+    result: ITtscCompilerTransformation,
+  ): string | undefined {
+    return LINEAGE.get(result)?.generation;
   }
 
   private compilerContext(): ITtscCompilerContext {

@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    input.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls resolveTsgo, CompilerTarget.resolve, pluginBuildVersions and the editor resolver over filesystem inputs; native metadata and path assertions catch legacy selection and cache disagreement, while a missing alias binary must fail without using the default compiler.
- * @evidence contracts/testing.md#independent-expectations Literal native versions 7.0.2 and 7.1.0-dev.20261020.3 prescribe their build lines; independently authored binary paths distinguish alias and ordinary installs, while legacy 6.0.2 cannot supply a native compiler.
- * @evidence contracts/testing.md#distinguishing-cases Covers arbitrary scoped alias coexistence, workspace-local declaration isolation, alias precedence, version changes, invalid installed identity/version, ambiguous aliases, alias-only input, explicit binary priority, missing executable and recovery, resolveFrom fallback, malformed metadata and legacy-only rejection. Existing resolver units retain ordinary install and invalid override coverage.
+ * @evidence contracts/testing.md#independent-expectations Literal native versions 7.1.2 and 7.2.0-dev.20261020.3 select the shipped 7.1 build line under their own cache versions, and 7.0.2 must be refused; independently authored binary paths distinguish alias and ordinary installs, while legacy 6.0.2 cannot supply a native compiler.
+ * @evidence contracts/testing.md#distinguishing-cases Covers arbitrary scoped alias coexistence, workspace-local declaration isolation, alias precedence, version changes, a refused pre-7.1 alias, invalid installed identity/version, ambiguous aliases, alias-only input, explicit binary priority, missing executable and recovery, resolveFrom fallback, malformed metadata and legacy-only rejection. Existing resolver units retain ordinary install and invalid override coverage.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export under features/tsgo; all owners execute directly over TestProject-managed temporary manifests and empty executable files. No compiler, editor host or consumer installation runs.
  */
 export function test_native_typescript_alias_keeps_legacy_tooling_separate(): void {
@@ -39,7 +39,7 @@ export function test_native_typescript_alias_keeps_legacy_tooling_separate(): vo
   fs.writeFileSync(
     path.join(root, "package.json"),
     JSON.stringify({
-      devDependencies: { "@compiler/current": "npm:typescript@7.0.2" },
+      devDependencies: { "@compiler/current": "npm:typescript@7.1.2" },
     }),
   );
   const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
@@ -67,22 +67,22 @@ export function test_native_typescript_alias_keeps_legacy_tooling_separate(): vo
     alias,
     JSON.stringify({
       name: "typescript",
-      version: "7.0.2",
+      version: "7.1.2",
       gitHead: "native-head",
     }),
   );
   for (const directory of [aliasPlatform, ordinaryPlatform]) {
     fs.writeFileSync(
       path.join(directory, "package.json"),
-      JSON.stringify({ name: platform, version: "7.0.2" }),
+      JSON.stringify({ name: platform, version: "7.1.2" }),
     );
     fs.writeFileSync(path.join(directory, "lib", executable), "");
   }
 
   assert.equal(resolveTsgo({ cwd: root, env: {} }).binary, aliasBinary);
   assert.equal(resolveTsgo({ cwd: root, env: {} }).gitHead, "native-head");
-  assert.equal(CompilerTarget.resolve(root, {}), "7.0");
-  assert.equal(pluginBuildVersions(root).tsgo, "7.0.2");
+  assert.equal(CompilerTarget.resolve(root, {}), "7.1");
+  assert.equal(pluginBuildVersions(root).tsgo, "7.1.2");
   assert.equal(resolveTsgoBinary(root), aliasBinary);
   const workspace = path.join(root, "workspace");
   const workspaceManifest = path.join(
@@ -94,23 +94,32 @@ export function test_native_typescript_alias_keeps_legacy_tooling_separate(): vo
   fs.mkdirSync(path.dirname(workspaceManifest), { recursive: true });
   fs.writeFileSync(
     path.join(workspace, "package.json"),
-    JSON.stringify({ devDependencies: { typescript: "7.0.2" } }),
+    JSON.stringify({ devDependencies: { typescript: "7.1.1" } }),
   );
   fs.writeFileSync(
     workspaceManifest,
-    JSON.stringify({ name: "typescript", version: "7.0.2" }),
+    JSON.stringify({ name: "typescript", version: "7.1.1" }),
   );
   assert.equal(
     resolveTsgo({ cwd: workspace, env: {} }).packageJson,
     workspaceManifest,
   );
-  assert.equal(pluginBuildVersions(workspace).tsgo, "7.0.2");
+  assert.equal(pluginBuildVersions(workspace).tsgo, "7.1.1");
   fs.writeFileSync(
     alias,
-    JSON.stringify({ name: "typescript", version: "7.1.0-dev.20261020.3" }),
+    JSON.stringify({ name: "typescript", version: "7.2.0-dev.20261020.3" }),
   );
   assert.equal(CompilerTarget.resolve(root, {}), "7.1");
-  assert.equal(pluginBuildVersions(root).tsgo, "7.1.0-dev.20261020.3");
+  assert.equal(pluginBuildVersions(root).tsgo, "7.2.0-dev.20261020.3");
+  fs.writeFileSync(
+    alias,
+    JSON.stringify({ name: "typescript", version: "7.0.2" }),
+  );
+  assert.equal(resolveTsgo({ cwd: root, env: {} }).binary, aliasBinary);
+  assert.throws(
+    () => CompilerTarget.resolve(root, {}),
+    /ttsc requires TypeScript 7\.1 or later\. Found 7\.0\.2\./,
+  );
 
   fs.writeFileSync(
     legacy,

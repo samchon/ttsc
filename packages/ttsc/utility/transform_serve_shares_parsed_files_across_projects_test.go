@@ -1,8 +1,6 @@
 package utility
 
 import (
-  "bytes"
-  "encoding/json"
   "os"
   "path/filepath"
   "runtime"
@@ -62,20 +60,10 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   }
   defer state.close()
 
-  answer := func(label string, request transformServeRequest) transformServeResponse {
+  answer := func(label string, request transformServeRequest) transformServeAnswer {
     t.Helper()
     request.Nonce = "n-" + label
-    var out, errOut bytes.Buffer
-    if err := state.answer(request, json.NewEncoder(&out), &errOut); err != nil {
-      t.Fatalf("%s: answer: %v", label, err)
-    }
-    var response transformServeResponse
-    if err := json.Unmarshal(out.Bytes(), &response); err != nil || response.Nonce != request.Nonce {
-      t.Fatalf("%s: response %q: %v", label, out.String(), err)
-    }
-    if !strings.HasSuffix(errOut.String(), transformServeStderrFrame(request.Nonce)) {
-      t.Fatalf("%s: standard error is not framed: %q", label, errOut.String())
-    }
+    response, _ := askTransformServe(t, state, request)
     return response
   }
   generation := func(label, project, cwd string) {

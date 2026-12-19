@@ -252,7 +252,7 @@ func unusedPropertiesDeclaredSymbol(
   declaration := candidate.declaration
   if declaration.Kind == shimast.KindParameter && declaration.Parent != nil &&
     declaration.Parent.Kind == shimast.KindConstructor && isParameterProperty(declaration) {
-    symbol := declaration.Parent.Locals()[identifierText(candidate.nameNode)]
+    symbol := declaration.Parent.Locals().Get(identifierText(candidate.nameNode))
     if symbol == nil {
       return nil
     }
