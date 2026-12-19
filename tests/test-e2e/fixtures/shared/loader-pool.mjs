@@ -28,7 +28,7 @@ if (mode === "metro") {
   const cacheKey = transformer.getCacheKey({ projectRoot: metroRoot });
   metroConfiguration = { hostRoot: metroRoot, transformerPath: configured.transformer.babelTransformerPath, cacheKey, withTtscType: typeof index.withTtsc, transformType: typeof transformer.transform, getCacheKeyType: typeof transformer.getCacheKey };
 } else loader = (await import(loaderUrl)).default;
-async function deliver(sourceSuffix = "", deliveredSource) {
+async function deliver(sourceSuffix = "", deliveredSource, resource) {
   const before = Object.fromEntries(["TEMP", "TMP", "TMPDIR"].map((name) => [name, process.env[name] ?? null]));
   const started = performance.now();
   let last = started, maximum = 0, ticks = 0;
@@ -38,7 +38,7 @@ async function deliver(sourceSuffix = "", deliveredSource) {
   adapterCalls = [];
   callbackObservation = undefined;
   if (mode === "metro") {
-    const resourcePath = projectView?.resourceFile ?? path.join(root, "src/bundle.ts");
+    const resourcePath = resource ?? projectView?.resourceFile ?? path.join(root, "src/bundle.ts");
     const filename = path.relative(metroRoot, resourcePath).split(path.sep).join("/");
     const primaryCall = { mode, pid: process.pid, filename, startedAt: new Date().toISOString(), finishedAt: undefined, outcome: "pending" };
     adapterCalls.push(primaryCall);
@@ -49,7 +49,7 @@ async function deliver(sourceSuffix = "", deliveredSource) {
     } catch (error) { primaryCall.outcome = "threw"; throw error; }
     finally { primaryCall.finishedAt = new Date().toISOString(); }
     let outsideProgram;
-    if (projectView?.resourceFile === undefined && !outsideProgramObserved && !sourceSuffix && deliveredSource === undefined) {
+    if (resource === undefined && projectView?.resourceFile === undefined && !outsideProgramObserved && !sourceSuffix && deliveredSource === undefined) {
       const outsidePath = path.join(root, "passthrough/tool.ts");
       const outsideFilename = path.relative(metroRoot, outsidePath).split(path.sep).join("/");
       const outsideSource = fs.readFileSync(outsidePath, "utf8");
@@ -204,7 +204,7 @@ try { for await (const line of createInterface({ input: process.stdin })) {
       }
       value = results;
       }
-    } else value = await deliver(command.sourceSuffix, command.deliveredSource);
+    } else value = await deliver(command.sourceSuffix, command.deliveredSource, command.resource);
     process.stdout.write(JSON.stringify({ id: command.id, value, hostObservation }) + "\n");
   }
   catch (error) { process.stdout.write(JSON.stringify({ id: command.id, error: error instanceof Error ? error.message : String(error), adapterCalls, callbackObservation, hostObservation }) + "\n"); }

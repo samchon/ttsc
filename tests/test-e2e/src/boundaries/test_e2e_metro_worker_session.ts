@@ -32,7 +32,8 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * 2. Configure the built adapter and join two independent workers.
  * 3. Compact their records, edit the dependency and require new output.
  * 4. Join Metro and Turbopack through declaration, root and config changes.
- * 5. Require both residents to report a type failure and deliver the repair.
+ * 5. Require both residents to report the edited module's type failure and deliver
+ *    the repair.
  *
  * @evidence contracts/testing.md#behavioral-verification A Node config uses the built CommonJS entry and forks actual Node workers that require its returned transformer. Output, exit and native count bytes come from the real producer and authored upstream callback.
  * @evidence contracts/testing.md#independent-expectations The fixture independently expects PLUGIN:FIRST, PLUGIN:SECOND and PLUGIN:RECOVERED. The Go producer witnesses the actual read of the dependency in its reference graph, then appends one byte per successful invocation. Missing dependency diagnostics must name the authored path.
@@ -259,9 +260,16 @@ async function runJointNativeSession(
     async () => {
       const loader = createLoaderPoolWorker({ ...options, mode: "turbopack" });
       turbopack = loader;
-      const request = async (phase: string) => {
+      const request = async (phase: string, metroResource?: string) => {
         const replies = await Promise.allSettled([
-          metro.request("", undefined, undefined, undefined, phase),
+          metro.request(
+            "",
+            undefined,
+            undefined,
+            undefined,
+            phase,
+            metroResource,
+          ),
           loader.request("", undefined, undefined, undefined, phase),
         ] as const);
         const [first, second] = replies;
@@ -484,8 +492,12 @@ async function runJointNativeSession(
         source,
         initial + 'export const broken: number = "not-a-number";\n',
       );
+      // The probe declares the dependencies of src/bundle.ts complete without
+      // the edited module, so declared completeness lets Metro reuse that
+      // bundle. Metro delivers the edited module itself after an edit, and
+      // that delivery must report the failure.
       for (const phase of ["type-error", "failed-replay"]) {
-        const [rejectedMetro, rejectedLoader] = await request(phase);
+        const [rejectedMetro, rejectedLoader] = await request(phase, source);
         assert.match(rejectedMetro.error ?? "", /TS2322|not assignable/);
         assert.match(rejectedLoader.error ?? "", /TS2322|not assignable/);
         assert.equal(rejectedMetro.adapterCalls?.[0]?.outcome, "threw");
