@@ -247,13 +247,16 @@ type serveLSPResponse struct {
 const serveErrorLimit = 64 * 1024
 
 // serveRequestStderr keeps the first serveErrorLimit bytes one request wrote to
-// stderr, for its reply.
+// stderr, for its reply. A verb may write from several goroutines.
 type serveRequestStderr struct {
+  mu        sync.Mutex
   text      strings.Builder
   truncated bool
 }
 
 func (w *serveRequestStderr) Write(p []byte) (int, error) {
+  w.mu.Lock()
+  defer w.mu.Unlock()
   room := serveErrorLimit - w.text.Len()
   if len(p) > room {
     w.truncated = true
@@ -266,6 +269,8 @@ func (w *serveRequestStderr) Write(p []byte) (int, error) {
 
 // message is the reply's error text: what the request wrote, trimmed.
 func (w *serveRequestStderr) message() string {
+  w.mu.Lock()
+  defer w.mu.Unlock()
   text := strings.TrimSpace(w.text.String())
   if text != "" && w.truncated {
     text += " (stderr truncated)"
