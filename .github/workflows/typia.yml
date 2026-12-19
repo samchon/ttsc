@@ -8,6 +8,10 @@ concurrency:
 
 jobs:
   typia:
+    # Released typia cannot compile against the TypeScript 7.1.2 target until
+    # samchon/typia#2572 is released. Restore this job together with nestia,
+    # the website and @ttsc/graph once that release lands.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,11 +29,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: samchon/typia
-          # Released typia cannot compile against the TypeScript 7.1.2 target
-          # until samchon/typia#2572 is released, so this checks the branch of
-          # samchon/typia#2573 that adopts it. Return to the default branch once
-          # that release lands.
-          ref: fix/ts71-symbol-table
           path: experimental/typia
       - name: Locate Go caches
         id: go-cache
