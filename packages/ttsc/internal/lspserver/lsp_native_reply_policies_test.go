@@ -413,18 +413,32 @@ func TestNativeReplyPolicies(t *testing.T) {
   })
   t.Run("resident_nonzero_reply_policy", func(t *testing.T) {
     plugin := NativeLSPPluginEntry{Name: "@ttsc/staged"}
-    body, code, err := decodeNativeResidentReply([]byte(`{"result":null,"code":2}`))
-    if err != nil || string(body) != "null" || code != 2 {
-      t.Fatalf("resident negative decode = %q, %d, %v", body, code, err)
+    failure, err := decodeNativeResidentReply([]byte(`{"result":null,"code":2}`))
+    if err != nil || string(failure.Result) != "null" || failure.Code != 2 || failure.Error != "" {
+      t.Fatalf("resident negative decode = %+v, %v", failure, err)
     }
-    result, served, err := nativeResidentResult(plugin, "lsp-project-diagnostics", body, code)
+    result, served, err := nativeResidentResult(plugin, "lsp-project-diagnostics", failure)
     if result != nil || !served || err == nil || err.Error() != "ttscserver: @ttsc/staged lsp-project-diagnostics (resident) exit 2" {
       t.Fatalf("resident negative result = %q, %v, %v", result, served, err)
+    }
+    // A daemon that sends the failed verb's stderr text is worded as the
+    // one-shot verb's failure, so both paths report the same cause.
+    explained, err := decodeNativeResidentReply([]byte(`{"result":null,"code":2,"error":" @ttsc/staged lsp-execute-command: missing URI argument\n"}`))
+    if err != nil || explained.Code != 2 {
+      t.Fatalf("resident explained decode = %+v, %v", explained, err)
+    }
+    if result, served, err := nativeResidentResult(plugin, "lsp-execute-command", explained); result != nil || !served || err == nil ||
+      err.Error() != "ttscserver: @ttsc/staged lsp-execute-command failed: @ttsc/staged lsp-execute-command: missing URI argument" {
+      t.Fatalf("resident explained result = %q, %v, %v", result, served, err)
+    }
+    if result, served, err := nativeResidentResult(plugin, "lsp-execute-command", serveClientResponse{Code: 3, Error: " \n"}); result != nil || !served || err == nil ||
+      err.Error() != "ttscserver: @ttsc/staged lsp-execute-command (resident) exit 3" {
+      t.Fatalf("resident blank error result = %q, %v, %v", result, served, err)
     }
     directCalls := 0
     got, fallbackErr := runNativePluginRead("lsp-project-diagnostics", nil,
       func(command string, args []string) ([]byte, bool, error) {
-        return nativeResidentResult(plugin, command, body, code)
+        return nativeResidentResult(plugin, command, failure)
       },
       func(command string, args []string) ([]byte, error) {
         directCalls++
@@ -440,7 +454,7 @@ func TestNativeReplyPolicies(t *testing.T) {
       calls := 0
       result, err := runNativePluginRead(verb, nil,
         func(command string, args []string) ([]byte, bool, error) {
-          return nativeResidentResult(plugin, command, body, code)
+          return nativeResidentResult(plugin, command, failure)
         },
         func(command string, args []string) ([]byte, error) {
           calls++
@@ -457,18 +471,18 @@ func TestNativeReplyPolicies(t *testing.T) {
         t.Errorf("document served error = %q, %d, %v", result, calls, err)
       }
     }
-    successBody, successCode, successErr := decodeNativeResidentReply([]byte(`{"result":[{"code":"direct"}],"code":0}`))
-    if successErr != nil || successCode != 0 || string(successBody) != `[{"code":"direct"}]` {
+    success, successErr := decodeNativeResidentReply([]byte(`{"result":[{"code":"direct"}],"code":0}`))
+    if successErr != nil || success.Code != 0 || string(success.Result) != `[{"code":"direct"}]` {
       t.Fatal("resident success JSON changed")
     }
-    accepted, wasServed, successErr := nativeResidentResult(plugin, "lsp-diagnostics", successBody, successCode)
-    if successErr != nil || !wasServed || len(accepted) != len(successBody) || len(accepted) == 0 || &accepted[0] != &successBody[0] {
+    accepted, wasServed, successErr := nativeResidentResult(plugin, "lsp-diagnostics", success)
+    if successErr != nil || !wasServed || len(accepted) != len(success.Result) || len(accepted) == 0 || &accepted[0] != &success.Result[0] {
       t.Error("resident success result reference changed")
     }
-    if _, _, err := decodeNativeResidentReply([]byte(`{"result":`)); err == nil {
+    if _, err := decodeNativeResidentReply([]byte(`{"result":`)); err == nil {
       t.Error("malformed resident JSON admitted")
     }
-    if _, _, err := decodeNativeResidentReply([]byte(`{"result":"` + strings.Repeat("x", 4*1024*1024) + `","code":0}`)); err == nil || err.Error() != "resident result exceeds 4194304 bytes" {
+    if _, err := decodeNativeResidentReply([]byte(`{"result":"` + strings.Repeat("x", 4*1024*1024) + `","code":0}`)); err == nil || err.Error() != "resident result exceeds 4194304 bytes" {
       t.Errorf("resident result overflow = %v", err)
     }
   })

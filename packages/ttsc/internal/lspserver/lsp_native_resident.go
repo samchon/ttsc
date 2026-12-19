@@ -69,10 +69,12 @@ type DocumentOverlay struct {
 }
 
 // serveClientResponse mirrors linthost's serveLSPResponse: the verb's JSON
-// result verbatim and the exit code the one-shot verb would have returned.
+// result verbatim, the exit code the one-shot verb would have returned, and
+// the stderr text of a failed verb, which a daemon before it omits.
 type serveClientResponse struct {
   Result json.RawMessage `json:"result"`
   Code   int             `json:"code"`
+  Error  string          `json:"error,omitempty"`
 }
 
 // residentSidecar is one long-lived `@ttsc/lint lsp-serve` child. It answers a
@@ -149,7 +151,7 @@ func (s *NativePluginSource) finishServe(
   req serveClientRequest,
 ) ([]byte, bool, error) {
   s.attachOverlays(&req)
-  body, code, err := sc.call(s, plugin, req)
+  response, err := sc.call(s, plugin, req)
   if err != nil {
     // Could not talk to the daemon. If it never once answered, treat lsp-serve
     // as unsupported and stop trying — every sidecar built before this verb
@@ -167,19 +169,19 @@ func (s *NativePluginSource) finishServe(
     s.residentMu.Unlock()
     return nil, false, nil
   }
-  return nativeResidentResult(plugin, req.Verb, body, code)
+  return nativeResidentResult(plugin, req.Verb, response)
 }
 
 // call sends one request to the daemon and reads its reply, serializing access
 // to the single pipe. It spawns the child on first use or after a death. The
 // computation has no deadline, but replies have a byte limit and session
 // cancellation closes the pipes independently of this mutex.
-func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, int, error) {
+func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) (serveClientResponse, error) {
   sc.mu.Lock()
   defer sc.mu.Unlock()
   if sc.cmd == nil {
     if err := sc.spawn(s, plugin); err != nil {
-      return nil, 0, err
+      return serveClientResponse{}, err
     }
   }
   sc.pendingMu.Lock()
@@ -200,12 +202,12 @@ func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEnt
   sc.pendingMu.Unlock()
   line, err := json.Marshal(req)
   if err != nil {
-    return nil, 0, err
+    return serveClientResponse{}, err
   }
   line = append(line, '\n')
   if _, err := sc.stdin.Write(line); err != nil {
     sc.kill()
-    return nil, 0, err
+    return serveClientResponse{}, err
   }
 
   // Include a bounded envelope allowance around the one-shot result limit.
@@ -216,7 +218,7 @@ func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEnt
     fragment, readErr := sc.stdout.ReadSlice('\n')
     if len(reply)+len(fragment) > replyLimit {
       sc.kill()
-      return nil, 0, fmt.Errorf("resident reply exceeds %d bytes", replyLimit)
+      return serveClientResponse{}, fmt.Errorf("resident reply exceeds %d bytes", replyLimit)
     }
     reply = append(reply, fragment...)
     if readErr == bufio.ErrBufferFull {
@@ -224,17 +226,17 @@ func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEnt
     }
     if readErr != nil {
       sc.kill()
-      return nil, 0, readErr
+      return serveClientResponse{}, readErr
     }
     break
   }
-  body, code, err := decodeNativeResidentReply(reply)
+  response, err := decodeNativeResidentReply(reply)
   if err != nil {
     sc.kill()
-    return nil, 0, err
+    return serveClientResponse{}, err
   }
   sc.everServed.Store(true)
-  return body, code, nil
+  return response, nil
 }
 
 // spawn starts the resident child with the base project args and the lsp-serve

@@ -216,11 +216,11 @@ type serveLSPRequest struct {
   // Command, ArgumentsJSON, Content and HasContent carry lsp-execute-command.
   // Content is the unsaved document. HasContent distinguishes an empty buffer
   // from a command that should read the file.
-  Command        string         `json:"command,omitempty"`
-  ArgumentsJSON  string         `json:"argumentsJson,omitempty"`
-  Content        string         `json:"content,omitempty"`
-  HasContent     bool           `json:"hasContent,omitempty"`
-  Overlays       []serveOverlay `json:"overlays,omitempty"`
+  Command       string         `json:"command,omitempty"`
+  ArgumentsJSON string         `json:"argumentsJson,omitempty"`
+  Content       string         `json:"content,omitempty"`
+  HasContent    bool           `json:"hasContent,omitempty"`
+  Overlays      []serveOverlay `json:"overlays,omitempty"`
 }
 
 // serveOverlay is one dirty editor buffer. The daemon keeps it on the resident
@@ -233,10 +233,44 @@ type serveOverlay struct {
 // serveLSPResponse is the reply to one request: the verb's JSON result verbatim
 // (the same bytes the one-shot verb would print) and the exit code that verb
 // would have returned. A nonzero code with a null result means the verb failed;
-// the client falls back rather than treating it as an empty answer.
+// the client falls back rather than treating it as an empty answer. Error is
+// what the failed request wrote to stderr, the text the one-shot verb's stderr
+// would carry, so a client reports the same failure either way.
 type serveLSPResponse struct {
   Result json.RawMessage `json:"result"`
   Code   int             `json:"code"`
+  Error  string          `json:"error,omitempty"`
+}
+
+// serveErrorLimit bounds the stderr text one reply carries; the daemon's own
+// stderr still receives all of it.
+const serveErrorLimit = 64 * 1024
+
+// serveRequestStderr keeps the first serveErrorLimit bytes one request wrote to
+// stderr, for its reply.
+type serveRequestStderr struct {
+  text      strings.Builder
+  truncated bool
+}
+
+func (w *serveRequestStderr) Write(p []byte) (int, error) {
+  room := serveErrorLimit - w.text.Len()
+  if len(p) > room {
+    w.truncated = true
+    w.text.Write(p[:max(room, 0)])
+  } else {
+    w.text.Write(p)
+  }
+  return len(p), nil
+}
+
+// message is the reply's error text: what the request wrote, trimmed.
+func (w *serveRequestStderr) message() string {
+  text := strings.TrimSpace(w.text.String())
+  if text != "" && w.truncated {
+    text += " (stderr truncated)"
+  }
+  return text
 }
 
 // RunLSPServe is the resident @ttsc/lint LSP daemon. It installs a warm-Program
@@ -325,16 +359,21 @@ func runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
 // the daemon and every document with it — the resident analog of the one-shot
 // process's isolation.
 func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Encoder) (writeErr error) {
-  stderr := base.stderrWriter()
+  report := &serveRequestStderr{}
+  stderr := io.MultiWriter(base.stderrWriter(), report)
+  failed := func(code int) error {
+    return encoder.Encode(serveLSPResponse{Code: code, Error: report.message()})
+  }
   defer func() {
     if recovered := recover(); recovered != nil {
       fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: request panicked: %v\n", recovered)
-      writeErr = encoder.Encode(serveLSPResponse{Code: 2})
+      writeErr = failed(2)
     }
   }()
   var req serveLSPRequest
   if err := json.Unmarshal([]byte(line), &req); err != nil {
-    return encoder.Encode(serveLSPResponse{Code: 2})
+    fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: invalid request: %v\n", err)
+    return failed(2)
   }
   if req.Invalidate {
     // The Program only. The rule memo validates itself against the files it was
@@ -366,22 +405,23 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     residentPrograms.applyChanges(paths, external)
   }
   opts := *base
+  opts.stderr = stderr
   opts.uri = req.URI
   opts.rangeJSON = req.RangeJSON
   opts.contextJSON = req.ContextJSON
   switch req.Verb {
   case "lsp-diagnostics":
     result, code := computeLSPDiagnostics(&opts)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "lsp-project-diagnostics":
     result, code := computeLSPProjectDiagnostics(&opts)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "lsp-code-actions":
     result, code := computeLSPCodeActions(&opts)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "lsp-hints":
     result, code := computeLSPHints(&opts)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "graph-nodes":
     // Neither of these describes a document, so neither carries a uri. They
     // describe the project, and they join the daemon for the reason the other
@@ -389,14 +429,14 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // watches moves would otherwise pay a process, a plugin load, and a Program
     // for every edit.
     result, code := computeGraphNodes(&opts)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "project-inputs":
     result, code := computeProjectInputs(&opts)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "lsp-command-ids":
-    return encodeServeResult(encoder, lspCommandIDs(), 0)
+    return encodeServeResult(encoder, report, lspCommandIDs(), 0)
   case "lsp-code-action-kinds":
-    return encodeServeResult(encoder, lspCodeActionKinds(), 0)
+    return encodeServeResult(encoder, report, lspCodeActionKinds(), 0)
   case "lsp-execute-command":
     opts.command = req.Command
     opts.argumentsJSON = req.ArgumentsJSON
@@ -406,25 +446,26 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
       opts.inlineContent = &content
     }
     result, code := executeLSPCommand(&opts, nil)
-    return encodeServeResult(encoder, result, code)
+    return encodeServeResult(encoder, report, result, code)
   case "":
     // A bare invalidate carries no verb; acknowledge it.
     return encoder.Encode(serveLSPResponse{Code: 0})
   default:
     fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: unknown verb %q\n", req.Verb)
-    return encoder.Encode(serveLSPResponse{Code: 2})
+    return failed(2)
   }
 }
 
-// encodeServeResult marshals a verb result and writes it with its code. A
-// marshal failure degrades to a nonzero code rather than a malformed line.
-func encodeServeResult(encoder *json.Encoder, result any, code int) error {
+// encodeServeResult marshals a verb result and writes it with its code, and a
+// failed verb's stderr text. A marshal failure degrades to a nonzero code
+// rather than a malformed line.
+func encodeServeResult(encoder *json.Encoder, report *serveRequestStderr, result any, code int) error {
   if code != 0 {
-    return encoder.Encode(serveLSPResponse{Code: code})
+    return encoder.Encode(serveLSPResponse{Code: code, Error: report.message()})
   }
   raw, err := json.Marshal(result)
   if err != nil {
-    return encoder.Encode(serveLSPResponse{Code: 2})
+    return encoder.Encode(serveLSPResponse{Code: 2, Error: "@ttsc/lint lsp-serve: " + err.Error()})
   }
   return encoder.Encode(serveLSPResponse{Result: raw, Code: 0})
 }
