@@ -293,6 +293,12 @@ export class WatchTopology {
   private projectInputFingerprints = new Map<string, string>();
 
   /**
+   * When each matched project-input file's fingerprint was last known current,
+   * by match key: a time at or after the read behind it.
+   */
+  private projectInputReadAt = new Map<string, number>();
+
+  /**
    * The metadata and physical owner each matched project-input file had when
    * its fingerprint was taken, by match key; a named notification re-reads only
    * the files whose metadata moved (samchon/ttsc#1748).
@@ -861,14 +867,19 @@ export class WatchTopology {
     // heard by nothing. A referenced project listed anew is not that build's,
     // so its move still rebuilds, and so does a selection or project-input
     // change, except on a first report, which the build read as it is. Without
-    // the build's start, no unheard member can be told from an edit.
+    // the build's start, no unheard member can be told from an edit. A
+    // project input the project-input lane read before the build began, and
+    // still holds at those bytes, was heard by that lane's watchers, which
+    // report every write after that read, whatever directory it lies in.
     const heard = firstReport ? undefined : this.heardBy(heardDirectories);
     // An edit heard while its file was no member yet reached no rebuild either.
     const unheard = compilerProgramMembershipChange.filter((file) => {
       const key = this.pathKey(file);
       return (
         next.files.has(key) &&
-        (editedOutside.has(key) || heard?.(path.dirname(file)) !== true)
+        (editedOutside.has(key) ||
+          (heard?.(path.dirname(file)) !== true &&
+            !this.projectLaneHeardSince(file, reportSince)))
       );
     });
     const ownMembership =
@@ -980,6 +991,42 @@ export class WatchTopology {
   }
 
   /**
+   * Whether the project-input lane heard every write to `file` since `since`:
+   * it matched the file with complete watchers, holds the bytes on disk now,
+   * and knew them current at or before `since`. A later write reaches that
+   * lane, which reports bytes that differ from the ones it holds.
+   */
+  private projectLaneHeardSince(
+    file: string,
+    since: number | undefined,
+  ): boolean {
+    if (since === undefined || !this.projectInputWatchersReady) return false;
+    const { key } = this.projectInputIdentities().resolve(file);
+    const readAt = this.projectInputReadAt.get(key);
+    return (
+      readAt !== undefined &&
+      readAt <= since &&
+      this.projectInputMatches.has(key) &&
+      this.projectInputFingerprints.get(key) ===
+        this.snapshots.read(file).fingerprint
+    );
+  }
+
+  /**
+   * Replace every project-input fingerprint with ones known current at
+   * `readAt`.
+   */
+  private adoptProjectInputFingerprints(
+    fingerprints: Map<string, string>,
+    readAt: number,
+  ): void {
+    this.projectInputFingerprints = fingerprints;
+    this.projectInputReadAt = new Map(
+      [...fingerprints.keys()].map((key) => [key, readAt]),
+    );
+  }
+
+  /**
    * Whether the project-input lane already reported `file` as it is now, so the
    * build whose report moves its Program membership has read it.
    */
@@ -1026,6 +1073,7 @@ export class WatchTopology {
         identities,
       );
       this.projectInputFingerprints.set(key, stamp.fingerprint);
+      this.projectInputReadAt.set(key, Date.now());
       this.projectInputFileSnapshots.set(key, stamp);
       if (reload) {
         this.reportConfigChange(file);
@@ -1057,6 +1105,7 @@ export class WatchTopology {
       { named: undefined, snapshots: this.projectInputFileSnapshots },
       this.matchedDirectoryEntries(globKeys),
     );
+    const readAt = Date.now();
     const { changedInputs } = projectInputDelta({
       next: matches,
       nextFingerprints: fingerprints,
@@ -1093,7 +1142,7 @@ export class WatchTopology {
     // instead of disappearing behind the warm compiler-membership handoff.
     this.projectInputMatches = matches;
     this.projectInputGlobKeys = globKeys;
-    this.projectInputFingerprints = fingerprints;
+    this.adoptProjectInputFingerprints(fingerprints, readAt);
     this.projectInputFileSnapshots = snapshots;
     return reload;
   }
@@ -1279,7 +1328,7 @@ export class WatchTopology {
       { named: undefined, snapshots: this.projectInputFileSnapshots },
       this.matchedDirectoryEntries(this.projectInputGlobKeys),
     );
-    this.projectInputFingerprints = baseline.fingerprints;
+    this.adoptProjectInputFingerprints(baseline.fingerprints, Date.now());
     this.projectInputFileSnapshots = baseline.snapshots;
     this.syncProjectInputWatchers();
   }
@@ -3688,6 +3737,7 @@ export class WatchTopology {
           this.projectInputGlobKeys.has(key),
         ),
     );
+    const readAt = Date.now();
     return {
       next,
       scanned,
@@ -3697,6 +3747,7 @@ export class WatchTopology {
           if (!next.has(key)) {
             this.projectInputMatches.delete(key);
             this.projectInputFingerprints.delete(key);
+            this.projectInputReadAt.delete(key);
             this.projectInputFileSnapshots.delete(key);
           }
         for (const [key, location] of next) {
@@ -3705,6 +3756,7 @@ export class WatchTopology {
             key,
             scanned.fingerprints.get(key)!,
           );
+          this.projectInputReadAt.set(key, readAt);
           const snapshot = scanned.snapshots.get(key);
           if (snapshot === undefined)
             this.projectInputFileSnapshots.delete(key);
@@ -3975,6 +4027,7 @@ export class WatchTopology {
         );
       }
       const nextFingerprints = scanned.fingerprints;
+      const readAt = Date.now();
       const { changedInputs, membershipChanged } = projectInputDelta({
         next,
         nextFingerprints,
@@ -4018,7 +4071,7 @@ export class WatchTopology {
       else {
         this.projectInputMatches = next;
         this.projectInputGlobKeys = nextGlobKeys;
-        this.projectInputFingerprints = nextFingerprints;
+        this.adoptProjectInputFingerprints(nextFingerprints, readAt);
         this.projectInputFileSnapshots = scanned.snapshots;
       }
       // Only a declaration that is observed elsewhere now moves a watcher.
