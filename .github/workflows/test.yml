@@ -93,14 +93,6 @@ jobs:
           [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
           pnpm run test:units
           exit $LASTEXITCODE
-      - name: TEMPORARY stress the resident first-edit lint graph
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Linux' }}
-        continue-on-error: true
-        shell: bash
-        run: |
-          cd packages/lint
-          go test ./linthost -run TestCheckServeEditLintsOnlyFilesItAffects -count=40 2>&1 | grep -v '^ok' | head -60 || true
-          go test -race ./linthost -run TestCheckServeEditLintsOnlyFilesItAffects -count=5 2>&1 | head -120 || true
       - name: Require migrated unit outcomes
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: node .github/workflows/scripts/verify-test-transfers.mjs

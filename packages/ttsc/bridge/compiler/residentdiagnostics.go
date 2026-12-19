@@ -88,9 +88,6 @@ type ResidentDiagnostics struct {
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
   fromBuildInfo bool
-
-  // TEMPORARY Debug records signature and comparison decisions.
-  Debug []string
 }
 
 // Checked returns how many files the latest Diagnostics call type-checked. A
@@ -237,7 +234,6 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
 // @evidence contracts/performance.md#bound-retention-and-release-resources The generations are weak and the set holds one key per changed file until the next comparison.
 func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map[tspath.PathKey]struct{}, bool) {
   if s.base != base || s.base == (weak.Pointer[Program]{}) {
-    s.Debug = append(s.Debug, fmt.Sprintf("moved: unknown baseZero=%t baseMatch=%t settledMatch=%t", s.base == (weak.Pointer[Program]{}), s.base == base, s.settled == base))
     return nil, false
   }
   return s.moved, true
@@ -275,7 +271,6 @@ func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program)
 
 // advance wraps program over the current generation and replaces it.
 func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
-  s.Debug = append(s.Debug, fmt.Sprintf("advance: previous=%t restart=%t globals=%d", s.wrapper != nil, s.restart, len(s.globals)))
   previous := s.wrapper
   fromBuildInfo := s.fromBuildInfo
   if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
@@ -303,15 +298,12 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
 // were checked against. While changes are pending, a file that depends on one
 // may already read differently, so it keeps its text hash and upstream checks
 // its importers.
-// TEMPORARY debugMutex guards Debug appends from signature workers.
-var debugMutex sync.Mutex
-
 func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, program *Program, previous *incremental.Program) {
   old := snapshotOf(previous)
   prior := previous.GetProgram()
   var unsettled map[tspath.PathKey]struct{}
   settled := s.globals == nil && !s.restart
-  group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(prior.SingleThreaded()))
+  var pending []pendingSignature
   for _, file := range program.GetSourceFiles() {
     replaced := prior.GetSourceFileByPath(file.PathKey())
     if replaced == nil || replaced == file || replaced.IsDeclarationFile || replaced.Text() == file.Text() {
@@ -319,32 +311,54 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
     }
     info, ok := old.fileInfos.Load(replaced.PathKey())
     if !ok || info.Signature() != info.Version() {
-      s.Debug = append(s.Debug, fmt.Sprintf("record %s: skip ok=%t signatureKnown", replaced.FileName(), ok))
       continue
     }
     if !settled {
-      s.Debug = append(s.Debug, fmt.Sprintf("record %s: not settled globals=%d restart=%t", replaced.FileName(), len(s.globals), s.restart))
       return
     }
     if unsettled == nil {
       unsettled = old.dependentsOfPendingChanges()
     }
     if _, skip := unsettled[replaced.PathKey()]; skip {
-      s.Debug = append(s.Debug, fmt.Sprintf("record %s: unsettled pending=%d", replaced.FileName(), len(unsettled)))
       continue
     }
-    name := replaced.FileName()
-    group.Queue(func() {
-      signature := declarationSignature(ctx, prior, old, replaced)
-      if signature != "" {
-        *old.signature(info) = signature
-      }
-      debugMutex.Lock()
-      s.Debug = append(s.Debug, fmt.Sprintf("record %s: computed %.12s", name, signature))
-      debugMutex.Unlock()
-    })
+    pending = append(pending, pendingSignature{replaced, info})
   }
-  WithInternalDeclarations(prior, group.RunAndWait)
+  storeDeclarationSignatures(ctx, prior, old, pending)
+}
+
+// pendingSignature is a file whose recorded signature is still its text hash,
+// with the record that receives its declaration signature.
+type pendingSignature struct {
+  file *innerast.SourceFile
+  info *incremental.FileInfo
+}
+
+// storeDeclarationSignatures computes the declaration signature of every
+// pending file of program and stores it in the file's record of snapshot. It
+// reports whether any was stored.
+//
+// Upstream's parallel work group starts each function as it is queued, so the
+// work is queued only once WithInternalDeclarations has lifted stripInternal: a
+// function queued before would emit a declaration without its @internal members.
+func storeDeclarationSignatures(ctx context.Context, program *Program, snapshot incrementalSnapshot, pending []pendingSignature) bool {
+  if len(pending) == 0 {
+    return false
+  }
+  var stored atomic.Bool
+  WithInternalDeclarations(program, func() {
+    group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(program.SingleThreaded()))
+    for _, entry := range pending {
+      group.Queue(func() {
+        if signature := declarationSignature(ctx, program, snapshot, entry.file); signature != "" {
+          *snapshot.signature(entry.info) = signature
+          stored.Store(true)
+        }
+      })
+    }
+    group.RunAndWait()
+  })
+  return stored.Load()
 }
 
 // declarationSignature is the signature upstream's affected-file walk computes
@@ -373,8 +387,7 @@ func completeSerializedDeclarationSignatures(ctx context.Context, program *Progr
     return
   }
   snapshot := snapshotOf(wrapper)
-  var completed atomic.Bool
-  group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(program.SingleThreaded()))
+  var pending []pendingSignature
   for _, file := range program.GetSourceFiles() {
     if file == nil || file.IsDeclarationFile {
       continue
@@ -383,15 +396,9 @@ func completeSerializedDeclarationSignatures(ctx context.Context, program *Progr
     if !ok || info.Signature() != info.Version() {
       continue
     }
-    group.Queue(func() {
-      if signature := declarationSignature(ctx, program, snapshot, file); signature != "" {
-        *snapshot.signature(info) = signature
-        completed.Store(true)
-      }
-    })
+    pending = append(pending, pendingSignature{file, info})
   }
-  WithInternalDeclarations(program, group.RunAndWait)
-  if completed.Load() {
+  if storeDeclarationSignatures(ctx, program, snapshot, pending) {
     snapshot.buildInfoEmitPending.Store(true)
   }
 }
@@ -479,14 +486,10 @@ func (s *ResidentDiagnostics) recordMoved(program *Program, snapshot incremental
   }
   s.base, s.settled, s.moved = s.settled, current, nil
   if s.restart {
-    s.Debug = append(s.Debug, "recordMoved: restart")
     s.base = weak.Pointer[Program]{}
     return
   }
   for path, signature := range before {
-    if info, ok := snapshot.fileInfos.Load(path); ok {
-      s.Debug = append(s.Debug, fmt.Sprintf("recordMoved %s: before %.12s after %.12s version %.12s", path, signature, info.Signature(), info.Version()))
-    }
     if info, ok := snapshot.fileInfos.Load(path); ok && info.Signature() != signature {
       if s.moved == nil {
         s.moved = make(map[tspath.PathKey]struct{})

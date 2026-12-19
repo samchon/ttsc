@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "fmt"
   "runtime"
   "slices"
   "strings"
@@ -122,8 +121,6 @@ type residentProgramGraph struct {
   created     int
   // referenceReads counts files whose references were read.
   referenceReads atomic.Int64
-  // TEMPORARY debug records why an edited file counted as moved.
-  debug []string
 }
 
 func (g *residentProgramGraph) reset() {
@@ -184,7 +181,6 @@ func (g *residentProgramGraph) update(next programGeneration) affectedFileSet {
   withComments := program.Options().RemoveComments.IsTrue()
   for node, edit := range change.edited {
     if _, already := change.moved[node]; already {
-      g.debug = append(g.debug, fmt.Sprintf("%s: already moved", node.file.FileName()))
       continue
     }
     if _, differs := history[node.key]; known && !differs &&
@@ -193,13 +189,6 @@ func (g *residentProgramGraph) update(next programGeneration) affectedFileSet {
       declarationDetails(edit.file, withComments) == declarationDetails(node.file, withComments) {
       continue
     }
-    _, differs := history[node.key]
-    g.debug = append(g.debug, fmt.Sprintf(
-      "%s: moved known=%t differs=%t global=%t/%t format=%t agree=%t details=%t",
-      node.file.FileName(), known, differs, edit.global, node.global, edit.format == node.format,
-      previous.Agree(resolutions, node.key),
-      declarationDetails(edit.file, withComments) == declarationDetails(node.file, withComments),
-    ))
     if edit.global || node.global {
       return allFilesAffected()
     }

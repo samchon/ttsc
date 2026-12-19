@@ -77,10 +77,8 @@ func TestCheckServeEditLintsOnlyFilesItAffects(t *testing.T) {
         t.Helper()
         path := filepath.Join(root, file)
         writeFile(t, path, text)
-        resident.state.graph.debug = nil
-        resident.state.program.incremental.Debug = nil
         if got := resident.cycle(name, serveCheckRequest{Changed: []string{path}}); !slices.Equal(got, want) {
-          t.Fatalf("%s: rules ran on %v, want %v\nTEMPORARY graph=%q\nTEMPORARY diagnostics=%q", name, got, want, resident.state.graph.debug, resident.state.program.incremental.Debug)
+          t.Fatalf("%s: rules ran on %v, want %v", name, got, want)
         }
       }
       for _, step := range steps {
