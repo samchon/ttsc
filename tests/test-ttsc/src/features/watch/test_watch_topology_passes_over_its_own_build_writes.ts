@@ -131,7 +131,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
     // 3. The same kind of write outside the cache is still decided.
     const data = path.join(root, "c.json");
     write(data, "{}\n");
-    deliverWatchEvent(recorder.watchers, data, "change");
+    deliverWatchEvent(recorder.watchers, data, "rename");
     await decided();
     assert.equal(
       listings.length,

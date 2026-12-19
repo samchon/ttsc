@@ -43,7 +43,9 @@ func (p *Program) DeclarationShapeDigest(file *ast.SourceFile) (string, error) {
   emitted := false
   // The forced declaration mode is upstream's declaration emit for
   // incremental signatures; declarationShapeEmitOptions names each target's.
-  p.TSProgram.Emit(context.Background(), declarationShapeEmitOptions(file, func(_ shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+  // Files of the Program use each other's internal declarations, so the shape
+  // keeps what stripInternal would leave out.
+  options := declarationShapeEmitOptions(file, func(_ shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
     emitted = true
     if data != nil && data.SourceMapUrlPos >= 0 && data.SourceMapUrlPos <= len(text) {
       text = text[:data.SourceMapUrlPos]
@@ -55,7 +57,10 @@ func (p *Program) DeclarationShapeDigest(file *ast.SourceFile) (string, error) {
       }
     }
     return nil
-  }))
+  })
+  shimcompiler.WithInternalDeclarations(p.TSProgram, func() {
+    p.TSProgram.Emit(context.Background(), options)
+  })
   if !emitted {
     // Mirrors tsgo's incremental fallback to the file version when forced
     // declaration emit has no output. This is conservative: any body movement

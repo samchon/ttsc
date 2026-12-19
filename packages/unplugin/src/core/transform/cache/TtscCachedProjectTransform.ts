@@ -296,6 +296,9 @@ export interface TtscCachedProjectTransform {
    */
   result: ITtscCompilerTransformation;
 
+  /** Native Program that produced this result, if still held by the host. */
+  programGeneration?: string;
+
   /**
    * The delivery epoch this generation is currently settled against, or
    * `undefined` for a generation no epoch has proven.

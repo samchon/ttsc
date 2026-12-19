@@ -67,8 +67,8 @@ import (
   "golang.org/x/tools/go/packages"
 )
 
-// defaultInternalPrefix is the TypeScript 7.0 compiler's internal tree.
-const defaultInternalPrefix = "github.com/microsoft/typescript-go/internal/"
+// defaultInternalPrefix is the compiler's internal tree.
+const defaultInternalPrefix = "github.com/microsoft/TypeScript/tsc/internal/"
 
 // internalPrefix is the internal tree of the target being audited (-internal).
 var internalPrefix = defaultInternalPrefix
@@ -909,10 +909,9 @@ func main() {
   check := flag.Bool("check", false, "CI gate: exit non-zero on any TIER-1 enum gap or any TIER-2/3 gap outside the baseline")
   writeBaseline := flag.Bool("write-baseline", false, "(re)generate the baseline of accepted TIER-2/3 gaps")
   baselinePath := flag.String("baseline", "baseline.json", "path to the accepted-gap baseline")
-  anchor := flag.String("anchor", "./shim/ast", "module dir anchoring the typescript-go require")
-  shimRoot := flag.String("shim", "./shim", "shim root directory")
+  anchor := flag.String("anchor", "./bridge/ast", "module dir anchoring the compiler require")
+  shimRoot := flag.String("shim", "./bridge", "bridge root directory")
   internal := flag.String("internal", defaultInternalPrefix, "internal import prefix of the audited compiler target")
-  neutralWith := flag.String("neutral-with", "", "shim root of another compiler target whose version-neutral API must match")
   flag.Parse()
   internalPrefix = *internal
   linknameRe = newLinknameRe(internalPrefix)
@@ -928,12 +927,6 @@ func main() {
   if err := checkLinknameSignatures(*shimRoot); err != nil {
     fmt.Fprintln(os.Stderr, "shim_audit:", err)
     os.Exit(2)
-  }
-  if *neutralWith != "" {
-    if err := checkNeutralAPI(*shimRoot, *neutralWith); err != nil {
-      fmt.Fprintln(os.Stderr, "shim_audit:", err)
-      os.Exit(2)
-    }
   }
 
   r, err := scanShimReachable(*shimRoot)

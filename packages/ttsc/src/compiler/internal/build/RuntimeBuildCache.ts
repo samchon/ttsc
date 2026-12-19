@@ -12,6 +12,7 @@ import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResu
 import { RuntimeBuildAdmission } from "./RuntimeBuildAdmission";
 import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
+import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 
 /**
  * Persist completed private runtime emits as checksummed, atomically published
@@ -70,6 +71,12 @@ export namespace RuntimeBuildCache {
     bundle?: boolean;
     /** Selected project, retained in actionable decision observations. */
     project?: string;
+    /** Project root used to anchor run-private incremental check directories. */
+    projectRoot?: string;
+    /** Additional roots beside projectRoot for private temp containment. */
+    additionalProjectRoots?: readonly string[];
+    /** Enable cross-process incremental check/lint/emit reuse on misses. */
+    incremental?: boolean;
     /** Fresh complete input snapshot; undefined preserves ordinary execution. */
     capture: () => string | undefined;
     /**
@@ -88,10 +95,37 @@ export namespace RuntimeBuildCache {
       emitDir: string,
       first?: readonly string[],
     ) => string | undefined;
+    /**
+     * Largest document, outputs included, that is published, in bytes. A larger
+     * build is not published but can still be parked. Defaults to 128 MiB;
+     * tests inject a smaller one.
+     */
+    maxBytes?: number;
+    /**
+     * Told each publication decision and how many output bodies it read before
+     * it, for a caller that measures the store's work.
+     */
+    onDecision?: (decision: {
+      outcome: string;
+      reason?: string;
+      outputReads: number;
+    }) => void;
+    /**
+     * Whether a finished build may be kept and restored. Absent, only a build
+     * with status 0 is. An emit-only request also keeps a build that completed
+     * normally with diagnostics, and restores its status and diagnostics
+     * (samchon/ttsc#2159).
+     */
+    storable?: (result: TtscBuildResult) => boolean;
     /** Producer-specific proof, with its original private output root. */
     admit: (result: TtscBuildResult, emitDir: string) => boolean;
     /** Original build operation, including its diagnostic policy. */
-    build: () => TtscBuildResult;
+    build: (incremental?: {
+      checkDir?: string;
+      incrementalEmit?: boolean;
+      seedEmit?: () => RuntimeIncrementalState.EmitSeed | undefined;
+      seedCheckOnly?: () => boolean;
+    }) => TtscBuildResult;
     /**
      * Complete a fresh result with the observations its proof needs, at
      * publication; the result returned to the caller does not carry them.
@@ -149,12 +183,15 @@ export namespace RuntimeBuildCache {
    *
    * A miss is produced by one run at a time. The producer holds the request's
    * admission from the miss until its build is stored or parked: inline, when
-   * its publication settles, or when it parks. A run that misses meanwhile
-   * waits and looks again, once: when it misses again, because the build failed
-   * or was not stored, it builds at once without waiting for another producer.
-   * A `parkIn` build, whose launcher parks it only when the program ends,
-   * publishes at once when a run is waiting for it. A run that adopts a parked
-   * build holds the admission, when free, until it is stored or parked again.
+   * its publication settles, or when it parks. A build refused for its size
+   * releases it at once, since it is findable only once parked at program end.
+   * A run that misses meanwhile waits and looks again, once: when it misses
+   * again, because the build failed or was not stored, it builds at once
+   * without waiting for another producer. A `parkIn` build, whose launcher
+   * parks it only when the program ends, publishes at once when a run is
+   * waiting for it, and is left to the launcher when that refuses it for size
+   * alone. A run that adopts a parked build holds the admission, when free,
+   * until it is stored or parked again.
    *
    * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by an equal input snapshot or by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
    * @evidence contracts/common.md#clear-and-simple-design Snapshot, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
@@ -171,6 +208,11 @@ export namespace RuntimeBuildCache {
 
   /** {@link run}, for a run that already waited for another producer. */
   function serve(props: RunRequest, waited: boolean): TtscBuildResult {
+    const storable = (result: TtscBuildResult | undefined): boolean =>
+      result !== undefined && (props.storable?.(result) ?? result.status === 0);
+    const maxBytes = props.maxBytes ?? MAX_BYTES;
+    // Output bodies the current publication has read, for onDecision.
+    let outputReads = 0;
     const report = (
       outcome: string,
       reason?: string,
@@ -178,7 +220,7 @@ export namespace RuntimeBuildCache {
       outputs?: number,
       materialized?: number,
       detail?: string,
-    ) =>
+    ) => {
       RuntimeBuildExplanation.report({
         outcome,
         reason,
@@ -188,6 +230,8 @@ export namespace RuntimeBuildCache {
         materialized,
         detail,
       });
+      props.onDecision?.({ outcome, reason, outputReads });
+    };
     if (props.directory === undefined) {
       report("bypassed", "persistence-disabled");
       return props.build();
@@ -436,7 +480,7 @@ export namespace RuntimeBuildCache {
         if (props.canChange?.(directory) === false) return "missing";
         const stat = fs.lstatSync(file);
         operation = "document-validation";
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES)
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
           throw new Error("unusable runtime cache document");
         const text = fs.readFileSync(file, "utf8");
         const headerEnd = text.indexOf("\n");
@@ -457,7 +501,7 @@ export namespace RuntimeBuildCache {
           entry[proof!.field] !== proof!.value ||
           typeof entry.emitDir !== "string" ||
           !path.isAbsolute(entry.emitDir) ||
-          entry.result?.status !== 0
+          !storable(entry.result)
         )
           throw new Error("unproved runtime cache document");
         operation = "input-proof";
@@ -465,6 +509,15 @@ export namespace RuntimeBuildCache {
         if (refused !== undefined) throw new Error(refused);
         operation = "document-validation";
         const names = new Set(document.names);
+        if (entry.result.checkFailed === true) {
+          if (names.size !== 0)
+            throw new Error("unexpected outputs for failed check");
+          recordCacheFileUse(file);
+          recordCacheFileUse(bodies);
+          if (candidate.set !== undefined) recordCacheFileUse(candidate.set);
+          report("hit", undefined, key, 0, 0);
+          return entry.result;
+        }
         if (names.size === 0) throw new Error("empty runtime cache document");
         for (const output of Object.keys(entry.result.emittedSources ?? {}))
           if (!names.has(path.relative(entry.emitDir, output)))
@@ -553,7 +606,8 @@ export namespace RuntimeBuildCache {
         parallel?: boolean;
         markerProofs?: RuntimeProjectMarker.Proofs;
       } = {},
-    ): Generator<void | Promise<unknown>, boolean> {
+    ): Generator<void | Promise<unknown>, boolean | "oversized"> {
+      outputReads = 0;
       const result = yield* record(fresh);
       options.onRecorded?.(result);
       // The document is named by the values of exactly the variables this
@@ -579,7 +633,8 @@ export namespace RuntimeBuildCache {
       }
       yield;
       const names: string[] = [];
-      const pending = [outputs];
+      let outputBytes = 0;
+      const pending = result.checkFailed ? [] : [outputs];
       while (pending.length !== 0) {
         const current = pending.pop()!;
         if (
@@ -598,9 +653,53 @@ export namespace RuntimeBuildCache {
           const target = path.join(current, child.name);
           if (child.isSymbolicLink()) throw new Error("aliased runtime output");
           if (child.isDirectory()) pending.push(target);
-          else if (child.isFile()) names.push(target);
-          else throw new Error("nonordinary runtime output");
+          else if (child.isFile()) {
+            names.push(target);
+            outputBytes += fs.lstatSync(target).size;
+          } else throw new Error("nonordinary runtime output");
         }
+      }
+      if (names.length === 0 && !result.checkFailed) {
+        report("not-recorded", "no-emitted-outputs", key);
+        return false;
+      }
+      // The compiler's emitted-file listing repeats outputs the provenance and
+      // the bundle already name, and nothing that restores a build reads it,
+      // so the record does not carry every output path a second time.
+      const {
+        emittedFiles: _listed,
+        checkedFiles: _checked,
+        lintedFiles: _linted,
+        ...recorded
+      } = result;
+      const payload = JSON.stringify({
+        [proof!.field]: proof!.value,
+        emitDir,
+        result: recorded,
+      });
+      const hash = digest(payload);
+      // The header line carries the format and the payload's hash, so a lookup
+      // hashes the payload's exact text and parses it once, rather than
+      // parsing it as an escaped string first.
+      const text = `${JSON.stringify({ format: FORMAT, hash })}\n${payload}`;
+      // The sizes decide before any body is read. A build over the limit is
+      // not published, but parking it has no limit, so the caller can still
+      // park it for the next run (samchon/ttsc#2153). The index adds a path
+      // and a hash per output to the bodies.
+      if (outputBytes > maxBytes) {
+        report("not-recorded", "output-byte-limit", key);
+        return "oversized";
+      }
+      if (
+        Buffer.byteLength(text) > maxBytes ||
+        names.reduce(
+          (sum, name) =>
+            sum + Buffer.byteLength(path.relative(outputs, name)) + 128,
+          outputBytes,
+        ) > maxBytes
+      ) {
+        report("not-recorded", "document-byte-limit", key);
+        return "oversized";
       }
       // Reading thousands of outputs is the longest part of a publication.
       // A run that publishes while its program executes reads them eight at a
@@ -622,6 +721,7 @@ export namespace RuntimeBuildCache {
                     path.relative(outputs, names[index]!),
                     await fs.promises.readFile(names[index]!),
                   ];
+                  outputReads++;
                 } catch (error) {
                   failure ??= error;
                 }
@@ -636,47 +736,14 @@ export namespace RuntimeBuildCache {
             path.relative(outputs, names[index]!),
             fs.readFileSync(names[index]!),
           ];
+          outputReads++;
           if ((index + 1) % 256 === 0) yield;
         }
-      const outputBytes = files.reduce(
-        (sum, [, bytes]) => sum + bytes.length,
-        0,
-      );
-      if (outputBytes > MAX_BYTES) {
-        report("not-recorded", "output-byte-limit", key);
-        return false;
-      }
-      if (files.length === 0) {
-        report("not-recorded", "no-emitted-outputs", key);
-        return false;
-      }
-      // The compiler's emitted-file listing repeats outputs the provenance and
-      // the bundle already name, and nothing that restores a build reads it,
-      // so the record does not carry every output path a second time.
-      const { emittedFiles: _listed, ...recorded } = result;
-      const payload = JSON.stringify({
-        [proof!.field]: proof!.value,
-        emitDir,
-        result: recorded,
-      });
-      const hash = digest(payload);
-      // The header line carries the format and the payload's hash, so a lookup
-      // hashes the payload's exact text and parses it once, rather than
-      // parsing it as an escaped string first.
-      const text = `${JSON.stringify({ format: FORMAT, hash })}\n${payload}`;
-      // The index adds a path and a hash per output to the bodies.
+      // A body that changed since the walk is not published under its size.
       if (
-        Buffer.byteLength(text) > MAX_BYTES ||
-        outputBytes +
-          files.reduce(
-            (sum, [name]) => sum + Buffer.byteLength(name) + 128,
-            0,
-          ) >
-          MAX_BYTES
-      ) {
-        report("not-recorded", "document-byte-limit", key);
-        return false;
-      }
+        files.reduce((sum, [, bytes]) => sum + bytes.length, 0) !== outputBytes
+      )
+        throw new Error("runtime output changed during publication");
       yield;
       if (props.canChange !== undefined)
         for (const [name, bytes] of files) {
@@ -732,16 +799,17 @@ export namespace RuntimeBuildCache {
     }
     /**
      * Drive the publication of `result` to its end, reporting an IO failure as
-     * refusal under the key it would be stored under.
+     * refusal under the key it would be stored under. `"oversized"` is a
+     * refusal for size alone, which leaves the build parkable.
      */
     const finish = (
       result: TtscBuildResult,
-      steps: Generator<void | Promise<unknown>, boolean>,
-    ): boolean => {
+      steps: Generator<void | Promise<unknown>, boolean | "oversized">,
+    ): boolean | "oversized" => {
       try {
         for (;;) {
           const next = steps.next();
-          if (next.done === true) return next.value;
+          if (next.done === true) return next.value ?? false;
         }
       } catch {
         report(
@@ -795,6 +863,9 @@ export namespace RuntimeBuildCache {
         markerProofs,
       });
       let settled = false;
+      // Refused for its size only: finished stepping, but still parked when
+      // the program ends (samchon/ttsc#2153).
+      let parkable = false;
       // A publishing park-in process leaves the build to its run owner until
       // it is stored, and then takes that back (`withdraw`).
       const publishing =
@@ -802,10 +873,16 @@ export namespace RuntimeBuildCache {
       let withdraw: (() => void) | undefined;
       const pending: Publication = {
         step: () => {
-          if (settled) return true;
+          if (settled || parkable) return true;
           try {
             const next = steps.next();
             if (next.done === true) {
+              if (next.value === "oversized") {
+                // Not findable before it is parked, so a waiting run builds
+                // instead of waiting for the program to end.
+                admission?.release();
+                return (parkable = true);
+              }
               if (next.value === true) withdraw?.();
               if (
                 next.value === true &&
@@ -850,7 +927,9 @@ export namespace RuntimeBuildCache {
           settled = true;
           if (markerProofs !== undefined) {
             // Complete the archive while the emit is still available. Raw
-            // parking and cleanup keep their ordinary-directory guards.
+            // parking and cleanup keep their ordinary-directory guards, which
+            // refuse a run holding a project marker, so an oversized archive
+            // is lost.
             finish(result, steps);
             return undefined;
           }
@@ -965,8 +1044,8 @@ export namespace RuntimeBuildCache {
       try {
         // The launcher parks this build only when its program ends. A run
         // waiting for it would wait that long, so it is published now.
-        if (markerProofs !== undefined || admission?.waited() === true)
-          return finish(
+        if (markerProofs !== undefined || admission?.waited() === true) {
+          const stored = finish(
             result,
             markerProofs !== undefined
               ? steps
@@ -974,6 +1053,11 @@ export namespace RuntimeBuildCache {
                   proven: carried !== undefined,
                 }),
           );
+          // An oversized build without a project marker is saved for
+          // parking like an unpublished one.
+          if (stored !== "oversized" || markerProofs !== undefined)
+            return stored === true;
+        }
         try {
           const request = pending.request();
           if (
@@ -1081,7 +1165,7 @@ export namespace RuntimeBuildCache {
             job[proof.field] !== proof.value ||
             typeof job.emitDir !== "string" ||
             !path.isAbsolute(job.emitDir) ||
-            job.result?.status !== 0
+            !storable(job.result)
           ) {
             // Torn, or left by a format or request this one cannot prove. A
             // directory still being parked has no job yet; its parker reports
@@ -1093,16 +1177,18 @@ export namespace RuntimeBuildCache {
             const outputs = path.join(parked, "outputs");
             if (!canMoveTree(parked, props.canChange)) continue;
             if (props.defer === undefined && props.parkIn === undefined) {
-              published = finish(
-                job.result,
-                publication(job.result, job.emitDir, outputs, (result) =>
-                  lift(
-                    job.recorded === true
-                      ? result
-                      : props.recordParked!(result, job.state),
+              // An oversized build stays parked for the runs that adopt it.
+              published =
+                finish(
+                  job.result,
+                  publication(job.result, job.emitDir, outputs, (result) =>
+                    lift(
+                      job.recorded === true
+                        ? result
+                        : props.recordParked!(result, job.state),
+                    ),
                   ),
-                ),
-              );
+                ) === true;
               // Managed readers retain the parked output because the two
               // public files can be torn by another publisher.
               if (published && props.canChange === undefined) discard(parked);
@@ -1275,8 +1361,166 @@ export namespace RuntimeBuildCache {
                 return identity === undefined ? [] : [{ directory, identity }];
               }),
             );
-      const result = props.build();
-      if (result.status !== 0) {
+      const findIncrementalEmitSeed = ():
+        | RuntimeIncrementalState.EmitSeed
+        | undefined => {
+        if (
+          props.canChange !== undefined &&
+          !canMoveTree(props.emitDir, props.canChange)
+        )
+          return undefined;
+        // Try verified parked builds first (they are always newer than stored records).
+        for (const candidate of candidates) {
+          for (const parked of parkedBuilds(candidate.key)) {
+            try {
+              const jobFile = path.join(parked, "job.json");
+              const stat = fs.lstatSync(jobFile);
+              if (
+                !stat.isFile() ||
+                stat.isSymbolicLink() ||
+                stat.size > maxBytes
+              )
+                continue;
+              const job = JSON.parse(fs.readFileSync(jobFile, "utf8"));
+              if (
+                job?.format !== PARKED_FORMAT ||
+                job[proof!.field] !== proof!.value ||
+                typeof job.emitDir !== "string" ||
+                !path.isAbsolute(job.emitDir) ||
+                !storable(job.result) ||
+                job.result.checkFailed === true ||
+                job.result.emittedSources === undefined
+              )
+                continue;
+              const outputsDir = path.join(parked, "outputs");
+              if (!canMoveTree(parked, props.canChange)) continue;
+              const relocated = relocate(
+                job.result,
+                job.emitDir,
+                props.emitDir,
+              );
+              const seeded = RuntimeIncrementalState.seedEmitDir({
+                targetEmitDir: props.emitDir,
+                sourceEmitDir: job.emitDir,
+                relocatedEmittedSources: relocated.emittedSources ?? {},
+                fromDirectory: outputsDir,
+              });
+              if (seeded !== undefined) return seeded;
+            } catch {
+              /* Try next parked candidate. */
+            }
+          }
+        }
+        // Then try verified stored record + bundle pairs.
+        for (const candidate of candidates) {
+          try {
+            const { file, bodies } = documentOf(candidate.key);
+            if (props.canChange?.(directory) === false) continue;
+            const stat = fs.lstatSync(file);
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
+              continue;
+            const text = fs.readFileSync(file, "utf8");
+            const headerEnd = text.indexOf("\n");
+            if (headerEnd === -1) continue;
+            const record = JSON.parse(text.slice(0, headerEnd));
+            const payload = text.slice(headerEnd + 1);
+            if (record?.format !== FORMAT || record.hash !== digest(payload))
+              continue;
+            const entry = JSON.parse(payload);
+            if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
+              continue;
+            const document = RuntimeEmitBundle.inspect(bodies);
+            if (document.annex !== record.hash) continue;
+            if (
+              entry[proof!.field] !== proof!.value ||
+              typeof entry.emitDir !== "string" ||
+              !path.isAbsolute(entry.emitDir) ||
+              !storable(entry.result) ||
+              entry.result.checkFailed === true ||
+              entry.result.emittedSources === undefined
+            )
+              continue;
+            const relocated = relocate(
+              entry.result,
+              entry.emitDir,
+              props.emitDir,
+            );
+            const seeded = RuntimeIncrementalState.seedEmitDir({
+              targetEmitDir: props.emitDir,
+              sourceEmitDir: entry.emitDir,
+              relocatedEmittedSources: relocated.emittedSources ?? {},
+              fromBundle: bodies,
+            });
+            if (seeded !== undefined) return seeded;
+          } catch {
+            /* Try next stored candidate. */
+          }
+        }
+        return undefined;
+      };
+      const useIncremental =
+        props.incremental === true && proof!.field === "identity";
+      const candidateKeys = candidates.map((entry) => entry.key);
+      const checkSession = useIncremental
+        ? RuntimeIncrementalState.prepareCheckSession({
+            directory,
+            key,
+            candidateKeys,
+            identity,
+            projectRoot: props.projectRoot ?? path.dirname(props.emitDir),
+            additionalProjectRoots: props.additionalProjectRoots,
+            canChange: props.canChange,
+          })
+        : undefined;
+      let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
+      let result: TtscBuildResult | undefined;
+      try {
+        result = props.build(
+          useIncremental
+            ? {
+                checkDir: checkSession?.dir,
+                incrementalEmit: true,
+                seedEmit: () => {
+                  seededEmit = findIncrementalEmitSeed();
+                  return seededEmit;
+                },
+                seedCheckOnly: () =>
+                  RuntimeIncrementalState.seedCheckOnlyBuildInfo({
+                    directory,
+                    key,
+                    candidateKeys,
+                    identity,
+                    targetDir: props.emitDir,
+                    canChange: props.canChange,
+                  }),
+              }
+            : undefined,
+        );
+      } finally {
+        const publishKey =
+          result === undefined ? key : keyOf(readNames(result));
+        checkSession?.persist(publishKey);
+        checkSession?.cleanup();
+      }
+      if (!storable(result)) {
+        if (useIncremental) {
+          RuntimeIncrementalState.persistCheckBuildInfo({
+            directory,
+            key: keyOf(readNames(result)),
+            identity,
+            sourceBuildInfoFile: path.join(
+              props.emitDir,
+              RuntimeIncrementalState.BUILD_INFO_FILENAME,
+            ),
+            sourceDir: props.emitDir,
+            canChange: props.canChange,
+          });
+          if (seededEmit !== undefined)
+            RuntimeIncrementalState.clearSeededFiles(
+              props.emitDir,
+              seededEmit.seededFiles,
+            );
+        }
         report("not-recorded", "producer-failed", key);
         return result;
       }
@@ -1298,7 +1542,11 @@ export namespace RuntimeBuildCache {
         props.canChange === undefined || result.emittedSources === undefined
           ? undefined
           : RuntimeProjectMarker.capture(props.emitDir, result.emittedSources);
-      if (props.defer === undefined && props.parkIn === undefined) {
+      // A rejected dependency has no execution window for deferred work.
+      if (
+        result.checkFailed ||
+        (props.defer === undefined && props.parkIn === undefined)
+      ) {
         finish(
           result,
           publication(result, props.emitDir, props.emitDir, record, {
@@ -1542,10 +1790,10 @@ export namespace RuntimeBuildCache {
   }
 
   /**
-   * Perform every park request the processes of a run left in it. The run's
-   * owner calls this once no process of the run remains, before the run's
-   * directory goes.
+   * Park a discarded project emit during registration, or all remaining
+   * requests after the last reader exits.
    *
+   * @param discarded Only move this unused project output while the host runs.
    * @param runDir The run's directory.
    * @param store The run's qualified persistent build store.
    * @param canChange Current project and path ownership for a system cache.
@@ -1562,6 +1810,7 @@ export namespace RuntimeBuildCache {
     runDir: string,
     store?: string,
     canChange?: (directory: string) => boolean,
+    discarded?: string,
   ): void {
     const parks = path.join(runDir, PARKS_DIRNAME);
     if (canChange?.(parks) === false) return;
@@ -1582,9 +1831,18 @@ export namespace RuntimeBuildCache {
           typeof request.outputs === "string" &&
           typeof request.parked === "string" &&
           path.isAbsolute(request.outputs) &&
-          path.isAbsolute(request.parked)
-        )
-          park(request as ParkRequest, runDir, store, canChange, true);
+          path.isAbsolute(request.parked) &&
+          (discarded === undefined || request.outputs === discarded)
+        ) {
+          const moved = park(
+            request as ParkRequest,
+            runDir,
+            store,
+            canChange,
+            true,
+          );
+          if (moved && discarded !== undefined) fs.unlinkSync(file);
+        }
       } catch {
         /* A torn request leaves its outputs to the run. */
       }
@@ -1822,7 +2080,13 @@ export namespace RuntimeBuildCache {
       snapshot: string;
       result: TtscBuildResult;
     }>;
-    if (job.format !== PARKED_FORMAT || job.result?.status !== 0)
+    // Only a storable result is parked, and the key names whether the request
+    // was emit-only, so a result that completed normally keeps its key.
+    if (
+      job.format !== PARKED_FORMAT ||
+      (job.result?.status !== 0 &&
+        job.result?.processCompletedNormally !== true)
+    )
       return undefined;
     const proof =
       typeof job.identity === "string"

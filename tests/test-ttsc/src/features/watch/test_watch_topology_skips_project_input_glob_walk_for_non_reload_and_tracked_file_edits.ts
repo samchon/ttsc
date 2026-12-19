@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * nested source file beneath an existing reload directory must not trigger a
  * project-input rescan. Editing an already-tracked regular glob file in place
  * or by atomic replacement must still detect same-size/same-tick and content
- * changes, while creation, deletion, directory appearance, symlink retargeting
- * and concurrent vanishing fall back to the full glob scan.
+ * changes, while creation, deletion, directory appearance and symlink
+ * retargeting fall back to the full glob scan.
  *
  * 1. Assert `projectInputTopologyMayAffect` rejects nested files beneath an
  *    existing reload directory while admitting the directory itself, immediate
@@ -35,8 +35,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Exercise in-place same-size/same-tick edit and atomic rename replacement on
  *    an existing glob-matched regular file and require exact project
  *    notifications.
- * 4. Exercise create, delete, new directory, concurrent deletion fallback and
- *    symlink/junction retargeting, requiring every transition to report.
+ * 4. Exercise create, delete, new directory, a deletion concurrent with another
+ *    member's edit and symlink/junction retargeting, requiring every transition
+ *    to report, each from its own event.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls `projectInputTopologyMayAffect` and `WatchTopology` on real temporary files and directories through recorded watchers, verifying both admission boundaries and end-to-end watch notifications.
  * @evidence contracts/testing.md#independent-expectations Authored reload-directory depth rules, same-size/restored-timestamp rewrites, atomic rename inodes, file creations/deletions and link targets define expected notification kinds and paths independently of the implementation.
@@ -246,15 +247,24 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     );
     changes.length = 0;
 
-    // Fallback: concurrent deletion of another glob member while editing spec.md.
+    // Concurrent deletion of another glob member while editing spec.md: each
+    // event answers for the path it names (samchon/ttsc#2148).
     fs.rmSync(peer);
     fs.writeFileSync(spec, "after peer deleted\n", "utf8");
     deliverWatchEvent(recorder.watchers, spec, "change");
     await settleWatchEvents();
     assert.deepEqual(
       changes,
-      [{ invalidate: true, kind: "project", path: undefined }],
-      "vanished carried-over glob member must trigger full-walk fallback and report both deltas",
+      [{ kind: "project", path: spec }],
+      "the edit reports the edited member alone",
+    );
+    changes.length = 0;
+    deliverWatchEvent(recorder.watchers, peer, "rename");
+    await settleWatchEvents();
+    assert.deepEqual(
+      changes,
+      [{ kind: "project", path: peer }],
+      "the vanished member's own event falls back to the full walk",
     );
     changes.length = 0;
 

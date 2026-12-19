@@ -8,6 +8,11 @@ const role = process.env.ROLE;
 const mode = process.env.MODE;
 // A failing build, as a project with a type error produces.
 const fails = process.env.FAIL === "1";
+// A store byte limit below the build's output, as an oversized project has.
+const maxBytes =
+  process.env.MAX_BYTES === undefined
+    ? undefined
+    : Number(process.env.MAX_BYTES);
 const write = (name, value) => {
   const file = path.join(root, name);
   fs.writeFileSync(file + ".pending", JSON.stringify(value));
@@ -29,6 +34,7 @@ let built = false;
 const result = RuntimeBuildCache.run({
   directory: path.join(root, "store"),
   emitDir,
+  maxBytes,
   capture: () => undefined,
   admit: () => true,
   identity: () => "shared",

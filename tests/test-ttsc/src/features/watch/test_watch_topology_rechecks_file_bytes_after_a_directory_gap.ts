@@ -78,6 +78,7 @@ export async function test_watch_topology_rechecks_file_bytes_after_a_directory_
     changes.length = 0;
     gap();
     await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(changes.length, 0, "an empty gap caused a rebuild");
 
     const before = fs.statSync(source);
@@ -87,6 +88,7 @@ export async function test_watch_topology_rechecks_file_bytes_after_a_directory_
     assert.equal(fs.statSync(source).mtimeMs, stamp.getTime());
     gap();
     await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.map((change) => change.path),
       [source],

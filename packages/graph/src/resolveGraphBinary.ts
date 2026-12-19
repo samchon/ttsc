@@ -18,8 +18,8 @@ import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
  * 1. `TTSC_GRAPH_BINARY` env var, when set to an absolute path.
  * 2. The producer of the TypeScript line installed at `cwd` (default:
  *    `process.cwd()`) in `@ttsc/graph-<platform>-<arch>/bin`, resolved from the
- *    installed `@ttsc/graph` package: `ttscgraph[.exe]` for TypeScript 7.0 and
- *    `ttscgraph-7.1[.exe]` for TypeScript 7.1.
+ *    installed `@ttsc/graph` package as `ttscgraph-7.1[.exe]` for TypeScript
+ *    7.1.
  *
  * `cwd` names the graphed project only to read its TypeScript line; the binary
  * itself always belongs to `@ttsc/graph`.

@@ -68,7 +68,14 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
     fs.mkdirSync(run, { recursive: true });
     fs.writeFileSync(external, "outside bytes");
     RuntimeDependencyPrebuild.note(run, config, canChange);
-    RuntimeDependencyPrebuild.remember(params);
+    RuntimeDependencyPrebuild.remember({
+      runDirs: [run],
+      completed: true,
+      store,
+      tsconfig: config,
+      plugins: undefined,
+      canChange,
+    });
 
     fs.renameSync(store, externalStore);
     fs.symlinkSync(externalStore, store, "junction");

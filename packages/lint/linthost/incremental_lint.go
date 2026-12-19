@@ -1,8 +1,12 @@
 package linthost
 
 import (
+  "runtime"
   "slices"
   "strings"
+  "sync"
+  "sync/atomic"
+  "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -48,300 +52,445 @@ func (a affectedFileSet) intersects(files []*shimast.SourceFile) bool {
   return false
 }
 
-// residentProgramGraph maintains the reverse module/reference dependency graph
-// of one resident Program across incremental UpdateProgram generations so
-// type-aware lint rules re-run only on files whose own AST or transitive
-// dependency closure changed.
-//
-// Soundness relies exclusively on unmodified TypeScript-Go APIs:
-//   - *ast.SourceFile pointer identity (reused only for unchanged sources);
-//   - shimcompiler.GetReferencedFilePaths (imports, re-exports, path/type/lib
-//     directives, ambient module references);
-//   - shimcompiler.FileAffectsGlobalScope plus module augmentations and
-//     ambient modules and UMD exports, including their transitive inputs.
-//
-// The graph holds only *ast.SourceFile pointers belonging to the active
-// generation (replaced on every update and cleared on reset/close), never
-// pinning retired Programs.
-type residentProgramGraph struct {
-  lastProgram      *shimcompiler.Program
-  structureChanged bool
-  filesByPath      map[shimtspath.PathKey]*shimast.SourceFile
-  globalFiles      map[shimtspath.PathKey]bool
-  forwardDeps      map[shimtspath.PathKey][]shimtspath.PathKey
-  reverseDeps      map[shimtspath.PathKey]map[shimtspath.PathKey]struct{}
+// programGeneration is one checked Program as the dependency graph reads it.
+type programGeneration struct {
+  program *shimcompiler.Program
+  // movedDeclarations answers which files' declaration output differs from the
+  // generation base names. A nil function, or an unknown answer, makes every
+  // edited file count as changed for its importers.
+  movedDeclarations DeclarationHistory
+  // checker lends a checker that can read file. A nil function makes every
+  // program-wide declaration count as changed once its file is reached.
+  checker borrowFileChecker
 }
 
-func (g *residentProgramGraph) markStructureChanged() {
-  if g == nil {
-    return
-  }
-  g.structureChanged = true
+// DeclarationHistory answers which files of the current generation have other
+// declarations than in the generation base names, and whether that is known.
+//
+// @evidence contracts/common.md#principled-implementation The host that type-checked both generations already compared their declaration signatures; the answer names the pair it is valid for.
+// @evidence contracts/common.md#clear-and-simple-design One function carries the decision from the diagnostic owner to the lint cycle.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown answer is explicit and withdraws reuse.
+// @evidence contracts/common.md#meaningful-documentation Native prose defines the two generations and the unknown answer.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A function type performs no work.
+// @evidence contracts/performance.md#reuse-equivalent-work The signatures of the diagnostic stage are read instead of emitting declarations again.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function belongs to one synchronous cycle.
+type DeclarationHistory func(base weak.Pointer[shimcompiler.Program]) (moved map[shimtspath.PathKey]struct{}, known bool)
+
+// graphNode is one Program file and its resolved references. Nodes persist
+// across generations, so an edge is a pointer and stores no path.
+type graphNode struct {
+  key    shimtspath.PathKey
+  file   *shimast.SourceFile
+  format shimast.SourceFileMetaData
+  // order is the node's creation number, which gives targets a stable order.
+  order int
+  // seen is the generation that last held the file.
+  seen uint64
+  // global marks a file whose declarations reach files that name no reference
+  // to it. Only resolved references are edges, so the many files that declare
+  // ambient modules cost no edge per Program file.
+  global bool
+  // missing marks a reference that resolved to a file the Program left out. The
+  // file can enter later without changing this node's resolutions.
+  missing   bool
+  targets   []*graphNode
+  importers map[*graphNode]struct{}
+}
+
+// residentProgramGraph maintains the reverse dependency graph of one resident
+// Program across generations, so type-aware lint rules re-run only on the files
+// an edit can affect. A resident host's cost of an edit follows the edit, not
+// the project:
+//
+//   - References come from the resolutions the Program recorded. They are read
+//     again only for new and edited files and for files whose resolutions moved.
+//   - An edited file that kept its declarations affects only itself.
+//   - A reached file with program-wide declarations affects every file only if
+//     one of those declarations depends on what changed.
+//
+// The graph holds the active generation's SourceFiles and resolved names. It
+// keeps no Program, so a retired generation and its checkers are collectable.
+type residentProgramGraph struct {
+  base        weak.Pointer[shimcompiler.Program]
+  generation  uint64
+  files       []*shimast.SourceFile
+  nodes       map[shimtspath.PathKey]*graphNode
+  libraries   []string
+  resolutions shimcompiler.ProgramResolutions
+  created     int
+  // referenceReads counts files whose references were read.
+  referenceReads atomic.Int64
 }
 
 func (g *residentProgramGraph) reset() {
   if g == nil {
     return
   }
-  g.lastProgram = nil
-  g.structureChanged = false
-  g.filesByPath = nil
-  g.globalFiles = nil
-  g.forwardDeps = nil
-  g.reverseDeps = nil
+  g.base, g.files, g.nodes, g.libraries = weak.Pointer[shimcompiler.Program]{}, nil, nil, nil
+  g.resolutions = shimcompiler.ProgramResolutions{}
 }
 
-// update advances the dependency graph to current and returns the sound set of
-// files whose type-scoped lint findings must be recomputed.
-//
-// structureReused may be true only when UpdateProgram proved the module
-// resolution topology did not change (in-place single-file edit). When false
-// (e.g. imports changed or a borrowed Program arrived without UpdateProgram
-// metadata), forward references are refreshed across current so any unchanged
-// file whose resolved target changed is also marked affected.
-func (g *residentProgramGraph) update(current *shimcompiler.Program, structureReused bool) affectedFileSet {
-  if g == nil || current == nil {
-    return allFilesAffected()
-  }
-  if g.structureChanged {
-    structureReused = false
-  }
-  if g.lastProgram == current && g.filesByPath != nil {
-    g.structureChanged = false
-    return affectedFileSet{}
-  }
-
-  if structureReused && g.lastProgram != nil {
-    if affected, ok := g.updateReused(current); ok {
-      return affected
-    }
-  }
-
-  prevFiles := g.filesByPath
-  prevGlobals := g.globalFiles
-  prevForward := g.forwardDeps
-  prevReverse := g.reverseDeps
-
-  currentFiles := current.SourceFiles()
-  nextFiles := make(map[shimtspath.PathKey]*shimast.SourceFile, len(currentFiles))
-  for _, file := range currentFiles {
-    if file == nil || strings.HasPrefix(string(file.FileName()), "bundled:///") {
-      continue
-    }
-    nextFiles[shimcompiler.ProgramPathKey(current, file.FileName())] = file
-  }
-
-  // First checked generation: initialize the graph and mark every file affected.
-  if prevFiles == nil {
-    g.rebuildFull(current, nextFiles)
-    return allFilesAffected()
-  }
-
-  globalImpact := false
-  changedPaths := make(map[shimtspath.PathKey]struct{})
-
-  // Detect removed files.
-  for path := range prevFiles {
-    if _, exists := nextFiles[path]; !exists {
-      changedPaths[path] = struct{}{}
-      if prevGlobals[path] {
-        globalImpact = true
-      }
-    }
-  }
-
-  // Detect added or edited files (new *ast.SourceFile pointer).
-  for path, file := range nextFiles {
-    oldFile, existed := prevFiles[path]
-    if !existed || oldFile != file {
-      changedPaths[path] = struct{}{}
-      if existed && prevGlobals[path] {
-        globalImpact = true
-      }
-    }
-  }
-
-  // Structure may have changed: rebuild the full graph for current and detect
-  // any unchanged file whose resolved references changed.
-  g.rebuildFull(current, nextFiles)
-  for path, file := range nextFiles {
-    if _, already := changedPaths[path]; already {
-      continue
-    }
-    if oldFile, existed := prevFiles[path]; existed && oldFile == file {
-      if !slices.Equal(prevForward[path], g.forwardDeps[path]) {
-        changedPaths[path] = struct{}{}
-      }
-    }
-  }
-  if globalImpact {
-    return allFilesAffected()
-  }
-  if len(changedPaths) == 0 {
-    return affectedFileSet{}
-  }
-  return g.collectReverseClosure(changedPaths, prevReverse)
+// graphChange collects what one generation changed.
+type graphChange struct {
+  // edited holds each node whose SourceFile was replaced, with the old file.
+  edited map[*graphNode]graphEdit
+  // moved holds every node whose types other files may now see differently.
+  moved map[*graphNode]struct{}
+  // everything is set when the change can reach files without a reference.
+  everything bool
 }
 
-// UpdateProgram replaces sources in place when it reuses the structure.
-// Compare pointers across the entire batch, including supplemental files.
-// Validate all replacements before mutating the index so a changed layout
-// can still take the full comparison path with the original graph (#2118).
-func (g *residentProgramGraph) updateReused(current *shimcompiler.Program) (affectedFileSet, bool) {
-  previous, files := g.lastProgram.SourceFiles(), current.SourceFiles()
-  if len(previous) != len(files) {
-    return affectedFileSet{}, false
+type graphEdit struct {
+  file   *shimast.SourceFile
+  global bool
+  format shimast.SourceFileMetaData
+}
+
+// update advances the graph to next and returns the files whose type-scoped
+// findings must be recomputed.
+func (g *residentProgramGraph) update(next programGeneration) affectedFileSet {
+  program := next.program
+  if g == nil || program == nil {
+    return allFilesAffected()
   }
-  replacements := make(map[shimtspath.PathKey]*shimast.SourceFile)
+  current := weak.Make(program)
+  if g.nodes != nil && g.base == current {
+    return affectedFileSet{}
+  }
+  files, resolutions := program.SourceFiles(), shimcompiler.ResolutionsOf(program)
+  base, previous := g.base, g.resolutions
+  change := graphChange{edited: map[*graphNode]graphEdit{}, moved: map[*graphNode]struct{}{}}
+  if g.nodes == nil {
+    g.nodes = make(map[shimtspath.PathKey]*graphNode, len(files))
+    change.everything = true
+  }
+  if !g.replaceInPlace(program, files, resolutions, &change) {
+    g.compareFiles(program, files, resolutions, &change)
+  }
+  g.base, g.files, g.resolutions = current, files, resolutions
+  if change.everything {
+    return allFilesAffected()
+  }
+
+  var history map[shimtspath.PathKey]struct{}
+  known := false
+  if next.movedDeclarations != nil && len(change.edited) != 0 {
+    history, known = next.movedDeclarations(base)
+  }
+  withComments := program.Options().RemoveComments.IsTrue()
+  for node, edit := range change.edited {
+    if _, already := change.moved[node]; already {
+      continue
+    }
+    if _, differs := history[node.key]; known && !differs &&
+      edit.global == node.global && edit.format == node.format &&
+      previous.Agree(resolutions, node.key) &&
+      declarationDetails(edit.file, withComments) == declarationDetails(node.file, withComments) {
+      continue
+    }
+    if edit.global || node.global {
+      return allFilesAffected()
+    }
+    change.moved[node] = struct{}{}
+  }
+  return g.affected(change, next.checker)
+}
+
+// replaceInPlace advances the graph over a generation that kept the file list
+// and every resolution, as UpdateProgram does for an edit that keeps its
+// imports. It reports false, having changed nothing, for any other generation.
+func (g *residentProgramGraph) replaceInPlace(
+  program *shimcompiler.Program,
+  files []*shimast.SourceFile,
+  resolutions shimcompiler.ProgramResolutions,
+  change *graphChange,
+) bool {
+  if len(g.files) != len(files) || !g.resolutions.Shared(resolutions) {
+    return false
+  }
+  var nodes []*graphNode
+  var replacements []*shimast.SourceFile
   for i, file := range files {
-    old := previous[i]
+    old := g.files[i]
     if old == file {
       continue
     }
     if old == nil || file == nil || old.FileName() != file.FileName() {
-      return affectedFileSet{}, false
+      return false
     }
-    path := shimcompiler.ProgramPathKey(current, file.FileName())
-    if g.filesByPath[path] != old {
-      return affectedFileSet{}, false
+    node := g.nodes[shimast.SourceFilePathKey(file)]
+    if node == nil || node.file != old {
+      return false
     }
-    replacements[path] = file
+    nodes, replacements = append(nodes, node), append(replacements, file)
   }
-  g.lastProgram = current
-  if len(replacements) == 0 {
-    return affectedFileSet{}, true
+  for i, node := range nodes {
+    g.replace(program, node, replacements[i], change)
   }
-  globalImpact := false
-  changed := make(map[shimtspath.PathKey]struct{}, len(replacements))
-  for path, file := range replacements {
-    changed[path] = struct{}{}
-    globalImpact = globalImpact || g.globalFiles[path]
-    g.filesByPath[path] = file
-    g.globalFiles[path] = globalinputs.AffectsProgramWideTypes(file)
-    g.setForwardDeps(path, sortedReferencedPaths(current, file))
-  }
-  if globalImpact {
-    return allFilesAffected(), true
-  }
-  return g.collectReverseClosure(changed, nil), true
+  g.readReferences(program, nodes, change)
+  return true
 }
 
-func (g *residentProgramGraph) rebuildFull(
-  current *shimcompiler.Program,
-  files map[shimtspath.PathKey]*shimast.SourceFile,
+// replace points node at the generation's own SourceFile.
+func (g *residentProgramGraph) replace(program *shimcompiler.Program, node *graphNode, file *shimast.SourceFile, change *graphChange) {
+  change.edited[node] = graphEdit{file: node.file, global: node.global, format: node.format}
+  node.file = file
+  node.format = program.GetSourceFileMetaData(node.key)
+  node.global = globalinputs.AffectsProgramWideTypes(file)
+}
+
+// compareFiles advances the graph over a generation with another file list or
+// other resolutions, as after an import change or a reload.
+func (g *residentProgramGraph) compareFiles(
+  program *shimcompiler.Program,
+  files []*shimast.SourceFile,
+  resolutions shimcompiler.ProgramResolutions,
+  change *graphChange,
 ) {
-  globals := make(map[shimtspath.PathKey]bool, len(files))
-  forward := make(map[shimtspath.PathKey][]shimtspath.PathKey, len(files))
-  reverse := make(map[shimtspath.PathKey]map[shimtspath.PathKey]struct{}, len(files))
-  for path, file := range files {
-    globals[path] = globalinputs.AffectsProgramWideTypes(file)
-    refs := sortedReferencedPaths(current, file)
-    forward[path] = refs
-    for _, target := range refs {
-      importers := reverse[target]
-      if importers == nil {
-        importers = make(map[shimtspath.PathKey]struct{}, 2)
-        reverse[target] = importers
-      }
-      importers[path] = struct{}{}
+  g.generation++
+  var libraries []string
+  var added, replaced, kept []*graphNode
+  for _, file := range files {
+    if file == nil {
+      continue
+    }
+    if isBundledSourceFile(file) {
+      libraries = append(libraries, string(file.FileName()))
+      continue
+    }
+    key := shimast.SourceFilePathKey(file)
+    node := g.nodes[key]
+    switch {
+    case node == nil:
+      g.created++
+      node = &graphNode{key: key, file: file, order: g.created}
+      g.nodes[key] = node
+      added = append(added, node)
+    case node.file != file:
+      g.replace(program, node, file, change)
+      replaced = append(replaced, node)
+    default:
+      kept = append(kept, node)
+    }
+    node.seen = g.generation
+  }
+  slices.Sort(libraries)
+  if !slices.Equal(g.libraries, libraries) {
+    g.libraries = libraries
+    change.everything = true
+  }
+  parallelEach(program, added, func(node *graphNode) {
+    node.format = program.GetSourceFileMetaData(node.key)
+    node.global = globalinputs.AffectsProgramWideTypes(node.file)
+  })
+  for _, node := range added {
+    change.moved[node] = struct{}{}
+    change.everything = change.everything || node.global
+  }
+
+  // A kept file reads its references again only if a name it asks for resolves
+  // elsewhere, a target left the Program, or its references never depended on
+  // resolved names alone.
+  stale := make(map[*graphNode]struct{})
+  for key, node := range g.nodes {
+    if node.seen == g.generation {
+      continue
+    }
+    for importer := range node.importers {
+      stale[importer] = struct{}{}
+    }
+    g.setTargets(node, nil)
+    change.everything = change.everything || node.global
+    delete(g.nodes, key)
+  }
+  moved := make([]bool, len(kept))
+  index := make([]int, len(kept))
+  for i := range index {
+    index[i] = i
+  }
+  parallelEach(program, index, func(i int) {
+    node := kept[i]
+    moved[i] = node.missing || len(node.file.ReferencedFiles) != 0 || !g.resolutions.Same(resolutions, node.key)
+  })
+  reread := append(added, replaced...)
+  for i, node := range kept {
+    _, importedRemoved := stale[node]
+    if moved[i] || importedRemoved {
+      reread = append(reread, node)
+    }
+    if format := program.GetSourceFileMetaData(node.key); format != node.format {
+      node.format = format
+      change.moved[node] = struct{}{}
+      change.everything = change.everything || node.global
     }
   }
-  g.lastProgram = current
-  g.structureChanged = false
-  g.filesByPath = files
-  g.globalFiles = globals
-  g.forwardDeps = forward
-  g.reverseDeps = reverse
+  g.readReferences(program, reread, change)
 }
 
-func (g *residentProgramGraph) setForwardDeps(owner shimtspath.PathKey, next []shimtspath.PathKey) {
-  if slices.Equal(g.forwardDeps[owner], next) {
-    return
+// readReferences stores the current targets of nodes. A node whose SourceFile
+// stayed and whose targets differ resolves elsewhere now, so its types moved.
+func (g *residentProgramGraph) readReferences(program *shimcompiler.Program, nodes []*graphNode, change *graphChange) {
+  type result struct {
+    targets []*graphNode
+    missing bool
   }
-  for _, oldTarget := range g.forwardDeps[owner] {
-    if importers := g.reverseDeps[oldTarget]; importers != nil {
-      delete(importers, owner)
-      if len(importers) == 0 {
-        delete(g.reverseDeps, oldTarget)
-      }
+  results := make([]result, len(nodes))
+  index := make([]int, len(nodes))
+  for i := range index {
+    index[i] = i
+  }
+  parallelEach(program, index, func(i int) {
+    targets, missing := g.targetsOf(program, nodes[i])
+    results[i] = result{targets: targets, missing: missing}
+  })
+  g.referenceReads.Add(int64(len(nodes)))
+  for i, node := range nodes {
+    node.missing = results[i].missing
+    if slices.Equal(node.targets, results[i].targets) {
+      continue
     }
-  }
-  if len(next) == 0 {
-    delete(g.forwardDeps, owner)
-    return
-  }
-  g.forwardDeps[owner] = next
-  for _, target := range next {
-    importers := g.reverseDeps[target]
-    if importers == nil {
-      importers = make(map[shimtspath.PathKey]struct{}, 2)
-      g.reverseDeps[target] = importers
+    if _, edited := change.edited[node]; !edited || len(node.file.ReferencedFiles) != 0 || len(change.edited[node].file.ReferencedFiles) != 0 {
+      change.moved[node] = struct{}{}
+      change.everything = change.everything || node.global
     }
-    importers[owner] = struct{}{}
+    g.setTargets(node, results[i].targets)
   }
 }
 
-// collectReverseClosure expands the caller's seed set over current edges (and
-// optionally the previous generation's reverse edges so files whose deleted
-// dependency disappeared are still visited).
-func (g *residentProgramGraph) collectReverseClosure(
-  visited map[shimtspath.PathKey]struct{},
-  prevReverse map[shimtspath.PathKey]map[shimtspath.PathKey]struct{},
-) affectedFileSet {
-  queue := make([]shimtspath.PathKey, 0, len(visited))
-  for path := range visited {
-    queue = append(queue, path)
+// targetsOf returns the nodes node's file references, sorted by creation order
+// and without repeats, libraries or the node itself.
+func (g *residentProgramGraph) targetsOf(program *shimcompiler.Program, node *graphNode) ([]*graphNode, bool) {
+  references, missing := shimcompiler.GetResolvedReferences(program, node.file)
+  targets := make([]*graphNode, 0, len(references))
+  for _, reference := range references {
+    if target := g.nodes[shimast.SourceFilePathKey(reference)]; target != nil && target != node {
+      targets = append(targets, target)
+    }
   }
+  slices.SortFunc(targets, func(a, b *graphNode) int { return a.order - b.order })
+  targets = slices.Compact(targets)
+  if len(targets) == 0 {
+    return nil, missing
+  }
+  return slices.Clip(targets), missing
+}
+
+func (g *residentProgramGraph) setTargets(node *graphNode, targets []*graphNode) {
+  for _, target := range node.targets {
+    delete(target.importers, node)
+  }
+  node.targets = targets
+  for _, target := range targets {
+    if target.importers == nil {
+      target.importers = make(map[*graphNode]struct{}, 2)
+    }
+    target.importers[node] = struct{}{}
+  }
+}
+
+// affected expands the moved files over their importers and adds the edited
+// files. Reaching a file with program-wide declarations affects everything if
+// one of those declarations depends on what moved.
+func (g *residentProgramGraph) affected(change graphChange, borrow borrowFileChecker) affectedFileSet {
+  reached := make(map[*graphNode]struct{}, len(change.moved))
+  queue := make([]*graphNode, 0, len(change.moved))
+  for node := range change.moved {
+    reached[node] = struct{}{}
+    queue = append(queue, node)
+  }
+  var providers []*graphNode
   for len(queue) > 0 {
-    current := queue[0]
-    queue = queue[1:]
-    // Consumers of a global need no import edge. Stop at the first global
-    // provider, even when only one of its dependencies was edited.
-    if g.globalFiles[current] {
-      return allFilesAffected()
+    node := queue[len(queue)-1]
+    queue = queue[:len(queue)-1]
+    if node.global {
+      providers = append(providers, node)
     }
-    for importer := range g.reverseDeps[current] {
-      if _, seen := visited[importer]; !seen {
-        visited[importer] = struct{}{}
+    for importer := range node.importers {
+      if _, seen := reached[importer]; !seen {
+        reached[importer] = struct{}{}
         queue = append(queue, importer)
       }
     }
-    if prevReverse != nil {
-      for importer := range prevReverse[current] {
-        if _, seen := visited[importer]; !seen {
-          visited[importer] = struct{}{}
-          queue = append(queue, importer)
-        }
-      }
+  }
+  for _, provider := range providers {
+    if g.providedDeclarationsMoved(provider, change.moved, reached, borrow) {
+      return allFilesAffected()
     }
   }
-  affected := make(map[*shimast.SourceFile]struct{}, len(visited))
-  for path := range visited {
-    if file := g.filesByPath[path]; file != nil {
-      affected[file] = struct{}{}
-    }
+  files := make(map[*shimast.SourceFile]struct{}, len(reached)+len(change.edited))
+  for node := range reached {
+    files[node.file] = struct{}{}
   }
-  return affectedFileSet{files: affected}
+  for node := range change.edited {
+    files[node.file] = struct{}{}
+  }
+  return affectedFileSet{files: files}
 }
 
-func sortedReferencedPaths(program *shimcompiler.Program, file *shimast.SourceFile) []shimtspath.PathKey {
-  raw := shimcompiler.GetReferencedFilePaths(program, file)
-  if len(raw) == 0 {
-    return nil
+// providedDeclarationsMoved reports whether a program-wide declaration of
+// provider can have another type now. Provider itself kept its text and its
+// resolutions.
+func (g *residentProgramGraph) providedDeclarationsMoved(
+  provider *graphNode,
+  moved, reached map[*graphNode]struct{},
+  borrow borrowFileChecker,
+) bool {
+  if _, own := moved[provider]; own || borrow == nil {
+    return true
   }
-  self := shimcompiler.ProgramPathKey(program, file.FileName())
-  refs := make([]shimtspath.PathKey, 0, len(raw))
-  for _, referenced := range raw {
-    key := shimtspath.PathKey(referenced)
-    if key == "" || key == self {
-      continue
-    }
-    source := program.GetSourceFileByPath(key)
-    if source == nil || strings.HasPrefix(string(source.FileName()), "bundled:///") {
-      continue
-    }
-    refs = append(refs, shimcompiler.ProgramPathKey(program, source.FileName()))
+  checker, release := borrow(provider.file)
+  if release != nil {
+    defer release()
   }
-  slices.Sort(refs)
-  return slices.Compact(refs)
+  if checker == nil {
+    return true
+  }
+  in := func(set map[*graphNode]struct{}, file *shimast.SourceFile) bool {
+    node := g.nodes[shimast.SourceFilePathKey(file)]
+    if node == nil {
+      return !isBundledSourceFile(file)
+    }
+    _, ok := set[node]
+    return ok
+  }
+  dependencies := globalinputs.Dependencies{
+    Checker: checker,
+    Names:   func(file *shimast.SourceFile) bool { return in(moved, file) },
+    Closure: func(file *shimast.SourceFile) bool { return in(reached, file) },
+  }
+  return dependencies.Of(provider.file)
+}
+
+func isBundledSourceFile(file *shimast.SourceFile) bool {
+  return strings.HasPrefix(string(file.FileName()), "bundled:///")
+}
+
+// parallelEach runs work once per item on the available processors, or in
+// order when program is single-threaded or the items are few.
+func parallelEach[T any](program *shimcompiler.Program, items []T, work func(T)) {
+  const block = 64
+  workers := min(runtime.GOMAXPROCS(0), (len(items)+block-1)/block)
+  if workers < 2 || program.SingleThreaded() {
+    for _, item := range items {
+      work(item)
+    }
+    return
+  }
+  var next atomic.Int64
+  var group sync.WaitGroup
+  for range workers {
+    group.Go(func() {
+      for {
+        start := int(next.Add(block)) - block
+        if start >= len(items) {
+          return
+        }
+        for _, item := range items[start:min(start+block, len(items))] {
+          work(item)
+        }
+      }
+    })
+  }
+  group.Wait()
 }

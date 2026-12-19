@@ -35,8 +35,8 @@ func (boundariesNoPrivate) Visits() []shimast.Kind    { return []shimast.Kind{sh
 func (boundariesNoUnknown) Visits() []shimast.Kind    { return []shimast.Kind{shimast.KindSourceFile} }
 func (boundariesDependencies) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
-// These four rules resolve relative import specifiers via os.Stat on disk, so
-// their findings depend on external filesystem state beyond the SourceFile AST.
+// These four rules resolve relative import specifiers on disk, so their findings
+// depend on external filesystem state beyond the SourceFile AST.
 func (boundariesElementTypes) ReadsExternalState() bool { return true }
 func (boundariesEntryPoint) ReadsExternalState() bool   { return true }
 func (boundariesNoPrivate) ReadsExternalState() bool    { return true }
@@ -255,17 +255,6 @@ type boundaryDependency struct {
 
 type boundaryDepsMemoKey struct{}
 type boundaryPolicyDepsMemoKey struct{}
-type boundaryResolveMemoKey struct{}
-
-type boundaryTargetResolveKey struct {
-  target string
-}
-
-type boundaryResolvedImport struct {
-  path string
-  ok   bool
-}
-
 type compiledBoundaryElement struct {
   element     boundaryElement
   normPattern string
@@ -394,32 +383,8 @@ func resolveBoundaryImportCached(ctx *Context, sourceFileName, specifier string)
   if !isRelativeBoundarySpecifier(specifier) {
     return "", false
   }
-  var resolved map[string]boundaryResolvedImport
-  if ctx != nil && ctx.fileMemo != nil {
-    if existing, ok := ctx.fileValue(boundaryResolveMemoKey{}); ok {
-      resolved = existing.(map[string]boundaryResolvedImport)
-      if hit, ok := resolved[specifier]; ok {
-        return hit.path, hit.ok
-      }
-    } else {
-      resolved = make(map[string]boundaryResolvedImport, 8)
-      ctx.setFileValue(boundaryResolveMemoKey{}, resolved)
-    }
-  }
-  base := filepath.Dir(sourceFileName)
-  target := filepath.Join(base, filepath.FromSlash(specifier))
-  var result boundaryResolvedImport
-  if cached, ok := ctx.cycleValue(boundaryTargetResolveKey{target: target}); ok {
-    result = cached.(boundaryResolvedImport)
-  } else {
-    path, ok := resolveBoundaryTarget(target)
-    result = boundaryResolvedImport{path: path, ok: ok}
-    ctx.setCycleValue(boundaryTargetResolveKey{target: target}, result)
-  }
-  if resolved != nil {
-    resolved[specifier] = result
-  }
-  return result.path, result.ok
+  answer := ctx.importTarget(filepath.Join(filepath.Dir(sourceFileName), filepath.FromSlash(specifier)))
+  return answer.path, answer.ok
 }
 
 func classifyBoundaryFileCached(ctx *Context, compiled compiledBoundaryElements, fileName string) *boundaryFile {
@@ -674,35 +639,6 @@ func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string)
 
 var boundaryImportExtensions = [...]string{
   ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
-}
-
-func resolveBoundaryTarget(target string) (string, bool) {
-  probe := func(candidate string) (string, bool) {
-    if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-      abs, err := filepath.Abs(candidate)
-      if err == nil {
-        return abs, true
-      }
-      return candidate, true
-    }
-    return "", false
-  }
-  if resolved, ok := probe(target); ok {
-    return resolved, true
-  }
-  if filepath.Ext(target) == "" {
-    for _, ext := range boundaryImportExtensions {
-      if resolved, ok := probe(target + ext); ok {
-        return resolved, true
-      }
-    }
-    for _, ext := range boundaryImportExtensions {
-      if resolved, ok := probe(filepath.Join(target, "index"+ext)); ok {
-        return resolved, true
-      }
-    }
-  }
-  return "", false
 }
 
 // describeBoundaryAllowed renders a set of allowed patterns as a clause a

@@ -84,7 +84,7 @@ func isGlobalBooleanConverter(ctx *Context, callee *shimast.Node) bool {
   // Binding retains this file's own runtime declaration even when a duplicate
   // global declaration is omitted from the checker's merged global symbol.
   if ctx.File != nil {
-    if local := ctx.File.AsNode().Locals()["Boolean"]; local != nil && shimast.SymbolFlagsOf(local)&shimast.SymbolFlagsValue != 0 {
+    if local := ctx.File.AsNode().Locals().Get("Boolean"); local != nil && shimast.SymbolFlagsOf(local)&shimast.SymbolFlagsValue != 0 {
       return false
     }
   }

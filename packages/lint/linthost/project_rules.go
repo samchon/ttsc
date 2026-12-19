@@ -25,6 +25,19 @@ type projectRuleAdapter struct {
   declinesTypeChecker bool
 }
 
+// readsThroughInputs reports whether the rule undertakes to read external files
+// through the host's reader.
+func (a projectRuleAdapter) readsThroughInputs() bool {
+  support, ok := a.inner.(publicrule.ProjectInputObservationRule)
+  return ok && support.UsesProjectInputReader()
+}
+
+// keepsResult reports whether a result of the rule can outlive its cycle.
+func (a projectRuleAdapter) keepsResult() bool {
+  _, ok := a.inner.(publicrule.ProjectResultReuseRule)
+  return ok && a.declinesTypeChecker && a.readsThroughInputs()
+}
+
 var registeredProjectRules = map[string]projectRuleAdapter{}
 
 // registerBuiltInProjectCompanion attaches a project lifecycle to an existing

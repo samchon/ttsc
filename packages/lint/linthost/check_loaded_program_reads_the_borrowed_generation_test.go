@@ -34,7 +34,7 @@ func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
   fs := osvfs.FS()
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
   var state LoadedProgramCheckState
-  result, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, fs, args)
+  result, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, fs, args, LoadedProgramHistory{})
   if err != nil || len(result.Diagnostics) != 2 || len(result.UnknownRules) != 0 {
     t.Fatalf("borrowed check: result=%+v err=%v", result, err)
   }
@@ -56,7 +56,7 @@ func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
   if _, found := observed.InputObservations[source]; found {
     t.Fatalf("borrowed lint unexpectedly observed compiler source %s", source)
   }
-  repeat, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, fs, args)
+  repeat, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, fs, args, LoadedProgramHistory{})
   if err != nil || len(repeat.Diagnostics) != 2 || !repeat.Observations.Complete || state.engineBuilds != 1 ||
     state.fileCache.hits.Load() == 0 || len(repeat.Observations.InputObservations[config].NativePredicates) == 0 ||
     repeat.Observations.InputObservations[config].NativePredicates[0].Digest != observed.InputObservations[config].NativePredicates[0].Digest {
@@ -67,7 +67,7 @@ func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
     t.Fatalf("load repaired Program: diagnostics=%v err=%v", diagnostics, err)
   }
   defer repaired.close()
-  clean, err := state.CheckLoadedProgram(repaired.tsProgram, repaired.parsed, repaired.checker, fs, args)
+  clean, err := state.CheckLoadedProgram(repaired.tsProgram, repaired.parsed, repaired.checker, fs, args, LoadedProgramHistory{})
   if err != nil || len(clean.Diagnostics) != 0 || state.engineBuilds != 1 {
     t.Fatalf("repaired check: result=%+v engine builds=%d err=%v", clean, state.engineBuilds, err)
   }
@@ -77,13 +77,13 @@ func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
     }
   }
 
-  unavailable, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, fs, args)
+  unavailable, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, fs, args, LoadedProgramHistory{})
   if err == nil || !strings.Contains(err.Error(), "loaded Program has no checker") || len(unavailable.Diagnostics) != 0 {
     t.Fatalf("typed check without lease: result=%+v err=%v", unavailable, err)
   }
 
   seedLintRules(t, root, map[string]string{"no-var": "warn"})
-  syntax, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, fs, args)
+  syntax, err := state.CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, fs, args, LoadedProgramHistory{})
   if err != nil || state.engineBuilds != 2 || len(syntax.Diagnostics) != 1 || syntax.Diagnostics[0].Code() != warning || syntax.Diagnostics[0].IsError() ||
     !syntax.Observations.Complete || len(syntax.Observations.InputObservations[config].NativePredicates) == 0 ||
     syntax.Observations.InputObservations[config].NativePredicates[0].Digest == observed.InputObservations[config].NativePredicates[0].Digest {

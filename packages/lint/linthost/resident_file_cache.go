@@ -44,7 +44,8 @@ func (c *fileASTCache) store(key, value any) {
 // pointer reused across UpdateProgram generations; type-scoped rules depend
 // additionally on the file's transitive TypeScript dependency closure and are
 // reused whenever the file is outside the current generation's affected set.
-// External-state and uncacheable contributor rules always re-run.
+// Rules that read state outside the source keep their findings while everything
+// they recorded reading stands. Uncacheable contributor rules always re-run.
 type cachedFileLint struct {
   resolved            ResolvedRuleConfig
   astCache            *fileASTCache
@@ -55,6 +56,16 @@ type cachedFileLint struct {
   hasTypeRules        bool
   hasUncacheableRules bool
   ignored             bool
+
+  hasObservedRules bool
+  observedFindings []*Finding
+  observedTargets  []*importTarget
+  // observedIndex and observedVersion name the import target index and its
+  // version when the findings were made.
+  observedIndex      *importTargets
+  observedVersion    uint64
+  observedTypesValid bool
+  observedUnwatched  bool
 }
 
 // residentFileLintCache caches per-file pure-AST and type-scoped lint results
@@ -71,6 +82,8 @@ type residentFileLintCache struct {
   entries  map[*shimast.SourceFile]cachedFileLint
   hits     atomic.Int64
   typeHits atomic.Int64
+  // observedRuns counts the files whose observed rules ran.
+  observedRuns atomic.Int64
   misses   atomic.Int64
 }
 
@@ -89,18 +102,32 @@ func (c *residentFileLintCache) prepare(engine *Engine, cwd string) {
 
 // invalidateTypeFindings marks cached type-scoped findings invalid across all
 // entries while keeping pure-AST findings and parsed inline directives warm.
-// Called on a full Program reload where compiler options or ambient topology
-// may have changed even when ParsedFileCache reused unchanged *ast.SourceFiles.
+// Called when the compiler options changed, which can move every type.
 func (c *residentFileLintCache) invalidateTypeFindings() {
+  c.invalidateAffectedTypeFindings(allFilesAffected())
+}
+
+// invalidateAffectedTypeFindings does the same for the files of affected only.
+func (c *residentFileLintCache) invalidateAffectedTypeFindings(affected affectedFileSet) {
   if c == nil {
     return
   }
   c.mu.Lock()
   defer c.mu.Unlock()
+  if !affected.allAffected {
+    for file := range affected.files {
+      if entry, ok := c.entries[file]; ok && (entry.typeFindingsValid || entry.observedTypesValid) {
+        entry.typeFindings = nil
+        entry.typeFindingsValid, entry.observedTypesValid = false, false
+        c.entries[file] = entry
+      }
+    }
+    return
+  }
   for file, entry := range c.entries {
-    if entry.typeFindingsValid {
+    if entry.typeFindingsValid || entry.observedTypesValid {
       entry.typeFindings = nil
-      entry.typeFindingsValid = false
+      entry.typeFindingsValid, entry.observedTypesValid = false, false
       c.entries[file] = entry
     }
   }
@@ -150,6 +177,34 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
     c.entries[file] = entry
   }
   c.mu.Unlock()
+}
+
+// updateObserved keeps the observed rules' part of entry for file.
+func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry cachedFileLint) {
+  if c == nil || file == nil {
+    return
+  }
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  if current, ok := c.entries[file]; ok {
+    current.observedFindings = entry.observedFindings
+    current.observedTargets = entry.observedTargets
+    current.observedIndex, current.observedVersion = entry.observedIndex, entry.observedVersion
+    current.observedTypesValid = entry.observedTypesValid
+    current.observedUnwatched = entry.observedUnwatched
+    c.entries[file] = current
+  }
+}
+
+// collectTargets adds the import targets the cached findings read.
+func (c *residentFileLintCache) collectTargets(live map[*importTarget]struct{}) {
+  c.mu.RLock()
+  defer c.mu.RUnlock()
+  for _, entry := range c.entries {
+    for _, target := range entry.observedTargets {
+      live[target] = struct{}{}
+    }
+  }
 }
 
 // prune drops any cached entry whose *ast.SourceFile is no longer part of the

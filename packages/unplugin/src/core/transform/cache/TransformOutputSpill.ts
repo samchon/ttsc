@@ -15,6 +15,12 @@ import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
  * Delivery reads the selected key's code and map from one indexed byte range.
  * Small generations and failed scratch allocation keep their original bytes.
  *
+ * A result joined from a resident answer of differences keeps the previous
+ * result's lazy reads for its unchanged modules (samchon/ttsc#2162). Each file
+ * therefore counts the results that read from it, and closes when the last of
+ * them is released; a later spill writes only the modules its result holds in
+ * memory.
+ *
  * @evidence contracts/common.md#principled-implementation Only an accepted whole-project result is stored. All entries are written before its payload strings are released. A producer key selects its original text and map together.
  * @evidence contracts/common.md#clear-and-simple-design One file, descriptor and range index belong to the immutable generation. Dev-server and Metro delivery use the same lookup and eviction owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable scratch storage keeps the original in-memory result. A broken range cannot be returned as a successful empty module.
@@ -29,12 +35,84 @@ export namespace TransformOutputSpill {
   const writeFile = promisify(fs.writeFile);
   const live = new Set<Spill>();
   const generations = new WeakMap<ITtscCompilerTransformation, Spill>();
+  /** The file each lazy read installed by {@link retain} reads from. */
+  const readers = new WeakMap<object, Spill>();
+  /** The files a result reads from, own and inherited, each counted once. */
+  const held = new WeakMap<ITtscCompilerTransformation, Set<Spill>>();
+  /** The inherited file of each module a result did not spill itself. */
+  const inherited = new WeakMap<
+    ITtscCompilerTransformation,
+    Map<string, Spill>
+  >();
+  const dropped = new FinalizationRegistry<Set<Spill>>(releaseAll);
+  /** Results whose own file still counts them. */
+  const owning = new WeakSet<ITtscCompilerTransformation>();
 
   interface Spill {
     descriptor: number;
     directory?: string;
     file?: string;
     entries: Map<string, { offset: number; size: number }>;
+    /** Results that read from this file. */
+    holders: number;
+  }
+
+  /**
+   * Count `result` as a reader of every file its lazy reads come from: the
+   * entries a resident join carried over from an earlier result. Idempotent.
+   *
+   * @evidence contracts/common.md#principled-implementation A carried read is recognized by its own function, so only reads this owner installed count.
+   * @evidence contracts/common.md#clear-and-simple-design One pass over the result's modules.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No text is read; a value entry is left to retain.
+   * @evidence contracts/common.md#meaningful-documentation The summary says which files are counted.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No file is touched.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the modules, reading only property descriptors.
+   * @evidence contracts/performance.md#reuse-equivalent-work Carried modules keep their file instead of being written again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each count ends with release or with the result's collection.
+   */
+  export function adopt(result: ITtscCompilerTransformation): void {
+    if (result.type !== "success" || held.has(result)) return;
+    const spills = new Set<Spill>();
+    const modules = new Map<string, Spill>();
+    for (const key of Object.keys(result.typescript)) {
+      const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
+      const spill = get === undefined ? undefined : readers.get(get);
+      if (spill === undefined || !live.has(spill)) continue;
+      modules.set(key, spill);
+      spills.add(spill);
+    }
+    for (const spill of spills) spill.holders += 1;
+    held.set(result, spills);
+    if (modules.size !== 0) inherited.set(result, modules);
+    dropped.register(result, spills, spills);
+  }
+
+  /**
+   * Keep the files `result` reads from open until the returned function runs,
+   * for a holder that will join a later answer to it after its generation is
+   * disposed.
+   *
+   * @evidence contracts/common.md#principled-implementation The pin counts as one more reader of each file.
+   * @evidence contracts/common.md#clear-and-simple-design A returned function ends exactly this pin.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Calling the function twice ends the pin once.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the holder it serves.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No file is touched.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the result's files.
+   * @evidence contracts/performance.md#reuse-equivalent-work The next result inherits the open files.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The holder ends the pin when it lets the result go.
+   */
+  export function pin(result: ITtscCompilerTransformation): () => void {
+    adopt(result);
+    const spills = new Set(held.get(result));
+    const own = generations.get(result);
+    if (own !== undefined && live.has(own)) spills.add(own);
+    for (const spill of spills) spill.holders += 1;
+    let pinned = true;
+    return () => {
+      if (!pinned) return;
+      pinned = false;
+      releaseAll(spills);
+    };
   }
 
   /**
@@ -54,6 +132,7 @@ export namespace TransformOutputSpill {
     ownsGeneration: () => boolean,
   ): Promise<void> {
     const { result } = cached;
+    adopt(result);
     if (
       result.type !== "success" ||
       cached.projectSnapshotComplete !== true ||
@@ -63,7 +142,11 @@ export namespace TransformOutputSpill {
     )
       return;
 
-    const keys = Object.keys(result.typescript);
+    // Modules carried from an earlier result already live in its file.
+    const carried = inherited.get(result);
+    const keys = Object.keys(result.typescript).filter(
+      (key) => carried?.has(key) !== true,
+    );
     let characters = 0;
     for (const key of keys) {
       characters += result.typescript[key]!.length;
@@ -87,6 +170,7 @@ export namespace TransformOutputSpill {
         directory,
         file,
         entries: new Map(),
+        holders: 1,
       };
     } catch {
       if (directory !== undefined) remove(directory);
@@ -122,14 +206,17 @@ export namespace TransformOutputSpill {
     }
     live.add(spill);
     generations.set(result, spill);
+    owning.add(result);
     finalized.register(result, spill, spill);
     // Keep the envelope readable through the public cache. Internal delivery
     // uses the shared reader directly to avoid a second read for the map.
     for (const key of keys) {
+      const code = (): string => read(result, key)!.code;
+      readers.set(code, spill);
       Object.defineProperty(result.typescript, key, {
         configurable: true,
         enumerable: true,
-        get: () => read(result, key)!.code,
+        get: code,
       });
       if (
         result.sourceMaps !== undefined &&
@@ -159,7 +246,7 @@ export namespace TransformOutputSpill {
     result: ITtscCompilerTransformation.ISuccess,
     key: string,
   ): TtscTransformedOutput | undefined {
-    const spill = generations.get(result);
+    const spill = inherited.get(result)?.get(key) ?? generations.get(result);
     if (spill === undefined) return undefined;
     const entry = spill.entries.get(key);
     if (entry === undefined)
@@ -181,20 +268,37 @@ export namespace TransformOutputSpill {
   }
 
   /**
-   * Retire the file even if another reference keeps the envelope alive.
+   * End the result's reads, even if another reference keeps the envelope alive.
+   * Each file it read from closes once no other result or pin reads from it.
    *
-   * @evidence contracts/common.md#principled-implementation The generation stops serving before close and removal are attempted.
+   * @evidence contracts/common.md#principled-implementation A file stops serving only when its last reader is released, before close and removal are attempted.
    * @evidence contracts/common.md#clear-and-simple-design Explicit, finalizer and worker exit cleanup all retire the same live entry.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Closed storage cannot replay an empty answer.
    * @evidence contracts/common.md#meaningful-documentation The comment states ownership independently of reachability.
    * @evidence contracts/portability.md#os-neutral-implementation Closing releases the native descriptor and removes any named fallback file.
-   * @evidence contracts/performance.md#efficient-algorithms Detaches one live entry and clears its range index without reading the file.
-   * @evidence contracts/performance.md#reuse-equivalent-work Repeated release performs no second native close.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the files the result reads from; no file is read.
+   * @evidence contracts/performance.md#reuse-equivalent-work Repeated release ends each count once and performs no second native close.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The finalizer is canceled and the descriptor closed once. Failed native removal keeps no pending job.
    */
   export function release(result: ITtscCompilerTransformation): void {
+    const spills = held.get(result);
+    if (spills !== undefined) {
+      held.delete(result);
+      dropped.unregister(spills);
+      releaseAll(spills);
+    }
+    // The mapping stays: results that inherited this result's reads still
+    // read through it while they hold the file.
     const spill = generations.get(result);
-    if (spill !== undefined) retire(spill);
+    if (spill !== undefined && owning.delete(result)) releaseAll([spill]);
+  }
+
+  /** End one reader of each file, closing a file no reader is left on. */
+  function releaseAll(spills: Iterable<Spill>): void {
+    for (const spill of spills) {
+      spill.holders -= 1;
+      if (spill.holders <= 0) retire(spill);
+    }
   }
 
   let exitHookRegistered = false;

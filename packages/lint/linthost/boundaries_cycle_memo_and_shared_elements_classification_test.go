@@ -4,6 +4,8 @@ import (
   "encoding/json"
   "path/filepath"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // TestBoundariesCycleMemoAndSharedElementsClassification verifies that boundary
@@ -16,7 +18,7 @@ import (
 //     and filesystem spellings of the target share one classification.
 //  3. Verify resident file cache retains resolved config and AST cache and prunes retired files.
 //
-// @evidence contracts/testing.md#behavioral-verification Exercises compileBoundaryElements, resolveBoundaryImportCached with cycleMemo, and Engine.runFileWithCache with residentFileLintCache.
+// @evidence contracts/testing.md#behavioral-verification Exercises compileBoundaryElements, resolveBoundaryImportCached with cycleMemo, and lintPackages with residentFileLintCache.
 // @evidence contracts/testing.md#independent-expectations SHA-256 element identity depends solely on element declarations; filesystem creation between cycles must become visible immediately when cycleMemo resets.
 // @evidence contracts/testing.md#distinguishing-cases Distinguishes identical elements under different policies, altered elements, absent vs newly created target files across cycles, and warm reuse vs pruning.
 // @evidence contracts/testing.md#execution-ownership In-process Go unit test over a temporary directory without launching any external host or subprocess.
@@ -117,20 +119,30 @@ func TestBoundariesCycleMemoAndSharedElementsClassification(t *testing.T) {
   cache := &residentFileLintCache{}
   cache.prepare(engine, root)
 
-  firstFindings := engine.runFileWithCache(sf, nil, nil, nil, root, cache, true, &cycleMemo{})
+  targets := newImportTargets()
+  lint := func(affected affectedFileSet) []*Finding {
+    return lintPackages([]*packageLint{{
+      engine: engine, files: []*shimast.SourceFile{sf}, currentDirectory: root,
+      cache: cache, affected: affected, cycle: &cycleMemo{targets: targets},
+    }}, 1)[0]
+  }
+  firstFindings := lint(allFilesAffected())
   if len(firstFindings) != 1 {
     t.Fatalf("cold run expected 1 boundary finding, got %d", len(firstFindings))
   }
   entry, ok := cache.lookup(sf)
-  if !ok || !entry.hasUncacheableRules || entry.astCache == nil {
-    t.Fatalf("expected cached entry with astCache and uncacheable flag, got ok=%v entry=%+v", ok, entry)
+  if !ok || !entry.hasObservedRules || entry.astCache == nil {
+    t.Fatalf("expected cached entry with astCache and observed flag, got ok=%v entry=%+v", ok, entry)
   }
   if _, cachedDeps := entry.astCache.load(boundaryDepsMemoKey{}); !cachedDeps {
     t.Fatal("expected pure-AST boundary dependencies to be stored on cachedFileLint.astCache")
   }
-  secondFindings := engine.runFileWithCache(sf, nil, nil, nil, root, cache, false, &cycleMemo{})
+  secondFindings := lint(affectedFileSet{})
   if len(secondFindings) != 1 {
     t.Fatalf("warm run expected 1 boundary finding, got %d", len(secondFindings))
+  }
+  if runs := cache.observedRuns.Load(); runs != 1 {
+    t.Fatalf("two runs walked the file %d times for boundary rules, want 1", runs)
   }
   cache.prune(nil)
   if cache.size() != 0 {

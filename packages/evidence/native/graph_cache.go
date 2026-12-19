@@ -6,6 +6,7 @@ import (
   "encoding/json"
   "hash"
   "sort"
+  "sync/atomic"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
@@ -23,19 +24,26 @@ const graphEvalCacheLimit = 64
 // edit, untouched sibling projects — and even the edited project when the edit
 // touched only non-contract implementation text — produce identical inventory
 // semantic hashes and short-circuit full claim materialization and evaluation.
-// Only pure diagnostics (strings and severities) are stored; no AST, Program,
-// or inventory pointer is retained by this cache.
+// A TypeScript reference and a link target also read the Program and the disk
+// through the loader; the entry's proof records those reads and repeats them.
+// Only diagnostics (strings and severities) and that proof are stored, and the
+// proof refers to sources weakly.
 var graphEvaluations = newGraphEvalCache()
 
 type graphEvalCacheEntry struct {
   project     string
   digest      [32]byte
   diagnostics graphDiagnostics
+  proof       *graphEvaluationProof
 }
 
 type graphEvalCache struct {
   lruCache[string, *graphEvalCacheEntry]
+  // evaluations counts the graphs that were evaluated.
+  evaluations atomic.Int64
 }
+
+func (cache *graphEvalCache) count() { cache.evaluations.Add(1) }
 
 func newGraphEvalCache() *graphEvalCache {
   return newGraphEvalCacheWithLimit(graphEvalCacheLimit)
@@ -49,25 +57,25 @@ func newGraphEvalCacheWithLimit(limit int) *graphEvalCache {
   }
 }
 
-func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagnostics, bool) {
+func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagnostics, *graphEvaluationProof, bool) {
   if cache == nil {
-    return nil, false
+    return nil, nil, false
   }
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
   element, exists := cache.entries[project]
   if !exists {
-    return nil, false
+    return nil, nil, false
   }
   entry := element.Value.(*graphEvalCacheEntry)
   if entry.digest != digest {
-    return nil, false
+    return nil, nil, false
   }
   cache.order.MoveToBack(element)
-  return append(graphDiagnostics(nil), entry.diagnostics...), true
+  return append(graphDiagnostics(nil), entry.diagnostics...), entry.proof, true
 }
 
-func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics graphDiagnostics) {
+func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics graphDiagnostics, proof *graphEvaluationProof) {
   if cache == nil {
     return
   }
@@ -78,41 +86,8 @@ func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics 
     project:     project,
     digest:      digest,
     diagnostics: copied,
+    proof:       proof,
   })
-}
-
-// canCacheGraphEvaluation reports whether evaluation depends exclusively on the
-// already materialized inventory maps, without consulting `typeScriptLoader`
-// for disk-loaded packages, rooted TypeScript references, or link targets.
-func canCacheGraphEvaluation(
-  config graphConfig,
-  typescript map[string]*artifactInventory,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-) bool {
-  for _, claim := range config.Claims {
-    for _, reference := range claim.References {
-      if reference.Type == artifactTypeScript {
-        return false
-      }
-    }
-  }
-  for _, inventories := range []map[string]*artifactInventory{typescript, markdown, prisma} {
-    for _, inventory := range inventories {
-      if inventory == nil {
-        continue
-      }
-      for _, declaration := range inventory.Declarations {
-        if declaration == nil {
-          continue
-        }
-        if isFileLinkTarget(declaration.Target) || isInlineLinkTarget(declaration.Target) {
-          return false
-        }
-      }
-    }
-  }
-  return true
 }
 
 func graphEvaluationDigest(

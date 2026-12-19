@@ -29,12 +29,12 @@ export namespace WatchFileSnapshot {
   /**
    * Byte digest, modification stamp and physical file identity.
    *
-   * @evidence contracts/common.md#principled-implementation Content holds modification time and size. Owner holds device and inode. Missing metadata yields three empty fields.
+   * @evidence contracts/common.md#principled-implementation Content holds modification time, change time and size. Owner holds device and inode. Missing metadata yields three empty fields.
    * @evidence contracts/common.md#clear-and-simple-design Separate fields distinguish metadata, bytes and replacement.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts All fields derive from the observed file.
    * @evidence contracts/common.md#meaningful-documentation The stamp documents missing files and the three comparisons.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The value contains strings only.
-   * @evidence contracts/performance.md#efficient-algorithms The stamp stores two integer pairs and one fixed length digest or empty strings.
+   * @evidence contracts/performance.md#efficient-algorithms The stamp stores five integers and one fixed length digest or empty strings.
    * @evidence contracts/performance.md#reuse-equivalent-work The topology retains one stamp per tracked key until removal.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The stamp owns no handle.
    */
@@ -87,13 +87,15 @@ export namespace WatchFileSnapshot {
   /**
    * Metadata, fingerprint, and physical-owner identities for a tracked file.
    *
-   * Modification time and size avoid a read on an ordinary broad scan. A strong
-   * event compares the fingerprint, so a timestamp collision cannot hide an
-   * edit and a metadata-only notification does not create a build. Exact device
-   * and inode values detect replacement even when Windows file IDs exceed the
-   * safe integer range; they also identify a POSIX per-file watcher's owner.
+   * Modification time, change time and size avoid a read on a broad scan. A
+   * rewrite that restores the modification time still moves the change time,
+   * which no ordinary call sets (#2147). A strong event compares the
+   * fingerprint, so a timestamp collision cannot hide an edit and a
+   * metadata-only notification does not create a build. Exact device and inode
+   * values detect replacement even when Windows file IDs exceed the safe
+   * integer range; they also identify a POSIX per-file watcher's owner.
    *
-   * @evidence contracts/common.md#principled-implementation Absent stats clear every field. Numeric separators preserve the two integer pairs exactly.
+   * @evidence contracts/common.md#principled-implementation Absent stats clear every field. Numeric separators preserve each integer exactly.
    * @evidence contracts/common.md#clear-and-simple-design Strong and metadata comparisons consume the same representation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The supplied fingerprint is kept only for a present entry.
    * @evidence contracts/common.md#meaningful-documentation The comment distinguishes strong checks from broad scans.
@@ -109,10 +111,94 @@ export namespace WatchFileSnapshot {
     return stats === undefined
       ? { content: "", fingerprint: "", owner: "" }
       : {
-          content: `${stats.mtimeNs}:${stats.size}`,
+          content: `${stats.mtimeNs}:${stats.ctimeNs}:${stats.size}`,
           fingerprint,
           owner: `${stats.dev}:${stats.ino}`,
         };
+  }
+
+  /**
+   * Whether the metadata of a present file that is equal to `before` proves its
+   * bytes are too. A filesystem that records no change time, such as FAT,
+   * leaves a rewrite with a restored modification time invisible there.
+   *
+   * @evidence contracts/common.md#principled-implementation Equality of time, size and owner counts only where the filesystem reports a change time; a missing file never holds.
+   * @evidence contracts/common.md#clear-and-simple-design Every scan that may miss an event's name asks this one predicate.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unsupported change time falls back to reading bytes instead of trusting the modification time.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the filesystem case that still needs the bytes.
+   * @evidence contracts/portability.md#os-neutral-implementation The observed field decides rather than a platform or filesystem name.
+   * @evidence contracts/performance.md#efficient-algorithms Two short string comparisons and one integer test.
+   * @evidence contracts/performance.md#reuse-equivalent-work A held stamp keeps its digest without another read.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function holds(
+    before: Stamp | undefined,
+    stats: fs.BigIntStats | undefined,
+  ): boolean {
+    if (before === undefined || stats === undefined || stats.ctimeNs <= 0n)
+      return false;
+    const now = stamp(stats, "");
+    return before.content === now.content && before.owner === now.owner;
+  }
+
+  /**
+   * {@link stat} without holding the thread, so a scan of a whole Program leaves
+   * it free to hear watchers (#2147).
+   *
+   * @evidence contracts/common.md#principled-implementation The same metadata and the same answer for an unavailable path as the synchronous lookup.
+   * @evidence contracts/common.md#clear-and-simple-design Callers choose by whether their thread may wait.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No platform or filename changes the lookup.
+   * @evidence contracts/common.md#meaningful-documentation The comment states why a second form exists.
+   * @evidence contracts/portability.md#os-neutral-implementation Node follows native path resolution and returns bigint fields.
+   * @evidence contracts/performance.md#efficient-algorithms One native lookup on Node's thread pool.
+   * @evidence contracts/performance.md#reuse-equivalent-work A metadata probe avoids reading unchanged bytes.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources No descriptor survives the call.
+   */
+  export async function statAsync(
+    location: string,
+  ): Promise<fs.BigIntStats | undefined> {
+    try {
+      return await fs.promises.stat(location, { bigint: true });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * {@link read} without holding the thread while the disk answers.
+   *
+   * @evidence contracts/common.md#principled-implementation One handle binds the metadata and the digest; non-files and failed reads yield an empty digest as the synchronous read does.
+   * @evidence contracts/common.md#clear-and-simple-design The result has the synchronous read's shape, so one stamp serves both.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The digest covers the bytes the handle returned.
+   * @evidence contracts/common.md#meaningful-documentation The comment states how it differs from the synchronous read.
+   * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path; a rejected directory open still receives a metadata probe.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the file's bytes plus at most one fallback stat.
+   * @evidence contracts/performance.md#reuse-equivalent-work Callers read only files whose metadata moved.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The handle closes in finally; one file's bytes are held while they are hashed.
+   */
+  export async function readAsync(location: string): Promise<{
+    fingerprint: string;
+    stats: fs.BigIntStats | undefined;
+  }> {
+    try {
+      const handle = await fs.promises.open(location, "r");
+      try {
+        const stats = await handle.stat({ bigint: true });
+        if (!stats.isFile()) return { fingerprint: "", stats };
+        return {
+          fingerprint: crypto
+            .createHash("sha256")
+            .update(await handle.readFile())
+            .digest("hex"),
+          stats,
+        };
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      if (vanished(error)) return { fingerprint: "", stats: undefined };
+      return { fingerprint: "", stats: await statAsync(location) };
+    }
   }
 
   /**

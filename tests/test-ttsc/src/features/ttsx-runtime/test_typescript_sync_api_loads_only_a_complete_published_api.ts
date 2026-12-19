@@ -4,7 +4,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { TypeScriptSyncApi } from "../../../../../packages/ttsc/src/launcher/internal/TypeScriptSyncApi";
-import { CompilerTarget } from "../../../../../packages/ttsc/src/plugin/internal/source/CompilerTarget";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -94,7 +93,7 @@ export function test_typescript_sync_api_loads_only_a_complete_published_api(): 
   };
   assert.equal(
     TypeScriptSyncApi.load(workspace) !== undefined,
-    CompilerTarget.lineOf(version).line !== "7.0",
+    true,
     `workspace TypeScript ${version}`,
   );
 }

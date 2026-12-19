@@ -88,6 +88,11 @@ export namespace TestMetroRuntime {
     return import(runtimeUrl("core/fingerprint"));
   }
 
+  /** Load the worker transformer wrapper (`transform`, `getCacheKey`). */
+  export async function loadWorker(): Promise<any> {
+    return import(runtimeUrl("worker"));
+  }
+
   // The transformer keeps module-level singletons (resolved options + transform
   // cache), exactly as Metro loads it once per worker. To exercise distinct
   // option sets across cases, each load is cache-busted with a unique query so

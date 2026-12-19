@@ -179,6 +179,6 @@ const resolveGraphBinary = (): string => {
       ),
     ),
     "bin",
-    process.platform === "win32" ? "ttscgraph.exe" : "ttscgraph",
+    process.platform === "win32" ? "ttscgraph-7.1.exe" : "ttscgraph-7.1",
   );
 };

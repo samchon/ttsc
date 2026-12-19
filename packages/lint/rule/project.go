@@ -483,8 +483,88 @@ type ProjectContext struct {
   // Options carries the raw resolved payload; decode it into contributor-owned values.
   Options json.RawMessage
 
+  // PhysicalSource returns the link-free path of one of Sources by its file name,
+  // without touching the filesystem. It is nil when the host resolved none, and
+  // reports false for a name that is no source.
+  PhysicalSource func(fileName string) (string, bool)
+
   reporter    ProjectReporter
   stateSetter projectStateSetter
+}
+
+// ProjectSource names one source a ProjectContext held.
+//
+// @evidence contracts/common.md#principled-implementation Both spellings travel together, so a rule matches a path the way its Check did.
+// @evidence contracts/common.md#clear-and-simple-design Two strings name a source without its AST.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The physical path is the one Check could ask for, not a later resolution.
+// @evidence contracts/common.md#meaningful-documentation The comment and the members state the two spellings.
+// @evidence contracts/portability.md#os-neutral-implementation FileName keeps the compiler's spelling and PhysicalName the native one.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type declares data and performs no work.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The type declares data and shares no computation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type declares data; its holder owns the lifetime.
+type ProjectSource struct {
+  // FileName is the source's name in the Program.
+  FileName string
+
+  // PhysicalName is the path without links, native and absolute.
+  PhysicalName string
+}
+
+// ProjectSourceChanges lists how ProjectContext.Sources moved since a result.
+//
+// @evidence contracts/common.md#principled-implementation Parsed source identity decides the lists; a source that kept its text keeps its identity.
+// @evidence contracts/common.md#clear-and-simple-design Three lists separate an edit from a membership change.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No list is guessed: without a known previous set the host runs Check.
+// @evidence contracts/common.md#meaningful-documentation Every member states what it holds.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation ProjectSource owns the spelling of the listed names.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type declares data and performs no work.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The type declares data and shares no computation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The lists last for one call.
+type ProjectSourceChanges struct {
+  // Replaced holds the sources that were parsed again.
+  Replaced []ProjectSource
+
+  // Entered holds the sources that are new.
+  Entered []ProjectSource
+
+  // Left holds the sources that are gone.
+  Left []ProjectSource
+}
+
+// ProjectResultReuseRule is a ProjectRule whose result a resident host may keep
+// while its inputs stand. The host then skips Check and reports the findings of
+// the previous Check again.
+//
+// Implementing it promises that Check depends on nothing but its severity, its
+// options, its project's identity without LifecycleID, the reads it made through
+// ProjectContext.Inputs and the sources ReuseProjectState answers for. The host
+// confirms all but the last. A rule that uses the checker cannot promise this.
+//
+// @evidence contracts/common.md#principled-implementation The host compares what it can observe, and the rule answers for the sources it selected, which only it knows.
+// @evidence contracts/common.md#clear-and-simple-design One optional method extends ProjectRule; other rules keep running in every cycle.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The marker is no proof: the host repeats the recorded reads before it keeps a result.
+// @evidence contracts/common.md#meaningful-documentation Native prose lists every dependency the promise covers and who confirms it.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The interface performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The interface declares no algorithm.
+// @evidence contracts/performance.md#reuse-equivalent-work A result stands exactly while none of its inputs moved.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The host keeps one result per rule and project.
+type ProjectResultReuseRule interface {
+  ProjectRule
+
+  // ReuseProjectState reports whether the result that published state still
+  // describes the project after changes, and returns the state of the new cycle.
+  // State that file rules wrote to must start afresh. Every list is empty when no
+  // source moved.
+  //
+  // @evidence contracts/common.md#principled-implementation The rule sees the moved sources and the state of the Check that selected its population.
+  // @evidence contracts/common.md#clear-and-simple-design One answer carries both the decision and the next state.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts False is always allowed and only repeats the Check.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the state a rule must not hand on.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The method is a signature without a native operation.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The implementation owns its work, which the moved sources should bound.
+  // @evidence contracts/performance.md#reuse-equivalent-work True lets the host skip Check.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The host owns the returned state for one cycle and the previous one until then.
+  ReuseProjectState(state any, changes ProjectSourceChanges) (next any, ok bool)
 }
 
 type projectStateSetter interface {

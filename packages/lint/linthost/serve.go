@@ -85,6 +85,7 @@ func (c *residentProgramCache) acquire(
   if prog, ok := c.entries[key]; ok {
     // Drop the prior verb's project-cycle memo so this verb's engine re-runs.
     prog.projectCycle = nil
+    prog.identity.LifecycleID = nextLifecycleID()
     return prog, nil, noopClose, nil
   }
   if !needsChecker {
@@ -95,16 +96,17 @@ func (c *residentProgramCache) acquire(
     // doubling the memory the resident cache exists to bound.
     if prog, ok := c.entries[residentProgramKey(opts, true)]; ok {
       prog.projectCycle = nil
+      prog.identity.LifecycleID = nextLifecycleID()
       return prog, nil, noopClose, nil
     }
   }
-  prog, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
+  prog, diags, err := loadProgram(opts.cwd, opts.tsconfig, applyEditorLoadOptions(loadProgramOptions{
     arguments:          arguments,
     forceNoEmit:        true,
     needsRuleChecker:   needsChecker,
     projectIdentity:    opts.projectIdentity,
     semanticConfigPath: opts.semanticConfigPath,
-  })
+  }))
   if err != nil {
     return nil, nil, noopClose, err
   }
@@ -211,6 +213,21 @@ type serveLSPRequest struct {
   // Unknown external files invalidate fresh rule state but not the TypeScript
   // Program; a path that is also a source file still updates incrementally.
   External []string `json:"external,omitempty"`
+  // Command, ArgumentsJSON, Content and HasContent carry lsp-execute-command.
+  // Content is the unsaved document. HasContent distinguishes an empty buffer
+  // from a command that should read the file.
+  Command        string         `json:"command,omitempty"`
+  ArgumentsJSON  string         `json:"argumentsJson,omitempty"`
+  Content        string         `json:"content,omitempty"`
+  HasContent     bool           `json:"hasContent,omitempty"`
+  Overlays       []serveOverlay `json:"overlays,omitempty"`
+}
+
+// serveOverlay is one dirty editor buffer. The daemon keeps it on the resident
+// overlay until a later request omits that URI.
+type serveOverlay struct {
+  URI  string `json:"uri"`
+  Text string `json:"text"`
 }
 
 // serveLSPResponse is the reply to one request: the verb's JSON result verbatim
@@ -231,9 +248,10 @@ type serveLSPResponse struct {
 // warm Program, as do lsp-project-diagnostics and graph-nodes; project-inputs
 // builds no Program and reuses only the rule memo; lsp-command-ids and
 // lsp-code-action-kinds answer their static lists; an invalidate control drops
-// the Program. lsp-execute-command is deliberately left
-// to the spawn-per-verb path — it is user-initiated and its temp-workspace fix
-// cascade does not fit the resident cache.
+// the Program. lsp-execute-command borrows that Program through an overlay
+// when every rule declares a cache scope, and still copies a temporary
+// project when a rule does not, because that rule can read the document
+// from disk.
 //
 // in and out are explicit so the loop is testable; dispatch wires them to
 // os.Stdin and os.Stdout.
@@ -272,10 +290,12 @@ func runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
   }
   residentPrograms = newResidentProgramCache()
   residentRules = &residentRuleCache{}
+  beginEditorLint()
   defer func() {
     residentPrograms.invalidate()
     residentPrograms = nil
     residentRules = nil
+    endEditorLint()
   }()
   encoder := json.NewEncoder(out)
   // ReadString imposes no line-length limit: a request is small, but keeping the
@@ -325,6 +345,11 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // remove.
     residentPrograms.invalidate()
   }
+  if editorLint != nil {
+    // Drop buffers the editor no longer marks dirty before a disk update, so
+    // the update reads the saved text rather than the buffer it replaced.
+    editorLint.syncOverlays(req.Overlays)
+  }
   if len(req.Changed) > 0 {
     paths := make([]string, 0, len(req.Changed))
     external := make(map[string]struct{}, len(req.External))
@@ -372,6 +397,16 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     return encodeServeResult(encoder, lspCommandIDs(), 0)
   case "lsp-code-action-kinds":
     return encodeServeResult(encoder, lspCodeActionKinds(), 0)
+  case "lsp-execute-command":
+    opts.command = req.Command
+    opts.argumentsJSON = req.ArgumentsJSON
+    opts.contentStdin = req.HasContent
+    if req.HasContent {
+      content := req.Content
+      opts.inlineContent = &content
+    }
+    result, code := executeLSPCommand(&opts, nil)
+    return encodeServeResult(encoder, result, code)
   case "":
     // A bare invalidate carries no verb; acknowledge it.
     return encoder.Encode(serveLSPResponse{Code: 0})

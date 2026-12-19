@@ -10,7 +10,9 @@ import { listCompilerEntries } from "../input/listCompilerEntries";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
+import { readProjectConfig } from "../project/readProjectConfig";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
+import { CompilerRootNames } from "./CompilerRootNames";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
@@ -348,18 +350,32 @@ export namespace RuntimeInputProof {
           if (observed.realpath !== undefined) {
             if (!observed.realpath.ok) {
               if (kind !== "missing") return file;
+            } else if (kind === "missing") {
+              // The compiler's filesystem answers a path it cannot resolve
+              // with the requested spelling, so a missing path still holds
+              // when it was answered that way.
+              if (path.resolve(observed.realpath.path) !== path.resolve(file))
+                return file;
             } else if (
-              kind === "missing" ||
-              (((row?.[1] ?? null) !== observed.realpath.path ||
+              ((row?.[1] ?? null) !== observed.realpath.path ||
                 (process.platform !== "win32" &&
                   observed.realpath.path.includes("\ufffd"))) &&
-                physical(file) !== observed.realpath.path)
+              physical(file) !== observed.realpath.path
             )
               return file;
           }
           if (
             observed.accessibleEntries !== undefined &&
-            !entriesHold(file, observed.accessibleEntries)
+            !entriesHold(
+              file,
+              observed.accessibleEntries,
+              observed.rootExtensions,
+            )
+          )
+            return file;
+          if (
+            observed.sourceRoot !== undefined &&
+            currentSourceRoot(file) !== observed.sourceRoot
           )
             return file;
         }
@@ -401,11 +417,15 @@ export namespace RuntimeInputProof {
   function entriesHold(
     file: string,
     recorded: { directories: string[]; files: string[] },
+    extensions: readonly string[] | undefined,
   ): boolean {
     const current = listCompilerEntries(file) ?? { directories: [], files: [] };
     return (
       stringListsEqual(current.directories, recorded.directories) &&
-      stringListsEqual(current.files, recorded.files)
+      stringListsEqual(
+        CompilerRootNames.select(current.files, extensions),
+        recorded.files,
+      )
     );
   }
 
@@ -483,9 +503,29 @@ export namespace RuntimeInputProof {
         return false;
     }
     return (
-      observed.accessibleEntries === undefined ||
-      entriesHold(file, observed.accessibleEntries)
+      (observed.accessibleEntries === undefined ||
+        entriesHold(
+          file,
+          observed.accessibleEntries,
+          observed.rootExtensions,
+        )) &&
+      (observed.sourceRoot === undefined ||
+        currentSourceRoot(file) === observed.sourceRoot)
     );
+  }
+
+  /** The derived source root of `file`, using the config chain it extends. */
+  function currentSourceRoot(file: string): string | undefined {
+    try {
+      return CompilerRootNames.sourceRoot(
+        readProjectConfig({
+          cwd: path.dirname(file),
+          tsconfig: file,
+        }).configPaths,
+      );
+    } catch {
+      return undefined;
+    }
   }
 
   const nativeView = {

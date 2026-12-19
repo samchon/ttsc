@@ -3,6 +3,7 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "slices"
   "sort"
   "sync"
 
@@ -178,16 +179,22 @@ func (e *Engine) evaluateProject(
   identity publicrule.ProjectIdentity,
   files []*shimast.SourceFile,
   checker *shimchecker.Checker,
-  readers ...publicrule.ProjectInputReader,
 ) *projectCycle {
+  return e.evaluateProjectCycle(&projectEvaluation{identity: identity, files: files, checker: checker})
+}
+
+// evaluateProjectCycle runs every active project rule once, or takes over the
+// result of its previous run while all inputs of that run stand.
+func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCycle {
   results := &projectCycleResults{byName: map[string]projectCycleResult{}}
   cycle := &projectCycle{results: results}
   names := allProjectRuleNames()
   if len(names) == 0 {
     return cycle
   }
-  var sources []*shimast.SourceFile
-  sourcesResolved := false
+  if evaluation.results != nil {
+    evaluation.results.prepare(e)
+  }
   for _, name := range names {
     setting := e.projectSettings[name]
     if !setting.Declared {
@@ -202,60 +209,97 @@ func (e *Engine) evaluateProject(
     if !exists {
       continue
     }
-    if !sourcesResolved {
-      sources = e.projectSources(files)
-      sourcesResolved = true
+    if standing, ok := evaluation.standing[name]; ok {
+      results.byName[name] = standing
+      continue
     }
+    if standing, ok := e.standingProjectResult(adapter, setting, evaluation); ok {
+      results.byName[name] = standing
+      continue
+    }
+    sources, linked := evaluation.sources(e)
     // A rule that declared it needs no checker is handed none, matching the
     // TypeAwareRule contract that the host is free to leave it nil. Passing one
     // anyway would let such a rule read the checker and keep working while its
     // own declaration says it does not — until the day the engine acts on that
     // declaration and the rule faults far from the marker that caused it.
-    ruleChecker := checker
+    ruleChecker := evaluation.checker
     if adapter.declinesTypeChecker {
       ruleChecker = nil
     }
     reporter := &projectReporter{active: true, severity: publicrule.Severity(setting.Severity)}
     context := publicrule.NewProjectContext(
-      identity,
+      evaluation.identity,
       sources,
       ruleChecker,
       publicrule.Severity(setting.Severity),
       setting.Options,
       reporter,
     )
-    if len(readers) != 0 {
-      context.Inputs = readers[0]
-      support, supported := adapter.inner.(publicrule.ProjectInputObservationRule)
-      if !supported || !support.UsesProjectInputReader() {
+    if evaluation.physical != nil {
+      context.PhysicalSource = physicalSources(sources, linked)
+    }
+    if evaluation.reader != nil {
+      context.Inputs = evaluation.reader
+      if !adapter.readsThroughInputs() {
         context.Inputs.Unavailable()
       }
     }
-    runProjectRuleCheck(adapter, context, reporter)
+    var kept *projectResult
+    if evaluation.results != nil && adapter.keepsResult() {
+      kept = evaluation.results.begin(evaluation, context, linked)
+    }
+    completed := runProjectRuleCheck(adapter, context, reporter)
+    if kept != nil {
+      evaluation.results.store(name, kept, completed, setting, evaluation, reporter)
+    }
     results.byName[name] = projectCycleResult{
       severity: setting.Severity,
       reporter: reporter,
-      identity: identity,
+      identity: evaluation.identity,
       options:  setting.Options,
     }
   }
   return cycle
 }
 
+// projectSourceSelection is the last answer of Engine.projectSources.
+type projectSourceSelection struct {
+  files   []*shimast.SourceFile
+  sources []*shimast.SourceFile
+  // ignored answers per file name; a name keeps its answer while the Engine lives.
+  ignored map[string]bool
+  // matched counts the names matched against the ignore patterns.
+  matched int
+}
+
 // projectSources applies only project-wide ignores to the source set exposed
 // to project rules. File-scoped ignores merely refine their containing entry,
-// while ResolveRules marks a source Ignored only for a global ignore entry.
-func (e *Engine) projectSources(files []*shimast.SourceFile) []*shimast.SourceFile {
+// so no other entry is matched. The selection stands for an unchanged file
+// list, and a new list matches only names the previous one did not hold.
+func (e *Engine) projectSources(files []*shimast.SourceFile, memo *cycleMemo) []*shimast.SourceFile {
+  selection := &e.projectSelection
+  if selection.ignored != nil && slices.Equal(selection.files, files) {
+    return selection.sources
+  }
+  ignored := make(map[string]bool, len(files))
   sources := make([]*shimast.SourceFile, 0, len(files))
   for _, file := range files {
     if file == nil {
       continue
     }
-    if e != nil && e.config != nil && e.config.ResolveRules(string(file.FileName())).Ignored {
-      continue
+    name := string(file.FileName())
+    skip, known := selection.ignored[name]
+    if !known {
+      selection.matched++
+      skip = globallyIgnored(e.config, name, memo)
     }
-    sources = append(sources, file)
+    ignored[name] = skip
+    if !skip {
+      sources = append(sources, file)
+    }
   }
+  selection.files, selection.sources, selection.ignored = slices.Clone(files), sources, ignored
   return sources
 }
 
@@ -263,9 +307,10 @@ func runProjectRuleCheck(
   adapter projectRuleAdapter,
   context *publicrule.ProjectContext,
   reporter *projectReporter,
-) {
+) (completed bool) {
   defer func() {
     if recovered := recover(); recovered != nil {
+      completed = false
       reporter.Report(fmt.Sprintf(
         "Project rule %q panicked while checking this Program: %v. Report this to the rule's author.",
         adapter.name,
@@ -274,4 +319,5 @@ func runProjectRuleCheck(
     }
   }()
   adapter.inner.Check(context)
+  return true
 }

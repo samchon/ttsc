@@ -202,6 +202,7 @@ export class WorkspaceProjectWatch {
           } catch (error) {
             if (this.closed) return;
             unit.dirty = true;
+            unit.pending.lose();
             unit.pending.push(undefined, true);
             this.callbacks.onError(config, error);
           }
@@ -239,6 +240,7 @@ export class WorkspaceProjectWatch {
         // edits (including config edits) may have landed while unwatched, so
         // an empty resident delta must not reuse a stale Program.
         unit.dirty = true;
+        unit.pending.lose();
         unit.pending.push(undefined, true);
         this.callbacks.onError(config, error);
       }
@@ -446,6 +448,7 @@ export class WorkspaceProjectWatch {
       unit.listed = true;
       return "watched";
     } catch (error) {
+      unit.pending.lose();
       if (!this.closed) this.callbacks.onError(config, error);
       return "refused";
     }
@@ -667,11 +670,18 @@ export class WorkspaceProjectWatch {
 
   private topologyCallbacks(unit: Unit): WatchTopologyWorkerProtocol.Callbacks {
     return {
-      onError: (location, error) => this.callbacks.onError(location, error),
+      onError: (location, error) => {
+        unit.pending.lose();
+        this.callbacks.onError(location, error);
+      },
       onFailure: (error) => this.callbacks.onFailure(error),
       onInputChange: (change) => this.changed(unit, change, false),
-      onProjectInputWatchUnavailable: (roots) =>
-        this.callbacks.onProjectInputWatchUnavailable?.(roots),
+      onMembershipCandidates: async (paths) =>
+        (await unit.session?.membership?.(paths)) ?? "unknown",
+      onProjectInputWatchUnavailable: (roots) => {
+        unit.pending.lose();
+        this.callbacks.onProjectInputWatchUnavailable?.(roots);
+      },
       onTopologyChange: () => this.changed(unit, undefined, true),
     };
   }
@@ -816,7 +826,7 @@ export namespace WorkspaceProjectWatch {
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work One session is retained per delegated project.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources `settle` and `close` close created sessions.
      */
-    createSession?(): Pick<ResidentCheckWatchSession, "close" | "run">;
+    createSession?(): WorkspaceSession;
     /**
      * Create one delegated project's watch.
      *
@@ -859,6 +869,10 @@ function sameStringList(
   );
 }
 
+/** What a delegated project uses of its session; not every one is resident. */
+type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
+  Partial<Pick<ResidentCheckWatchSession, "membership">>;
+
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {
   projectInputs?: ITtscProjectInputSnapshot;
@@ -892,6 +906,6 @@ interface Unit {
   };
   result?: TtscBuildResult;
   revision?: number;
-  session?: Pick<ResidentCheckWatchSession, "close" | "run">;
+  session?: WorkspaceSession;
   topology?: ReturnType<WorkspaceProjectWatch.Operations["createTopology"]>;
 }

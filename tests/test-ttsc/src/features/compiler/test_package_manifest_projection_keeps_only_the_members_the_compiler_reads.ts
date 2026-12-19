@@ -27,7 +27,7 @@ import { packageManifestProjection } from "../../../../../packages/ttsc/src/inte
  * @evidence contracts/testing.md#execution-ownership A pure source unit with no filesystem, compiler or process.
  */
 export function test_package_manifest_projection_keeps_only_the_members_the_compiler_reads(): void {
-  const project = (text: string | Buffer, line: "7.0" | "7.1" = "7.0") =>
+  const project = (text: string | Buffer, line: "7.1" = "7.1") =>
     packageManifestProjection(
       typeof text === "string" ? Buffer.from(text, "utf8") : text,
       line,
@@ -66,21 +66,10 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
       JSON.stringify(base, null, 2).replace(/,\n/g, " ,\n\n\t"),
     ],
     ["byte-order mark", "﻿" + JSON.stringify(base, null, 2)],
-    // Only 7.1 reads a content mapper from it.
-    [
-      "typescript edited under 7.0",
-      JSON.stringify(
-        { ...base, typescript: { contentMapper: "./mapper.js" } },
-        null,
-        2,
-      ),
-    ],
   ] as const)
     assert.equal(project(text), original, label);
 
-  // The same members under 7.1, where `typescript` is read.
-  const newer = project(JSON.stringify(base, null, 2), "7.1");
-  assert.ok(newer !== undefined && newer !== original, "lines differ");
+  assert.match(original, /^7\.1:/);
   assert.equal(
     project(JSON.stringify({ ...base, scripts: { build: "ttsc" } }), "7.1"),
     project(JSON.stringify(base), "7.1"),

@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
@@ -80,18 +82,37 @@ export namespace runBuild {
       prepared.result === undefined
         ? RuntimeBuildInputs.create(prepared.buildOptions, execution)
         : undefined;
-    const build = () => {
+    const build = (incremental?: {
+      checkDir?: string;
+      incrementalEmit?: boolean;
+      seedEmit?: () =>
+        | import("./RuntimeIncrementalState").RuntimeIncrementalState.EmitSeed
+        | undefined;
+      seedCheckOnly?: () => boolean;
+    }) => {
       // A producer that reports no input observations traces its resolution,
       // in the emitting run itself or just before it, so the replay after it
       // can prove nothing moved since it read its inputs.
       const onResolutionTrace = proof?.beforeBuild?.();
+      const effectiveBuildOptions: RunBuildOptions = {
+        ...prepared.buildOptions,
+        ...(onResolutionTrace === undefined ? {} : { onResolutionTrace }),
+        ...(incremental?.checkDir === undefined
+          ? {}
+          : { runtimeIncrementalCheckDir: incremental.checkDir }),
+        ...(incremental?.incrementalEmit === true
+          ? {
+              runtimeIncrementalEmit: true,
+              runtimeIncrementalSeedEmit: incremental.seedEmit,
+              runtimeIncrementalSeedCheckOnly: incremental.seedCheckOnly,
+            }
+          : {}),
+      };
       return BuildExecution.runPreparedBuild(
         options,
         timing,
         execution,
-        onResolutionTrace === undefined
-          ? prepared.buildOptions
-          : { ...prepared.buildOptions, onResolutionTrace },
+        effectiveBuildOptions,
       );
     };
     const result =
@@ -105,6 +126,11 @@ export namespace runBuild {
             emitDir: options.isolateOutputsTo!,
             bundle: options.bundleRuntimeOutputs,
             project: execution.tsconfig,
+            projectRoot: execution.projectRoot,
+            additionalProjectRoots: [path.dirname(execution.tsconfig)],
+            incremental:
+              options.forceEmitProvenance === true &&
+              options.isolateOutputsTo !== undefined,
             ...proof,
             // The observations a record needs are completed when it is
             // published, which a launcher defers until its program runs.

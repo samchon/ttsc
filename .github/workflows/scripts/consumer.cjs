@@ -26,6 +26,8 @@ const workspaceFile = path.join(consumer, "pnpm-workspace.yaml");
 const workspace = YAML.parse(fs.readFileSync(workspaceFile, "utf8"));
 workspace.overrides = {
   ...workspace.overrides,
+  // Test the packed compiler with the same TypeScript version as its build.
+  typescript: require(path.join(producerRoot, "node_modules/typescript/package.json")).version,
   ...Object.fromEntries(
     Object.entries(artifacts).map(([name, file]) => [name, `file:${relative(file)}`]),
   ),

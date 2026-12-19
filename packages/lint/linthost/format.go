@@ -10,6 +10,8 @@ import (
   "sort"
   "strings"
   "sync"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 )
 
 // maxFormatPasses bounds the format cascade for the same reason
@@ -30,7 +32,7 @@ const maxFormatPasses = 10
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nonconvergence returns a visible failure; default formatting is a documented command policy rather than a test-dependent activation.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes format-only edits, omission of the final diagnostic pass and visible command failures; cascade comments explain failure at the pass bound.
 // @evidence contracts/portability.md#os-neutral-implementation RunFormat delegates native cwd/config/project loading and writable source paths to the shared compiler and fix helpers; default format policy can additionally read native editor settings. Source writes use filepath-resolved names and os.WriteFile, not shell interpolation or guessed case policy. Selected finding groups are atomic within edit selection, not transactional filesystem writes.
-// @evidence contracts/performance.md#efficient-algorithms Config/default format policy and one Engine are prepared once. At most ten write-scoped cycles select format findings and apply grouped edits; each subsequent pass reloads its Program from disk. Only the last two passes hash written bytes and sort accepted rule names per changed path. Builtin-only formatting leaves unrelated lint callbacks and their checker demands out of execution. A custom formatter retains the configured project and file checks because it can consume their project results. Total work still includes Program creation, source visits, edit/path sorting and rewritten bytes for each pass. The pass cap imposes no project-byte or evaluator-time bound.
+// @evidence contracts/performance.md#efficient-algorithms Config/default format policy and one Engine are prepared once. At most ten write-scoped cycles select format findings and apply grouped edits; each subsequent pass updates that Program from the files the pass wrote and reparses only those files. A path that is not a source file reloads the Program. Only the last two passes hash written bytes and sort accepted rule names per changed path. Builtin-only formatting leaves unrelated lint callbacks and their checker demands out of execution. A custom formatter retains the configured project and file checks because it can consume their project results. Total work still includes Program creation, source visits, edit/path sorting and rewritten bytes for each pass. The pass cap imposes no project-byte or evaluator-time bound.
 // @evidence contracts/performance.md#reuse-equivalent-work One resolved format policy and Engine serve the cascade, with Programs refreshed after modifying passes to avoid stale source positions. The configured/default options remain the invocation's policy snapshot; config evaluation and resolver metadata have their own validity premises. No cross-command sharing of effectful source writes is inferred from matching options.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Program reloads close the previous standalone checker and the deferred final close drops the current checker on normal/error returns after acquisition. Two late passes retain at most two digests and a sorted rule list per changed path per pass. Ordinary Program/finding/edit/output references become reclaimable when no longer held; Engine/resolver state lasts for the invocation and shared cache/registry state has separate owners. No source-byte cap, caller cancellation deadline or rollback of earlier file writes is established here.
 func RunFormat(args []string) int {
@@ -79,7 +81,8 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
   engine.SetCurrentDirectory(opts.cwd)
   needsRuleChecker := engine.needsStandalone
 
-  prog, code := loadFixProgram(opts, needsRuleChecker, stderr)
+  parsedFiles := shimcompiler.NewParsedFileCache()
+  prog, code := loadFixProgram(opts, needsRuleChecker, stderr, parsedFiles)
   if code != 0 {
     return code
   }
@@ -90,6 +93,7 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
   }()
 
   totalFixes := 0
+  state := &LoadedProgramCheckState{}
   var previous map[string]formatWrite
   for pass := 1; pass <= maxFormatPasses; pass++ {
     // A repeated file alone cannot terminate the cascade because a
@@ -98,8 +102,10 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
     if pass >= maxFormatPasses-1 {
       writes = make(map[string]formatWrite)
     }
+    state.prepareLintCycle(prog, engine, nil)
     findings := filterFormatFindings(prog.runWriteScopedCycle(engine))
-    fixed, err := applyFindingFixesWithTrace(opts.cwd, findings, writes)
+    state.finishLintCycle(prog)
+    fixed, written, err := applyFindingFixesWithTrace(opts.cwd, findings, writes)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
@@ -124,9 +130,15 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
     }
     previous = writes
     totalFixes += fixed
-    prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr)
-    if code != 0 {
-      return code
+    state.followChanges(true, written)
+    if _, refreshed := refreshCascadeProgram(prog, written); !refreshed {
+      prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr, parsedFiles)
+      if code != 0 {
+        return code
+      }
+      state.clearResidentLintState()
+      state.fileCache.clear()
+      state.projectResults.clear()
     }
   }
 

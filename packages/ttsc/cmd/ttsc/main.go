@@ -10,6 +10,8 @@ import (
   "os"
   "runtime"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // These are overridden via `-ldflags "-X main.version=... -X main.commit=..."`
@@ -22,6 +24,7 @@ var (
 
 // stdout / stderr are package-level to keep the CLI testable.
 var (
+  stdin  io.Reader = os.Stdin
   stdout io.Writer = os.Stdout
   stderr io.Writer = os.Stderr
   getwd            = os.Getwd
@@ -55,6 +58,7 @@ const (
   commandVersion
   commandAPICompile
   commandAPITransform
+  commandTransformServe
 )
 
 // run consumes the real command preparation and dispatches its selected
@@ -79,6 +83,8 @@ func run(args []string) int {
     return 0
   case commandAPICompile:
     return runAPICompile(values)
+  case commandTransformServe:
+    return utility.RunSourceTransformServe(stdin, stdout, stderr, values, writeTransformedProgramResponse)
   case commandAPITransform:
     return runAPITransform(values)
   default:
@@ -114,6 +120,8 @@ func prepareCommandInvocation(args []string) (cliCommandKind, []string, int) {
     return commandBuild, args[1:], 0
   case "api-compile":
     return commandAPICompile, args[1:], 0
+  case "transform-serve":
+    return commandTransformServe, args[1:], 0
   case "api-transform":
     return commandAPITransform, args[1:], 0
   case "check":

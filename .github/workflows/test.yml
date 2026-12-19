@@ -48,7 +48,7 @@ jobs:
           TTSC_CI_PLATFORM: ${{ matrix.platform }}
         run: |
           if ($env:TTSC_CI_PLATFORM -eq 'win32-x64') {
-            pnpm run build --host-graph
+            pnpm run build
             exit $LASTEXITCODE
           }
           pnpm --filter @ttsc/lint run build
@@ -58,23 +58,13 @@ jobs:
           pnpm --filter ttsc run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter "@ttsc/$env:TTSC_CI_PLATFORM" run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter @ttsc/graph run build
           exit $LASTEXITCODE
       - name: Run pnpm run test:go
         id: go-tests
         env:
           # Go's event stream feeds the receipt gate; the console stays plain.
-          TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.0.jsonl
-        run: pnpm run test:go
-      # The same first-party Go modules against the TypeScript 7.1 compiler
-      # target, independent of the 7.0 verdict.
-      - name: Run pnpm run test:go:7.1
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
-        env:
-          # Go's event stream feeds the receipt gate; the console stays plain.
           TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
-        run: pnpm run test:go:7.1
+        run: pnpm run test:go
       # Distinct Programs emitting at once must share no unsynchronized driver
       # state. The race detector needs cgo, which the Linux runner provides.
       - run: pnpm run test:go:race
@@ -112,7 +102,6 @@ jobs:
         with:
           name: unit-observations-${{ matrix.platform }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/go-7.0.jsonl
             ${{ runner.temp }}/go-7.1.jsonl
             ${{ runner.temp }}/test-unit-traces/**/*.jsonl
             ${{ runner.temp }}/test-unit-traces/**/*.jsonl.integrity
@@ -186,7 +175,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
           "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
-      - run: pnpm run build --host-graph
+      - run: pnpm run build
         shell: pwsh
       - name: Run compatibility boundaries
         id: compatibility

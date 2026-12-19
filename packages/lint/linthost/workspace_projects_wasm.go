@@ -16,15 +16,18 @@ func discoverWorkspaceProjects(string, *consultedWorkspaceInputs, *pnpmDiscovery
 
 func (*workspaceProjects) assignImplicitSource(string, bool) (string, bool) { return "", false }
 
+func (*workspaceProjects) standing() bool { return true }
+
 func (*workspaceProjects) recordDelegated(string) {}
 
 func (*workspaceProjects) configs() (string, []string) { return "", nil }
 
 type pnpmDiscovery struct{}
 
-func runSiblingWorkspaceLint(
+func runWorkspaceLint(
   *program,
   *Engine,
+  []*shimast.SourceFile,
   *workspaceProjects,
   *consultedWorkspaceInputs,
   map[string][]*shimast.SourceFile,

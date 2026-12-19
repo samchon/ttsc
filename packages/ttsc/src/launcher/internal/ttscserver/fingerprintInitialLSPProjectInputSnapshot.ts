@@ -26,7 +26,10 @@ export function fingerprintInitialLSPProjectInputSnapshot(
   const reloadFileDigests: Record<string, string> = {};
   for (const directory of snapshot.reloadDirectories ?? []) {
     reloadDirectoryDigests[directory] =
-      LSPProjectInputDigest.lspProjectInputReloadDirectoryDigest(directory);
+      LSPProjectInputDigest.lspProjectInputReloadDirectoryDigest(
+        directory,
+        snapshot.reloadDirectoryEntries?.[directory],
+      );
   }
   for (const file of snapshot.reloadFiles ?? []) {
     reloadFileDigests[file] = LSPProjectInputDigest.lspProjectInputFileDigest(

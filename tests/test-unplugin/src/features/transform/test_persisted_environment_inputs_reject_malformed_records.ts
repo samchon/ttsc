@@ -133,11 +133,15 @@ export async function test_persisted_environment_inputs_reject_malformed_records
     } finally {
       owner.release();
     }
+    // The published manifest keeps its content keys; only the authored
+    // fields change.
+    const manifestFile = path.join(directory, `${identity}-${state}.json`);
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
     fs.writeFileSync(
-      path.join(directory, `${identity}-${state}.json`),
+      manifestFile,
       JSON.stringify({
-        ...publication,
-        result: { ...publication.result, ...fields },
+        ...manifest,
+        result: { ...manifest.result, ...fields },
       }),
     );
     const claim = await claimSharedCompile(directory, identity, state, {

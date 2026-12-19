@@ -2,6 +2,7 @@ import type { PluginContentIdentities } from "../../../plugin/internal/source/Pl
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { WatchInputChange } from "./WatchInputChange";
+import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopology } from "./WatchTopology";
 
 /**
@@ -83,6 +84,12 @@ export namespace WatchTopologyWorkerProtocol {
         repairedWorkspaceAnchors?: readonly string[];
       }
     | { method: "setProjectInputs"; inputs: ITtscProjectInputSnapshot }
+    | {
+        /** The launcher's answer to one `candidates` event. */
+        method: "answerCandidates";
+        question: number;
+        answer: WatchMembershipAnswer;
+      }
     | { method: "whenIdle" }
     | { method: "close" };
 
@@ -118,6 +125,7 @@ export namespace WatchTopologyWorkerProtocol {
     | { id: number; ok: false; error: unknown }
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
     | { event: "topology"; membershipRevision: number }
+    | { event: "candidates"; question: number; paths: readonly string[] }
     | { event: "debug"; text: string }
     | { event: "error"; location: string; error: unknown }
     | { event: "roots" | "unavailable"; roots: readonly string[] };

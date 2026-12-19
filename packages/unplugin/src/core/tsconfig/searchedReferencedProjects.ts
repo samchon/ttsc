@@ -3,8 +3,8 @@ import path from "node:path";
 import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
 
 /**
- * Every project reachable through a config's `references`, in the order
- * default-project selection searches them, excluding the config itself
+ * Every project reachable through one or more configs? `references`, in the
+ * order default-project selection searches them, excluding the starting configs
  * (samchon/ttsc#1397).
  *
  * The out-of-program report names them, so a module left untransformed in a
@@ -32,7 +32,7 @@ import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
  *   the referenced projects rather than instructing users to alter the solution.
  * @evidence contracts/performance.md#efficient-algorithms
  *   The lexical visited set reads each reached config once and processes its
- *   reference edges, with O(V + E) graph operations and depth-driven recursion.
+ *   reference edges, with O(V + E) graph operations and an explicit stack.
  *   Native address text and delegated entry validation add fresh config-graph
  *   reads/hashes/identity resolution, including on cache hits; misses also
  *   extract policy/references. Returned keys and local graph state grow with V.
@@ -41,23 +41,31 @@ import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
  *   this synchronous traversal. Cross-call entry sharing belongs to the
  *   selection reader and still requires its fresh graph/content validation.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   The visited set and recursion are call-local; returned keys transfer to
+ *   The visited set and stack are call-local; returned keys transfer to
  *   the diagnostic caller. Delegated selection-cache lifetime stays with its
  *   owner; this traversal acquires no retained handle or running task.
  */
-export function searchedReferencedProjects(tsconfig: string): string[] {
-  const root = path.resolve(tsconfig);
-  const visited = new Set<string>([root]);
+export function searchedReferencedProjects(
+  tsconfig: string | readonly string[],
+  read: (config: string) => {
+    references: readonly string[];
+  } = readProjectSelectionEntry,
+): string[] {
+  const roots = (typeof tsconfig === "string" ? [tsconfig] : tsconfig).map(
+    (file) => path.resolve(file),
+  );
+  const excluded = new Set(roots);
+  const visited = new Set<string>();
   const output: string[] = [];
-  const visit = (config: string): void => {
-    for (const reference of readProjectSelectionEntry(config).references) {
-      const key = path.resolve(reference);
-      if (visited.has(key)) continue;
-      visited.add(key);
-      output.push(key);
-      visit(key);
-    }
-  };
-  visit(root);
+  const pending = roots.reverse();
+  while (pending.length !== 0) {
+    const config = pending.pop()!;
+    if (visited.has(config)) continue;
+    visited.add(config);
+    if (!excluded.has(config)) output.push(config);
+    const references = read(config).references;
+    for (let index = references.length - 1; index >= 0; --index)
+      pending.push(path.resolve(references[index]!));
+  }
   return output;
 }

@@ -69,9 +69,10 @@ type lintDirectiveRecord struct {
 // number to any disable-line / disable-next-line directives on that line.
 // `events` is the ordered list of range-style disable/enable transitions.
 type lintInlineDirectives struct {
-  lines   map[int][]lintDirectiveRules
-  events  []lintDirectiveEvent
-  records []lintDirectiveRecord
+  lines       map[int][]lintDirectiveRules
+  events      []lintDirectiveEvent
+  records     []lintDirectiveRecord
+  summaryOnly bool
 }
 
 // lintDisableState tracks the cumulative suppress/allow state as

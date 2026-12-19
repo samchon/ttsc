@@ -50,7 +50,8 @@ export async function test_runtime_dependency_prebuild_stop_ends_a_worker_with_t
     fs.mkdirSync(served);
     RuntimeDependencyPrebuild.note(served, dependency);
     RuntimeDependencyPrebuild.remember({
-      runDir: served,
+      runDirs: [served],
+      completed: true,
       store,
       tsconfig: config,
       plugins: undefined,

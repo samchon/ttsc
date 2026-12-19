@@ -36,6 +36,8 @@ export function collectProjectInputHashSnapshot(
   identities: FilesystemPathIdentityContext = createHostPathIdentityContext(),
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
   policy?: ITtscProjectMembershipPolicy,
+  /** Fresh for each observation, shared by its overlapping roots only. */
+  observedFiles?: Map<string, { signature: string; hash: string }>,
 ): TtscProjectInputHashSnapshot {
   const snapshot = collectProjectInputSnapshot(
     projectRoot,
@@ -44,6 +46,7 @@ export function collectProjectInputHashSnapshot(
     undefined,
     {
       policy,
+      observedFiles,
     },
   );
   return {

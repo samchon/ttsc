@@ -46,8 +46,8 @@ func TestConfigMatchSharesFreshSourcePaths(t *testing.T) {
   }
   for i, source := range partition.consumer {
     name := filepath.FromSlash(string(source.FileName()))
-    if source != p.tsProgram.SourceFiles()[i] || p.physicalPaths[name] != filepath.Join(first, filepath.Base(name)) {
-      t.Fatalf("unexpected selection at %d: %s -> %s", i, name, p.physicalPaths[name])
+    if source != p.tsProgram.SourceFiles()[i] || p.resolvePhysicalPath(name) != filepath.Join(first, filepath.Base(name)) {
+      t.Fatalf("unexpected selection at %d: %s -> %s", i, name, p.resolvePhysicalPath(name))
     }
   }
   if err := os.Remove(alias); err != nil {

@@ -187,6 +187,8 @@ function parseObservations(
   | "observationsComplete"
   | "graph"
   | "compilerObservations"
+  | "checkedFiles"
+  | "lintedFiles"
   | "workspaceConfigs"
   | "workspaceInputs"
   | "workspaceOwner"
@@ -219,12 +221,26 @@ function parseObservations(
     value.compilerObservationsComplete === true
       ? parseGraphInputObservations(value.compilerObservations)
       : {};
+  const checkedFiles =
+    typeof value.checkedFiles === "number" &&
+    Number.isInteger(value.checkedFiles) &&
+    value.checkedFiles >= 0
+      ? value.checkedFiles
+      : undefined;
+  const lintedFiles =
+    typeof value.lintedFiles === "number" &&
+    Number.isInteger(value.lintedFiles) &&
+    value.lintedFiles >= 0
+      ? value.lintedFiles
+      : undefined;
   return {
     ...(compiler.observations !== undefined &&
     compiler.failures === undefined &&
     Object.keys(compiler.observations).every((file) => path.isAbsolute(file))
       ? { compilerObservations: compiler.observations }
       : {}),
+    ...(checkedFiles === undefined ? {} : { checkedFiles }),
+    ...(lintedFiles === undefined ? {} : { lintedFiles }),
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
     ...(graph === undefined ? {} : { graph }),
     ...(workspaceProjectChecks

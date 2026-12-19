@@ -46,6 +46,7 @@ export async function test_capture_verdict_follows_only_the_compile_witnesses():
       unstableFiles?: string[];
     } = {},
   ) => ({
+    byteOrderMarked: new Set<string>(),
     complete: change.complete ?? true,
     directoryComplete: change.directoryComplete ?? true,
     fileSignatures: {

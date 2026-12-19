@@ -35,7 +35,7 @@ func (unicornSwitchCaseBreakPosition) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  clause := node.AsCaseOrDefaultClause()
+  clause := node.CaseOrDefaultClauseData()
   if clause == nil || clause.Statements == nil {
     return
   }

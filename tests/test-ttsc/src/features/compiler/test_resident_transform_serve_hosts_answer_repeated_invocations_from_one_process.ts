@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 
 import { ResidentTransformChannel } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformChannel";
@@ -141,6 +143,54 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
       ),
     );
     assert.notEqual(other.reply.pid, replaced.reply.pid);
+
+    // Each worker starts with no local Program. The session process alone
+    // owns the native host that receives all three invocations.
+    const worker = async (
+      mode: string,
+      endpoint = process.env.TTSC_TRANSFORM_POOL,
+    ) => {
+      const script = `
+        const {ResidentTransformServeHosts: hosts}=require(process.argv[1]);
+        hosts.run(JSON.parse(process.argv[2])).then(answer=>{
+          console.log(JSON.stringify(answer));
+          hosts.dispose();
+        });
+      `;
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          "-e",
+          script,
+          fileURLToPath(
+            new URL(
+              "../../../../../packages/ttsc/lib/compiler/internal/ResidentTransformServeHosts.js",
+              import.meta.url,
+            ),
+          ),
+          JSON.stringify({
+            args: ["echo"],
+            binary,
+            cwd: os.tmpdir(),
+            env: { TTSC_TRANSFORM_SERVE_TEST: mode },
+          }),
+        ],
+        { env: { ...process.env, TTSC_TRANSFORM_POOL: endpoint } },
+      );
+      return parse(JSON.parse(stdout)).reply.pid;
+    };
+    ResidentTransformServeHosts.openPool(root);
+    const owners = new Set<number>();
+    for (let i = 0; i < 3; i++) owners.add(await worker("pooled"));
+    assert.equal(owners.size, 1);
+    assert.ok(!owners.has(await worker("isolated")));
+    const endpoint = process.env.TTSC_TRANSFORM_POOL;
+    assert.ok(endpoint);
+    ResidentTransformServeHosts.dispose();
+    assert.ok(
+      !owners.has(await worker("pooled", endpoint)),
+      "a lost owner falls back locally",
+    );
   } finally {
     ResidentTransformServeHosts.dispose();
     fs.rmSync(root, { force: true, maxRetries: 10, recursive: true });

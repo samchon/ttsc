@@ -37,7 +37,7 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
       *slot = state
     }
   }
-  result, err := state.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, context.LinkedCheckFileSystem(), append(args, "--plugins-json="+string(manifest)))
+  result, err := state.CheckLoadedProgram(program.TSProgram, program.ParsedConfig, program.Checker, context.LinkedCheckFileSystem(), append(args, "--plugins-json="+string(manifest)), linthost.LoadedProgramHistory{Declarations: program.MovedDeclarations, Changes: program.ReportedChanges})
   context.ReportWorkspaceChecks(result.WorkspaceOwner, result.WorkspaceConfigs, result.WorkspaceInputs)
   reportCheckObservations(context, result.Observations)
   if err != nil {

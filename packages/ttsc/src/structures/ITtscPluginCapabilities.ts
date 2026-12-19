@@ -31,6 +31,17 @@ export interface ITtscPluginCapabilities {
   preservesCheckSources?: true;
 
   /**
+   * Whether a check-stage host accepts `--check-incremental-dir=<absolute
+   * private directory>` to read and update persisted check build information
+   * and per-rule lint state across invocations.
+   *
+   * Hosts without this capability keep their full-project check behavior.
+   *
+   * @default false
+   */
+  checkIncrementalState?: true;
+
+  /**
    * Whether a check-stage host accepts `--check-observations-json=<absolute
    * private path>` and writes the host input observations from that same check
    * Program to the private channel. This opt-in applies to the actual check
@@ -187,6 +198,22 @@ export interface ITtscPluginCapabilities {
    * @default false
    */
   residentCheckProjects?: boolean;
+
+  /**
+   * Whether a `residentCheck` host tells if paths outside its Program could
+   * move the Program's files.
+   *
+   * A watch then sends `candidates`, absolute paths that appeared, left or
+   * changed, in place of a check, and the host answers `membership`: `moved`
+   * when loading the Program again could select other files because of one of
+   * them, `same` when it could not, and `unknown` when it cannot tell, as
+   * before its first check. It must compare them with the config's file
+   * selection and with every lookup its current Program made, including failed
+   * ones. Without the capability the watch has the compiler list the Program.
+   *
+   * @default false
+   */
+  residentCheckCandidates?: boolean;
 
   /**
    * Whether a transform-stage host implements the newline-delimited

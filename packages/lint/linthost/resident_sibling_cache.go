@@ -16,12 +16,15 @@ type siblingLintState struct {
   engineCwd        string
   engineBuilds     int
   fileCache        residentFileLintCache
+  projectResults   projectResults
 
   cachedEngine   *Engine
   cachedFiles    []*shimast.SourceFile
   cachedFindings []*Finding
   cachedUnknown  []string
   cachedValid    bool
+  // cachedTargets is the import target index's version the result stands for.
+  cachedTargets uint64
   wholeHits      atomic.Int64
 }
 
@@ -39,6 +42,7 @@ func (s *siblingLintState) resetEngine() {
   s.engine = nil
   s.engineGeneration = 0
   s.fileCache.clear()
+  s.projectResults.clear()
   s.clearWholeCache()
 }
 
@@ -56,6 +60,18 @@ func (s *siblingLintState) invalidateTypeFindings() {
   }
   s.fileCache.invalidateTypeFindings()
   s.clearWholeCache()
+}
+
+// invalidateAffectedTypeFindings drops the sibling's type-scoped results for the
+// files of affected, and its whole result when that covers one of them.
+func (s *siblingLintState) invalidateAffectedTypeFindings(affected affectedFileSet) {
+  if s == nil {
+    return
+  }
+  s.fileCache.invalidateAffectedTypeFindings(affected)
+  if s.cachedValid && s.cachedEngine != nil && s.cachedEngine.hasTypeScopedRules && affected.intersects(s.cachedFiles) {
+    s.clearWholeCache()
+  }
 }
 
 func (s *siblingLintState) prune(live map[*shimast.SourceFile]struct{}) {

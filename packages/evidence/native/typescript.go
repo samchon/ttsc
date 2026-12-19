@@ -255,6 +255,8 @@ type typeScriptSourcePaths struct {
   directories map[string]string
   settledDirs map[string]bool
   files       map[string]string
+  // physical answers a Program source's link-free path; nil asks the disk.
+  physical func(fileName string) (string, bool)
 }
 
 func (paths *typeScriptSourcePaths) resolve(name string) string {
@@ -292,12 +294,17 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
       // proves the leaf itself is a real directory with no link to follow.
       info, err := paths.inputs.Lstat(candidate)
       if err == nil && info.IsDir() {
-        if evaluated, evalErr := paths.inputs.EvalSymlinks(candidate); evalErr == nil {
-          resolved := filepath.ToSlash(evaluated)
-          paths.directories[cleaned] = resolved
-          paths.settledDirs[cleaned] = true
-          return resolved
+        // The parent is already physical and this leaf is a real directory.
+        // EvalSymlinks would walk every ancestor again for each directory.
+        resolved := filepath.ToSlash(candidate)
+        if strings.Contains(filepath.Base(cleaned), "~") {
+          if evaluated, evalErr := paths.inputs.EvalSymlinks(candidate); evalErr == nil {
+            resolved = filepath.ToSlash(evaluated)
+          }
         }
+        paths.directories[cleaned] = resolved
+        paths.settledDirs[cleaned] = true
+        return resolved
       } else if err != nil && os.IsNotExist(err) {
         // The leaf itself is absent (not a broken link, which Lstat returns with
         // err == nil). Because parentResolved is already settled and canonical,
@@ -318,27 +325,23 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
 }
 
 func (paths *typeScriptSourcePaths) resolveWithFile(name string, file *shimast.SourceFile) string {
+  if paths.physical != nil && file != nil {
+    if resolved, ok := paths.physical(name); ok {
+      return filepath.ToSlash(resolved)
+    }
+  }
   cleaned := filepath.Clean(filepath.FromSlash(name))
   if resolved, ok := paths.files[cleaned]; ok {
     return resolved
   }
   directory := filepath.Dir(cleaned)
   physical := paths.resolveDirectory(directory)
-  if paths.inputs.host == nil && file != nil {
-    if cached, hit := typeScriptInventories.lookupSourcePath(paths.project, file, directory, physical); hit {
-      paths.files[cleaned] = cached
-      return cached
-    }
-  }
   candidate := filepath.Join(filepath.FromSlash(physical), filepath.Base(cleaned))
   if evaluated, err := paths.inputs.EvalSymlinks(candidate); err == nil {
     candidate = evaluated
   }
   resolved := filepath.ToSlash(candidate)
   paths.files[cleaned] = resolved
-  if paths.inputs.host == nil && file != nil {
-    typeScriptInventories.storeSourcePath(paths.project, file, directory, physical, resolved)
-  }
   return resolved
 }
 

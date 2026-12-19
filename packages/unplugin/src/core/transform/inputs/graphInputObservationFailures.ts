@@ -6,9 +6,10 @@ import {
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import type { TtscProvenReadHash } from "./TtscProvenReadHash";
 import { compilerInputRealpathObservation } from "./compilerInputRealpathObservation";
 import { compilerStatKind } from "./compilerStatKind";
-import { graphInputReadHash } from "./graphInputReadHash";
+import { graphInputReadProof } from "./graphInputReadProof";
 import { nativeInputPredicateMatches } from "./nativeInputPredicateMatches";
 import { sameHostInputRealpath } from "./sameHostInputRealpath";
 
@@ -34,6 +35,12 @@ export function graphInputObservationFailures(
   observation: ITtscCompilerTransformation.IInputObservation,
   filesystem: TtscTransformFilesystemOperations,
   identities: FilesystemPathIdentityContext,
+  /**
+   * A hash another read proved for the file's current bytes. One that lends and
+   * equals the compiler's holds the read without reading the file again
+   * (samchon/ttsc#2163); a read still made must agree with it.
+   */
+  proven?: TtscProvenReadHash,
 ): string[] {
   const failures: string[] = [];
   for (const predicate of observation.nativePredicates ?? []) {
@@ -76,8 +83,16 @@ export function graphInputObservationFailures(
   }
   if (observation.readFile !== undefined) {
     const read = observation.readFile;
-    const currentHash = graphInputReadHash(file, filesystem, kind);
+    const replay = graphInputReadProof(
+      file,
+      filesystem,
+      read.ok ? read.hash : null,
+      proven,
+      kind,
+    );
+    const currentHash = replay.hash;
     if (
+      replay.contradicted ||
       (read.ok &&
         currentHash !== read.hash &&
         // A manifest the compiler read as package metadata holds while the

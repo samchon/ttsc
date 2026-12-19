@@ -113,13 +113,32 @@ export function notifyWatchInputs(
   )
     return;
 
+  // Linked projects can expose different spellings to different importers.
+  let shared: Map<string, TtscWatchInput> | undefined;
+  if (hooks.reuseWatchInputs && cached.result.type === "success") {
+    shared = sharedInputs.get(cached);
+    if (shared === undefined) {
+      shared = new Map();
+      sharedInputs.set(cached, shared);
+    }
+  }
   const inputs: TtscWatchInput[] = selectWatchInputs({
     file,
     projectRoot: cached.projectRoot,
     result: cached.result,
     scratchDirectory: cached.scratchDirectory,
     temporaryTsconfig: cached.temporaryTsconfig,
-  }).map((input) => evidencedWatchInput(cached, state, input, spell));
+  }).map((input) => {
+    const key =
+      shared === undefined || state.project.physical === state.project.spelling
+        ? input
+        : input + "\0" + spell(input);
+    const prior = shared?.get(key);
+    if (prior !== undefined) return prior;
+    const value = evidencedWatchInput(cached, state, input, spell);
+    shared?.set(key, Object.freeze(value));
+    return value;
+  });
   handWatchInputs(
     hooks,
     [...inputs, ...local],
@@ -129,6 +148,11 @@ export function notifyWatchInputs(
       : cached.result.environmentInputs,
   );
 }
+
+const sharedInputs = new WeakMap<
+  TtscCachedProjectTransform,
+  Map<string, TtscWatchInput>
+>();
 
 type WatchMatcher = (file: string, changed: ReadonlySet<string>) => boolean;
 
@@ -149,15 +173,30 @@ function groupedWatchMatcher(
 ): WatchMatcher {
   const prior = GROUPED_MATCHERS.get(cached);
   if (prior !== undefined) return prior;
-  const { edges, spellings, candidates, globals, configs, resolutionInputs } =
-    envelopeGraphIndexes(state, cached);
+  const {
+    edges,
+    spellings,
+    candidates,
+    candidatePositions,
+    globals,
+    configs,
+    resolutionInputs,
+  } = envelopeGraphIndexes(state, cached);
   const matcher = makeWatchMatcher(
     {
       identities: state.identities,
       identityContext: state.identityContext,
       selection: state.selection,
     },
-    { edges, spellings, candidates, globals, configs, resolutionInputs },
+    {
+      edges,
+      spellings,
+      candidates,
+      candidatePositions,
+      globals,
+      configs,
+      resolutionInputs,
+    },
     {
       projectRoot: cached.projectRoot,
       scratchDirectory: cached.scratchDirectory,

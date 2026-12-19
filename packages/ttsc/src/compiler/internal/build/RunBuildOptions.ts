@@ -6,6 +6,7 @@ import type {
   TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
 import type { RuntimeBuildCache } from "./RuntimeBuildCache";
+import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 
 /**
  * Options of one {@link runBuild} call: the public build options plus the knobs
@@ -277,4 +278,34 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /** Retain an already selected project's lexical identity across API lanes. */
   resolvedProject?: ITtscParsedProjectConfig;
+
+  /**
+   * Run-private directory holding persisted check-phase incremental state
+   * (`check.tsbuildinfo` and `lint-state.json`) passed to check hosts declaring
+   * `checkIncrementalState`.
+   */
+  runtimeIncrementalCheckDir?: string;
+
+  /**
+   * Enable upstream `--incremental true` into
+   * `<isolateOutputsTo>/.ttsc.tsbuildinfo` for private runtime emits so
+   * unchanged files skip semantic checking and output emission across
+   * invocations.
+   */
+  runtimeIncrementalEmit?: boolean;
+
+  /**
+   * Lazily seed `isolateOutputsTo` with verified outputs and
+   * `.ttsc.tsbuildinfo` from the previous stored or parked generation right
+   * before entering an incremental emit phase.
+   */
+  runtimeIncrementalSeedEmit?: () =>
+    | RuntimeIncrementalState.EmitSeed
+    | undefined;
+
+  /**
+   * Lazily seed only a check-phase `.ttsc.tsbuildinfo` (without outputs) into
+   * `isolateOutputsTo` when no verified prior emit exists yet.
+   */
+  runtimeIncrementalSeedCheckOnly?: () => boolean;
 };

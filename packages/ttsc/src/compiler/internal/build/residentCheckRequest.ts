@@ -37,5 +37,6 @@ export function residentCheckRequest(
     ...(change.invalidate === true ? { invalidate: true } : {}),
     ...(changed.length === 0 ? {} : { changed }),
     ...(external.length === 0 ? {} : { external }),
+    ...(change.complete === true ? { complete: true as const } : {}),
   };
 }

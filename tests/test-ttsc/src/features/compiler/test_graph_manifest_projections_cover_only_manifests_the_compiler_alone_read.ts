@@ -85,7 +85,7 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
     },
   };
 
-  for (const line of ["7.0", "7.1"] as const) {
+  for (const line of ["7.1"] as const) {
     const projected = graphManifestProjections(graph, root, line);
     const projection = (file: string) => {
       const observed = projected.inputObservations?.[file]?.readFile;
@@ -118,12 +118,6 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
       recorded.project,
     );
   }
-  assert.notEqual(
-    packageManifestProjection(bytes.project, "7.0"),
-    packageManifestProjection(bytes.project, "7.1"),
-    "each line projects under its own members",
-  );
-
   // A member spelled in another case is the same file to a case-insensitive
   // compiler.
   const insensitive = graphManifestProjections(
@@ -133,7 +127,7 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
       useCaseSensitiveFileNames: false,
     },
     root,
-    "7.0",
+    "7.1",
   );
   const imported = insensitive.inputObservations?.["data/package.json"];
   assert.equal(
@@ -145,10 +139,10 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
 
   // Nothing to project leaves the graph as it was.
   const plain = { edges: {}, configs: [], globals: [] };
-  assert.equal(graphManifestProjections(plain, root, "7.0"), plain);
+  assert.equal(graphManifestProjections(plain, root, "7.1"), plain);
   const unread = {
     ...plain,
     inputObservations: { "src/main.ts": read(recorded.source!) },
   };
-  assert.equal(graphManifestProjections(unread, root, "7.0"), unread);
+  assert.equal(graphManifestProjections(unread, root, "7.1"), unread);
 }

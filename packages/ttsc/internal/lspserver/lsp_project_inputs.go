@@ -9,6 +9,7 @@ import (
   "path"
   "path/filepath"
   "runtime"
+  "slices"
   "sort"
   "strings"
 )
@@ -44,6 +45,11 @@ type LSPProjectInputSnapshot struct {
 
   // ReloadDirectories declares entry topology used by restart selection.
   ReloadDirectories []string `json:"reloadDirectories,omitempty"`
+
+  // ReloadDirectoryEntries names the immediate entries that count in a reload
+  // directory. A contributor keys it by the directory's declared spelling and
+  // normalization by its path key. Every entry counts in a directory it omits.
+  ReloadDirectoryEntries map[string][]string `json:"reloadDirectoryEntries,omitempty"`
 
   // ReloadFileDigests maps selected file paths to their supplied baseline hash;
   // an omitted map lets normalization acquire that baseline on the host.
@@ -289,7 +295,7 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
     ) {
       continue
     }
-    if projectInputReloadDirectoryDigest(directory) !=
+    if projectInputReloadDirectoryDigest(directory, snapshot.ReloadDirectoryEntries[key]) !=
       snapshot.ReloadDirectoryDigests[key] {
       matched = true
     }
@@ -487,6 +493,7 @@ func (s *NativePluginSource) flattenProjectInputsLocked() LSPProjectInputSnapsho
   reloadDirectories := map[string]string{}
   reloadFileDigests := map[string]string{}
   reloadDirectoryDigests := map[string]string{}
+  reloadDirectoryEntries := map[string][]string{}
   root := ""
   for _, plugin := range selectPluginTransports(
     s.plugins,
@@ -511,15 +518,35 @@ func (s *NativePluginSource) flattenProjectInputsLocked() LSPProjectInputSnapsho
     }
     for _, directory := range snapshot.ReloadDirectories {
       directoryKey := projectInputPathKey(directory)
+      digest := snapshot.ReloadDirectoryDigests[directoryKey]
+      names := snapshot.ReloadDirectoryEntries[directoryKey]
+      if known, claimed := reloadDirectoryDigests[directoryKey]; claimed &&
+        !sameReloadDirectoryEntries(reloadDirectoryEntries[directoryKey], names) {
+        // Producers that count different entries share one claim from here on.
+        // It starts from the present only while both baselines still hold;
+        // otherwise it holds no baseline, which reports the change.
+        united := unitedReloadDirectoryEntries(reloadDirectoryEntries[directoryKey], names)
+        if known == projectInputReloadDirectoryDigest(directory, reloadDirectoryEntries[directoryKey]) &&
+          digest == projectInputReloadDirectoryDigest(directory, names) {
+          digest = projectInputReloadDirectoryDigest(directory, united)
+        } else {
+          digest = ""
+        }
+        names = united
+      }
       reloadDirectories[directoryKey] = directory
-      reloadDirectoryDigests[directoryKey] =
-        snapshot.ReloadDirectoryDigests[directoryKey]
+      reloadDirectoryDigests[directoryKey] = digest
+      delete(reloadDirectoryEntries, directoryKey)
+      if names != nil {
+        reloadDirectoryEntries[directoryKey] = names
+      }
     }
   }
   out := LSPProjectInputSnapshot{
     Root:                   root,
     ReloadFileDigests:      reloadFileDigests,
     ReloadDirectoryDigests: reloadDirectoryDigests,
+    ReloadDirectoryEntries: reloadDirectoryEntries,
   }
   for _, file := range files {
     out.Files = append(out.Files, file)
@@ -588,6 +615,9 @@ func normalizeLSPProjectInputSnapshot(
     reloadFiles[projectInputPathKey(normalized)] = normalized
   }
   reloadDirectories := map[string]string{}
+  reloadDirectoryEntries := map[string][]string{}
+  // Directories whose supplied digest covers other entries than they count now.
+  united := map[string]bool{}
   for _, directory := range snapshot.ReloadDirectories {
     if strings.TrimSpace(directory) == "" ||
       !isAbsoluteLocalLSPProjectInputPath(directory, runtime.GOOS) {
@@ -596,11 +626,29 @@ func normalizeLSPProjectInputSnapshot(
         directory,
       )
     }
+    names, err := normalizedReloadDirectoryEntries(snapshot.ReloadDirectoryEntries, directory)
+    if err != nil {
+      return LSPProjectInputSnapshot{}, err
+    }
+    spellings := map[string]string{}
     for _, normalized := range []string{
       filepath.ToSlash(realProjectInputPath(directory)),
       filepath.ToSlash(realProjectInputEntryPath(directory)),
     } {
-      reloadDirectories[projectInputPathKey(normalized)] = normalized
+      spellings[projectInputPathKey(normalized)] = normalized
+    }
+    for key, normalized := range spellings {
+      counted := names
+      if _, known := reloadDirectories[key]; known &&
+        !sameReloadDirectoryEntries(reloadDirectoryEntries[key], names) {
+        counted = unitedReloadDirectoryEntries(reloadDirectoryEntries[key], names)
+        united[key] = true
+      }
+      reloadDirectories[key] = normalized
+      delete(reloadDirectoryEntries, key)
+      if counted != nil {
+        reloadDirectoryEntries[key] = counted
+      }
     }
   }
   globs := map[string]string{}
@@ -624,6 +672,7 @@ func normalizeLSPProjectInputSnapshot(
     Root:                   root,
     ReloadFileDigests:      map[string]string{},
     ReloadDirectoryDigests: map[string]string{},
+    ReloadDirectoryEntries: reloadDirectoryEntries,
   }
   for _, file := range files {
     out.Files = append(out.Files, file)
@@ -666,7 +715,9 @@ func normalizeLSPProjectInputSnapshot(
           directory,
         )
       }
-      digest = projectInputReloadDirectoryDigest(directory)
+      digest = projectInputReloadDirectoryDigest(directory, reloadDirectoryEntries[key])
+    } else if united[key] {
+      digest = projectInputReloadDirectoryDigest(directory, reloadDirectoryEntries[key])
     }
     if !validProjectInputFingerprint(digest) {
       return LSPProjectInputSnapshot{}, fmt.Errorf(
@@ -754,6 +805,15 @@ func copyProjectInputSnapshot(
       copied.ReloadFileDigests[key] = digest
     }
   }
+  if snapshot.ReloadDirectoryEntries != nil {
+    copied.ReloadDirectoryEntries = make(
+      map[string][]string,
+      len(snapshot.ReloadDirectoryEntries),
+    )
+    for key, names := range snapshot.ReloadDirectoryEntries {
+      copied.ReloadDirectoryEntries[key] = append([]string{}, names...)
+    }
+  }
   if snapshot.ReloadDirectoryDigests != nil {
     copied.ReloadDirectoryDigests = make(
       map[string]string,
@@ -805,7 +865,8 @@ func projectInputSnapshotsEqual(
       return false
     }
     key := projectInputPathKey(left.ReloadDirectories[index])
-    if left.ReloadDirectoryDigests[key] != right.ReloadDirectoryDigests[key] {
+    if left.ReloadDirectoryDigests[key] != right.ReloadDirectoryDigests[key] ||
+      !sameReloadDirectoryEntries(left.ReloadDirectoryEntries[key], right.ReloadDirectoryEntries[key]) {
       return false
     }
   }
@@ -888,8 +949,17 @@ func preserveProjectInputReloadFingerprints(
   }
   for _, directory := range current.ReloadDirectories {
     key := projectInputPathKey(directory)
-    if digest := baseline.ReloadDirectoryDigests[key]; digest != "" {
+    digest, held := baseline.ReloadDirectoryDigests[key]
+    if !held {
+      continue
+    }
+    names := baseline.ReloadDirectoryEntries[key]
+    if sameReloadDirectoryEntries(names, current.ReloadDirectoryEntries[key]) {
       current.ReloadDirectoryDigests[key] = digest
+    } else if digest != projectInputReloadDirectoryDigest(directory, names) {
+      // Digests over different entries can be equal, so the old one cannot stand
+      // for the change it still shows. An empty one equals no directory.
+      current.ReloadDirectoryDigests[key] = ""
     }
   }
 }
@@ -906,7 +976,7 @@ func projectInputReloadFingerprintsAreCurrent(
   for _, directory := range snapshot.ReloadDirectories {
     key := projectInputPathKey(directory)
     if snapshot.ReloadDirectoryDigests[key] !=
-      projectInputReloadDirectoryDigest(directory) {
+      projectInputReloadDirectoryDigest(directory, snapshot.ReloadDirectoryEntries[key]) {
       return false
     }
   }
@@ -945,8 +1015,50 @@ func validProjectInputFingerprint(digest string) bool {
   return true
 }
 
-func projectInputReloadDirectoryDigest(directory string) string {
-  topology := projectInputReloadDirectoryTopologyDigest(directory)
+// normalizedReloadDirectoryEntries returns the sorted names a producer counts in
+// one declared directory, or nil when every entry counts.
+func normalizedReloadDirectoryEntries(
+  entries map[string][]string,
+  directory string,
+) ([]string, error) {
+  declared := entries[directory]
+  if declared == nil {
+    return nil, nil
+  }
+  names := append([]string{}, declared...)
+  for _, name := range names {
+    if name == "" || name == "." || name == ".." ||
+      strings.ContainsRune(name, '\x00') || filepath.Base(name) != name {
+      return nil, fmt.Errorf(
+        "reload directory %q names entry %q, which is not one entry",
+        directory,
+        name,
+      )
+    }
+  }
+  sort.Strings(names)
+  return slices.Compact(names), nil
+}
+
+// sameReloadDirectoryEntries reports whether two claims count the same entries.
+// Nil counts every entry and an empty claim counts none.
+func sameReloadDirectoryEntries(left, right []string) bool {
+  return (left == nil) == (right == nil) && slices.Equal(left, right)
+}
+
+// unitedReloadDirectoryEntries unites two claims on one directory. Nil counts
+// every entry, so it decides for both.
+func unitedReloadDirectoryEntries(left, right []string) []string {
+  if left == nil || right == nil {
+    return nil
+  }
+  names := append(append([]string{}, left...), right...)
+  sort.Strings(names)
+  return slices.Compact(names)
+}
+
+func projectInputReloadDirectoryDigest(directory string, names []string) string {
+  topology := projectInputReloadDirectoryTopologyDigest(directory, names)
   digest := sha256.New()
   digest.Write([]byte("directory\x00"))
   digest.Write([]byte(projectInputPhysicalPathKey(directory)))
@@ -955,48 +1067,56 @@ func projectInputReloadDirectoryDigest(directory string) string {
   return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
-func projectInputReloadDirectoryTopologyDigest(directory string) string {
-  entries, err := os.ReadDir(projectInputFilesystemPath(directory))
-  if err != nil {
-    missing := sha256.Sum256([]byte("missing\x00"))
-    return fmt.Sprintf("%x", missing[:])
+// projectInputReloadDirectoryTopologyDigest hashes the entries that count in a
+// directory: the names given, in order and without the missing ones, or all of
+// them when names is nil. The launcher computes the same digest.
+func projectInputReloadDirectoryTopologyDigest(directory string, names []string) string {
+  native := projectInputFilesystemPath(directory)
+  missing := func() string {
+    digest := sha256.Sum256([]byte("missing\x00"))
+    return fmt.Sprintf("%x", digest[:])
   }
   digest := sha256.New()
-  for index, entry := range entries {
-    kind := "other"
-    info, err := entry.Info()
-    if err != nil {
-      missing := sha256.Sum256([]byte("missing\x00"))
-      return fmt.Sprintf("%x", missing[:])
-    }
+  written := false
+  write := func(name string, info os.FileInfo) {
+    location := filepath.Join(native, name)
+    kind, target := "other", ""
     switch {
-    case projectInputEntryIsLink(
-      filepath.Join(projectInputFilesystemPath(directory), entry.Name()),
-      info.Mode(),
-    ):
+    case projectInputEntryIsLink(location, info.Mode()):
       kind = "symlink"
+      var err error
+      if target, err = os.Readlink(location); err != nil {
+        target = "<unreadable>"
+      }
     case info.IsDir():
       kind = "directory"
     case info.Mode().IsRegular():
       kind = "file"
     }
-    target := ""
-    if kind == "symlink" {
-      target, err = os.Readlink(
-        filepath.Join(projectInputFilesystemPath(directory), entry.Name()),
-      )
-      if err != nil {
-        target = "<unreadable>"
-      }
-    }
-    digest.Write([]byte(entry.Name()))
-    digest.Write([]byte{0})
-    digest.Write([]byte(kind))
-    digest.Write([]byte{0})
-    digest.Write([]byte(target))
-    if index+1 != len(entries) {
+    if written {
       digest.Write([]byte{0})
     }
+    written = true
+    digest.Write([]byte(name + "\x00" + kind + "\x00" + target))
+  }
+  if names != nil {
+    for _, name := range names {
+      if info, err := os.Lstat(filepath.Join(native, name)); err == nil {
+        write(name, info)
+      }
+    }
+    return fmt.Sprintf("%x", digest.Sum(nil))
+  }
+  entries, err := os.ReadDir(native)
+  if err != nil {
+    return missing()
+  }
+  for _, entry := range entries {
+    info, err := entry.Info()
+    if err != nil {
+      return missing()
+    }
+    write(entry.Name(), info)
   }
   return fmt.Sprintf("%x", digest.Sum(nil))
 }

@@ -130,6 +130,10 @@ func loadSwaggerInventories(
   problems := graphDiagnostics{}
   severity := artifactSeverity(config, artifactSwagger)
   for _, source := range sources {
+    // A remote answer expires with time, which no read shows.
+    if isRemoteSwaggerSource(source) {
+      config.inputs.unrepeatable()
+    }
     outcome, hit := lookupSwaggerDocument(source, digests[source])
     if !hit {
       if trace != nil {
@@ -155,6 +159,9 @@ func loadSwaggerInventories(
   if len(pending) == 0 {
     return inventories, problems
   }
+  // The answers below are final once the next cycle finds them in the cache. A
+  // loader that failed is asked again.
+  config.inputs.unrepeatable()
 
   result, err := normalizeSwaggerSources(root, pending, trace)
   if err != nil {

@@ -93,31 +93,122 @@ export namespace CompilerTrackedFilesIndex {
     trackedFiles: ReadonlyMap<string, string>,
     platform: NodeJS.Platform = process.platform,
   ): Index {
-    const pathApi = platform === "win32" ? path.win32 : path.posix;
-    const ancestorLowers = new Set<string>();
-    const byLower = new Map<string, string[]>();
-    const extensions = new Set<string>();
-    const nonAscii: string[] = [];
-    for (const file of trackedFiles.values()) {
-      const ext = pathApi.extname(file).toLowerCase();
-      if (ext !== "") extensions.add(ext);
-      const resolved = resolveFilesystemPath(file, platform);
-      if (!isAscii(resolved)) {
-        nonAscii.push(file);
-        continue;
-      }
-      const lower = resolved.toLowerCase();
-      const bucket = byLower.get(lower);
-      if (bucket === undefined) byLower.set(lower, [file]);
-      else bucket.push(file);
-      let current = lower;
-      while (!ancestorLowers.has(current)) {
-        ancestorLowers.add(current);
-        const parent = pathApi.dirname(current);
-        if (parent === current) break;
-        current = parent;
-      }
+    const index: Owned = {
+      ancestorLowers: new Set(),
+      byLower: new Map(),
+      children: new Map(),
+      extensionCounts: new Map(),
+      extensions: new Set(),
+      nonAscii: [],
+      platform,
+    };
+    for (const file of trackedFiles.values()) admit(index, file);
+    return index;
+  }
+
+  /**
+   * Move `index`, whose owner no longer uses it for the earlier population, to
+   * the current one by the files that came and left (#2149).
+   *
+   * The result is the index {@link create} builds over the same population; an
+   * index another call site assembled itself is built anew.
+   *
+   * @evidence contracts/common.md#principled-implementation Counts per extension and per directory tell when the last file that needed an entry left, so the result equals a new index.
+   * @evidence contracts/common.md#clear-and-simple-design Creation and revision share one admission rule, with one retirement beside it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An index without the counts is rebuilt instead of being edited on a guess.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the ownership premise and the equality with a new index.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths resolve and fold through the same platform rule creation uses.
+   * @evidence contracts/performance.md#efficient-algorithms The cost follows the files that came and left and their depth, not the population.
+   * @evidence contracts/performance.md#reuse-equivalent-work Entries of unchanged files stand.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Entries leave with their last file, and the earlier index shares its storage with the result.
+   */
+  export function revise(
+    index: Index,
+    trackedFiles: ReadonlyMap<string, string>,
+    added: readonly string[],
+    removed: readonly string[],
+  ): Index {
+    if (!("children" in index)) return create(trackedFiles, index.platform);
+    const owned = index as Owned;
+    for (const file of removed) retire(owned, file);
+    for (const file of added) admit(owned, file);
+    return { ...owned };
+  }
+
+  /** An index with the counts that let one file leave it. */
+  type Owned = {
+    ancestorLowers: Set<string>;
+    byLower: Map<string, string[]>;
+    /** How many indexed entries lie directly in each indexed directory. */
+    children: Map<string, number>;
+    extensionCounts: Map<string, number>;
+    extensions: Set<string>;
+    nonAscii: string[];
+    platform: NodeJS.Platform;
+  };
+
+  function admit(index: Owned, file: string): void {
+    const pathApi = index.platform === "win32" ? path.win32 : path.posix;
+    const extension = pathApi.extname(file).toLowerCase();
+    if (extension !== "") {
+      index.extensions.add(extension);
+      index.extensionCounts.set(
+        extension,
+        (index.extensionCounts.get(extension) ?? 0) + 1,
+      );
     }
-    return { ancestorLowers, byLower, extensions, nonAscii, platform };
+    const resolved = resolveFilesystemPath(file, index.platform);
+    if (!isAscii(resolved)) {
+      index.nonAscii.push(file);
+      return;
+    }
+    const lower = resolved.toLowerCase();
+    const bucket = index.byLower.get(lower);
+    if (bucket === undefined) index.byLower.set(lower, [file]);
+    else bucket.push(file);
+    for (let current = lower; !index.ancestorLowers.has(current); ) {
+      index.ancestorLowers.add(current);
+      const parent = pathApi.dirname(current);
+      if (parent === current) break;
+      index.children.set(parent, (index.children.get(parent) ?? 0) + 1);
+      current = parent;
+    }
+  }
+
+  function retire(index: Owned, file: string): void {
+    const pathApi = index.platform === "win32" ? path.win32 : path.posix;
+    const extension = pathApi.extname(file).toLowerCase();
+    if (extension !== "") {
+      const count = index.extensionCounts.get(extension)! - 1;
+      if (count === 0) {
+        index.extensionCounts.delete(extension);
+        index.extensions.delete(extension);
+      } else index.extensionCounts.set(extension, count);
+    }
+    const resolved = resolveFilesystemPath(file, index.platform);
+    if (!isAscii(resolved)) {
+      index.nonAscii.splice(index.nonAscii.indexOf(file), 1);
+      return;
+    }
+    const lower = resolved.toLowerCase();
+    const bucket = index.byLower.get(lower)!;
+    bucket.splice(bucket.indexOf(file), 1);
+    if (bucket.length !== 0) return;
+    index.byLower.delete(lower);
+    // Leave every directory this file alone kept indexed. A file that is also
+    // an ancestor of another entry still has children and stays.
+    for (let current = lower; !index.children.has(current); ) {
+      if (index.byLower.has(current)) break;
+      index.ancestorLowers.delete(current);
+      const parent = pathApi.dirname(current);
+      if (parent === current) break;
+      const count = index.children.get(parent)! - 1;
+      if (count !== 0) {
+        index.children.set(parent, count);
+        break;
+      }
+      index.children.delete(parent);
+      current = parent;
+    }
   }
 }

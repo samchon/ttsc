@@ -138,6 +138,37 @@ export class TtscService {
   }
 
   /**
+   * Apply several in-memory files and re-transform once.
+   * Returns whether the batch was accepted. A rejection leaves the previous
+   * overlays and output in place.
+   *
+   * @evidence contracts/common.md#principled-implementation One request carries every file. The host accepts or rejects the batch as a whole.
+   * @evidence contracts/common.md#clear-and-simple-design The method sends the batch through the same resident client as updateFile.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A rejected batch is the host's updated false, not a partial apply.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the batch and the rejection.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths use the same absolutePath adaptation as updateFile.
+   * @evidence contracts/performance.md#efficient-algorithms One request updates every file in the batch.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The batch changes resident source.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The pending request retains the serialized batch until the client settles.
+   */
+  public async updateFiles(
+    files: readonly { fileName: string; content: string }[],
+    options: TtscServiceRequestOptions = {},
+  ): Promise<boolean> {
+    const reply = await this.resident.request(
+      {
+        updates: files.map((file) => ({
+          content: file.content,
+          file: this.absolutePath(file.fileName),
+        })),
+      },
+      "update",
+      options,
+    );
+    return reply.updated === true;
+  }
+
+  /**
    * Reject in-flight requests, close client pipes and attempt host termination.
    * Returns without waiting for child close; OS signaling can fail.
    *

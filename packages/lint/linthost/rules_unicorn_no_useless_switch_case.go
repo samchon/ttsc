@@ -39,7 +39,7 @@ func (unicornNoUselessSwitchCase) Check(ctx *Context, node *shimast.Node) {
     if next == nil || next.Kind != shimast.KindDefaultClause {
       continue
     }
-    cd := clause.AsCaseOrDefaultClause()
+    cd := clause.CaseOrDefaultClauseData()
     if cd == nil {
       continue
     }

@@ -24,7 +24,8 @@ export function resolveTtscgraphBinary(): string {
   if (override && path.isAbsolute(override)) {
     return override;
   }
-  const exe = process.platform === "win32" ? "ttscgraph.exe" : "ttscgraph";
+  const exe =
+    process.platform === "win32" ? "ttscgraph-7.1.exe" : "ttscgraph-7.1";
   return path.join(
     TestProject.WORKSPACE_ROOT,
     "packages",

@@ -144,7 +144,10 @@ type lspCommandOptions struct {
   // (to EOF) and formats that text in memory instead of reading the target
   // file from disk. See lspFormatBuffer.
   contentStdin bool
-  cwd          string
+  // inlineContent is the document buffer when the daemon carried it in the
+  // request. A one-shot command leaves it nil and reads stdin instead.
+  inlineContent *string
+  cwd           string
   pluginsJSON  string
   // rangeJSON carries the editor selection used to limit quickfix.ttsc
   // actions. Source fix-all and format actions remain document-wide.
@@ -285,17 +288,16 @@ func runLSPProjectDiagnosticsWithIO(args []string, stdout, stderr io.Writer) int
 // instead of clearing it with a broken evaluation.
 func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnostics, int) {
   stderr := opts.stderrWriter()
-  rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  rules, generation, err := loadEditorRules(opts.pluginsJSON, opts.cwd, opts.tsconfig, "", false)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  engine := NewEngineWithResolver(rules)
+  engine := engineFor(rules, generation, false, opts.cwd)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  engine.SetCurrentDirectory(opts.cwd)
   prog, _, closeProgram, err := acquireProgram(opts, engine.needsStandalone)
   if closeProgram != nil {
     defer closeProgram()
@@ -307,6 +309,8 @@ func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnosti
   if prog == nil {
     return nil, 0
   }
+  detach := bindEditorCycle(prog, engine)
+  defer detach()
   publication := &lspProjectDiagnostics{
     URI:         fileURL(prog.identity.LogicalConfigPath),
     Diagnostics: []lspDiagnostic{},
@@ -479,24 +483,31 @@ func runLSPExecuteCommandWithIO(args []string, stdin io.Reader, stdout, stderr i
   if !ok {
     return 2
   }
+  edit, code := executeLSPCommand(opts, stdin)
+  if code != 0 {
+    return code
+  }
+  return writeJSONWithIO(stdout, stderr, edit)
+}
+
+// executeLSPCommand runs one lint-owned command and returns the workspace edit.
+// A nil edit with code 0 is a command that changed nothing.
+func executeLSPCommand(opts *lspCommandOptions, stdin io.Reader) (any, int) {
+  stderr := opts.stderrWriter()
   if opts.command != commandLintFixAll &&
     opts.command != commandLintApplySuggestion &&
     opts.command != commandFormatDocument {
     fmt.Fprintf(stderr, "@ttsc/lint lsp-execute-command: unknown command %q\n", opts.command)
-    return 2
+    return nil, 2
   }
   uri, err := firstURIArgument(opts.argumentsJSON)
   if err != nil {
     fmt.Fprintln(stderr, err)
-    return 2
+    return nil, 2
   }
   opts.uri = uri
   if opts.command == commandLintApplySuggestion {
-    edit, code := lspWorkspaceEditForSuggestion(opts)
-    if code != 0 {
-      return code
-    }
-    return writeJSONWithIO(stdout, stderr, edit)
+    return lspWorkspaceEditForSuggestion(opts)
   }
   // --content-stdin supplies the live document buffer for formatting. AST/source
   // rule sets use a single-file parse; checker-dependent contributors use a
@@ -505,22 +516,23 @@ func runLSPExecuteCommandWithIO(args []string, stdin io.Reader, stdout, stderr i
   // scope (lint-class fixes can require a type checker), so it falls back to
   // the disk-based path below.
   if opts.contentStdin && opts.command == commandFormatDocument {
-    content, err := io.ReadAll(stdin)
-    if err != nil {
-      fmt.Fprintf(stderr, "@ttsc/lint lsp-execute-command: read --content-stdin: %v\n", err)
-      return 2
+    var content string
+    if opts.inlineContent != nil {
+      content = *opts.inlineContent
+    } else {
+      if stdin == nil {
+        stdin = strings.NewReader("")
+      }
+      body, err := io.ReadAll(stdin)
+      if err != nil {
+        fmt.Fprintf(stderr, "@ttsc/lint lsp-execute-command: read --content-stdin: %v\n", err)
+        return nil, 2
+      }
+      content = string(body)
     }
-    edit, code := lspFormatBuffer(string(content), opts)
-    if code != 0 {
-      return code
-    }
-    return writeJSONWithIO(stdout, stderr, edit)
+    return lspFormatBuffer(content, opts)
   }
-  edit, code := lspWorkspaceEditForCommand(opts)
-  if code != 0 {
-    return code
-  }
-  return writeJSONWithIO(stdout, stderr, edit)
+  return lspWorkspaceEditForCommand(opts)
 }
 
 func parseLSPCommandOptions(name string, args []string) (*lspCommandOptions, bool) {
@@ -583,7 +595,7 @@ func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Findin
     fmt.Fprintln(stderr, err)
     return nil, nil, nil, 2
   }
-  rules, err := loadLSPCommandRules(
+  rules, generation, err := loadEditorRules(
     opts.pluginsJSON,
     opts.cwd,
     opts.tsconfig,
@@ -594,12 +606,12 @@ func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Findin
     fmt.Fprintln(stderr, err)
     return nil, nil, nil, 2
   }
-  engine := NewEngineWithResolver(rules)
+  engine := engineFor(rules, generation, includeFormatDefaults, opts.cwd)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
     return nil, nil, nil, 2
   }
-  engine.SetCurrentDirectory(opts.cwd)
+  engine.resetUnknownDirectives()
   prog, parseDiags, closeProgram, err := acquireProgram(opts, engine.needsStandalone)
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
@@ -609,6 +621,8 @@ func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Findin
     // tsgo already owns parse diagnostics in the upstream LSP process.
     return nil, prog, closeProgram, 0
   }
+  detach := bindEditorCycle(prog, engine)
+  defer detach()
   findings := prog.runDocumentLintCycle(engine, target)
   return findings, prog, closeProgram, 0
 }
@@ -1043,6 +1057,9 @@ func lspWorkspaceEditForSeededCommand(
   sourceOverlay *string,
 ) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
+  if edit, code, handled := lspTryOverlayCommand(opts, target, original, sourceOverlay); handled {
+    return edit, code
+  }
   // These private transitions observe the existing operations, including
   // cleanup. They do not add a deadline or replace the command's response.
   observation := newLintTraceInvocation()
@@ -1491,6 +1508,7 @@ func copyLSPCommandWorkspaceEntry(src string, dst string, seenDirs map[string]st
   if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
     return err
   }
+  noteCopiedFile()
   return os.WriteFile(dst, data, mode.Perm()|0o200)
 }
 

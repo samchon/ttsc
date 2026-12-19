@@ -64,8 +64,8 @@ function publishedUpstream(envKey: string): unknown {
 
 /**
  * Asserts `withTtsc` preserves the rest of the Metro config: unrelated
- * top-level keys and existing `transformer` fields survive untouched while only
- * `babelTransformerPath` is added.
+ * top-level keys and existing `transformer` fields survive untouched while the
+ * adapter adds its Babel transformer, worker wrapper and cache-store wiring.
  */
 export async function assertWithTtscPreservesExistingConfig(): Promise<void> {
   await withCleanEnv(async () => {
@@ -91,6 +91,106 @@ export async function assertWithTtscPreservesExistingConfig(): Promise<void> {
     assert.equal(
       (base.transformer as Record<string, unknown>).babelTransformerPath,
       undefined,
+    );
+  });
+}
+
+/**
+ * Asserts `withTtsc` wires the worker transformer wrapper and cache-store
+ * wrapper around an existing Metro config without losing the original worker
+ * path on repeated wrapping.
+ *
+ * 1. Wrap a config with no worker or cache stores; assert an absolute `worker.js`
+ *    transformerPath and a cache-store factory are installed.
+ * 2. Wrap a config carrying an absolute custom transformerPath and explicit cache
+ *    stores; assert the custom path is retained in the worker config and the
+ *    returned stores are wrappers around the originals.
+ * 3. Wrap the returned config again; assert the worker path, original worker path
+ *    and wrapped stores are preserved without double wrapping.
+ *
+ * @evidence contracts/testing.md#behavioral-verification withTtsc returns an absolute worker.js transformerPath with a metro-transform-worker original path default, retains an absolute custom transformerPath in the internal config key, wraps explicit cache stores while preserving names and original objects, keeps the same worker path, original path, transformer and wrapped store identity on repeated wrapping, and preserves another installed @ttsc/metro copy's matching worker/transformer pair.
+ * @evidence contracts/testing.md#independent-expectations The authored worker suffix, absolute custom file path, duplicate package path pair, store name and object identity define every expectation without recomputing adapter behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Separates absent worker/cache defaults, an explicit absolute worker path with explicit stores, same-copy repeated wrapping, and a separately installed adapter copy's worker/transformer pairing.
+ * @evidence contracts/testing.md#execution-ownership Unit layer: calls withTtsc from packages/metro source in-process on temporary project roots with fake store objects, restoring TTSC_METRO_OPTIONS and session environment afterwards; no native compile or Metro host starts.
+ */
+export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
+  await withCleanEnv(async () => {
+    const { withTtsc } = await TestMetroRuntime.loadIndex();
+    const projectRoot = tempProjectRoot();
+    const base = withTtsc({ projectRoot, transformer: {} });
+    assert.equal(path.isAbsolute(base.transformerPath), true);
+    assert.match(base.transformerPath, /worker\.js$/);
+    assert.equal(
+      base.transformer.__ttscMetroOriginalTransformerPath,
+      "metro-transform-worker",
+    );
+    assert.equal(typeof base.cacheStores, "function");
+
+    const rawStore = {
+      name: "raw",
+      get: () => null,
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const customWorker = writeModule(
+      projectRoot,
+      "custom-worker.cjs",
+      "exports.transform = async function () { return {}; };\n",
+    );
+    const wrapped = withTtsc({
+      projectRoot,
+      transformer: {},
+      transformerPath: customWorker,
+      cacheStores: [rawStore],
+    });
+    assert.match(wrapped.transformerPath, /worker\.js$/);
+    assert.equal(
+      wrapped.transformer.__ttscMetroOriginalTransformerPath,
+      customWorker,
+    );
+    assert.equal(Array.isArray(wrapped.cacheStores), true);
+    assert.notEqual(wrapped.cacheStores[0], rawStore);
+    assert.equal(wrapped.cacheStores[0].name, "raw");
+    assert.equal(
+      wrapped.transformer.babelTransformerPath,
+      base.transformer.babelTransformerPath,
+    );
+
+    const twice = withTtsc(wrapped);
+    assert.equal(twice.transformerPath, wrapped.transformerPath);
+    assert.equal(
+      twice.transformer.__ttscMetroOriginalTransformerPath,
+      customWorker,
+    );
+    assert.equal(twice.cacheStores[0], wrapped.cacheStores[0]);
+
+    const duplicateRoot = tempProjectRoot();
+    const duplicateWorker = writeModule(
+      duplicateRoot,
+      "node_modules/expo/node_modules/@ttsc/metro/lib/worker.js",
+      "exports.transform = async function () { return {}; };\n",
+    );
+    writeModule(
+      duplicateRoot,
+      "node_modules/expo/node_modules/@ttsc/metro/package.json",
+      JSON.stringify({ name: "@ttsc/metro", version: "0.0.0" }),
+    );
+    const duplicateTransformer = writeModule(
+      duplicateRoot,
+      "node_modules/expo/node_modules/@ttsc/metro/lib/transformer.js",
+      "exports.transform = async function () { return { ast: {} }; };\n",
+    );
+    const previous = withTtsc({
+      projectRoot: duplicateRoot,
+      transformer: { babelTransformerPath: duplicateTransformer },
+      transformerPath: duplicateWorker,
+    });
+    const again = withTtsc(previous);
+    assert.equal(again.transformerPath, duplicateWorker);
+    assert.equal(
+      again.transformer.babelTransformerPath,
+      duplicateTransformer,
+      "a separately installed adapter copy keeps its matching worker and transformer pair",
     );
   });
 }

@@ -46,7 +46,7 @@ func TestLSPReloadDirectoriesCompareImmediateTopology(t *testing.T) {
       frame := "directory\x00" + projectInputPhysicalPathKey(row.directory) + "\x00" + fmt.Sprintf("%x", topology)
       expected := sha256.Sum256([]byte(frame))
       digest := fmt.Sprintf("%x", expected)
-      if got := projectInputReloadDirectoryDigest(row.directory); got != digest {
+      if got := projectInputReloadDirectoryDigest(row.directory, nil); got != digest {
         t.Fatalf("directory %q frame = %s, want %s", row.directory, got, digest)
       }
       snapshot, err := normalizeLSPProjectInputSnapshot(LSPProjectInputSnapshot{

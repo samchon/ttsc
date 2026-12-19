@@ -68,6 +68,7 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
     runtime: NonNullable<
       Parameters<typeof buildSingleRootProject>[0]["runtime"]
     >,
+    checked = true,
   ): void => {
     const emitDir = path.join(runtime.runDir, "emit");
     buildSingleRootProject({
@@ -76,8 +77,8 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
       projectRoot: project,
       key: name,
       emitDir,
-      checked: true,
-      role: "entry",
+      checked,
+      role: checked ? "entry" : "root",
       runtime,
     });
     // A restored build is placed as its bundle, the others as files.
@@ -175,4 +176,25 @@ export async function test_single_root_kept_config_use_is_recorded_on_every_prov
   build("restore", { directory: stored, runDir: restoring, parkIn: restoring });
   assert.deepEqual(parks(restoring), [], "the stored build is restored");
   assert.equal(used(), true, "the restore records the use");
+
+  // An emit-only root cannot borrow a checked receipt for the same input.
+  const unchecked = path.join(root, "unchecked-run");
+  build(
+    "unchecked",
+    { directory: stored, runDir: unchecked, parkIn: unchecked },
+    false,
+  );
+  assert.equal(parks(unchecked).length, 1, "emit-only starts its own producer");
+  RuntimeBuildCache.parkRequested(unchecked, stored);
+  const next = path.join(root, "unchecked-next");
+  build(
+    "unchecked-next",
+    { directory: stored, runDir: next, parkIn: next },
+    false,
+  );
+  assert.equal(
+    typeof parks(next)[0]?.carried,
+    "string",
+    "emit-only adopts its own build",
+  );
 }

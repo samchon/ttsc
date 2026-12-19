@@ -98,14 +98,22 @@ export namespace RuntimeDependencyPrebuild {
    * Keep the projects this run served for the next run of the same entry.
    * Called by the launcher before the run directory goes.
    *
-   * @param props.runDir The run directory.
+   * A completed program that served none is recorded as an empty list, which
+   * tells the next run to prebuild nothing. Without that record, "served no
+   * dependency" and "never ran" are the same stored form, so every later run
+   * prebuilds every reference (samchon/ttsc#2158). A program that was
+   * interrupted, or that failed before it started, leaves the previous record.
+   *
+   * @param props.runDirs The run directories whose processes noted projects.
+   * @param props.completed Whether the program ended by itself. An interrupted
+   *   one may not have reached its dependencies, so its empty list is dropped.
    * @param props.store The runtime build store.
    * @param props.tsconfig The entry project's config.
    * @param props.plugins The run's plugin policy.
    * @param props.canChange Current directory qualification for system storage.
-   * @evidence contracts/common.md#principled-implementation The record holds the sorted distinct projects of this run, replacing the previous run's.
-   * @evidence contracts/common.md#clear-and-simple-design One read and one atomic write.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A run that served no dependency leaves the record as it was, so a run that ended early does not erase it.
+   * @evidence contracts/common.md#principled-implementation The record holds the sorted distinct projects of this run, replacing the previous run's; an empty one states that a completed program served none.
+   * @evidence contracts/common.md#clear-and-simple-design One read per run directory and one atomic write.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An interrupted run that served no dependency leaves the record as it was, and an unreadable note writes nothing instead of an empty list.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
    * @evidence contracts/portability.md#os-neutral-implementation Native read, write and rename within the store.
    * @evidence contracts/performance.md#efficient-algorithms Linear in the noted lines.
@@ -113,29 +121,25 @@ export namespace RuntimeDependencyPrebuild {
    * @evidence contracts/performance.md#bound-retention-and-release-resources One record per entry and policy, collected with the store's other files.
    */
   export function remember(props: {
-    runDir: string;
+    runDirs: readonly string[];
+    completed: boolean;
     store: string;
     tsconfig: string;
     plugins: false | undefined;
     canChange?: (directory: string) => boolean;
   }): void {
     try {
-      if (props.canChange?.(props.runDir) === false) return;
-      const hint = path.join(props.runDir, USED_FILENAME);
-      let text: string;
-      if (props.canChange === undefined) text = fs.readFileSync(hint, "utf8");
-      else {
-        const descriptor = openHint(hint, false);
-        try {
-          text = fs.readFileSync(descriptor, "utf8");
-        } finally {
-          fs.closeSync(descriptor);
-        }
+      const served = new Set<string>();
+      for (const runDir of props.runDirs) {
+        if (props.canChange?.(runDir) === false) return;
+        for (const line of readNotes(runDir, props.canChange !== undefined))
+          if (path.isAbsolute(line)) served.add(line);
       }
-      const projects = [
-        ...new Set(text.split(/\r?\n/).filter((line) => path.isAbsolute(line))),
-      ].sort();
-      if (projects.length === 0 || props.canChange?.(props.store) === false)
+      const projects = [...served].sort();
+      if (
+        (projects.length === 0 && !props.completed) ||
+        props.canChange?.(props.store) === false
+      )
         return;
       const record = recordFile(props.store, props.tsconfig, props.plugins);
       const temporary = `${record}.${process.pid}.${crypto.randomUUID()}.tmp`;
@@ -145,6 +149,23 @@ export namespace RuntimeDependencyPrebuild {
     } catch {
       /* Without a record the next run builds dependencies as they load. */
     }
+  }
+
+  /** The lines noted in one run directory, or none when nothing was served. */
+  function readNotes(runDir: string, guarded: boolean): string[] {
+    const hint = path.join(runDir, USED_FILENAME);
+    if (fs.lstatSync(hint, { throwIfNoEntry: false }) === undefined) return [];
+    let text: string;
+    if (!guarded) text = fs.readFileSync(hint, "utf8");
+    else {
+      const descriptor = openHint(hint, false);
+      try {
+        text = fs.readFileSync(descriptor, "utf8");
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    }
+    return text.split(/\r?\n/);
   }
 
   /** Open an ordinary, singly linked hint with append semantics for writers. */
@@ -224,10 +245,12 @@ export namespace RuntimeDependencyPrebuild {
   }
 
   /**
-   * Start building the projects the last run of this entry served — or, on the
-   * first run before any list is recorded, the transitive workspace
-   * `references` exposing TypeScript under the active Node conditions — or
-   * return a no-op when none apply. Called before the entry project builds.
+   * Start building the projects the last run of this entry served — or, when no
+   * valid list is recorded, the transitive workspace `references` exposing
+   * TypeScript under the active Node conditions — or return a no-op when none
+   * apply. A recorded empty list is the answer that the entry serves none, so
+   * it starts nothing (samchon/ttsc#2158). Called before the entry project
+   * builds.
    *
    * @param props.runDir The run directory, which holds the run's dependency
    *   cache.
@@ -253,7 +276,7 @@ export namespace RuntimeDependencyPrebuild {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing config drops out of the list; a worker failure is not reported, because the program builds what it needs itself.
    * @evidence contracts/common.md#meaningful-documentation Parameters state their roles and the result's contract.
    * @evidence contracts/portability.md#os-neutral-implementation The current Node executable, an argument array and hidden windows; stopping ends each worker with the compiler it runs.
-   * @evidence contracts/performance.md#efficient-algorithms One record read (or reference scan on cold first run) and bounded worker starts.
+   * @evidence contracts/performance.md#efficient-algorithms One record read, or a reference scan when that record is missing or torn, and bounded worker starts.
    * @evidence contracts/performance.md#reuse-equivalent-work See the namespace.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Child handles are held until the returned function joins or synchronously signals them.
    */
@@ -275,41 +298,9 @@ export namespace RuntimeDependencyPrebuild {
     // A prebuild worker never spawns nested prebuild workers even when the
     // inherited NODE_OPTIONS preloads `ttsc/register` alongside a `.ts` module.
     if (process.env.TTSX_RUNTIME_PREBUILD === "1") return noop();
-    let projects: string[];
-    try {
-      if (props.canChange?.(props.store) === false) return noop();
-      const record = recordFile(props.store, props.tsconfig, props.plugins);
-      let text: string;
-      if (props.systemProjectRoots === undefined)
-        text = fs.readFileSync(record, "utf8");
-      else {
-        const descriptor = openHint(record, false);
-        try {
-          text = fs.readFileSync(descriptor, "utf8");
-        } finally {
-          fs.closeSync(descriptor);
-        }
-      }
-      const recorded: unknown = JSON.parse(text);
-      projects = Array.isArray(recorded)
-        ? recorded.filter(
-            (project): project is string =>
-              typeof project === "string" &&
-              path.isAbsolute(project) &&
-              fs.existsSync(project),
-          )
-        : [];
-    } catch {
-      projects = [];
-    }
+    if (props.canChange?.(props.store) === false) return noop();
+    const projects = selectProjects(props);
     const manifest = path.join(props.runDir, "prebuild-manifest.json");
-    if (projects.length === 0) {
-      projects = workspaceReferenceDependencies(
-        props.tsconfig,
-        props.execArgv ?? process.execArgv,
-        process.env.NODE_OPTIONS,
-      ).filter((project) => path.isAbsolute(project) && fs.existsSync(project));
-    }
     if (projects.length === 0) return noop();
     try {
       writeRuntimeManifest(
@@ -379,6 +370,50 @@ export namespace RuntimeDependencyPrebuild {
         },
       },
     );
+  }
+
+  /**
+   * The projects to prebuild: the recorded list, including the empty list that
+   * says the entry serves none, or every referenced project when no valid list
+   * exists.
+   */
+  function selectProjects(props: Parameters<typeof start>[0]): string[] {
+    const recorded = readRecord(props);
+    return (
+      recorded ??
+      workspaceReferenceDependencies(
+        props.tsconfig,
+        props.execArgv ?? process.execArgv,
+        process.env.NODE_OPTIONS,
+      )
+    ).filter((project) => path.isAbsolute(project) && fs.existsSync(project));
+  }
+
+  /** The recorded list of one entry, or undefined without a valid one. */
+  function readRecord(
+    props: Parameters<typeof start>[0],
+  ): string[] | undefined {
+    try {
+      const record = recordFile(props.store, props.tsconfig, props.plugins);
+      let text: string;
+      if (props.systemProjectRoots === undefined)
+        text = fs.readFileSync(record, "utf8");
+      else {
+        const descriptor = openHint(record, false);
+        try {
+          text = fs.readFileSync(descriptor, "utf8");
+        } finally {
+          fs.closeSync(descriptor);
+        }
+      }
+      const recorded: unknown = JSON.parse(text);
+      return Array.isArray(recorded) &&
+        recorded.every((project) => typeof project === "string")
+        ? recorded
+        : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The store record of one entry project's dependency projects. */

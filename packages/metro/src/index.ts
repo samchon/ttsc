@@ -28,16 +28,18 @@
  *   ```
  */
 import { openTtscTransformSession } from "@ttsc/unplugin/api";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import type { TtscMetroOptions } from "./core/TtscMetroOptions";
+import { wrapCacheStores } from "./core/cacheStores";
 import { prepareSnapshot } from "./core/fingerprint";
 import { ENV_KEY, serializeOptions } from "./core/options";
+import { ORIGINAL_WORKER_TRANSFORMER_KEY } from "./core/transformEvidence";
 import { locateProjectUpstreamTransformer } from "./core/upstream";
 
 export type {
@@ -55,17 +57,23 @@ interface MetroConfigLike {
     babelTransformerPath?: string;
     [key: string]: unknown;
   };
+  transformerPath?: string;
+  cacheStores?: unknown;
   [key: string]: unknown;
 }
 
 /**
  * Wrap a Metro config so ttsc plugins run on every TypeScript file.
  *
- * Sets `transformer.babelTransformerPath` to this package's transformer and
- * publishes the resolved options to Metro's worker processes via the
- * {@link ENV_KEY} environment variable (the workers never see this call, so env
- * is the transport, see `core/options.ts`). Compatible with Expo's
- * `getDefaultConfig()` and bare React Native alike.
+ * Sets `transformer.babelTransformerPath` to this package's transformer, routes
+ * top-level `transformerPath` through this package's worker wrapper (retaining
+ * the original worker module, default `metro-transform-worker` or a custom one
+ * such as Expo's, in `transformer` for delegation) and wraps `cacheStores` so
+ * each cached result's per-module evidence is validated before reuse
+ * (samchon/ttsc#2138). Publishes the resolved options to Metro's worker
+ * processes via the {@link ENV_KEY} environment variable (the workers never see
+ * this call, so env is the transport, see `core/options.ts`). Compatible with
+ * Expo's `getDefaultConfig()` and bare React Native alike.
  *
  * With no `options`, the transformer auto-discovers `tsconfig.json` and runs
  * the plugins configured there: the standard ttsc model. Pass `options` only to
@@ -88,17 +96,22 @@ interface MetroConfigLike {
  * call: the run takes a private token that makes its cache key non-reusable.
  *
  * @evidence contracts/common.md#principled-implementation
- *   Metro's supported babelTransformerPath boundary installs this adapter by
- *   cloning the config. Node project resolution preserves an existing upstream
- *   unless explicitly overridden, and realpath/package ownership filters
- *   inherited self-selection; explicit upstream choices remain caller-owned.
- *   Only the owned option/session environment channels are published before
- *   workers start; foreign loaders and methods are not patched.
+ *   Metro's supported babelTransformerPath, transformerPath and cacheStores
+ *   boundaries install this adapter by cloning the config. Node project
+ *   resolution preserves an existing upstream unless explicitly overridden, and
+ *   realpath/package ownership filters inherited self-selection; explicit
+ *   upstream choices remain caller-owned. The worker wrapper records the
+ *   original transformer path for delegation and cache-store wrapping validates
+ *   per-result evidence before reuse. Only the owned option/session environment
+ *   channels are published before workers start; foreign loaders and methods
+ *   are not patched.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   The entry point prepares run ownership and worker transport, then clones
- *   the config's transformer field. Separate helpers own upstream inheritance
- *   and module identity instead of repeating those policies in workers.
+ *   the config's transformer field and wires the worker and cache-store
+ *   wrappers. Separate helpers own upstream inheritance, worker resolution,
+ *   module identity and store wrapping instead of repeating those policies in
+ *   workers.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Decision values come from the documented inputs and product protocol
@@ -112,11 +125,11 @@ interface MetroConfigLike {
  *   all names by OS. Worker options use JSON environment inheritance.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   The native JSDoc explains config preservation, upstream precedence, JSON
- *   worker transport and preparation side effects. Checked against the
- *   documentation skill: separate paragraphs state the contract and why its
- *   nonobvious boundary matters; field comments retain their own useful
- *   facts.
+ *   The native JSDoc explains config preservation, worker/cache-store wrapping,
+ *   upstream precedence, JSON worker transport and preparation side effects.
+ *   Checked against the documentation skill: separate paragraphs state the
+ *   contract and why its nonobvious boundary matters; field comments retain
+ *   their own useful facts.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   The compaction lock it takes is released in prepareSnapshot's finally block and the session store is owned by its opener; withTtsc retains no handle itself.
@@ -145,13 +158,83 @@ export function withTtsc<T extends MetroConfigLike>(
   // The workers Metro forks next inherit the session, so the pool compiles
   // each generation once between them (samchon/ttsc#1390).
   openTtscTransformSession();
+  const projectRoot =
+    typeof config.projectRoot === "string" && config.projectRoot.length !== 0
+      ? config.projectRoot
+      : process.cwd();
+  const alreadyWrapped = isOwnWorkerTransformer(config.transformerPath);
+  const originalTransformerPath = alreadyWrapped
+    ? existingOriginalWorkerPath(config)
+    : resolveWorkerTransformerPath(config, config.transformerPath);
+  const existingTransformerPath = config.transformer?.babelTransformerPath;
+  const keepExistingTransformer =
+    alreadyWrapped &&
+    typeof existingTransformerPath === "string" &&
+    existingTransformerPath.length !== 0 &&
+    isOwnTransformer(existingTransformerPath);
   return {
     ...config,
+    transformerPath: alreadyWrapped
+      ? config.transformerPath
+      : workerModulePath(),
     transformer: {
       ...config.transformer,
-      babelTransformerPath: transformerModulePath(),
+      babelTransformerPath: keepExistingTransformer
+        ? existingTransformerPath
+        : transformerModulePath(),
+      [ORIGINAL_WORKER_TRANSFORMER_KEY]: originalTransformerPath,
     },
+    cacheStores: wrapCacheStores(config.cacheStores, projectRoot),
   } as T;
+}
+
+function existingOriginalWorkerPath(config: MetroConfigLike): string {
+  const value = config.transformer?.[ORIGINAL_WORKER_TRANSFORMER_KEY];
+  return typeof value === "string" && value.length !== 0
+    ? value
+    : "metro-transform-worker";
+}
+
+function resolveWorkerTransformerPath(
+  config: MetroConfigLike,
+  declared: string | undefined,
+): string {
+  const specifier =
+    typeof declared === "string" && declared.length !== 0
+      ? declared
+      : "metro-transform-worker";
+  if (isAbsolute(specifier)) return specifier;
+  try {
+    return projectRequire(config).resolve(specifier);
+  } catch {
+    // Fall through to the project's Metro installation or the bare spelling.
+  }
+  try {
+    const metroManifest = projectRequire(config).resolve("metro/package.json");
+    return createRequire(metroManifest).resolve(specifier);
+  } catch {
+    return specifier;
+  }
+}
+
+function isOwnWorkerTransformer(declared: string | undefined): boolean {
+  if (typeof declared !== "string" || declared.length === 0) return false;
+  const own = workerModulePath();
+  const candidate = resolve(declared);
+  if (candidate === resolve(own) || sameRealPath(candidate, own)) return true;
+  if (!/^worker\.(?:js|mjs|cjs)$/i.test(basename(candidate))) return false;
+  try {
+    const manifest = join(dirname(dirname(candidate)), "package.json");
+    return (
+      (
+        ConfigJsonText.parse(readFileSync(manifest, "utf8")) as {
+          name?: unknown;
+        }
+      ).name === "@ttsc/metro"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -315,4 +398,14 @@ function sameRealPath(left: string, right: string): boolean {
  */
 function transformerModulePath(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "transformer.js");
+}
+
+/**
+ * Absolute path to the built worker transformer wrapper Metro will require.
+ *
+ * The wrapper attaches per-module evidence to each transform response so the
+ * cache-store wrapper can validate reuse per result.
+ */
+function workerModulePath(): string {
+  return join(dirname(fileURLToPath(import.meta.url)), "worker.js");
 }

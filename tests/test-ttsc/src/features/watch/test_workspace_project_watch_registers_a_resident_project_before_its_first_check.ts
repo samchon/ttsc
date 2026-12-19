@@ -242,7 +242,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     log(edited).slice(6),
     recheck(
       edited,
-      { changed: [source(edited)], external: [source(edited)] },
+      {
+        changed: [source(edited)],
+        external: [source(edited)],
+        complete: true,
+      },
       0,
     ),
   );

@@ -122,10 +122,10 @@ export function buildSingleRootProject(props: {
   options?: TtscCommonOptions & { cacheDir?: string };
 
   /**
-   * The runtime build store that keeps a checked build, with the run that asks.
-   * The build is then looked up and published as the project build is; its
-   * single-root config is kept for the next run (`keepConfig`). Without it, or
-   * where that config cannot be kept, nothing is stored.
+   * The runtime build store that keeps a single-root build, with the run that
+   * asks. The build is then looked up and published as the project build is;
+   * its single-root config is kept for the next run (`keepConfig`). Without it,
+   * or where that config cannot be kept, nothing is stored.
    */
   runtime?: {
     /** The runtime build store. */
@@ -178,7 +178,7 @@ export function buildSingleRootProject(props: {
   const overlay = (): string =>
     overlayText(props, readOriginal(), templateOptions, volumeRoot);
   const kept =
-    props.runtime !== undefined && props.checked
+    props.runtime !== undefined
       ? keepConfig(props, readOriginal, overlay)
       : undefined;
   if (kept !== undefined)
@@ -493,7 +493,10 @@ function compile(
   // same rule the dependency lane applies to the package's other files.
   const failed = props.checked
     ? result.status !== 0
-    : !DependencyBuildGeneration.emittedAnything(props.emitDir);
+    : !DependencyBuildGeneration.emittedAnything(
+        props.emitDir,
+        result.bundledOutputs === true,
+      );
   if (failed) {
     throw new Error(
       [

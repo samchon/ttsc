@@ -1,4 +1,5 @@
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
+import type { ResidentCheckRequest } from "./ResidentCheckRequest";
 import type { ResidentCheckTelemetry } from "./ResidentCheckTelemetry";
 
 /**
@@ -19,6 +20,8 @@ import type { ResidentCheckTelemetry } from "./ResidentCheckTelemetry";
  * @evidence contracts/portability.md#os-neutral-implementation The inherited build-result fields retain their native diagnostic/output/input path conventions; resident telemetry adds numeric producer identity and activity without converting those paths or imposing a platform-specific PID spelling.
  */
 export type ResidentCheckResult = TtscBuildResult & {
+  /** The host's answer to {@link ResidentCheckRequest.candidates}. */
+  membership?: "moved" | "same" | "unknown";
   /** How the sidecar served this cycle. */
   telemetry: ResidentCheckTelemetry;
 };

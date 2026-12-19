@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { TtscCompiler } from "ttsc";
 
 import { userStateDirectory } from "../filesystem/userStateDirectory";
 import { isZombieProcess } from "../utils/isZombieProcess";
@@ -76,6 +77,7 @@ export function openTtscTransformSession(): string | undefined {
     const store = userStateDirectory(SHARED_STORE);
     if (store === undefined) return undefined;
     process.env[TTSC_TRANSFORM_SESSION_ENV] = store;
+    TtscCompiler.openTransformPool(root);
     return store;
   } catch {
     return undefined;

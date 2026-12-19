@@ -6508,7 +6508,22 @@ async function runResidentLoaderPool(): Promise<void> {
                         fs.realpathSync.native(sourcePath) !== actualSource
                       )
                         return [];
-                      assert.match(String(text), /["']A:PLUGIN:z["']/);
+                      assert.equal(typeof text, "string");
+                      assert.match(text as string, /^[a-f0-9]{64}$/);
+                      const payload = fs.readFileSync(
+                        path.join(siblingSession, "payloads", text as string),
+                      );
+                      assert.equal(
+                        crypto
+                          .createHash("sha256")
+                          .update(payload)
+                          .digest("hex"),
+                        text,
+                      );
+                      assert.match(
+                        payload.toString("utf8"),
+                        /["']A:PLUGIN:z["']/,
+                      );
                       assert.ok(
                         Object.hasOwn(publication.result.sourceMaps ?? {}, key),
                       );

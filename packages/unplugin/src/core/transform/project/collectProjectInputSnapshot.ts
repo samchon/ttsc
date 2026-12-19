@@ -63,10 +63,20 @@ export function collectProjectInputSnapshot(
      */
     declaredKeys?: ReadonlySet<string>;
 
+    /** Shared only by overlapping hash walks in one synchronous observation. */
+    observedFiles?: Map<string, { signature: string; hash: string }>;
+
     /** What the resolved configuration admits into the program. */
     policy?: ITtscProjectMembershipPolicy;
   },
 ): {
+  /**
+   * Keys this walk read whose bytes start with a byte-order mark, so their raw
+   * hash differs from the compiler's text hash of the same file. A hash reused
+   * without a read is of bytes unchanged since an earlier read, and is never
+   * listed.
+   */
+  byteOrderMarked: Set<string>;
   complete: boolean;
   directoryComplete: boolean;
   fileSignatures: Record<string, string>;
@@ -77,6 +87,7 @@ export function collectProjectInputSnapshot(
   unstableFiles: Set<string>;
   walkFailures: TtscProjectWalkFailure[];
 } {
+  const byteOrderMarked = new Set<string>();
   const hashes: Record<string, string> = {};
   const notificationUnsafeInputs = new Set<string>();
   const fileSignatures: Record<string, string> = {};
@@ -123,12 +134,19 @@ export function collectProjectInputSnapshot(
         provenSignatures[key] = before.signature;
         continue;
       }
+      const observed = options?.observedFiles?.get(file);
+      if (observed !== undefined && before?.signature === observed.signature) {
+        hashes[key] = observed.hash;
+        fileSignatures[key] = observed.signature;
+        continue;
+      }
       const contents = filesystem.readFile(file);
       const after = inputMetadataEvidence(file, filesystem);
       if (after?.notificationAuthoritative !== true) {
         notificationUnsafeInputs.add(key);
       }
       hashes[key] = hashText(contents);
+      if (startsWithByteOrderMark(contents)) byteOrderMarked.add(key);
       if (
         before === undefined ||
         after === undefined ||
@@ -139,6 +157,10 @@ export function collectProjectInputSnapshot(
         walkFailures.push({ kind: "file-changed-during-read", path: file });
       } else {
         fileSignatures[key] = after.signature;
+        options?.observedFiles?.set(file, {
+          signature: after.signature,
+          hash: hashes[key]!,
+        });
         // Only a signature whose stamp's tick the filesystem's clock provably
         // left before this read may later stand in for the content comparison
         // (`stampSeparable`); the raw signature above still participates
@@ -162,6 +184,7 @@ export function collectProjectInputSnapshot(
     }
   }
   return {
+    byteOrderMarked,
     complete,
     directoryComplete: walked.complete && attributed,
     fileSignatures,
@@ -172,4 +195,17 @@ export function collectProjectInputSnapshot(
     unstableFiles,
     walkFailures,
   };
+}
+
+/** Whether bytes start with a UTF-8, UTF-16 LE or UTF-16 BE byte-order mark. */
+function startsWithByteOrderMark(bytes: Buffer): boolean {
+  return (
+    (bytes.length >= 3 &&
+      bytes[0] === 0xef &&
+      bytes[1] === 0xbb &&
+      bytes[2] === 0xbf) ||
+    (bytes.length >= 2 &&
+      ((bytes[0] === 0xff && bytes[1] === 0xfe) ||
+        (bytes[0] === 0xfe && bytes[1] === 0xff)))
+  );
 }

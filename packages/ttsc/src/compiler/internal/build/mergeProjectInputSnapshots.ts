@@ -3,6 +3,7 @@ import path from "node:path";
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import { ReloadDirectoryEntries } from "./ReloadDirectoryEntries";
 
 /**
  * Merge the project-input snapshots of several plugins into one.
@@ -38,6 +39,8 @@ export function mergeProjectInputSnapshots(
   const globs = new Map<string, string>();
   const reloadDirectories = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
+  const entries = new ReloadDirectoryEntries();
+  const declaredEntries = new ReloadDirectoryEntries();
   // Deduplicated on the same identity keys, but holding what the contributors
   // wrote. Normalization resolves a declaration through its symlinks, which is
   // right for every comparison and wrong for the watcher that has to observe
@@ -79,7 +82,10 @@ export function mergeProjectInputSnapshots(
     }
     for (const reloadDirectory of snapshot.reloadDirectories ?? []) {
       const identity = identities.resolve(reloadDirectory);
+      const names = snapshot.reloadDirectoryEntries?.[reloadDirectory];
       reloadDirectories.set(identity.key, identity.path);
+      entries.add(identity.key, names);
+      declaredEntries.add(path.resolve(reloadDirectory), names);
       retainDeclaredSpelling(
         declaredReloadDirectories,
         identity.key,
@@ -92,6 +98,7 @@ export function mergeProjectInputSnapshots(
     files: [...files.values()].sort(),
     globs: [...globs.values()].sort(),
     reloadDirectories: [...reloadDirectories.values()].sort(),
+    ...entries.publish((key) => reloadDirectories.get(key)!),
     reloadFiles: [...reloadFiles.values()].sort(),
   };
   const declared = {
@@ -100,6 +107,7 @@ export function mergeProjectInputSnapshots(
     reloadDirectories: [...declaredReloadDirectories.values()]
       .flatMap((values) => [...values])
       .sort(),
+    ...declaredEntries.publish((directory) => directory),
     reloadFiles: [...declaredReloadFiles.values()]
       .flatMap((values) => [...values])
       .sort(),

@@ -11,6 +11,7 @@ import (
   "flag"
   "fmt"
   "os"
+  "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -42,6 +43,14 @@ type apiCompileResult struct {
   // ObservationsComplete reports whether Observations is a complete and
   // self-consistent proof; false or absent authorizes no reuse.
   ObservationsComplete bool `json:"observationsComplete,omitempty"`
+
+  // ProgramFiles lists every non-bundled source file in the loaded Program when
+  // incremental emission is requested, so callers can prove carried-over outputs
+  // and remove stale ones.
+  ProgramFiles []string `json:"programFiles,omitempty"`
+
+  // CheckedFiles counts the files semantically checked in this incremental emit.
+  CheckedFiles *int `json:"checkedFiles,omitempty"`
 }
 
 // apiCompileDiagnostic mirrors the public TypeScript-side diagnostic DTO.
@@ -96,7 +105,7 @@ func runAPICompile(args []string) int {
   if prog != nil {
     defer prog.Close()
   }
-  return writeCompiledProgramResponse(prog, diags, cwd)
+  return writeCompiledProgramResponseWithMode(prog, diags, cwd, request.incrementalEmit)
 }
 
 // writeCompiledProgramResponse borrows a Program while it emits the actual
@@ -115,13 +124,22 @@ func runAPICompile(args []string) int {
 // Performance: Reuse equivalent work: A load owner may reuse one immutable Program for this real memory emission and read-only source-envelope consumer. It does not claim the compile and transform wrappers have equal raw loader options.
 // Performance: Bound retention and release resources: The load owner holds its checker lease through all borrowed consumers and closes once. This operation retains local output/provenance/diagnostic data until encoding returns, with no independent output byte ceiling.
 func writeCompiledProgramResponse(prog *driver.Program, diags []driver.Diagnostic, cwd string) int {
-  if prog != nil {
+  return writeCompiledProgramResponseWithMode(prog, diags, cwd, false)
+}
+
+func writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.Diagnostic, cwd string, incrementalEmit bool) int {
+  useIncremental := incrementalEmit && prog != nil && prog.ParsedConfig != nil &&
+    prog.ParsedConfig.CompilerOptions() != nil &&
+    prog.ParsedConfig.CompilerOptions().IsIncremental() &&
+    prog.ParsedConfig.CompilerOptions().TsBuildInfoFile != ""
+  if prog != nil && !useIncremental {
     diags = append(diags, prog.Diagnostics()...)
   }
   output := map[string]string{}
   emittedSources := map[string][]string{}
+  var programFiles []string
+  var checkedFiles *int
   if prog != nil {
-    rewrites := driver.NewRewriteSet()
     // Capture WriteFile output in a map keyed by project-relative paths. This
     // gives the JS API a deterministic object and avoids touching outDir.
     writeFile := shimcompiler.WriteFile(
@@ -135,12 +153,32 @@ func writeCompiledProgramResponse(prog *driver.Program, diags []driver.Diagnosti
       fmt.Fprintf(stderr, "ttsc api-compile: provenance failed: %v\n", err)
       return 3
     }
-    _, emitDiags, err := prog.EmitAll(rewrites, writeFile)
-    if err != nil {
-      fmt.Fprintf(stderr, "ttsc api-compile: emit failed: %v\n", err)
-      return 3
+    if useIncremental {
+      // Read the seeded build-info directly from disk so it never enters the
+      // Program's observed host filesystem.
+      buildInfoBytes, _ := os.ReadFile(string(prog.ParsedConfig.CompilerOptions().TsBuildInfoFile))
+      _, incDiags, checked, err := prog.EmitIncremental(buildInfoBytes, writeFile)
+      if err != nil {
+        fmt.Fprintf(stderr, "ttsc api-compile: emit failed: %v\n", err)
+        return 3
+      }
+      diags = append(diags, incDiags...)
+      checkedFiles = &checked
+      for _, sf := range prog.TSProgram.SourceFiles() {
+        if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
+          continue
+        }
+        programFiles = append(programFiles, string(sf.FileName()))
+      }
+    } else {
+      rewrites := driver.NewRewriteSet()
+      _, emitDiags, err := prog.EmitAll(rewrites, writeFile)
+      if err != nil {
+        fmt.Fprintf(stderr, "ttsc api-compile: emit failed: %v\n", err)
+        return 3
+      }
+      diags = append(diags, emitDiags...)
     }
-    diags = append(diags, emitDiags...)
     emittedSources = snapshot()
   }
 
@@ -148,6 +186,8 @@ func writeCompiledProgramResponse(prog *driver.Program, diags []driver.Diagnosti
     Diagnostics:    make([]apiCompileDiagnostic, 0, len(diags)),
     Output:         output,
     EmittedSources: emittedSources,
+    ProgramFiles:   programFiles,
+    CheckedFiles:   checkedFiles,
   }
   if prog != nil {
     // Taken after emit, so the population covers every read of this result.
@@ -248,8 +288,11 @@ func prepareAPICompileInvocation(args []string) (apiCommandRequest, int) {
   singleThreaded := fs.Bool("singleThreaded", false, "run TypeScript-Go single-threaded")
   checkers := fs.Int("checkers", 0, "type-checker pool size (0 = TypeScript-Go default)")
   tsgoArgsRaw := fs.String("tsgo-args", "", "JSON array of forwarded tsgo CLI flags")
-  // See cmd/ttsc/build.go's filterHostArgs call for the rationale.
-  if err := fs.Parse(filterHostArgs(args)); err != nil {
+  incrementalEmit := fs.Bool("incremental-emit", false, "emit only upstream incremental affected files when buildInfo is configured")
+  // See cmd/ttsc/build.go's filterHostArgs call for the rationale. The
+  // command's own private protocol flags, such as --incremental-emit, are
+  // declared here rather than in the public allow-list.
+  if err := fs.Parse(filterDeclaredHostArgs(args, fs)); err != nil {
     return apiCommandRequest{}, 2
   }
 
@@ -265,7 +308,7 @@ func prepareAPICompileInvocation(args []string) (apiCommandRequest, int) {
     return apiCommandRequest{}, 2
   }
 
-  return apiCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, options: prepareAPICompileLoadOptions(os.Getenv(driver.SemanticConfigPathEnv), *singleThreaded, *checkers, tsgoArgs)}, 0
+  return apiCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, options: prepareAPICompileLoadOptions(os.Getenv(driver.SemanticConfigPathEnv), *singleThreaded, *checkers, tsgoArgs), incrementalEmit: *incrementalEmit}, 0
 }
 
 // apiCommandRequest carries the existing resolved API invocation until its
@@ -282,7 +325,8 @@ func prepareAPICompileInvocation(args []string) (apiCommandRequest, int) {
 // Performance: Reuse equivalent work: Each preparation creates invocation-local intent; the carrier stores no global cache or previous command result.
 // Performance: Bound retention and release resources: Referenced argv remains owned by the synchronous request lifetime; the carrier acquires no checker lease, process or independently retained resource.
 type apiCommandRequest struct {
-  cwd          string
-  tsconfigPath string
-  options      driver.LoadProgramOptions
+  cwd             string
+  tsconfigPath    string
+  options         driver.LoadProgramOptions
+  incrementalEmit bool
 }

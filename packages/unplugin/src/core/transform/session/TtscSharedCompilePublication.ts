@@ -49,6 +49,9 @@ export interface TtscSharedCompilePublication {
    */
   result: ITtscCompilerTransformation;
 
+  /** Native Program that produced this result, if still held by the host. */
+  programGeneration?: string;
+
   /** The publisher's compiler scratch directory. */
   scratchDirectory: string;
 
