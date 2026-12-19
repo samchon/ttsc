@@ -93,6 +93,16 @@ jobs:
           [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
           pnpm run test:units
           exit $LASTEXITCODE
+      - name: TEMPORARY explain runtime reuse decisions
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os != 'Windows' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          TTSC_EXPLAIN_CACHE: "1"
+        run: |
+          cd tests/test-ttsc
+          node --import ../../config/register-unit-loader.mjs src/index.ts --include=test_runtime_dependency_check_incremental_and_rejection_reuse || true
+          node --import ../../config/register-unit-loader.mjs src/index.ts --include=test_runtime_incremental_build_limits_check_lint_and_emit_to_affected_files || true
       - name: Require migrated unit outcomes
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: node .github/workflows/scripts/verify-test-transfers.mjs
