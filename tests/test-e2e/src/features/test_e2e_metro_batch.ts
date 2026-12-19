@@ -2732,12 +2732,28 @@ async function runResidentLoaderPool(): Promise<void> {
           return token;
         };
         const spacedUse = moduleUse("github.com/samchon/ttsc/packages/ttsc");
-        const bareUse = moduleUse(
-          "github.com/microsoft/typescript-go/shim/foo",
-        );
         moduleUse("example.com/comment-prefix");
         assert.ok(spacedUse.startsWith('"'), text);
-        assert.equal(bareUse.startsWith('"'), false, text);
+        // A managed shim shares its module path with a 7.1 facade the ttsc
+        // module's go.mod replaces, so it joins as a workspace replacement,
+        // which overrides that module replacement, never as a workspace module.
+        const shimModule = "github.com/microsoft/typescript-go/shim/foo";
+        assert.equal(
+          modules.some((input) => input.module === shimModule),
+          false,
+          JSON.stringify(receipt),
+        );
+        const bareReplace = text
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith(`replace ${shimModule} => `));
+        assert.equal(bareReplace.length, 1, text);
+        assert.equal(
+          bareReplace[0]!
+            .slice(`replace ${shimModule} => `.length)
+            .startsWith('"'),
+          false,
+          text,
+        );
         assert.equal(
           text.includes(
             `replace github.com/samchon/ttsc/packages/ttsc v0.0.0 => ${spacedUse}`,
