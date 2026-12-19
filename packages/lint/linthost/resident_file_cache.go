@@ -84,7 +84,7 @@ type residentFileLintCache struct {
   typeHits atomic.Int64
   // observedRuns counts the files whose observed rules ran.
   observedRuns atomic.Int64
-  misses   atomic.Int64
+  misses       atomic.Int64
 }
 
 func (c *residentFileLintCache) prepare(engine *Engine, cwd string) {

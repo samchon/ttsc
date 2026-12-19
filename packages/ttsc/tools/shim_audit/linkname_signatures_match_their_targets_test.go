@@ -52,7 +52,10 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     t.Fatalf("matching declarations rejected: %v", err)
   }
 
-  for _, test := range []struct{ path, target, args string; valid bool }{
+  for _, test := range []struct {
+    path, target, args string
+    valid              bool
+  }{
     {"Box.state", "state).read", ", n int", true},
     {"&Box.state.child", "child).value", "", true},
     {"Box.state.child", "child).value", "", false},

@@ -12,10 +12,10 @@ import { TtscService } from "../../../../../../packages/ttsc/lib/index.js";
  * Program of any one of them alone, which can be invalid where the batch is
  * valid, and must keep the previous output when the batch is rejected.
  *
- * 1. Change the type of an export and of its only use in one batch, which is
- *    valid only together, and require the new output of both files.
- * 2. Send a batch whose second edit is invalid, and require `false` and the
- *    output of step 1 for both files.
+ * 1. Change the type of an export and of its only use in one batch, which is valid
+ *    only together, and require the new output of both files.
+ * 2. Send a batch whose second edit is invalid, and require `false` and the output
+ *    of step 1 for both files.
  *
  * @evidence contracts/testing.md#behavioral-verification The built public service runs the real utility host with the paths plugin and answers transformFile after each batch.
  * @evidence contracts/testing.md#independent-expectations The authored constants fix the expected output, and the authored type error fixes the rejection.

@@ -15,10 +15,10 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * The host is the `cmd/ttsc` Go entrypoint compiled with `buildSourcePlugin`
  * with the TypeScript 7.1 bridges and public shim facades. A declared
  * `TTSC_TSGO_SOURCE` selects the project's compiler module for those bridges.
- * The cache key incorporates the ttsc package version and the
- * full `go.mod` contents as supplemental cache tokens. Actual source and
- * selected toolchain identity are established by the owning builder; metadata
- * labels alone do not certify every toolchain upgrade.
+ * The cache key incorporates the ttsc package version and the full `go.mod`
+ * contents as supplemental cache tokens. Actual source and selected toolchain
+ * identity are established by the owning builder; metadata labels alone do not
+ * certify every toolchain upgrade.
  *
  * @returns Absolute path to the compiled host executable.
  * @evidence contracts/common.md#principled-implementation The source-plugin artifact owner builds cmd/ttsc against the selected line and its configured compiler source. It keys the overlay content, with the package version and module text as supplemental inputs.

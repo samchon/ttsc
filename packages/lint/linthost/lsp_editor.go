@@ -26,8 +26,8 @@ type editorLintState struct {
   parsed   *shimcompiler.ParsedFileCache
   overlaid map[string]string
 
-  lintEngine *Engine
-  lintGen    uint64
+  lintEngine   *Engine
+  lintGen      uint64
   formatEngine *Engine
   formatGen    uint64
 }

@@ -61,9 +61,9 @@ type typeScriptInventoryKey struct {
 }
 
 type typeScriptProjectBucket struct {
-  project       string
-  live          map[typeScriptInventoryKey]*artifactInventory
-  previous      map[typeScriptInventoryKey]*artifactInventory
+  project  string
+  live     map[typeScriptInventoryKey]*artifactInventory
+  previous map[typeScriptInventoryKey]*artifactInventory
 }
 
 func newTypeScriptInventoryCache() *typeScriptInventoryCache {
@@ -88,8 +88,8 @@ type typeScriptInventoryCache struct {
 func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptProjectBucket {
   return cache.getOrCreateLocked(project, func() *typeScriptProjectBucket {
     return &typeScriptProjectBucket{
-      project:   project,
-      live:      map[typeScriptInventoryKey]*artifactInventory{},
+      project: project,
+      live:    map[typeScriptInventoryKey]*artifactInventory{},
     }
   })
 }

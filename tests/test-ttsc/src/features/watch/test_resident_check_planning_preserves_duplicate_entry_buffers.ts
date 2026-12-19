@@ -102,7 +102,10 @@ export const test_resident_check_planning_preserves_duplicate_entry_buffers =
       changed: ["/virtual/src/once.ts"],
       invalidate: true,
     });
-    const certified = { changed: ["/virtual/src/a.ts"], complete: true as const };
+    const certified = {
+      changed: ["/virtual/src/a.ts"],
+      complete: true as const,
+    };
     bufferResidentCheckEntryRequests(pending, checks, certified);
     assert.deepEqual(takeResidentCheckEntryRequest(pending, 0), certified);
     bufferResidentCheckEntryRequests(pending, checks, certified);

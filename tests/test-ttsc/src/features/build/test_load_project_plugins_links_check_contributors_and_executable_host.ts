@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    transform, and an executable transform host (with and without
  *    `preservesCheckSources`).
  * 2. Transform two source versions with the check alone. Its adapter must run
- *    twice in one process and preserve each original source verbatim.
- *    Load check + contributor + linked transform and run the shared native check,
+ *    twice in one process and preserve each original source verbatim. Load
+ *    check + contributor + linked transform and run the shared native check,
  *    asserting both the check adapter and its contributor ran in one binary and
  *    a warm reload reuses the cache.
  * 3. Load check + contributor + executable transform host declaring

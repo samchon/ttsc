@@ -138,9 +138,9 @@ export class TtscService {
   }
 
   /**
-   * Apply several in-memory files and re-transform once.
-   * Returns whether the batch was accepted. A rejection leaves the previous
-   * overlays and output in place.
+   * Apply several in-memory files and re-transform once. Returns whether the
+   * batch was accepted. A rejection leaves the previous overlays and output in
+   * place.
    *
    * @evidence contracts/common.md#principled-implementation One request carries every file. The host accepts or rejects the batch as a whole.
    * @evidence contracts/common.md#clear-and-simple-design The method sends the batch through the same resident client as updateFile.

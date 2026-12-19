@@ -1036,15 +1036,15 @@ type Engine struct {
   // observedReadsTypes marks an observed rule that also uses the checker, whose
   // findings move with the file's types too.
   observedReadsTypes bool
-  serial                     bool
-  projectSettings            map[string]ProjectRuleSetting
-  projectSelection           projectSourceSelection
-  configError                error
-  currentDirectory           string
+  serial             bool
+  projectSettings    map[string]ProjectRuleSetting
+  projectSelection   projectSourceSelection
+  configError        error
+  currentDirectory   string
   // scopePasses holds the walks of each cache scope's rules, indexed by the
   // scope's bit.
   scopePasses [4]rulePasses
-  patterns                   *userPatternCache
+  patterns    *userPatternCache
 }
 
 type engineRuleSlot struct {

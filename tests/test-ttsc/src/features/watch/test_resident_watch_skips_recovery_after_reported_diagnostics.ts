@@ -11,8 +11,8 @@ import { residentCheckNeedsRecovery } from "../../../../../packages/ttsc/src/com
  *
  * 1. Ask the watch's decision for a failing acknowledged report.
  * 2. Ask it for a failing report that named no diagnostics, and for success.
- * 3. Require a recovery check only in the second case, which is the only case
- *    that writes the debug line.
+ * 3. Require a recovery check only in the second case, which is the only case that
+ *    writes the debug line.
  *
  * @evidence contracts/testing.md#behavioral-verification residentCheckNeedsRecovery is the predicate both watch cycles use before writing `recovery check`.
  * @evidence contracts/testing.md#independent-expectations The status and the acknowledgement are the inputs; the debug line is written only when the predicate is true.

@@ -148,7 +148,7 @@ type lspCommandOptions struct {
   // request. A one-shot command leaves it nil and reads stdin instead.
   inlineContent *string
   cwd           string
-  pluginsJSON  string
+  pluginsJSON   string
   // rangeJSON carries the editor selection used to limit quickfix.ttsc
   // actions. Source fix-all and format actions remain document-wide.
   rangeJSON          string

@@ -25,18 +25,18 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-process resident state over temporary projects; each case closes its state and no native binary starts.
 func TestCheckServeReloadLintsOnlyFilesItAffects(t *testing.T) {
   files := map[string]string{
-    "tsconfig.json":                 `{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":false,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"]}`,
-    "package.json":                  `{"name":"app","type":"module","imports":{"#pick":"./src/one.ts"}}`,
-    "src/leaf.ts":                   "export const leaf: number = 1;\n",
-    "src/chain.ts":                  "export { leaf } from \"./leaf.js\";\n",
-    "src/missing.ts":                "import { added } from \"./added.js\";\nexport const missing = added;\n",
-    "src/top.ts":                    "import { missing } from \"./missing.js\";\nexport const top = missing;\n",
-    "src/shadowed.ts":               "import { pick } from \"#pick\";\nexport const shadowed = pick;\n",
-    "src/one.ts":                    "export const pick: number = 1;\n",
-    "src/two.ts":                    "export const pick: string = \"2\";\n",
-    "src/format/package.json":       `{"type":"module"}`,
-    "src/format/formatted.ts":       "export const formatted = 1;\n",
-    "src/unrelated.ts":              "export const unrelated = 1;\n",
+    "tsconfig.json":           `{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":false,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"]}`,
+    "package.json":            `{"name":"app","type":"module","imports":{"#pick":"./src/one.ts"}}`,
+    "src/leaf.ts":             "export const leaf: number = 1;\n",
+    "src/chain.ts":            "export { leaf } from \"./leaf.js\";\n",
+    "src/missing.ts":          "import { added } from \"./added.js\";\nexport const missing = added;\n",
+    "src/top.ts":              "import { missing } from \"./missing.js\";\nexport const top = missing;\n",
+    "src/shadowed.ts":         "import { pick } from \"#pick\";\nexport const shadowed = pick;\n",
+    "src/one.ts":              "export const pick: number = 1;\n",
+    "src/two.ts":              "export const pick: string = \"2\";\n",
+    "src/format/package.json": `{"type":"module"}`,
+    "src/format/formatted.ts": "export const formatted = 1;\n",
+    "src/unrelated.ts":        "export const unrelated = 1;\n",
   }
   everything := []string{"chain.ts", "formatted.ts", "leaf.ts", "missing.ts", "one.ts", "shadowed.ts", "top.ts", "two.ts", "unrelated.ts"}
   with := func(names ...string) []string {
