@@ -147,8 +147,9 @@ export async function test_watch_topology_trusts_a_project_input_its_lane_read_b
     fs.utimesSync(first, written, written);
     report([main, first], read);
     await settled();
+    // A copy, so the assertion does not narrow the list the later steps fill.
     assert.deepEqual(
-      changes,
+      [...changes],
       [],
       "a contract the lane read before the build began needs no rebuild",
     );
