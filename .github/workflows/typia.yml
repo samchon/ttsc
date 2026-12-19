@@ -57,10 +57,13 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
-      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
+      # typia lints and documents itself with @ttsc/lint and @ttsc/evidence, whose
+      # native hosts build against this checkout's shims, so the candidate packs them too.
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
       - run: >-
           node .github/workflows/scripts/consumer.cjs experimental/typia
+          --package=@ttsc/lint --package=@ttsc/evidence
           --go=experimental/typia/packages/typia/native --go=experimental/typia/packages/typia/test
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/typia

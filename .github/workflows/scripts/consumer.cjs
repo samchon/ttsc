@@ -86,20 +86,19 @@ module.exports = {
 );
 
 // Binds the consumer's Go modules (`--go=<dir>`) to this checkout's driver and
-// shims, so their Go tests compile against the candidate rather than a release.
+// every local module its go.mod replaces (the legacy shims and the compiler
+// bridges they require), so their Go tests compile against the candidate rather
+// than a release. A workspace ignores the replacements of a replaced module, so
+// the driver's own list is copied whole.
 if (goModules.length) {
   const driver = path.join(producerRoot, "packages", "ttsc");
-  const replaced = [driver];
-  const visit = (directory) => {
-    if (fs.existsSync(path.join(directory, "go.mod"))) replaced.push(directory);
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true }))
-      if (entry.isDirectory()) visit(path.join(directory, entry.name));
-  };
-  visit(path.join(driver, "shim"));
-  const replace = replaced.map((directory) => {
-    const name = /^module\s+(\S+)/m.exec(fs.readFileSync(path.join(directory, "go.mod"), "utf8"))[1];
-    return `\t${name} => ${JSON.stringify(directory)}`;
-  });
+  const manifest = JSON.parse(cp.execFileSync("go", ["mod", "edit", "-json"], { cwd: driver, encoding: "utf8" }));
+  const replace = [
+    `\t${manifest.Module.Path} => ${JSON.stringify(driver)}`,
+    ...(manifest.Replace ?? [])
+      .filter((entry) => entry.New.Version === undefined)
+      .map((entry) => `\t${entry.Old.Path} => ${JSON.stringify(path.resolve(driver, entry.New.Path))}`),
+  ];
   const use = goModules.map((module) => `\t${JSON.stringify(path.resolve(module))}`);
   const work = path.join(consumer, "go.work");
   fs.writeFileSync(work, ["use (", ...use, ")", "replace (", ...replace, ")", ""].join("\n"));
