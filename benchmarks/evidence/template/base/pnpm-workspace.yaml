@@ -21,14 +21,15 @@ onlyBuiltDependencies:
 
 catalogs:
   samchon:
-    # Nestia 14.0.3's native host and exact typia peer require the 15.0 layout.
-    # Select this consumer toolchain together; the runner has its own catalog.
-    nestia: "14.0.3"
-    "@nestia/core": "14.0.3"
-    "@nestia/e2e": "14.0.3"
-    "@nestia/fetcher": "14.0.3"
-    "@nestia/sdk": "14.0.3"
-    typia: "15.0.0"
+    # Nestia 14.6.0 is the first release whose native host builds on ttsc 0.41
+    # and TypeScript 7.1, and its typia peer requires 15.7. Select this consumer
+    # toolchain together; the runner has its own catalog.
+    nestia: "14.6.0"
+    "@nestia/core": "14.6.0"
+    "@nestia/e2e": "14.6.0"
+    "@nestia/fetcher": "14.6.0"
+    "@nestia/sdk": "14.6.0"
+    typia: "15.7.0"
 
   typescript:
     typescript: "{{version:typescript}}"
