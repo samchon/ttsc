@@ -31,7 +31,7 @@ If a workspace transform fails to load, watch keeps tracking the configs read fo
 npx ttsc --watch
 ```
 
-Re-compiles on save. Pass `--preserveWatchOutput` to keep your scrollback.
+Re-compiles on save. If a file read fails, the next scan retries it even when its size and timestamps have stayed the same. Pass `--preserveWatchOutput` to keep your scrollback.
 
 `ttsc --watch src/main.ts` builds the file through its project and follows that project's Program and references as a project watch does. Editing a module the file imports therefore starts a cycle, also after a failed build.
 

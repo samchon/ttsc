@@ -335,6 +335,8 @@ A module gets a map only when the compile read exactly the text the bundler deli
 
 One project compilation supplies every module's transformed output. The adapters reuse it while its inputs remain current: source files, resolved declarations, configs, resolution candidates, plugin dependencies, and plugin Go sources and build environment.
 
+Large outputs use temporary files. An unchanged module can keep reading its code and source map after the previous compilation result leaves memory. The last reader releases the file.
+
 Two configs in the same directory can share a checked Program in one resident compiler process. Their ordered root files, compiler options and resolved inputs must agree. Each plugin must preserve the compiler's original trees, as `@ttsc/strip` does for source transforms. Each project still applies its own plugin settings and records its own output, source maps and cache inputs. Project references, active content mappers and plugins that rewrite compiler trees require separate Programs.
 
 Before reusing a resident process, ttsc checks the host executable's identity and content. Replacing the binary or changing its bytes requires a new process, even if the size and modification time stay the same.

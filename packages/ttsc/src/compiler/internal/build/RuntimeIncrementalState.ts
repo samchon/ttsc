@@ -29,7 +29,7 @@ import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, missing or foreign build information triggers fallback rather than partial admission; stale seeded outputs for removed sources are deleted, and two generations are never combined without fresh proof.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains check-state concurrency safety, emit-seed provenance pairing and fresh build-info admission.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path resolution, directory-cached realpath identity and atomic temp-file rename operate across Windows and POSIX without shell commands or platform case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms Check-state I/O reads and writes one checksummed envelope per miss; emit seeding extracts verified outputs once and carried-output verification performs one linear pass over listed sources and build-info entries with cached directory realpaths.
+ * @evidence contracts/performance.md#efficient-algorithms Check-state I/O reads and writes one checksummed envelope per miss; emit seeding extracts verified outputs once and carried-output verification performs one linear pass over listed sources and build-info entries with one physical lookup per successfully resolved path across both lists.
  * @evidence contracts/performance.md#reuse-equivalent-work Preserves upstream incremental build information and lint state across invocations so private edits check, lint and emit only affected files.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Run-private check directories are removed in cleanup, check-state documents are size-capped and join the collected cache root, and temporary files are unlinked on publication failure.
  */
@@ -406,21 +406,20 @@ export namespace RuntimeIncrementalState {
     targetEmitDir: string;
     sourceEmitDir: string;
     relocatedEmittedSources: Record<string, readonly string[]>;
-    fromBundle?: string;
+    fromBundle?: { file: string; annex: string };
     fromDirectory?: string;
   }): EmitSeed | undefined {
     const written: string[] = [];
     const relativeNames: string[] = [];
     try {
       if (props.fromBundle !== undefined) {
-        const info = RuntimeEmitBundle.inspect(props.fromBundle);
-        if (!info.names.includes(BUILD_INFO_FILENAME)) return undefined;
         RuntimeEmitBundle.extract(
-          props.fromBundle,
+          props.fromBundle.file,
           props.targetEmitDir,
           written,
+          props.fromBundle.annex,
+          { required: BUILD_INFO_FILENAME, relativeNames },
         );
-        relativeNames.push(...info.names);
       } else if (props.fromDirectory !== undefined) {
         const bi = path.join(props.fromDirectory, BUILD_INFO_FILENAME);
         if (!fs.existsSync(bi)) return undefined;
@@ -591,15 +590,16 @@ export namespace RuntimeIncrementalState {
       clearSeededOutputsKeepingBuildInfo(props.emitDir, props.seed.seededFiles);
       return { ok: true, carriedSources: Object.create(null) };
     }
+    const resolvePhysical = createCachedPhysicalResolver();
     const upToDate = readUpToDateBuildInfoSources(
       props.seed.buildInfoFile,
       props.emitDir,
+      resolvePhysical,
     );
     if (upToDate === undefined)
       return { ok: false, reason: "fresh incremental build-info unavailable" };
 
     // Index current Program sources that predict each output path.
-    const resolvePhysical = createCachedPhysicalResolver();
     const predictedOwners = new Map<string, Set<string>>();
     for (const source of props.listed) {
       const outputs = props.predictOutputs(source);
@@ -735,6 +735,7 @@ export namespace RuntimeIncrementalState {
   function readUpToDateBuildInfoSources(
     buildInfoFile: string,
     emitDir: string,
+    resolvePhysical: (file: string) => string,
   ): Set<string> | undefined {
     let parsed: {
       version?: unknown;
@@ -754,42 +755,68 @@ export namespace RuntimeIncrementalState {
     }
     if (
       typeof parsed.version !== "string" ||
+      parsed.version.length === 0 ||
       !Array.isArray(parsed.fileNames) ||
       !Array.isArray(parsed.fileInfos)
     )
       return undefined;
 
+    // TypeScript-Go indexes version records by one-based file ID. FileNames
+    // can also include resolution-only paths without a version (#2191).
+    const count = parsed.fileNames.length;
+    const validId = (id: unknown): id is number =>
+      typeof id === "number" &&
+      Number.isSafeInteger(id) &&
+      id >= 1 &&
+      id <= count;
     const pending = new Set<number>();
-    if (Array.isArray(parsed.affectedFilesPendingEmit)) {
+    if (parsed.affectedFilesPendingEmit !== undefined) {
+      if (!Array.isArray(parsed.affectedFilesPendingEmit)) return undefined;
       for (const entry of parsed.affectedFilesPendingEmit) {
-        if (typeof entry === "number") pending.add(entry);
-        else if (Array.isArray(entry) && typeof entry[0] === "number")
-          pending.add(entry[0]);
+        if (
+          Array.isArray(entry) &&
+          !(
+            entry.length === 1 ||
+            (entry.length === 2 && Number.isSafeInteger(entry[1]))
+          )
+        )
+          return undefined;
+        const id = Array.isArray(entry) ? entry[0] : entry;
+        if (!validId(id)) return undefined;
+        pending.add(id);
       }
     }
-    if (Array.isArray(parsed.changeFileSet)) {
-      for (const entry of parsed.changeFileSet)
-        if (typeof entry === "number") pending.add(entry);
+    if (parsed.changeFileSet !== undefined) {
+      if (!Array.isArray(parsed.changeFileSet)) return undefined;
+      for (const id of parsed.changeFileSet) {
+        if (!validId(id)) return undefined;
+        pending.add(id);
+      }
     }
 
-    const resolvePhysical = createCachedPhysicalResolver();
     const upToDate = new Set<string>();
+    const blocked = new Set<string>();
     for (let i = 0; i < parsed.fileNames.length; ++i) {
-      const fileId = i + 1;
-      if (pending.has(fileId)) continue;
       const raw = parsed.fileNames[i];
       if (
         typeof raw !== "string" ||
         (!isBuildInfoDotRelative(raw) && !isBuildInfoAbsolute(raw))
       )
         continue;
+      const info = parsed.fileInfos[i];
+      const version = typeof info === "string" ? info : info?.version;
       const abs = path.resolve(emitDir, raw);
       try {
-        upToDate.add(resolvePhysical(abs));
+        const physical = resolvePhysical(abs);
+        // An alias cannot overrule a pending emit for the same source.
+        if (pending.has(i + 1) || typeof version !== "string" || !version)
+          blocked.add(physical);
+        else upToDate.add(physical);
       } catch {
         /* A missing file cannot match any listed source. */
       }
     }
+    for (const file of blocked) upToDate.delete(file);
     return upToDate;
   }
 
@@ -810,8 +837,11 @@ export namespace RuntimeIncrementalState {
 
   function createCachedPhysicalResolver(): (file: string) => string {
     const dirs = new Map<string, string>();
+    const sources = new Map<string, string>();
     return (file: string): string => {
       const resolved = path.resolve(file);
+      const prior = sources.get(resolved);
+      if (prior !== undefined) return prior;
       const dir = path.dirname(resolved);
       let realDir = dirs.get(dir);
       if (realDir === undefined) {
@@ -820,11 +850,16 @@ export namespace RuntimeIncrementalState {
       }
       const candidate = path.join(realDir, path.basename(resolved));
       try {
-        if (!fs.lstatSync(candidate).isSymbolicLink()) return candidate;
+        if (!fs.lstatSync(candidate).isSymbolicLink()) {
+          sources.set(resolved, candidate);
+          return candidate;
+        }
       } catch {
         /* Fall through to full realpath. */
       }
-      return fs.realpathSync.native(resolved);
+      const physical = fs.realpathSync.native(resolved);
+      sources.set(resolved, physical);
+      return physical;
     };
   }
 

@@ -120,14 +120,15 @@ export namespace WatchFileSnapshot {
   /**
    * Whether the metadata of a present file that is equal to `before` proves its
    * bytes are too. A filesystem that records no change time, such as FAT,
-   * leaves a rewrite with a restored modification time invisible there.
+   * leaves a rewrite with a restored modification time invisible there. A
+   * failed read may still have metadata. Retry until bytes are known (#2190).
    *
-   * @evidence contracts/common.md#principled-implementation Equality of time, size and owner counts only where the filesystem reports a change time; a missing file never holds.
+   * @evidence contracts/common.md#principled-implementation Equality of time, size and owner counts only where the filesystem reports a change time; a missing file or failed read never holds.
    * @evidence contracts/common.md#clear-and-simple-design Every scan that may miss an event's name asks this one predicate.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unsupported change time falls back to reading bytes instead of trusting the modification time.
    * @evidence contracts/common.md#meaningful-documentation The prose names the filesystem case that still needs the bytes.
    * @evidence contracts/portability.md#os-neutral-implementation The observed field decides rather than a platform or filesystem name.
-   * @evidence contracts/performance.md#efficient-algorithms Two short string comparisons and one integer test.
+   * @evidence contracts/performance.md#efficient-algorithms A missing digest short-circuits the metadata comparison.
    * @evidence contracts/performance.md#reuse-equivalent-work A held stamp keeps its digest without another read.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
@@ -135,7 +136,12 @@ export namespace WatchFileSnapshot {
     before: Stamp | undefined,
     stats: fs.BigIntStats | undefined,
   ): boolean {
-    if (before === undefined || stats === undefined || stats.ctimeNs <= 0n)
+    if (
+      before === undefined ||
+      before.fingerprint === "" ||
+      stats === undefined ||
+      stats.ctimeNs <= 0n
+    )
       return false;
     const now = stamp(stats, "");
     return before.content === now.content && before.owner === now.owner;

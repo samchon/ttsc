@@ -12,6 +12,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Give distinct keys alternating sources, an empty file and a missing file.
  * 2. Check every returned stamp and change time, including a partial batch.
  * 3. Admit a single new key without collecting times.
+ * 4. Distinguish a failed read from the digest of an empty file.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader seeds a large population from real files. Repeated paths keep the fixture small.
  * @evidence contracts/testing.md#independent-expectations Native stats and a whole-buffer SHA-256 give the expected values independently of batching and streaming.
@@ -44,6 +45,13 @@ export function test_watch_file_snapshot_seeds_every_admitted_key(): void {
           ) / 1000,
       };
     },
+  );
+  const empty = cases[1]!;
+  const stats = fs.statSync(empty.file, { bigint: true });
+  assert.equal(WatchFileSnapshot.holds(empty.stamp, stats), stats.ctimeNs > 0n);
+  assert.equal(
+    WatchFileSnapshot.holds(WatchFileSnapshot.stamp(stats, ""), stats),
+    false,
   );
   const entries = Array.from({ length: 4101 }, (_, index): [string, string] => [
     String(index),

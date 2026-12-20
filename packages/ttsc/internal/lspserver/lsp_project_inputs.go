@@ -92,28 +92,34 @@ func (s *NativePluginSource) ProjectInputs() LSPProjectInputSnapshot {
   return copyProjectInputSnapshot(s.projectInputs)
 }
 
+// reloadInputs borrows the published generation for a read-only probe (#2193).
+// Writers replace the aggregate under the lock. They never edit a published
+// slice or map, so probes can release the lock before filesystem access.
+func (s *NativePluginSource) reloadInputs() (LSPProjectInputSnapshot, pluginSelectionInputs) {
+  s.projectInputsMu.RLock()
+  defer s.projectInputsMu.RUnlock()
+  return s.projectInputs, s.selection
+}
+
 // ProjectInputReloadFingerprintsAreCurrent reports whether the retained
 // selected baseline digests still compare equal under the native probe policy.
 // The proxy checks after watcher-registration acceptance, but probes are
 // sequential rather than one atomic filesystem capture. Equal failure markers
 // can compare equal, and nil/empty selection is not proof of global freshness.
 //
-// @evidence contracts/common.md#principled-implementation Selected file/topology digests and launcher-selection records are compared after copying the baseline under lock. Missing/unreadable probe markers, sequential acquisition and a vacuously empty population limit what equality certifies; it is not an atomic complete-project freshness proof.
+// @evidence contracts/common.md#principled-implementation Selected file/topology digests and launcher-selection records are compared after borrowing the published baseline under lock. Missing/unreadable probe markers, sequential acquisition and a vacuously empty population limit what equality certifies; it is not an atomic complete-project freshness proof.
 // @evidence contracts/common.md#clear-and-simple-design Contributor reload and launcher selection checks share watcher-registration acceptance.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Bytes and topology are observed rather than accepting a quiet watcher as proof of freshness.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains the startup-to-registration interval, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native stat/readlink/content reads and owning-directory case queries supply selected evidence. Identity can fall back to lexical spelling and unreadable inputs use markers; neither an unknown flag nor marker equality authenticates current physical contents.
-// @evidence contracts/performance.md#efficient-algorithms Costs include copying all snapshot slices/digest maps, path-key byte/native queries, selected file-byte hashing, and sorted immediate directory listings/stat/readlink checks. Launcher selection also checks recorded files and can search recorded names per listed entry. No recursive content walk is required, but selected file bytes, listing populations and native IO latency have no independent bound here.
+// @evidence contracts/performance.md#efficient-algorithms Borrowing the snapshot takes constant work. Costs include path-key byte/native queries, selected file-byte hashing, and sorted immediate directory listings/stat/readlink checks. Launcher selection also checks recorded files and can search recorded names per listed entry. No recursive content walk is required, but selected file bytes, listing populations and native IO latency have no independent bound here.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Current native state must be observed without a filesystem generation token that could validate an earlier observation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Snapshot/map/listing copies and hashing state are invocation-local without a separate population budget. File reads and Windows identity probes acquire deferred-closed handles with close errors ignored; the method adds no read deadline or cancellation. It retains no query history and does not advance the source baseline on equality.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Borrowed snapshot references, listing copies and hashing state are invocation-local without a separate population budget. File reads and Windows identity probes acquire deferred-closed handles with close errors ignored; the method adds no read deadline or cancellation. It retains no query history and does not advance the source baseline on equality.
 func (s *NativePluginSource) ProjectInputReloadFingerprintsAreCurrent() bool {
   if s == nil {
     return true
   }
-  s.projectInputsMu.RLock()
-  snapshot := copyProjectInputSnapshot(s.projectInputs)
-  selection := s.selection
-  s.projectInputsMu.RUnlock()
+  snapshot, selection := s.reloadInputs()
   return projectInputReloadFingerprintsAreCurrent(snapshot) && selection.current()
 }
 
@@ -230,9 +236,9 @@ func (s *NativePluginSource) ProjectInputReloadMatchesURI(uri string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Data exemptions follow actual declared glob roots and recorded digests rather than expected file answers.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains exact content inputs and topology transitions, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Link-leaf and target identity comparisons remain separate, using native metadata/case queries when available and lexical or unknown-case fallback otherwise. Digest markers for failed reads are not physical-content authentication.
-// @evidence contracts/performance.md#efficient-algorithms The method copies all snapshot slices/maps, resolves candidate/reload identities, and checks relevant launcher-selection file bytes/listings before reload directory topology. Glob-root exemptions add declared-pattern/path scans and key queries. Immediate listings are sorted and their metadata/link targets hashed; no recursive descendant-content walk is performed, but file-byte, text/population and native IO costs remain.
+// @evidence contracts/performance.md#efficient-algorithms The method borrows the published snapshot, resolves candidate/reload identities, and checks relevant launcher-selection file bytes/listings before reload directory topology. Glob-root exemptions add declared-pattern/path scans and key queries. Immediate listings are sorted and their metadata/link targets hashed; no recursive descendant-content walk is performed, but file-byte, text/population and native IO costs remain.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work An earlier URI match does not establish continued validity of current native topology.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Baseline copies, directory listings and path/key state are invocation-local with no independent budget. Selection content reads and Windows probes acquire deferred-closed handles with close errors ignored; no read deadline or cancellation is supplied. Retained baseline ownership remains with the source and is not updated by this query.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Borrowed baseline references, directory listings and path/key state are invocation-local with no independent budget. Selection content reads and Windows probes acquire deferred-closed handles with close errors ignored; no read deadline or cancellation is supplied. Retained baseline ownership remains with the source and is not updated by this query.
 func (s *NativePluginSource) ProjectInputReloadMatchesChange(
   uri string,
   changeType *int,
@@ -248,10 +254,7 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
   candidateEntry := realProjectInputEntryPath(location)
   candidateKey := projectInputPathKey(candidate)
   candidateEntryKey := projectInputPathKey(candidateEntry)
-  s.projectInputsMu.RLock()
-  snapshot := copyProjectInputSnapshot(s.projectInputs)
-  selection := s.selection
-  s.projectInputsMu.RUnlock()
+  snapshot, selection := s.reloadInputs()
   // What the plugin selection was loaded from is a reload input too.
   if selection.matchesChange(location) {
     return true

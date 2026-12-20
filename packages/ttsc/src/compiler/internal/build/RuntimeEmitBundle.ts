@@ -221,6 +221,9 @@ export class RuntimeEmitBundle {
    * @param file A document written by {@link archive}.
    * @param root The run's private output directory.
    * @param restored Receives each created path, in order.
+   * @param expectedAnnex Record digest that must match before any write.
+   * @param seed Require build information before writing and collect the
+   *   original relative names for incremental reuse.
    * @evidence contracts/common.md#principled-implementation Each range is read, hashed and compared with the index before it is written exclusively, so a damaged body never becomes an output.
    * @evidence contracts/common.md#clear-and-simple-design The physical representation reads the same document the bundled one copies.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing file is never replaced and a mismatched body throws.
@@ -230,13 +233,24 @@ export class RuntimeEmitBundle {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each run needs its own files.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; created files are the caller's from the moment they are listed.
    */
-  public static extract(file: string, root: string, restored: string[]): void {
+  public static extract(
+    file: string,
+    root: string,
+    restored: string[],
+    expectedAnnex?: string,
+    seed?: { required: string; relativeNames: string[] },
+  ): void {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > this.maxBytes)
       throw new Error("invalid runtime output bundle file");
     const fd = fs.openSync(file, "r");
     try {
-      const index = this.readIndex(fd, stat.size);
+      const index = this.readIndex(fd, stat.size, expectedAnnex);
+      if (
+        seed !== undefined &&
+        !index.rows.some(([name]) => name === seed.required)
+      )
+        throw new Error("missing required runtime output");
       for (const [name, offset, size, expected] of index.rows) {
         const bytes = Buffer.alloc(size);
         this.readAll(fd, bytes, index.start + offset);
@@ -246,6 +260,7 @@ export class RuntimeEmitBundle {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, bytes, { flag: "wx" });
         restored.push(target);
+        seed?.relativeNames.push(name);
       }
     } finally {
       fs.closeSync(fd);
@@ -388,6 +403,7 @@ export class RuntimeEmitBundle {
   private static readIndex(
     fd: number,
     size: number,
+    expectedAnnex?: string,
   ): {
     rows: [string, number, number, string][];
     start: number;
@@ -411,6 +427,10 @@ export class RuntimeEmitBundle {
           document.annexHash !== this.digest(document.annex)))
     )
       throw new Error("invalid runtime output bundle checksum");
+    // A concurrent publication can replace the inspected path. Check the
+    // record on the descriptor supplying the actual run bytes.
+    if (expectedAnnex !== undefined && document.annex !== expectedAnnex)
+      throw new Error("runtime cache outputs belong to another record");
     const outputs: unknown = JSON.parse(document.payload);
     const names = new Set<string>();
     let end = 0;
@@ -447,7 +467,8 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Validate complete run storage, returning undefined only for absence.
+   * Validate complete run storage, returning undefined only for absence. A
+   * restored document must still carry the expected record digest.
    *
    * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, metadata checksum, unique native coordinates and contiguous ranges are validated before all output hashes are streamed and compared.
    * @evidence contracts/common.md#clear-and-simple-design One opener returns the index only after the complete artifact is admitted; no partial population escapes.
@@ -458,8 +479,11 @@ export class RuntimeEmitBundle {
    * @evidence contracts/performance.md#reuse-equivalent-work The returned index serves the same immutable run-owned artifact across module requests without retaining their text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts descriptor closure; a close failure propagates without certifying release. Bounded metadata and validation buffers are temporary, while only the range index belongs to the returned owner.
    */
-  public static open(root: string): RuntimeEmitBundle | undefined {
-    return this.opened(root, true);
+  public static open(
+    root: string,
+    expectedAnnex?: string,
+  ): RuntimeEmitBundle | undefined {
+    return this.opened(root, true, expectedAnnex);
   }
 
   /**
@@ -470,6 +494,7 @@ export class RuntimeEmitBundle {
   private static opened(
     root: string,
     whole: boolean,
+    expectedAnnex?: string,
   ): RuntimeEmitBundle | undefined {
     const file = path.join(root, this.filename);
     let stat: fs.BigIntStats;
@@ -489,7 +514,7 @@ export class RuntimeEmitBundle {
     const size = Number(stat.size);
     const fd = fs.openSync(file, "r");
     try {
-      const { rows, start } = this.readIndex(fd, size);
+      const { rows, start } = this.readIndex(fd, size, expectedAnnex);
       const buffer = Buffer.alloc(64 * 1024);
       for (const [, offset, size, expected] of whole ? rows : []) {
         const hash = crypto.createHash("sha256");

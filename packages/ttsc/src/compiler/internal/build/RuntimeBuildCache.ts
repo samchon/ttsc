@@ -545,9 +545,15 @@ export namespace RuntimeBuildCache {
           // document is a miss here rather than an error in whoever reads the
           // artifact next.
           restored.push(bundleFile);
-          if (RuntimeEmitBundle.shared(props.emitDir) === undefined)
+          if (RuntimeEmitBundle.open(props.emitDir, record.hash) === undefined)
             throw new Error("restored runtime bundle is missing");
-        } else RuntimeEmitBundle.extract(bodies, props.emitDir, restored);
+        } else
+          RuntimeEmitBundle.extract(
+            bodies,
+            props.emitDir,
+            restored,
+            record.hash,
+          );
         // The document's bytes are immutable and checksummed, and the proof
         // above held at one instant. Restoring reads no input, so a second
         // proof could only move that instant: the run would be as old as its
@@ -1429,8 +1435,6 @@ export namespace RuntimeBuildCache {
             const entry = JSON.parse(payload);
             if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
               continue;
-            const document = RuntimeEmitBundle.inspect(bodies);
-            if (document.annex !== record.hash) continue;
             if (
               entry[proof!.field] !== proof!.value ||
               typeof entry.emitDir !== "string" ||
@@ -1449,7 +1453,7 @@ export namespace RuntimeBuildCache {
               targetEmitDir: props.emitDir,
               sourceEmitDir: entry.emitDir,
               relocatedEmittedSources: relocated.emittedSources ?? {},
-              fromBundle: bodies,
+              fromBundle: { file: bodies, annex: record.hash },
             });
             if (seeded !== undefined) return seeded;
           } catch {
