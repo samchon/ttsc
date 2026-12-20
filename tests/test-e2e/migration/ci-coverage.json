@@ -93,7 +93,9 @@
           "id": "evidence.consumer"
         },
         {
-          "id": "evidence.backend"
+          "id": "evidence.backend",
+          "skipReason": "The Evidence backend waits for @nestia/core on TypeScript 7.1",
+          "skipRequired": true
         },
         {
           "id": "packaging.unplugin-declarations"
@@ -457,7 +459,9 @@
           "id": "evidence.consumer"
         },
         {
-          "id": "evidence.backend"
+          "id": "evidence.backend",
+          "skipReason": "The Evidence backend waits for @nestia/core on TypeScript 7.1",
+          "skipRequired": true
         },
         {
           "id": "utility/lint-transport"

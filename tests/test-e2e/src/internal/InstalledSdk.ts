@@ -12,6 +12,15 @@ import { pnpmInvocation } from "./pnpmInvocation";
 
 /** Owns the packed SDK preparation shared across boundary cells. */
 export namespace InstalledSdk {
+  /**
+   * Why the Evidence backend case is skipped: its generated workspace installs
+   * released @nestia/core, whose native code requires a typia native module
+   * that cannot compile against the TypeScript 7.1.2 target until nestia adopts
+   * TypeScript 7.1.
+   */
+  export const NESTIA_SUSPENSION =
+    "The Evidence backend waits for @nestia/core on TypeScript 7.1";
+
   export function prepare(
     consumer: string,
     repository: string,

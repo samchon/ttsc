@@ -8,6 +8,10 @@ concurrency:
 
 jobs:
   nestia:
+    # nestia still builds on TypeScript 7.0, ttsc 0.40 and typia 15.6, whose
+    # native code cannot compile against ttsc 0.41's TypeScript 7.1.2 target.
+    # Restore this job once samchon/nestia adopts TypeScript 7.1.
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -76,7 +76,7 @@ The programmatic `loadGraph` and `TtscGraphSession` options accept `runExternalC
 
 The same choice reaches configured artifact publishers, including their resident and fallback commands. Their compiler loads preserve inherited arguments and the paired argument directory. Resident Graph reloads compare response files with the compiler's captured reads; publisher inputs retain the paths through which those files were consumed. Response edits and argument-directory link retargets invalidate the affected result while the selected project root stays unchanged.
 
-Omitting the option preserves inherited compiler arguments, whose default leaves external code disabled. Use `--runExternalCode=false` or `runExternalCode: false` to override inherited permission. TypeScript 7.0 does not support this compiler option.
+Omitting the option preserves inherited compiler arguments, whose default leaves external code disabled. Use `--runExternalCode=false` or `runExternalCode: false` to override inherited permission. Without permission the compiler runs no mapper: the graph still loads, the mapped modules declare nothing, and `dump` reports upstream's `TS18068` among its diagnostics.
 
 ## What you get back
 
