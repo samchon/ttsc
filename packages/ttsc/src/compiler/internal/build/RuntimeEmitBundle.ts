@@ -532,17 +532,22 @@ export class RuntimeEmitBundle {
     const fd = fs.openSync(file, "r");
     try {
       const { rows, start } = this.readIndex(fd, size, expectedAnnex);
-      const buffer = Buffer.alloc(64 * 1024);
-      for (const [, offset, size, expected] of whole ? rows : []) {
-        const hash = crypto.createHash("sha256");
-        for (let read = 0; read < size; ) {
-          const part = buffer.subarray(0, Math.min(buffer.length, size - read));
-          this.readAll(fd, part, start + offset + read);
-          hash.update(part);
-          read += part.length;
+      if (whole && rows.length !== 0) {
+        const buffer = Buffer.alloc(64 * 1024);
+        for (const [, offset, size, expected] of rows) {
+          const hash = crypto.createHash("sha256");
+          for (let read = 0; read < size; ) {
+            const part = buffer.subarray(
+              0,
+              Math.min(buffer.length, size - read),
+            );
+            this.readAll(fd, part, start + offset + read);
+            hash.update(part);
+            read += part.length;
+          }
+          if (hash.digest("hex") !== expected)
+            throw new Error("invalid runtime output bundle body");
         }
-        if (hash.digest("hex") !== expected)
-          throw new Error("invalid runtime output bundle body");
       }
       const bundle = new RuntimeEmitBundle(root, rows, start);
       this.validated.set(root, { signature, bundle, whole });
