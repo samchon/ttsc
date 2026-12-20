@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { buildTransformEvidence } from "../../../../packages/metro/src/core/transformEvidence";
+import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/api";
 import { TestMetroRuntime } from "./metro-runtime";
 
 /**
@@ -107,10 +109,11 @@ export async function assertWithTtscPreservesExistingConfig(): Promise<void> {
  *    returned stores are wrappers around the originals.
  * 3. Wrap the returned config again; assert the worker path, original worker path
  *    and wrapped stores are preserved without double wrapping.
+ * 4. Change invocation permission and check hits against compiler arguments.
  *
  * @evidence contracts/testing.md#behavioral-verification withTtsc returns an absolute worker.js transformerPath with a metro-transform-worker original path default, retains an absolute custom transformerPath in the internal config key, wraps explicit cache stores while preserving names and original objects, keeps the same worker path, original path, transformer and wrapped store identity on repeated wrapping, and preserves another installed @ttsc/metro copy's matching worker/transformer pair.
  * @evidence contracts/testing.md#independent-expectations The authored worker suffix, absolute custom file path, duplicate package path pair, store name and object identity define every expectation without recomputing adapter behavior.
- * @evidence contracts/testing.md#distinguishing-cases Separates absent worker/cache defaults, an explicit absolute worker path with explicit stores, same-copy repeated wrapping, and a separately installed adapter copy's worker/transformer pairing.
+ * @evidence contracts/testing.md#distinguishing-cases Separates absent worker/cache defaults, an explicit absolute worker path with explicit stores, same-copy repeated wrapping with unchanged or changed permission, and a separately installed adapter copy's worker/transformer pairing.
  * @evidence contracts/testing.md#execution-ownership Unit layer: calls withTtsc from packages/metro source in-process on temporary project roots with fake store objects, restoring TTSC_METRO_OPTIONS and session environment afterwards; no native compile or Metro host starts.
  */
 export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
@@ -126,9 +129,10 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     );
     assert.equal(typeof base.cacheStores, "function");
 
+    let cached: unknown = null;
     const rawStore = {
       name: "raw",
-      get: () => null,
+      get: () => cached,
       set: () => undefined,
       clear: () => undefined,
     };
@@ -163,6 +167,35 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
       customWorker,
     );
     assert.equal(twice.cacheStores[0], wrapped.cacheStores[0]);
+
+    const key = Buffer.from("compiler-args");
+    for (const runExternalCode of [true, false]) {
+      const args = resolveCompilerEnvironment(runExternalCode).TTSC_TSGO_ARGS!;
+      cached = {
+        unstable_ttscMetroEvidence: buildTransformEvidence([], {
+          TTSC_TSGO_ARGS: args,
+        }),
+      };
+      const configured = withTtsc(twice, { runExternalCode });
+      assert.equal(
+        await configured.cacheStores[0].get(key),
+        cached,
+        "effective compiler arguments match",
+      );
+      assert.equal(
+        await twice.cacheStores[0].get(key),
+        null,
+        "omission preserves inherited arguments",
+      );
+      const opposite = withTtsc(configured, {
+        runExternalCode: !runExternalCode,
+      });
+      assert.equal(
+        await opposite.cacheStores[0].get(key),
+        null,
+        "changed permission invalidates reuse",
+      );
+    }
 
     const duplicateRoot = tempProjectRoot();
     const duplicateWorker = writeModule(

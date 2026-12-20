@@ -217,7 +217,7 @@ func (s *Session) update(name string) (built, reused bool) {
   // rather than parsing the whole Program again. The second result is the
   // changed file as parsed, returned so a host with a parse cache can release
   // it; lending owns no cache to release.
-  updateHost, endLending := s.prog.lend(newHost)
+  updateHost, endLending := s.prog.lend(countSourceLoads(newHost, s.prog.parses))
   newProg, _, reused := shimcompiler.UpdateProgram(s.prog.TSProgram, changed, updateHost)
   endLending()
   if newProg == nil {

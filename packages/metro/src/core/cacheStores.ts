@@ -15,18 +15,25 @@ interface CacheStoreLike {
   clear?: () => void | Promise<void>;
 }
 
-const WRAPPED_STORE_MARKER = "__ttscMetroEvidenceCacheStore";
+// Reapplying withTtsc can change the project or permission. Keep one
+// validator over the raw store even across copies of the adapter (#2185).
+const wrapper = Symbol.for("@ttsc/metro/cache-store/v1");
 
-function isWrappedStore(store: unknown): boolean {
-  return (
-    typeof store === "object" &&
-    store !== null &&
-    (store as Record<string, unknown>)[WRAPPED_STORE_MARKER] === true
-  );
+interface StoreBinding {
+  store: CacheStoreLike;
+  base: string;
+  runExternalCode: boolean | undefined;
 }
 
-function wrapStore(store: CacheStoreLike, base: string): CacheStoreLike {
-  if (isWrappedStore(store)) return store;
+function wrapStore(
+  candidate: CacheStoreLike & { [wrapper]?: StoreBinding },
+  base: string,
+  runExternalCode: boolean | undefined,
+): CacheStoreLike {
+  const prior = candidate[wrapper];
+  if (prior?.base === base && prior.runExternalCode === runExternalCode)
+    return candidate;
+  const store = prior?.store ?? candidate;
   const wrapped: CacheStoreLike = {
     ...(typeof store.name === "string" ? { name: store.name } : {}),
     async get(key: Buffer) {
@@ -40,6 +47,7 @@ function wrapStore(store: CacheStoreLike, base: string): CacheStoreLike {
         evidence,
         base,
         createTransformEvidenceMemo(),
+        runExternalCode,
       )
         ? value
         : null;
@@ -52,7 +60,7 @@ function wrapStore(store: CacheStoreLike, base: string): CacheStoreLike {
         if (
           typeof evidence === "object" &&
           evidence !== null &&
-          (evidence as { volatile?: unknown }).volatile === true
+          "volatile" in evidence
         ) {
           return;
         }
@@ -63,7 +71,9 @@ function wrapStore(store: CacheStoreLike, base: string): CacheStoreLike {
       return store.clear?.();
     },
   };
-  Object.defineProperty(wrapped, WRAPPED_STORE_MARKER, { value: true });
+  Object.defineProperty(wrapped, wrapper, {
+    value: { store, base, runExternalCode },
+  });
   return wrapped;
 }
 
@@ -87,17 +97,18 @@ function wrapStore(store: CacheStoreLike, base: string): CacheStoreLike {
 export function wrapCacheStores(
   cacheStores: unknown,
   projectRoot: string,
+  runExternalCode?: boolean,
 ): unknown {
   const base = resolveFingerprintBase(projectRoot);
+  const wrap = (store: unknown) =>
+    wrapStore(store as CacheStoreLike, base, runExternalCode);
   if (Array.isArray(cacheStores)) {
-    return cacheStores.map((store) => wrapStore(store as CacheStoreLike, base));
+    return cacheStores.map(wrap);
   }
   if (typeof cacheStores === "function") {
     return (metroCache: unknown) => {
       const stores = (cacheStores as (input: unknown) => unknown)(metroCache);
-      return Array.isArray(stores)
-        ? stores.map((store) => wrapStore(store as CacheStoreLike, base))
-        : stores;
+      return Array.isArray(stores) ? stores.map(wrap) : stores;
     };
   }
   if (cacheStores === undefined) {
@@ -112,7 +123,7 @@ export function wrapCacheStores(
       }) => CacheStoreLike)({
         root: path.join(os.tmpdir(), "metro-cache"),
       });
-      return [wrapStore(store, base)];
+      return [wrap(store)];
     };
   }
   return cacheStores;

@@ -7,7 +7,6 @@ import (
   "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -205,7 +204,7 @@ func (s *transformServeState) advance(generation *transformGeneration, request t
     return nil
   }
   prog := generation.session.Program()
-  before := prog.TSProgram
+  before := prog.ParsedFiles()
   // A file the Program moved by since the client's answer is read again: the
   // certificate, relative to that answer, omits it once it is back to the
   // answer's text.
@@ -223,18 +222,7 @@ func (s *transformServeState) advance(generation *transformGeneration, request t
   }
   run.telemetry = transformServeTelemetry{
     ProgramLoads: loads, ProgramUpdates: updates, SourceReads: reads,
-    ParsedFiles: parsedFileCount(before, prog),
+    ParsedFiles: prog.ParsedFiles() - before,
   }
   return run
-}
-
-// parsedFileCount counts the files prog holds that before did not parse.
-func parsedFileCount(before *shimcompiler.Program, prog *driver.Program) int {
-  count := 0
-  for _, file := range prog.TSProgram.SourceFiles() {
-    if before == nil || before.GetSourceFile(file.FileName()) != file {
-      count++
-    }
-  }
-  return count
 }

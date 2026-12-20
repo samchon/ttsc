@@ -354,6 +354,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
         IncrementalDiagnostics: true,
         LendFrom:               opts.lendFrom,
         ParsedFiles:            opts.parsedFiles,
+        CountParses:            true,
       })
       if err != nil {
         fmt.Fprintf(errOut, "ttsc api-transform: %v\n", err)
@@ -368,7 +369,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
   run.telemetry.CheckedFiles = prog.CheckedFiles()
   if next.session == nil {
     run.telemetry.ProgramLoads = 1
-    run.telemetry.ParsedFiles = parsedFileCount(lentProgram(opts.lendFrom), prog)
+    run.telemetry.ParsedFiles = prog.ParsedFiles()
     next.session = driver.NewSessionFromProgram(opts.cwd, overlay, prog)
   }
   // The invocation ends with this answer and its coordinator removes the
@@ -394,14 +395,6 @@ func (s *transformServeState) name() string {
     s.host = rand.Text()
   }
   return s.host
-}
-
-// lentProgram is the native Program behind prog, which may be nil.
-func lentProgram(prog *driver.Program) *shimcompiler.Program {
-  if prog == nil {
-    return nil
-  }
-  return prog.TSProgram
 }
 
 // setSnapshotPublish applies the request's publication choice for the load

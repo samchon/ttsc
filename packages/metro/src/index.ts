@@ -184,7 +184,11 @@ export function withTtsc<T extends MetroConfigLike>(
         : transformerModulePath(),
       [ORIGINAL_WORKER_TRANSFORMER_KEY]: originalTransformerPath,
     },
-    cacheStores: wrapCacheStores(config.cacheStores, projectRoot),
+    cacheStores: wrapCacheStores(
+      config.cacheStores,
+      projectRoot,
+      options.runExternalCode,
+    ),
   } as T;
 }
 

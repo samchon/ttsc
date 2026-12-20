@@ -9,6 +9,7 @@ import (
   "path/filepath"
   "slices"
   "strings"
+  "sync/atomic"
   "weak"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -371,6 +372,7 @@ type Program struct {
   // checkedFiles counts the files the latest whole-Program answer type-checked
   // under incrementalDiagnostics; a repeated answer checks none.
   checkedFiles int
+  parses       *atomic.Int64
   // wholeDiagnostics is the compiler's whole-Program report for the
   // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
   // when asked again after its checking found a global diagnostic, so a
@@ -488,6 +490,9 @@ type LoadProgramOptions struct {
   // parses. A load whose linked plugins may change ASTs in place neither takes
   // nor offers a file, so no project sees another's rewritten tree.
   ParsedFiles *shimcompiler.ParsedFileCache
+
+  // CountParses enables source load telemetry for resident transforms.
+  CountParses bool
 }
 
 // lend wraps host so a Program built over it takes the files p parsed that
@@ -1040,13 +1045,17 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     host = projectHost(hosts, cwd, fs)
   }
   borrowedForCheck := false
+  var parses *atomic.Int64
+  if options.CountParses {
+    parses = new(atomic.Int64)
+  }
   reused := tsProgram != nil
   if !reused {
     var onProgramBound func()
     if allowBatch {
       onProgramBound = beginBatchOnce()
     }
-    constructionHost := host
+    constructionHost := countSourceLoads(host, parses)
     if options.ParsedFiles != nil || options.LendFrom != nil {
       if sourceInputs != nil || pluginState.keepsASTs() {
         if options.ParsedFiles != nil {
@@ -1080,6 +1089,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     checkerRelease:         done,
     pooled:                 pooled,
     Host:                   host,
+    parses:                 parses,
     hosts:                  hosts,
     mapped:                 hosts != nil,
     mapperDependencies:     mapperDependencies,
@@ -1627,6 +1637,25 @@ func (p *Program) InvalidateLinkedDiagnostics() {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
 func (p *Program) IncrementalDiagnostics() bool {
   return p != nil && p.incrementalDiagnostics && p.astsClean()
+}
+
+// ParsedFiles counts successful source loads since construction, including
+// session updates. Subtract successive readings for one request. Disabled
+// counting and whole-program reuse both start at zero.
+//
+// @evidence contracts/common.md#principled-implementation The host counts successful loads below both tree reuse layers.
+// @evidence contracts/common.md#clear-and-simple-design One counter spans the successive hosts of this Program.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Shared trees never reach the counter.
+// @evidence contracts/common.md#meaningful-documentation The caller takes a difference across an update.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation.
+// @evidence contracts/performance.md#efficient-algorithms One atomic read replaces a source traversal.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Reading telemetry makes no reuse decision.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The counter holds no source references.
+func (p *Program) ParsedFiles() int {
+  if p.parses == nil {
+    return 0
+  }
+  return int(p.parses.Load())
 }
 
 // CheckedFiles returns how many files the latest whole-Program Diagnostics call
