@@ -24,19 +24,19 @@ const relative = (to) => path.relative(consumer, to).split(path.sep).join("/");
 
 const workspaceFile = path.join(consumer, "pnpm-workspace.yaml");
 const workspace = YAML.parse(fs.readFileSync(workspaceFile, "utf8"));
-workspace.overrides = {
-  ...workspace.overrides,
+const overrides = {
   // Test the packed compiler with the same TypeScript version as its build.
   typescript: require(path.join(producerRoot, "node_modules/typescript/package.json")).version,
   ...Object.fromEntries(
     Object.entries(artifacts).map(([name, file]) => [name, `file:${relative(file)}`]),
   ),
 };
+workspace.overrides = { ...workspace.overrides, ...overrides };
 fs.writeFileSync(workspaceFile, YAML.stringify(workspace));
 
-// The consumer's own catalog entries for the candidate packages. Binding every
-// edge to a tarball leaves no importer on those entries, so pnpm drops them from
-// the lockfile's `catalogs`, and tooling that reads the declared versions there
+// The consumer's own catalog entries for every package overridden above. An
+// override leaves no importer on such an entry, so pnpm drops it from the
+// lockfile's `catalogs`, and tooling that reads the declared versions there
 // (nestia's migrate bundler) falls back to a template's stale pins.
 const lockFile = path.join(consumer, "pnpm-lock.yaml");
 const declaredCatalogs = {};
@@ -45,12 +45,12 @@ const declaredCatalogs = {};
 if (fs.existsSync(lockFile))
   for (const document of YAML.parseAllDocuments(fs.readFileSync(lockFile, "utf8")))
     for (const [catalog, entries] of Object.entries(document.toJS()?.catalogs ?? {}))
-      for (const name of Object.keys(artifacts))
+      for (const name of Object.keys(overrides))
         if (entries[name]) (declaredCatalogs[catalog] ??= {})[name] = entries[name];
 
 // pnpm's installation hook binds dependency and peer edges to the same
 // candidate; a peer with the candidate's version otherwise selects registry code.
-// Its lockfile hook restores the declared catalog entries that binding removed.
+// Its lockfile hook restores the declared catalog entries the overrides removed.
 fs.writeFileSync(
   path.join(consumer, ".pnpmfile.cjs"),
   `const artifacts = ${JSON.stringify(
