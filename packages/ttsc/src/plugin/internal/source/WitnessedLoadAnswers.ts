@@ -70,7 +70,11 @@ export namespace WitnessedLoadAnswers {
     const record: PluginBuildEnvironmentWitness.Record = new Map(
       witness as [string, string][],
     );
-    return PluginBuildEnvironmentWitness.reusable(record, currentReadings)
+    return PluginBuildEnvironmentWitness.reusable(
+      record,
+      currentReadings,
+      store?.references,
+    )
       ? { value, witness: record }
       : undefined;
   }

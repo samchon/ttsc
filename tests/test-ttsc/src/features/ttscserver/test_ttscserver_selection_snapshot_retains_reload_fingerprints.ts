@@ -74,6 +74,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
           fs.writeFileSync(selector, "first");
           const witness: PluginBuildEnvironmentWitness.Record = new Map();
           PluginBuildEnvironmentWitness.add(witness, selector);
+          PluginBuildEnvironmentWitness.executableDigest(selector, witness);
           PluginBuildEnvironmentWitness.addDirectoryIdentity(witness, root);
           const input = {
             deferredHostInputs: [],

@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
 import { GoToolResolution } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolResolution";
+import { GoWorkspaceEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/GoWorkspaceEnvironment";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { readPluginBuildEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/readPluginBuildEnvironment";
 import { resolveGoCompiler } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveGoCompiler";
@@ -25,7 +27,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls readPluginBuildEnvironment with fresh stores and inspects the returned digests, persisted answer files and record inode. The descriptor locator verifies the independent descriptor keys.
  * @evidence contracts/testing.md#independent-expectations Reusing a record leaves the persisted plugin-build-environment answer file set and inode unchanged with identical digest; distinct GOFLAGS values must change both the digest and the answer file set, and a non-excluded variable must produce a new answer file under the non-allowlist contract.
- * @evidence contracts/testing.md#distinguishing-cases Covers moving launch variables in default and opted-in Go queries, a per-compile TEMP, TMP, TMPDIR and GOTMPDIR that every Go tool receives from ttsc instead, effective GOFLAGS changes, arbitrary environment values and descriptor keys with the Go opt-in selected.
+ * @evidence contracts/testing.md#distinguishing-cases With no device reference the executable bytes are rechecked, so identical freshly hashed bytes keep the binary key and changed bytes invalidate it. Covers moving launch variables in default and opted-in Go queries, a per-compile TEMP, TMP, TMPDIR and GOTMPDIR that every Go tool receives from ttsc instead, effective GOFLAGS changes, arbitrary environment values and descriptor keys with the Go opt-in selected.
  * @evidence contracts/testing.md#execution-ownership Unit test under tests/test-ttsc calling maintained source-plugin environment readers directly against temporary directories owned by TestProject, without mutating process.env or building a native plugin binary.
  */
 export function test_plugin_build_environment_reuses_record(): void {
@@ -68,6 +70,41 @@ export function test_plugin_build_environment_reuses_record(): void {
       store,
     );
   };
+
+  // A fresh content hash still keys the binary when no device clock can
+  // authorize replay of the environment reading (#2197).
+  const cc = path.join(root, "compiler");
+  const noClock = PluginContentIdentities.open({
+    projectRoot: projectDir,
+    cacheDir: path.join(root, "no-clock"),
+    env: baseEnv,
+  });
+  assert.ok(noClock);
+  const binaryKey = () => {
+    const reading = GoWorkspaceEnvironment.observe({
+      directory: projectDir,
+      env: {
+        ...baseEnv,
+        GOTOOLCHAIN: "local",
+        CC: '"' + cc + '"',
+        CGO_ENABLED: "1",
+      },
+      goBinary,
+      identities: { ...noClock, references: new Map() },
+    });
+    assert.equal(PluginBuildEnvironmentWitness.reusable(reading.witness), true);
+    return GoWorkspaceEnvironment.binaryKey(
+      "origin",
+      undefined,
+      reading.value,
+      reading.qualified,
+    );
+  };
+  fs.writeFileSync(cc, "a");
+  const firstKey = binaryKey();
+  assert.equal(binaryKey(), firstKey);
+  fs.writeFileSync(cc, "b");
+  assert.notEqual(binaryKey(), firstKey);
 
   const firstDigest = read(baseEnv);
   const afterFirst = buildEnvironmentAnswerFiles(cacheDir);

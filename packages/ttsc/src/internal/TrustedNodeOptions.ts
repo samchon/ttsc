@@ -198,7 +198,7 @@ export namespace TrustedNodeOptions {
         PRELOAD_IDENTITY_KIND,
         physical,
         (references) =>
-          PluginContentIdentities.fileObservation(references, physical, true),
+          PluginContentIdentities.fileObservation(references, physical),
         () => {
           const stats = fs.statSync(physical, { bigint: true });
           if (!stats.isFile()) throw new Error("preload is not a regular file");

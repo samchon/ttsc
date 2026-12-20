@@ -29,7 +29,7 @@ import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, missing or foreign build information triggers fallback rather than partial admission; stale seeded outputs for removed sources are deleted, and two generations are never combined without fresh proof.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains check-state concurrency safety, emit-seed provenance pairing and fresh build-info admission.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path resolution, directory-cached realpath identity and atomic temp-file rename operate across Windows and POSIX without shell commands or platform case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms Check-state I/O reads and writes one checksummed envelope per miss; emit seeding extracts verified outputs once and carried-output verification performs one linear pass over listed sources and build-info entries with cached directory realpaths.
+ * @evidence contracts/performance.md#efficient-algorithms Check-state I/O reads and writes one checksummed envelope per miss; emit seeding extracts verified outputs once and carried-output verification performs one pass over listed sources and build-info entries. Both lists share source resolutions, native file IDs and misses without listing siblings.
  * @evidence contracts/performance.md#reuse-equivalent-work Preserves upstream incremental build information and lint state across invocations so private edits check, lint and emit only affected files.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Run-private check directories are removed in cleanup, check-state documents are size-capped and join the collected cache root, and temporary files are unlinked on publication failure.
  */
@@ -400,27 +400,26 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/portability.md#os-neutral-implementation Uses node:path, RuntimeEmitBundle inspection/extraction or native file copies and rejects symbolic-link entries.
    * @evidence contracts/performance.md#efficient-algorithms One inspect/extract or copy pass visits each seeded file once; relocation parses one build-info document.
    * @evidence contracts/performance.md#reuse-equivalent-work Restores one verified previous generation's outputs and build-info so incremental emit can reuse unaffected outputs.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Tracks written files for rollback on failure and returns only path metadata owned by the caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Creates outputs exclusively and tracks owned files for rollback on failure and returns only path metadata owned by the caller.
    */
   export function seedEmitDir(props: {
     targetEmitDir: string;
     sourceEmitDir: string;
     relocatedEmittedSources: Record<string, readonly string[]>;
-    fromBundle?: string;
+    fromBundle?: { file: string; annex: string };
     fromDirectory?: string;
   }): EmitSeed | undefined {
     const written: string[] = [];
     const relativeNames: string[] = [];
     try {
       if (props.fromBundle !== undefined) {
-        const info = RuntimeEmitBundle.inspect(props.fromBundle);
-        if (!info.names.includes(BUILD_INFO_FILENAME)) return undefined;
         RuntimeEmitBundle.extract(
-          props.fromBundle,
+          props.fromBundle.file,
           props.targetEmitDir,
           written,
+          props.fromBundle.annex,
+          { required: BUILD_INFO_FILENAME, relativeNames },
         );
-        relativeNames.push(...info.names);
       } else if (props.fromDirectory !== undefined) {
         const bi = path.join(props.fromDirectory, BUILD_INFO_FILENAME);
         if (!fs.existsSync(bi)) return undefined;
@@ -569,10 +568,10 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/common.md#clear-and-simple-design One pass indexes predicted output owners, reads up-to-date build-info sources and returns carried ownership or a failure reason.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproven, ambiguous, missing or nonordinary outputs return ok false or are removed; generations are never combined without proof.
    * @evidence contracts/common.md#meaningful-documentation The doc comment states stale deletion, admission proof and clean fallback.
-   * @evidence contracts/portability.md#os-neutral-implementation node:path and cached native realpath compare physical identities without OS-specific case assumptions.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in listed sources, build-info entries and seeded outputs with cached directory realpaths.
+   * @evidence contracts/portability.md#os-neutral-implementation node:path and cached native realpath plus device and inode comparisons exclude blocked aliases without OS-specific case assumptions.
+   * @evidence contracts/performance.md#efficient-algorithms One realpath per parent spelling and one lstat per physical candidate serve both lists. Links and conflicting spellings need an additional native resolution.
    * @evidence contracts/performance.md#reuse-equivalent-work Enables carried-over output reuse only under fresh upstream build-info proof.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Returns only the carried path map and retains no file handles.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Returns only the carried path map. Resolved parents, source hits and misses live for one verification.
    */
   export function verifyCarriedOutputs(props: {
     emitDir: string;
@@ -591,29 +590,27 @@ export namespace RuntimeIncrementalState {
       clearSeededOutputsKeepingBuildInfo(props.emitDir, props.seed.seededFiles);
       return { ok: true, carriedSources: Object.create(null) };
     }
-    const upToDate = readUpToDateBuildInfoSources(
+    const resolvePhysical = createCachedPhysicalResolver();
+    const isUpToDate = buildInfoSourceProof(
       props.seed.buildInfoFile,
       props.emitDir,
+      resolvePhysical,
     );
-    if (upToDate === undefined)
+    if (isUpToDate === undefined)
       return { ok: false, reason: "fresh incremental build-info unavailable" };
 
     // Index current Program sources that predict each output path.
-    const resolvePhysical = createCachedPhysicalResolver();
-    const predictedOwners = new Map<string, Set<string>>();
+    const predictedOwners = new Map<string, Set<PhysicalSource>>();
     for (const source of props.listed) {
       const outputs = props.predictOutputs(source);
       if (outputs.length === 0) continue;
-      let physical: string;
-      try {
-        physical = resolvePhysical(source);
-      } catch {
+      const physical = resolvePhysical(source);
+      if (physical === undefined)
         return { ok: false, reason: `unreadable listed source: ${source}` };
-      }
       for (const output of outputs) {
         let set = predictedOwners.get(output);
         if (set === undefined) {
-          set = new Set<string>();
+          set = new Set<PhysicalSource>();
           predictedOwners.set(output, set);
         }
         set.add(physical);
@@ -647,15 +644,16 @@ export namespace RuntimeIncrementalState {
           reason: `ambiguous carried output ownership: ${resolvedOutput}`,
         };
       const [currentPhysical] = currentOwners;
-      if (currentPhysical !== seededOwners[0])
+      const owner = seededOwners[0]!;
+      if (!matchesOwner(currentPhysical!, owner))
         return {
           ok: false,
           reason: `carried output owner identity moved: ${resolvedOutput}`,
         };
-      if (!upToDate.has(currentPhysical!))
+      if (!isUpToDate(currentPhysical!, owner))
         return {
           ok: false,
-          reason: `carried output source not proved up-to-date by build info: ${currentPhysical}`,
+          reason: `carried output source not proved up-to-date by build info: ${owner}`,
         };
       try {
         const stat = fs.lstatSync(resolvedOutput);
@@ -670,7 +668,7 @@ export namespace RuntimeIncrementalState {
           reason: `carried output unreadable: ${resolvedOutput}`,
         };
       }
-      carriedSources[resolvedOutput] = [currentPhysical!];
+      carriedSources[resolvedOutput] = [owner];
       keepFiles.add(resolvedOutput);
       keepFiles.add(resolvedOutput + ".map");
     }
@@ -728,14 +726,14 @@ export namespace RuntimeIncrementalState {
   }
 
   /**
-   * Parse `buildInfoFile` and return the set of physical source paths that
-   * appear in `fileNames`, are NOT in `affectedFilesPendingEmit` and NOT in
-   * `changeFileSet`. Returns undefined when the file is missing or malformed.
+   * Check carried owners against versioned build information. A pending or
+   * unversioned alias vetoes reuse even through a different native name.
    */
-  function readUpToDateBuildInfoSources(
+  function buildInfoSourceProof(
     buildInfoFile: string,
     emitDir: string,
-  ): Set<string> | undefined {
+    resolvePhysical: ReturnType<typeof createCachedPhysicalResolver>,
+  ): ((source: PhysicalSource, owner: string) => boolean) | undefined {
     let parsed: {
       version?: unknown;
       fileNames?: unknown;
@@ -754,43 +752,83 @@ export namespace RuntimeIncrementalState {
     }
     if (
       typeof parsed.version !== "string" ||
+      parsed.version.length === 0 ||
       !Array.isArray(parsed.fileNames) ||
       !Array.isArray(parsed.fileInfos)
     )
       return undefined;
 
+    // TypeScript-Go indexes version records by one-based file ID. FileNames
+    // can also include resolution-only paths without a version (#2191).
+    const count = parsed.fileNames.length;
+    const validId = (id: unknown): id is number =>
+      typeof id === "number" &&
+      Number.isSafeInteger(id) &&
+      id >= 1 &&
+      id <= count;
     const pending = new Set<number>();
-    if (Array.isArray(parsed.affectedFilesPendingEmit)) {
+    if (parsed.affectedFilesPendingEmit !== undefined) {
+      if (!Array.isArray(parsed.affectedFilesPendingEmit)) return undefined;
       for (const entry of parsed.affectedFilesPendingEmit) {
-        if (typeof entry === "number") pending.add(entry);
-        else if (Array.isArray(entry) && typeof entry[0] === "number")
-          pending.add(entry[0]);
+        if (
+          Array.isArray(entry) &&
+          !(
+            entry.length === 1 ||
+            (entry.length === 2 && Number.isSafeInteger(entry[1]))
+          )
+        )
+          return undefined;
+        const id = Array.isArray(entry) ? entry[0] : entry;
+        if (!validId(id)) return undefined;
+        pending.add(id);
       }
     }
-    if (Array.isArray(parsed.changeFileSet)) {
-      for (const entry of parsed.changeFileSet)
-        if (typeof entry === "number") pending.add(entry);
+    if (parsed.changeFileSet !== undefined) {
+      if (!Array.isArray(parsed.changeFileSet)) return undefined;
+      for (const id of parsed.changeFileSet) {
+        if (!validId(id)) return undefined;
+        pending.add(id);
+      }
     }
 
-    const resolvePhysical = createCachedPhysicalResolver();
-    const upToDate = new Set<string>();
+    // One pending name vetoes all aliases. A positive version, however,
+    // proves only its own physical spelling, not every hard link (#2191).
+    const versions = new Map<string, PhysicalSource | Set<string> | null>();
     for (let i = 0; i < parsed.fileNames.length; ++i) {
-      const fileId = i + 1;
-      if (pending.has(fileId)) continue;
       const raw = parsed.fileNames[i];
       if (
         typeof raw !== "string" ||
         (!isBuildInfoDotRelative(raw) && !isBuildInfoAbsolute(raw))
       )
         continue;
-      const abs = path.resolve(emitDir, raw);
-      try {
-        upToDate.add(resolvePhysical(abs));
-      } catch {
-        /* A missing file cannot match any listed source. */
+      const info = parsed.fileInfos[i];
+      const version = typeof info === "string" ? info : info?.version;
+      const physical = resolvePhysical(raw, emitDir);
+      if (physical === undefined) continue;
+      const id = physical.id;
+      const known = versions.get(id);
+      if (known === null) continue;
+      if (pending.has(i + 1) || typeof version !== "string" || !version) {
+        versions.set(id, null);
+      } else if (known === undefined) versions.set(id, physical);
+      else if (known !== physical) {
+        const names = known instanceof Set ? known : new Set<string>();
+        if (!(known instanceof Set)) {
+          const first = canonicalName(known);
+          if (first !== null) names.add(first);
+        }
+        const name = canonicalName(physical);
+        if (name !== null) names.add(name);
+        versions.set(id, names);
       }
     }
-    return upToDate;
+    return (source, owner) => {
+      const version = versions.get(source.id);
+      if (version == null) return false;
+      return version instanceof Set
+        ? version.has(owner)
+        : matchesOwner(version, owner);
+    };
   }
 
   function isBuildInfoDotRelative(entry: string): boolean {
@@ -808,23 +846,66 @@ export namespace RuntimeIncrementalState {
     return path.isAbsolute(entry) || /^[A-Za-z]:[/\\]/.test(entry);
   }
 
-  function createCachedPhysicalResolver(): (file: string) => string {
-    const dirs = new Map<string, string>();
-    return (file: string): string => {
-      const resolved = path.resolve(file);
-      const dir = path.dirname(resolved);
-      let realDir = dirs.get(dir);
-      if (realDir === undefined) {
-        realDir = fs.realpathSync.native(dir);
-        dirs.set(dir, realDir);
-      }
-      const candidate = path.join(realDir, path.basename(resolved));
+  interface PhysicalSource {
+    path: string;
+    id: string;
+    canonical?: string | null;
+  }
+
+  function canonicalName(source: PhysicalSource): string | null {
+    if (source.canonical === undefined) {
       try {
-        if (!fs.lstatSync(candidate).isSymbolicLink()) return candidate;
+        source.canonical = fs.realpathSync.native(source.path);
       } catch {
-        /* Fall through to full realpath. */
+        source.canonical = null;
       }
-      return fs.realpathSync.native(resolved);
+    }
+    return source.canonical;
+  }
+
+  function matchesOwner(source: PhysicalSource, owner: string): boolean {
+    return source.path === owner || canonicalName(source) === owner;
+  }
+
+  // Build information and the program list share one verification. Discard
+  // both hits and misses before the next build can retarget a directory link.
+  function createCachedPhysicalResolver() {
+    const parents = new Map<string, string | null>();
+    const sources = new Map<string, PhysicalSource | null>();
+    const inspect = (file: string): PhysicalSource | null => {
+      const prior = sources.get(file);
+      if (prior !== undefined) return prior;
+      let source: PhysicalSource | null = null;
+      try {
+        const stat = fs.lstatSync(file, {
+          bigint: true,
+          throwIfNoEntry: false,
+        });
+        if (stat?.isFile())
+          source = { path: file, id: stat.dev + ":" + stat.ino };
+        else if (stat?.isSymbolicLink())
+          source = inspect(fs.realpathSync.native(file));
+      } catch {
+        // An unreadable path cannot supply an owner.
+      }
+      sources.set(file, source);
+      return source;
+    };
+    return (file: string, base?: string): PhysicalSource | undefined => {
+      const absolute =
+        base === undefined ? path.resolve(file) : path.resolve(base, file);
+      const parent = path.dirname(absolute);
+      let dir = parents.get(parent);
+      if (dir === undefined) {
+        try {
+          dir = fs.realpathSync.native(parent);
+        } catch {
+          dir = null;
+        }
+        parents.set(parent, dir);
+      }
+      if (dir === null) return undefined;
+      return inspect(path.join(dir, path.basename(absolute))) ?? undefined;
     };
   }
 
@@ -845,7 +926,7 @@ export namespace RuntimeIncrementalState {
         fs.mkdirSync(dst, { recursive: true });
         copyTree(src, dst, rel, written, relativeNames);
       } else if (entry.isFile()) {
-        fs.copyFileSync(src, dst);
+        fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
         written.push(dst);
         relativeNames.push(rel);
       } else {

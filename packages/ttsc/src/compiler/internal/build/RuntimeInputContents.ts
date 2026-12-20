@@ -437,7 +437,6 @@ export namespace RuntimeInputContents {
     const observation = PluginContentIdentities.statObservation(
       store?.references ?? NO_REFERENCES,
       stats,
-      true,
     );
     if (observation === undefined)
       throw new Error("Observed compiler input is not a regular file.");

@@ -22,7 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification runtimeExecutableIdentity runs with and without a real record store over a regular file; the asserted result is the returned identity string, whose last field is the content digest.
  * @evidence contracts/testing.md#independent-expectations The same function without a store streams the file and is the oracle for a fresh reading; the corrupted literal digest is the oracle for reuse.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite and content change stream; an unseparable future stamp streams without trusting the record. Link retargeting stays with the existing streamed-identity unit.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite and content change stream; an equal change tick or a future modification stamp forces a fresh read. Link retargeting stays with the existing streamed-identity unit.
  * @evidence contracts/testing.md#execution-ownership The named unit calls the identity owner in process on authored files and a private cache root; no binary runs.
  */
 export function test_runtime_executable_identity_reuses_a_recorded_digest_only_under_separable_metadata(): void {
@@ -34,6 +34,7 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     fs.utimesSync(file, past, past);
+    assert.ok(PluginContentIdentities.settle(file, root));
   };
   const open = (): PluginContentIdentities.Store => {
     const store = PluginContentIdentities.open({
@@ -80,7 +81,14 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
   });
   verify("a recorded digest stands while its metadata holds", () => {
     const corrupted = corrupt();
-    assert.equal(digestOf(runtimeExecutableIdentity(file, open())), corrupted);
+    const store = open();
+    const { dev, ctimeNs } = fs.statSync(file, { bigint: true });
+    const sameTick = { ...store, references: new Map([[dev, ctimeNs]]) };
+    assert.equal(
+      runtimeExecutableIdentity(file, sameTick),
+      runtimeExecutableIdentity(file),
+    );
+    assert.equal(digestOf(runtimeExecutableIdentity(file, store)), corrupted);
   });
   for (const [name, bytes] of [
     ["identical bytes rewritten", "first runtime bytes"],

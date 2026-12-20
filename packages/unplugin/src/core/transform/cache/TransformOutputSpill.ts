@@ -45,8 +45,6 @@ export namespace TransformOutputSpill {
     Map<string, Spill>
   >();
   const dropped = new FinalizationRegistry<Set<Spill>>(releaseAll);
-  /** Results whose own file still counts them. */
-  const owning = new WeakSet<ITtscCompilerTransformation>();
 
   interface Spill {
     descriptor: number;
@@ -88,9 +86,8 @@ export namespace TransformOutputSpill {
   }
 
   /**
-   * Keep the files `result` reads from open until the returned function runs,
-   * for a holder that will join a later answer to it after its generation is
-   * disposed.
+   * Keep a predecessor's files open after generation disposal until its release
+   * callback runs or is collected with the abandoned cache.
    *
    * @evidence contracts/common.md#principled-implementation The pin counts as one more reader of each file.
    * @evidence contracts/common.md#clear-and-simple-design A returned function ends exactly this pin.
@@ -99,20 +96,21 @@ export namespace TransformOutputSpill {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No file is touched.
    * @evidence contracts/performance.md#efficient-algorithms Linear in the result's files.
    * @evidence contracts/performance.md#reuse-equivalent-work The next result inherits the open files.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The holder ends the pin when it lets the result go.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Explicit release unregisters the callback before decrementing counts. Collection of an abandoned callback can release the same counts without retaining the cache.
    */
   export function pin(result: ITtscCompilerTransformation): () => void {
     adopt(result);
-    const spills = new Set(held.get(result));
-    const own = generations.get(result);
-    if (own !== undefined && live.has(own)) spills.add(own);
+    const files = held.get(result);
+    if (!files?.size) return () => {};
+    const spills = new Set(files);
     for (const spill of spills) spill.holders += 1;
-    let pinned = true;
-    return () => {
-      if (!pinned) return;
-      pinned = false;
-      releaseAll(spills);
+    // A predecessor cache may disappear without an explicit reset (#2192).
+    // Its pin has an independent lifetime from the original result.
+    const unpin = () => {
+      if (dropped.unregister(spills)) releaseAll(spills);
     };
+    dropped.register(unpin, spills, spills);
+    return unpin;
   }
 
   /**
@@ -133,7 +131,9 @@ export namespace TransformOutputSpill {
   ): Promise<void> {
     const { result } = cached;
     adopt(result);
+    const files = held.get(result);
     if (
+      files === undefined ||
       result.type !== "success" ||
       cached.projectSnapshotComplete !== true ||
       cached.freshDeliveryOnly === true ||
@@ -186,7 +186,7 @@ export namespace TransformOutputSpill {
         });
         const size = Buffer.byteLength(payload);
         await writeFile(spill.descriptor, payload, "utf8");
-        if (!ownsGeneration()) {
+        if (held.get(result) !== files || !ownsGeneration()) {
           close(spill);
           return;
         }
@@ -206,12 +206,11 @@ export namespace TransformOutputSpill {
     }
     live.add(spill);
     generations.set(result, spill);
-    owning.add(result);
-    finalized.register(result, spill, spill);
+    files.add(spill);
     // Keep the envelope readable through the public cache. Internal delivery
     // uses the shared reader directly to avoid a second read for the map.
     for (const key of keys) {
-      const code = (): string => read(result, key)!.code;
+      const code = (): string => readEntry(spill, key).code;
       readers.set(code, spill);
       Object.defineProperty(result.typescript, key, {
         configurable: true,
@@ -225,7 +224,7 @@ export namespace TransformOutputSpill {
         Object.defineProperty(result.sourceMaps, key, {
           configurable: true,
           enumerable: true,
-          get: () => read(result, key)!.map,
+          get: () => readEntry(spill, key).map,
         });
     }
   }
@@ -247,7 +246,12 @@ export namespace TransformOutputSpill {
     key: string,
   ): TtscTransformedOutput | undefined {
     const spill = inherited.get(result)?.get(key) ?? generations.get(result);
-    if (spill === undefined) return undefined;
+    return spill === undefined ? undefined : readEntry(spill, key);
+  }
+
+  // Joined descriptors outlive their producer. Capture only the file and
+  // key so an inherited read cannot retain a chain of old graphs (#2192).
+  function readEntry(spill: Spill, key: string): TtscTransformedOutput {
     const entry = spill.entries.get(key);
     if (entry === undefined)
       throw new Error("ttsc: missing spilled module " + key);
@@ -287,10 +291,6 @@ export namespace TransformOutputSpill {
       dropped.unregister(spills);
       releaseAll(spills);
     }
-    // The mapping stays: results that inherited this result's reads still
-    // read through it while they hold the file.
-    const spill = generations.get(result);
-    if (spill !== undefined && owning.delete(result)) releaseAll([spill]);
   }
 
   /** End one reader of each file, closing a file no reader is left on. */
@@ -302,11 +302,9 @@ export namespace TransformOutputSpill {
   }
 
   let exitHookRegistered = false;
-  const finalized = new FinalizationRegistry<Spill>(retire);
 
   function retire(spill: Spill): void {
     if (!live.delete(spill)) return;
-    finalized.unregister(spill);
     close(spill);
   }
 

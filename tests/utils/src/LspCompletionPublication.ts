@@ -12,9 +12,9 @@ import path from "node:path";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual producer terminal state supplies readiness; no diagnostic, trigger notice, elapsed interval or request retry substitutes for it.
  * @evidence contracts/common.md#meaningful-documentation The prose states first-generation scope, root/close ownership, failure behavior and absence of a positive deadline.
  * @evidence contracts/portability.md#os-neutral-implementation Node native realpath/watch/read operations observe the physical storage directory, including when supplied through an alias. Exact protocol cwd spelling remains the launcher input; physical trace storage does not authorize protocol alias or case equivalence.
- * @evidence contracts/performance.md#efficient-algorithms The watcher scans complete JSONL records on actual directory events, with work proportional to retained trace bytes per event. The private writer has a byte budget; this helper keeps no accumulated record history.
+ * @evidence contracts/performance.md#efficient-algorithms The watcher scans complete JSONL records on directory events and once per second while pending, with work proportional to retained trace bytes per scan. The private writer has a byte budget; this helper keeps no accumulated record history.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The helper replays the same already-produced initial event for later consumers; it never starts or repeats discovery.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each pending observation owns one watcher, closed after publication, trace error or actual child close. Its close continuation remains attached to the caller's existing lifetime; no child or trace directory ownership transfers.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each pending observation owns one watcher and at most one fallback timer, released after publication, trace error or actual child close. Its close continuation remains attached to the caller's existing lifetime; no child or trace directory ownership transfers.
  */
 export namespace LspCompletionPublication {
   /**
@@ -22,13 +22,13 @@ export namespace LspCompletionPublication {
    * failure, trace corruption or child close without that observation.
    *
    * @evidence contracts/common.md#principled-implementation Registering the watcher before replaying complete newline-delimited records covers publication both before and after admission. Only schema-one matching producer/cwd/generation events end the wait; publication errors and actual close stay distinct from absence.
-   * @evidence contracts/common.md#clear-and-simple-design One scan and one terminal settle operation share watcher cleanup; no clock or repeated LSP request is involved.
+   * @evidence contracts/common.md#clear-and-simple-design One scan and one terminal settle operation share watcher and timer cleanup. The timer only requests a scan.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The producer's published result supplies readiness, including empty success; real run/decode failures reject instead of being caught and retried.
    * @evidence contracts/common.md#meaningful-documentation Documents first-generation scope and each failure authority; source comments explain replay ordering and partial append handling.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath supplies one physical directory for watching and reads, avoiding DOS 8.3 versus long-name watcher disagreement. Protocol cwd retains exact source spelling; no OS label or shell parsing supplies identity.
-   * @evidence contracts/performance.md#efficient-algorithms Scans only JSONL files and complete lines. Work and transient strings scale with private trace bytes per event; no payload files, compiler inputs or corpus contents are read.
+   * @evidence contracts/performance.md#efficient-algorithms Scans only JSONL files and complete lines. Work and transient strings scale with private trace bytes per scan; no payload files, compiler inputs or corpus contents are read.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Replaying existing producer evidence starts no computation and does not cache a mutable refresh result.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A single watcher closes exactly once at settlement, including read/watch failure and child close. The child-close continuation remains until its already-owned lifetime ends; no process, timer or retained directory is acquired.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The watcher and any pending interval are released once at settlement, including read/watch failure and child close. The child-close continuation remains until its already-owned lifetime ends; no process or retained directory is acquired.
    */
   export function wait(
     root: string,
@@ -39,10 +39,12 @@ export namespace LspCompletionPublication {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
       let watcher: fs.FSWatcher | undefined;
+      let fallback: NodeJS.Timeout | undefined;
       let directory = root;
       const settle = (error?: unknown) => {
         if (settled) return;
         settled = true;
+        clearInterval(fallback);
         watcher?.close();
         if (error === undefined) resolve();
         else reject(error);
@@ -91,6 +93,9 @@ export namespace LspCompletionPublication {
         watcher = fs.watch(directory, scan);
         watcher.on("error", settle);
         scan();
+        // Directory notifications can miss the final append (#2196). Only
+        // a complete producer record can establish readiness on a rescan.
+        if (!settled) fallback = setInterval(scan, 1000);
       } catch (error) {
         settle(error);
       }

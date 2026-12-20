@@ -16,10 +16,10 @@ import { E2ETrace } from "./E2ETrace";
  * With a record store, the bytes of an unchanged executable are proven from its
  * metadata instead of streamed again (`PluginContentIdentities`, #1723): the
  * recorded digest stands only while the physical file's identity, size and both
- * stamps match the record and its modification stamp is separable from a
- * reference the store minted. A plugin load asks for this identity several
- * times, and every launch is a new process, so streaming an 85 MB runtime each
- * time cost about 0.9 s per launch. Without a store, or when that proof is
+ * stamps match the record and both stamps precede a reference the store minted
+ * on that device (#2197). A plugin load asks for this identity several times,
+ * and every launch is a new process, so streaming an 85 MB runtime each time
+ * cost about 0.9 s per launch. Without a store, or when that proof is
  * unavailable, the file is streamed as before.
  *
  * A completed plugin emit can request content identity without metadata in the

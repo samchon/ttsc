@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { ResidentTransformLineage } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformLineage";
 import { TransformOutputSpill } from "../../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
@@ -28,13 +30,33 @@ import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/sr
  *    and release the pin; require the carried module to be read from the
  *    earlier file and the small changed module to stay in memory.
  * 3. Dispose the joined generation and require the file to close.
+ * 4. Collect the previous cache and envelope, then release the last reader.
  *
  * @evidence contracts/testing.md#behavioral-verification The real join, spill retain, pin, module selector and disposer run; delivery reads the carried module's bytes.
  * @evidence contracts/testing.md#independent-expectations The authored large and small texts fix the delivered code.
  * @evidence contracts/testing.md#distinguishing-cases The carried module reads from the earlier file after its owner was disposed, the changed module is not spilled because carried text does not count toward the threshold, and the file closes only after the last reader.
- * @evidence contracts/testing.md#execution-ownership The test owns a fresh fixture and starts no native compiler.
+ * @evidence contracts/testing.md#execution-ownership A child with explicit collection checks reachability and release of a discarded cache pin. Both fixtures use private storage.
  */
 export async function test_joined_generation_reads_unchanged_modules_from_the_earlier_spill(): Promise<void> {
+  const actor = spawnSync(
+    process.execPath,
+    [
+      "--expose-gc",
+      "--import",
+      new URL("../../../../../config/register-unit-loader.mjs", import.meta.url)
+        .href,
+      fileURLToPath(
+        new URL("../../internal/retired-spill-actor.ts", import.meta.url),
+      ),
+    ],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      env: { ...process.env, NODE_OPTIONS: undefined },
+    },
+  );
+  assert.ifError(actor.error);
+  assert.equal(actor.status, 0, actor.stdout + actor.stderr);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-spill-join-"));
   const installation = path.join(root, "node_modules");
   const temp = path.join(installation, ".cache", "ttsc", "temp");

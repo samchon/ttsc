@@ -18,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Executes the actual LspCompletionPublication.wait against owned JSONL writes and a caller-owned close Promise. Resolution/rejection assertions distinguish real initial publication from pending, unrelated or failed state; pending checks are separated by explicit microtask/event-loop turns rather than elapsed deadlines.
  * @evidence contracts/testing.md#independent-expectations Literal native observer records use schema one, exact cwd/producer, generation one and published/run-failed/decode-failed discriminants. Readiness follows the source's terminal contract; error regexes distinguish its native failure from missing terminal and malformed evidence.
- * @evidence contracts/testing.md#distinguishing-cases Covers preexisting nonempty/empty success, later complete publication, partial append framing, wrong cwd/producer/generation, failed run/decode, corrupt JSON, integrity failure, missing root, a real trace-directory junction/symlink, actual close with no publication and failed close observation with its original cause. No test asserts a maximum positive duration or infers readiness from diagnostics.
+ * @evidence contracts/testing.md#distinguishing-cases Covers preexisting nonempty/empty success, later complete publication, partial append framing, completion through a hard link outside the watched directory, wrong cwd/producer/generation, failed run/decode, corrupt JSON, integrity failure, missing root, a real trace-directory junction/symlink, actual close with no publication and failed close observation with its original cause. No test asserts a maximum positive duration or infers readiness from diagnostics.
  * @evidence contracts/testing.md#execution-ownership The named source unit calls the maintained shared test helper directly with real owned filesystem inputs and controlled Promises. It builds/starts no compiler, producer, host or installed consumer; the E2E editor owns native event emission and actual completion items. The alias case reads physical trace storage while retaining the exact authored protocol cwd; its watcher settles before the link and case directory are removed. Every other watcher also settles before cleanup.
  */
 export async function test_lsp_completion_publication_observes_producer_terminal(): Promise<void> {
@@ -121,6 +121,22 @@ export async function test_lsp_completion_publication_observes_producer_terminal
       fs.appendFileSync(file, terminal.slice(-1) + "\n");
       await pending;
       assert.equal(completed, true);
+    }),
+  );
+  cases.push(() =>
+    scenario(async (directory, closed) => {
+      // Appending through a different directory need not notify this watcher.
+      const writer = path.join(root, "external-writer");
+      fs.writeFileSync(writer, record());
+      fs.linkSync(writer, path.join(directory, "producer.jsonl"));
+      const pending = LspCompletionPublication.wait(
+        directory,
+        cwd,
+        producer,
+        closed,
+      );
+      fs.appendFileSync(writer, "\n");
+      await pending;
     }),
   );
   for (const outcome of ["run-failed", "decode-failed"])

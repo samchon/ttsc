@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { PluginContentIdentities } from "./PluginContentIdentities";
 
 /**
  * Native path metadata and ambient lookup variables actually observed while
@@ -16,13 +18,13 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  * is the one its key read. Change time can reveal a write even when size and
  * modification time are restored.
  *
- * This witnesses native metadata and link target names, not a second byte
- * comparison. Its change detection assumes the filesystem distinguishes
- * contributing edits in the captured identity and timestamps; an edit that
- * reproduces the entire metadata signature is outside the proof this record
- * supplies. Native executable lookup variables are recorded at the lookup,
- * because a shared worker can observe a transient parent value between the
- * request and final snapshots.
+ * Executables without a settled device clock also carry a digest that
+ * validation reads again (#2197). Other inputs assume the filesystem
+ * distinguishes contributing edits in the captured identity and timestamps; an
+ * edit that reproduces the entire metadata signature is outside the proof this
+ * record supplies. Native executable lookup variables are recorded at the
+ * lookup, because a shared worker can observe a transient parent value between
+ * the request and final snapshots.
  *
  * @evidence contracts/common.md#principled-implementation Pre-read identity and write metadata witness external dependencies not carried by variables under the documented metadata-distinguishability premise; a refused dependency makes the complete reading unusable.
  * @evidence contracts/common.md#clear-and-simple-design Record construction, refusal and validation share one metadata representation; the caller owns the reading and its lifetime.
@@ -52,6 +54,8 @@ export namespace PluginBuildEnvironmentWitness {
   ): { file: string; kind: "stat" | "link" | "directory" } | undefined {
     if (key === TOOLCHAIN_PROBE || key.startsWith(ENVIRONMENT_PREFIX))
       return undefined;
+    if (key.startsWith(CONTENT_PREFIX))
+      return { file: key.slice(CONTENT_PREFIX.length), kind: "stat" };
     if (key.startsWith(DIRECTORY_PREFIX))
       return { file: key.slice(DIRECTORY_PREFIX.length), kind: "directory" };
     if (key.startsWith(LINK_PREFIX))
@@ -330,7 +334,8 @@ export namespace PluginBuildEnvironmentWitness {
   }
 
   /**
-   * Whether a recorded answer can replace a fresh native reading.
+   * Whether a recorded answer can replace a fresh native reading. A store
+   * supplies its references to retire temporary byte checks once eligible.
    *
    * @evidence contracts/common.md#principled-implementation Requires proved dispatch as well as unchanged path and environment observations.
    * @evidence contracts/common.md#clear-and-simple-design Stored answers and process-local lookups share the same boundary.
@@ -344,9 +349,11 @@ export namespace PluginBuildEnvironmentWitness {
   export function reusable(
     witness: Record,
     currentReadings?: Map<string, string>,
+    references?: ReadonlyMap<bigint, bigint>,
   ): boolean {
     return (
-      hasToolchainProof(witness) && holds(witness, undefined, currentReadings)
+      hasToolchainProof(witness) &&
+      holds(witness, undefined, currentReadings, references)
     );
   }
 
@@ -386,7 +393,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every recorded dependency is inspected. Mutable SDK inputs are recorded individually; the packaged SDK reader explicitly relies on the installed package's versioned contents.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the universal unchanged-metadata condition and tags remain separated from it.
    * @evidence contracts/portability.md#os-neutral-implementation Validation reads actual Node metadata using the same link-following semantics as capture.
-   * @evidence contracts/performance.md#efficient-algorithms Validation iterates dependencies until mismatch and performs native stat/link queries or ambient-variable serialization. Windows environment matching enumerates names and lowercases text per witnessed variable, so P alone does not bound that work. Native path/link/name/value/numeric bytes contribute cost; file content is not read and unavailable native observations share the helper's missing marker. An enabled private trace serializes the first mismatch's already-computed text, or a held check's observation count, through its existing bounded sink; disabled tracing returns before serialization.
+   * @evidence contracts/performance.md#efficient-algorithms Validation iterates dependencies until mismatch and performs native stat/link queries or ambient-variable serialization. Windows environment matching enumerates names and lowercases text per witnessed variable, so P alone does not bound that work. Native path/link/name/value/numeric bytes contribute cost; unsettled executable keys add a byte read and digest per distinct path per batch. Unavailable native observations share the helper's missing marker. An enabled private trace serializes the first mismatch's already-computed text, or a held check's observation count, through its existing bounded sink; disabled tracing returns before serialization.
    *
    * @evidence contracts/performance.md#reuse-equivalent-work A caller-owned synchronous batch may share current native observations, comparing each witness against its own expected state; ordinary calls and all later observation phases establish new validity.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Validation retains no handles or additional historical state.
@@ -395,10 +402,22 @@ export namespace PluginBuildEnvironmentWitness {
     witness: Iterable<readonly [string, string]>,
     observation?: string,
     currentReadings?: Map<string, string>,
+    references?: ReadonlyMap<bigint, bigint>,
   ): boolean {
     let observed = 0;
     for (const [file, recorded] of witness) {
       if (file === TOOLCHAIN_PROBE) continue;
+      // Once the change tick has ended, rebuild a persisted byte witness
+      // under the ordinary metadata proof instead of hashing on every load.
+      if (
+        references !== undefined &&
+        file.startsWith(CONTENT_PREFIX) &&
+        PluginContentIdentities.fileObservation(
+          references,
+          file.slice(CONTENT_PREFIX.length),
+        )?.separable
+      )
+        return false;
       let current = currentReadings?.get(file);
       if (current === undefined) {
         current = currentSignature(file);
@@ -435,7 +454,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unchanged result here does not qualify a witness for reuse.
    * @evidence contracts/common.md#meaningful-documentation Distinguishes evidence movement from missing authority.
    * @evidence contracts/portability.md#os-neutral-implementation Current signatures use the same native metadata and environment semantics as capture.
-   * @evidence contracts/performance.md#efficient-algorithms Visits comparable keys up to the first mismatch without retaining a second map.
+   * @evidence contracts/performance.md#efficient-algorithms Reads comparable keys including unsettled executable bytes up to the first mismatch without retaining a second map.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current native inputs.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no observations or handles.
    */
@@ -458,7 +477,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The result gives only a retry baseline and supplies no proof of the original build or toolchain dispatch.
    * @evidence contracts/common.md#meaningful-documentation The comment identifies the exact keys and the retry owner.
    * @evidence contracts/portability.md#os-neutral-implementation The signature reader preserves raw native paths, link identity and environment naming rules.
-   * @evidence contracts/performance.md#efficient-algorithms Each supplied key costs a native metadata observation or environment lookup and one retained text pair.
+   * @evidence contracts/performance.md#efficient-algorithms Each supplied key costs a native metadata observation, executable digest or environment lookup and one retained text pair.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A new terminal verdict requires current observations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the returned entries. No native handle is retained.
    */
@@ -498,7 +517,76 @@ export namespace PluginBuildEnvironmentWitness {
         target.set(key, signature);
   }
 
+  /**
+   * Retire temporary byte checks only after matching the captured file and
+   * digest under a fresh, settled metadata bracket. A failed probe keeps the
+   * original byte requirement for the caller's normal validation.
+   *
+   * @evidence contracts/common.md#principled-implementation Both observations match the original signature and an intervening byte read matches the original digest.
+   * @evidence contracts/common.md#clear-and-simple-design Only the process owner may shorten its private proof. Disk answers are rebuilt separately.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither an absent clock nor a mismatch removes a byte requirement.
+   * @evidence contracts/common.md#meaningful-documentation The comment distinguishes promotion from validation.
+   * @evidence contracts/portability.md#os-neutral-implementation Store references and native device identities govern eligibility.
+   * @evidence contracts/performance.md#efficient-algorithms One witness walk, at most one clock acquisition and one content read per eligible executable.
+   * @evidence contracts/performance.md#reuse-equivalent-work A successful promotion removes all later digest reads for this executable from the process witness.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the map and the references are local to this walk.
+   */
+  export function promoteExecutables(
+    witness: Record,
+    mint: () => ReadonlyMap<bigint, bigint>,
+  ): void {
+    let references: ReadonlyMap<bigint, bigint> | undefined;
+    for (const [key, digest] of witness) {
+      if (!key.startsWith(CONTENT_PREFIX)) continue;
+      const file = key.slice(CONTENT_PREFIX.length);
+      const original = witness.get(file);
+      if (original === undefined) continue;
+      references ??= mint();
+      const before = PluginContentIdentities.fileObservation(references, file);
+      if (
+        before?.separable &&
+        before.signature === original &&
+        currentSignature(key) === digest &&
+        signature(file) === original
+      )
+        witness.delete(key);
+    }
+  }
+
+  /**
+   * Hash an executable and optionally require byte checks on later validation.
+   *
+   * @evidence contracts/common.md#principled-implementation A distinct witness key binds the physical path to the exact bytes used in the environment digest. Conflicting reads refuse reuse.
+   * @evidence contracts/common.md#clear-and-simple-design Capture and validation share this reader. Only capture supplies a witness.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Read failures propagate to the caller. Validation treats them as a mismatch.
+   * @evidence contracts/common.md#meaningful-documentation The namespace explains why an open clock tick requires bytes.
+   * @evidence contracts/portability.md#os-neutral-implementation Node reads the resolved executable using native file semantics.
+   * @evidence contracts/performance.md#efficient-algorithms One file read and SHA-256 pass cost linear time and transient bytes.
+   * @evidence contracts/performance.md#reuse-equivalent-work The digest supplies the environment key and its witness. Validation batches share current readings.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only path and digest survive the synchronous read.
+   */
+  export function executableDigest(file: string, witness?: Record): string {
+    const digest = crypto
+      .createHash("sha256")
+      .update(fs.readFileSync(file))
+      .digest("hex");
+    if (witness !== undefined) {
+      const key = CONTENT_PREFIX + file;
+      const prior = witness.get(key);
+      if (prior !== undefined && prior !== digest) refuse(witness, key);
+      else witness.set(key, digest);
+    }
+    return digest;
+  }
+
   function currentSignature(file: string): string {
+    if (file.startsWith(CONTENT_PREFIX)) {
+      try {
+        return executableDigest(file.slice(CONTENT_PREFIX.length));
+      } catch {
+        return "missing";
+      }
+    }
     if (file.startsWith(ENVIRONMENT_PREFIX))
       return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length));
     if (file.startsWith(LINK_PREFIX))
@@ -511,6 +599,7 @@ export namespace PluginBuildEnvironmentWitness {
   /** A recorded state no signature equals. */
   const UNWITNESSABLE = "unwitnessable";
   /** NUL cannot occur in a native pathname, so this qualification is disjoint. */
+  const CONTENT_PREFIX = "\0executable-content:";
   const LINK_PREFIX = "\0link:";
   const DIRECTORY_PREFIX = "\0directory:";
   const ENVIRONMENT_PREFIX = "\0environment:";

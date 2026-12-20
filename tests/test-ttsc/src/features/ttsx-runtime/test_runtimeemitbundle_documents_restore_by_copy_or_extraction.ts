@@ -17,10 +17,11 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  * 2. Restore it by copy and read through the run bundle; extract it as files.
  * 3. Refuse what cannot be trusted: a bare artifact, a damaged body, an occupied
  *    destination, and a map reference needing file lookup.
+ * 4. Replace a verified document before restoration and reject both forms.
  *
  * @evidence contracts/testing.md#behavioral-verification The production archive, inspection, copy restore and extraction run over real files; restored bytes are read back through the run bundle and from disk, and a released descriptor lets the run directory be removed.
  * @evidence contracts/testing.md#independent-expectations Authored output texts, a non-UTF-8 byte sequence and the authored annex are the expected bytes; document size is compared with their summed lengths, which a text encoding would exceed.
- * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, a bare run artifact without an annex, a flipped body byte and an existing destination file separate both restore forms and each refusal.
+ * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, a bare run artifact without an annex, a flipped body byte, a replacement with a different record, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export and calls the maintained owner over an owned temporary tree without a compiler or product host; finally removes the tree.
  */
 export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction(): void {
@@ -63,7 +64,7 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
       RuntimeEmitBundle.restore(document, bundled, inspected.names),
       true,
     );
-    const run = RuntimeEmitBundle.open(bundled)!;
+    const run = RuntimeEmitBundle.open(bundled, inspected.annex)!;
     assert.equal(run.read(path.join(bundled, "lib", "main.js")), script);
     assert.equal(run.read(path.join(bundled, "lib", "main.js.map")), map);
     assert.equal(run.read(path.join(bundled, "lib", "absent.js")), null);
@@ -81,7 +82,21 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     const extracted = path.join(root, "extracted");
     fs.mkdirSync(extracted);
     const written: string[] = [];
-    RuntimeEmitBundle.extract(document, extracted, written);
+    const relativeNames: string[] = [];
+    assert.throws(
+      () =>
+        RuntimeEmitBundle.extract(document, extracted, written, annex, {
+          required: "missing.tsbuildinfo",
+          relativeNames,
+        }),
+      /missing required/,
+    );
+    assert.deepEqual(fs.readdirSync(extracted), []);
+    RuntimeEmitBundle.extract(document, extracted, written, annex, {
+      required: "data.bin",
+      relativeNames,
+    });
+    assert.deepEqual(relativeNames, inspected.names);
     assert.deepEqual(
       written,
       outputs.map(([name]) => path.join(extracted, name)),
@@ -130,6 +145,33 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
       () => RuntimeEmitBundle.open(copied),
       "opening a copied artifact verifies every body",
     );
+
+    // A concurrent publisher can swap in a fully valid bundle after inspection.
+    const replacement = path.join(root, "replacement.emit");
+    RuntimeEmitBundle.archive(
+      replacement,
+      [["other.js", Buffer.from("other")]],
+      "another record",
+    );
+    fs.renameSync(replacement, document);
+    const swapped = path.join(root, "swapped");
+    fs.mkdirSync(swapped);
+    assert.equal(
+      RuntimeEmitBundle.restore(document, swapped, inspected.names),
+      true,
+    );
+    assert.throws(
+      () => RuntimeEmitBundle.open(swapped, inspected.annex),
+      /another record/,
+    );
+    const rejected: string[] = [];
+    assert.throws(
+      () =>
+        RuntimeEmitBundle.extract(document, swapped, rejected, inspected.annex),
+      /another record/,
+    );
+    assert.deepEqual(rejected, []);
+    assert.equal(fs.existsSync(path.join(swapped, "other.js")), false);
 
     // A map reference that is not the recorded sibling needs file lookup.
     const external = path.join(root, "external.emit");
