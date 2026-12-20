@@ -6,7 +6,7 @@ If you only want to know where the cache lives locally or how to delete it, [Com
 
 ## What is cached
 
-A concurrent build can replace a cache entry during restoration. The runtime checks the record digest again on the bundle it actually reads. A mismatch causes a cache miss. Bundled outputs share a validated index by physical run directory until release. A directory link that changes target cannot reuse the previous directory?s index.
+A concurrent build can replace a cache entry during restoration. The runtime checks the record digest again on the bundle it actually reads. A mismatch causes a cache miss. Bundled outputs share a validated index by physical run directory until release. When a directory link changes target, the runtime looks up the index for its new target.
 
 When an incremental emit leaves an old output untouched, `ttsx` checks its owner and file version in the new build information. A pending emit or missing version for that owner forces a clean emit, including through another name for the same file. A malformed change list also forces a clean emit. Each verification resolves source paths afresh and shares lookups across the program and build information.
 
