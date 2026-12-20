@@ -1,1 +1,1 @@
-{"name":"unused-mapper","version":"0.41.1","typescript":{"contentMapper":{"exec":["node","./mapper.cjs"]}}}
+{"name":"unused-mapper","version":"0.41.2","typescript":{"contentMapper":{"exec":["node","./mapper.cjs"]}}}
