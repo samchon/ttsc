@@ -11,11 +11,9 @@ import { fileURLToPath } from "node:url";
  *
  * A successful result by itself cannot attest that the named invocation ran.
  *
- * 1. Feed the normal gate command one valid receipt pair for each ledger entry
- *    outside the suspended graph units, and require those to be reported
- *    suspended.
- * 2. Reverse a Go pair and a TypeScript pair, detach one result, repeat another
- *    result's starting sequence number and run one suspended unit.
+ * 1. Feed the normal gate command one valid receipt pair for each ledger entry.
+ * 2. Reverse a Go pair and a TypeScript pair, detach one result and repeat another
+ *    result's starting sequence number.
  * 3. Require the gate to preserve every failed verdict and certify the ledger.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual CI verifier process reads private Go and TypeScript receipt fixtures and writes its normal report. The test observes that process's verdict and the report failures.
@@ -34,20 +32,8 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
     typescript: string[];
   };
   const [firstGo] = Object.entries(ledger.go);
-  // The graph units wait for samchon/typia#2572 outside the unit run, so the
-  // gate reports them suspended and refuses one that ran.
-  const isSuspended = (file: string) => file.startsWith("tests/test-graph/");
-  const active = ledger.typescript.filter((file) => !isSuspended(file));
-  const suspended = ledger.typescript.filter(isSuspended);
-  const [reversed, detached, repeatedSequence] = active;
-  const ranWhileSuspended = suspended[0];
-  assert.ok(
-    firstGo?.[1][0] &&
-      reversed &&
-      detached &&
-      repeatedSequence &&
-      ranWhileSuspended,
-  );
+  const [reversed, detached, repeatedSequence] = ledger.typescript;
+  assert.ok(firstGo?.[1][0] && reversed && detached && repeatedSequence);
   const trace = "test-unit-traces/123-authored.jsonl";
   const report = path.join(root, "test-unit-transfers.json");
   const jsonl = (rows: object[]) =>
@@ -72,8 +58,7 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
             : pair;
         }),
       );
-    const ran = invalid ? [...active, ranWhileSuspended] : active;
-    const tsRows = ran.flatMap((file, index) => {
+    const tsRows = ledger.typescript.flatMap((file, index) => {
       const data = {
         file: path.join(repository, file),
         name: path.basename(file, ".ts"),
@@ -127,19 +112,9 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
   write(false);
   const valid = run();
   assert.equal(valid.status, 0, valid.stderr);
-  const certified = JSON.parse(fs.readFileSync(report, "utf8")) as {
-    ledger: string;
-    typescript: Record<string, { suspended?: string }>;
-  };
   assert.equal(
-    certified.ledger,
+    JSON.parse(fs.readFileSync(report, "utf8")).ledger,
     createHash("sha256").update(bytes).digest("hex"),
-  );
-  assert.deepEqual(
-    suspended.filter(
-      (file) => typeof certified.typescript[file]?.suspended !== "string",
-    ),
-    [],
   );
 
   write(true);
@@ -153,8 +128,7 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
     `${reversed}:`,
     `${detached}:`,
     `${repeatedSequence}:`,
-    `${ranWhileSuspended}: ran while suspended`,
   ].filter((prefix) => !failures.some((failure) => failure.startsWith(prefix)));
   assert.deepEqual(missing, [], JSON.stringify(failures));
-  assert.equal(failures.length, 5, JSON.stringify(failures));
+  assert.equal(failures.length, 4, JSON.stringify(failures));
 }

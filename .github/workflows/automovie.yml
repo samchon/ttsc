@@ -33,11 +33,6 @@ concurrency:
 
 jobs:
   watch:
-    # The pinned AutoMovie fixture builds released typia, which cannot compile
-    # against the TypeScript 7.1.2 target until samchon/typia#2572 is
-    # released. Until then only a dispatched lint-only fixture runs; restore
-    # the pull-request watch together with @ttsc/graph once that release lands.
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.lint_only_fixture != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:

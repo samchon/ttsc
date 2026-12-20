@@ -12,9 +12,9 @@ import { case_evidence_backend_claims_activate_after_generation } from "./eviden
  * 1. Prepare the actual generated todo workspace once through its owning API.
  * 2. Collect disabled controls and every staged claim's activation verdict.
  *
- * The generated workspace builds released typia, so the boundary records a
- * planned skip instead of calling this entry until samchon/typia#2572 is
- * released.
+ * The generated workspace installs released @nestia/core, so the boundary
+ * records a planned skip instead of calling this entry until nestia adopts
+ * TypeScript 7.1.
  *
  * @evidence contracts/testing.md#behavioral-verification The scenario judges actual generation and compiler gates, named obligations and generated package-accessor coverage; this entry only supplies discovery.
  * @evidence contracts/testing.md#independent-expectations The scenario owns independently derived instruction, heading and generated-accessor expectations.

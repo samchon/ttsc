@@ -18,12 +18,13 @@ import {
  * A mapper changes raw numeric data into TypeScript. Its original input and
  * declared schema must remain the resident generation's freshness inputs.
  *
- * 1. Reject default and explicitly denied loads, and accept CLI/API permission.
+ * 1. Report upstream's TS18068 without running the mapper for default and
+ *    explicitly denied loads, and accept CLI/API permission.
  * 2. Reuse unchanged snapshots, remap source edits, and reload config/schema.
  * 3. Resolve the mapped declaration through the real MCP launcher and close it.
  *
- * @evidence contracts/testing.md#behavioral-verification Built CLI, loader, resident session and MCP execute a real framed Node mapper; defaults and explicit false fail, mapped declarations/imports resolve, unchanged requests reuse their model, and source/config/schema changes refresh it.
- * @evidence contracts/testing.md#independent-expectations Authored numeric inputs prescribe literal 42/43 sets on the exported type alias; changing the schema to number removes the finite set. Permission denial must retain upstream's runExternalCode message.
+ * @evidence contracts/testing.md#behavioral-verification Built CLI, loader, resident session and MCP execute a real framed Node mapper; defaults and explicit false report the denial without starting the mapper, mapped declarations/imports resolve, unchanged requests reuse their model, and source/config/schema changes refresh it.
+ * @evidence contracts/testing.md#independent-expectations Authored numeric inputs prescribe literal 42/43 sets on the exported type alias; changing the schema to number removes the finite set. CLI denial must carry upstream's TS18068 runExternalCode diagnostic at the tsconfig's mapper declaration, as TypeScript 7.1.2 reports it while loading files; an API denial leaves the mapped declaration out of the graph.
  * @evidence contracts/testing.md#distinguishing-cases Covers omitted versus true/false permission, inherited true withdrawn by false, nonidentity mapping, unchanged reuse, mapped source edits, structural reload and external mapper-input changes.
  * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries invokes this case under graph.mapper-permission on Linux x64 (7.1). One private project uses the verified packed 7.1 launcher and producer through CLI, API and MCP.
  * @evidence contracts/e2e.md#necessary-boundary Actual flag transport, compiler permission, external mapper IO and resident snapshot publication cannot be proven by parser-only units.
@@ -66,21 +67,72 @@ export async function case_graph_content_mappers_require_invocation_permission(t
         env: { ...nativeEnv, TTSC_TSGO_ARGS: inherited },
       },
     );
+  // TypeScript 7.1.2 reports missing permission while loading files, as a
+  // Program diagnostic, so the graph still loads and carries it.
+  const mapperLog = path.join(root, "node_modules/minimal-mapper/mapper.log");
+  // Only the mapper declares answer; the module itself stays a graph file.
+  const mapsAnswer = (graph: {
+    nodes: readonly { name: string; file: string }[];
+  }) =>
+    graph.nodes.some(
+      (node) => node.name === "answer" && node.file === "answer.data",
+    );
+  const requireDenied = (
+    label: string,
+    graph: {
+      nodes: readonly { name: string; file: string }[];
+      diagnostics: readonly { file: string; code: number; message: string }[];
+    },
+  ) => {
+    assert.ok(
+      graph.diagnostics.some(
+        (diagnostic) =>
+          diagnostic.code === 18068 &&
+          diagnostic.file === "tsconfig.json" &&
+          /runExternalCode/.test(diagnostic.message),
+      ),
+      `${label} must report TS18068: ${JSON.stringify(graph.diagnostics)}`,
+    );
+    assert.equal(
+      fs.existsSync(mapperLog),
+      false,
+      `${label} started the mapper`,
+    );
+    assert.equal(mapsAnswer(graph), false, `${label} mapped answer.data`);
+  };
   const denied = dump([]);
-  assert.equal(denied.status, 1);
-  assert.match(denied.stderr, /runExternalCode/);
+  assert.equal(denied.status, 0, denied.stderr);
+  requireDenied("default permission", JSON.parse(denied.stdout));
   const withdrawn = dump(
     ["--runExternalCode=false"],
     '["--runExternalCode","true"]',
   );
-  assert.equal(withdrawn.status, 1);
-  assert.match(withdrawn.stderr, /runExternalCode/);
+  assert.equal(withdrawn.status, 0, withdrawn.stderr);
+  requireDenied("withdrawn permission", JSON.parse(withdrawn.stdout));
+  // The API's graph model exposes no diagnostics, so its denial shows as the
+  // mapped declaration missing from the graph while the mapper never starts.
+  assert.equal(
+    mapsAnswer(loadGraph({ cwd: root, binary, runExternalCode: false })),
+    false,
+    "an API load without permission must not map answer.data",
+  );
+  assert.equal(
+    fs.existsSync(mapperLog),
+    false,
+    "API denial started the mapper",
+  );
   const accepted = dump(["--runExternalCode"]);
   assert.equal(accepted.status, 0, accepted.stderr);
   const raw = JSON.parse(accepted.stdout) as {
     nodes: { id: string; name: string; file: string; literals?: string[] }[];
     edges: { to: string }[];
+    diagnostics: { code: number }[];
   };
+  assert.equal(
+    raw.diagnostics.some((diagnostic) => diagnostic.code === 18068),
+    false,
+    "granted permission must not report TS18068",
+  );
   const mapped = raw.nodes.find(
     (node) => node.name === "answer" && node.file === "answer.data",
   );
@@ -89,10 +141,6 @@ export async function case_graph_content_mappers_require_invocation_permission(t
   assert.deepEqual(raw.nodes.find((node) => node.name === "Answer")?.literals, [
     "42",
   ]);
-  assert.throws(
-    () => loadGraph({ cwd: root, binary, runExternalCode: false }),
-    /runExternalCode/,
-  );
   assert.ok(
     loadGraph({ cwd: root, binary, runExternalCode: true }).nodes.some(
       (node) => node.name === "answer",

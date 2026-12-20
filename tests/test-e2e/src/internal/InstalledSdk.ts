@@ -13,20 +13,13 @@ import { pnpmInvocation } from "./pnpmInvocation";
 /** Owns the packed SDK preparation shared across boundary cells. */
 export namespace InstalledSdk {
   /**
-   * Why every graph case is skipped: `@ttsc/graph` builds typia's transform,
-   * which cannot compile against the TypeScript 7.1.2 target until
-   * samchon/typia#2572 is released. The packed SDK installs no graph package
-   * until then.
+   * Why the Evidence backend case is skipped: its generated workspace installs
+   * released @nestia/core, whose native code requires a typia native module
+   * that cannot compile against the TypeScript 7.1.2 target until nestia adopts
+   * TypeScript 7.1.
    */
-  export const GRAPH_SUSPENSION = "@ttsc/graph waits for samchon/typia#2572";
-
-  /**
-   * Why the Evidence backend case is skipped: its generated workspace builds
-   * released typia's transform, which cannot compile against the TypeScript
-   * 7.1.2 target until samchon/typia#2572 is released.
-   */
-  export const TYPIA_SUSPENSION =
-    "The Evidence backend waits for samchon/typia#2572";
+  export const NESTIA_SUSPENSION =
+    "The Evidence backend waits for @nestia/core on TypeScript 7.1";
 
   export function prepare(
     consumer: string,
@@ -47,8 +40,9 @@ export namespace InstalledSdk {
     };
     const overrides = {
       [`@ttsc/${target}`]: `file:./ttsc-${target}.tgz`,
+      [`@ttsc/graph-${target}`]: `file:./graph-${target}.tgz`,
     };
-    const ignoredOptionalDependencies = ["ttsc"].flatMap((name) => {
+    const ignoredOptionalDependencies = ["ttsc", "graph"].flatMap((name) => {
       const manifest = JSON.parse(
         fs.readFileSync(
           path.join(repository, "packages", name, "package.json"),
@@ -57,7 +51,7 @@ export namespace InstalledSdk {
       ) as { optionalDependencies?: Record<string, string> };
       return Object.keys(manifest.optionalDependencies ?? {}).filter(
         (dependency) =>
-          /^@ttsc\/(?:darwin|linux|win32)-[^-]+$/.test(dependency) &&
+          /^@ttsc\/(?:graph-)?(?:darwin|linux|win32)-[^-]+$/.test(dependency) &&
           !Object.hasOwn(overrides, dependency),
       );
     });
@@ -69,6 +63,11 @@ export namespace InstalledSdk {
         pnpm(["pack", "--out", archive], path.join(repository, directory)),
       retain,
     });
+    for (const name of ["graph", `graph-${target}`])
+      pnpm(
+        ["pack", "--out", path.join(consumer, `${name}.tgz`)],
+        path.join(repository, "packages", name),
+      );
     fs.writeFileSync(
       path.join(consumer, "pnpm-workspace.yaml"),
       stringify({ overrides, ignoredOptionalDependencies }),
@@ -80,6 +79,7 @@ export namespace InstalledSdk {
         dependencies: {
           ttsc: "file:./ttsc.tgz",
           ...overrides,
+          "@ttsc/graph": "file:./graph.tgz",
           typescript: "7.1.2",
         },
       }),
@@ -99,8 +99,17 @@ export namespace InstalledSdk {
     assert(path.basename(root).startsWith("ttsc-cli-smoke-"));
     const requireInstalled = createRequire(path.join(root, "package.json"));
     const sdk = packageRoot(requireInstalled, root, "ttsc");
+    const graph = packageRoot(requireInstalled, root, "@ttsc/graph");
     const platform = packageRoot(requireInstalled, root, `@ttsc/${target}`);
+    const graphPlatform = packageRoot(
+      requireInstalled,
+      root,
+      `@ttsc/graph-${target}`,
+    );
     const fromSdk = createRequire(path.join(sdk, "package.json"));
+    const installedGraph = requireInstalled(
+      "@ttsc/graph",
+    ) as typeof import("@ttsc/graph");
     const installedTtsc = path.join(sdk, "lib", "launcher", "ttsc.js");
     const installedTtsx = path.join(sdk, "lib", "launcher", "ttsx.js");
     const installedServer = path.join(sdk, "lib", "launcher", "ttscserver.js");
@@ -116,12 +125,15 @@ export namespace InstalledSdk {
       target,
       suffix,
       sdk,
+      graph,
       platform,
+      graphPlatform,
       repository,
       counts,
       pnpm,
       fromSdk,
       requireInstalled,
+      installedGraph,
       installedTtsc,
       installedTtsx,
       installedServer,
@@ -172,7 +184,19 @@ export namespace InstalledSdk {
         path.join(input.platform, relativeGo),
         path.join(producer, relativeGo),
       ),
+      verifyGraph(input, "7.1", input.root),
     ];
+  }
+
+  export function verifyGraph(input: Workspace, line: "7.1", project: string) {
+    const producer = `ttscgraph-${line}`;
+    const file = `bin/${producer}${input.suffix}`;
+    return verifyBinary(
+      producer,
+      input.installedGraph.resolveGraphBinary({}, project),
+      path.join(input.graphPlatform, file),
+      path.join(input.repository, "packages", `graph-${input.target}`, file),
+    );
   }
 
   export function verifyNegativeControls(input: Workspace): void {

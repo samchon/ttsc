@@ -48,7 +48,7 @@ jobs:
           TTSC_CI_PLATFORM: ${{ matrix.platform }}
         run: |
           if ($env:TTSC_CI_PLATFORM -eq 'win32-x64') {
-            pnpm run build
+            pnpm run build --host-graph
             exit $LASTEXITCODE
           }
           pnpm --filter @ttsc/lint run build
@@ -58,6 +58,8 @@ jobs:
           pnpm --filter ttsc run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter "@ttsc/$env:TTSC_CI_PLATFORM" run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter @ttsc/graph run build
           exit $LASTEXITCODE
       - name: Run pnpm run test:go
         id: go-tests
@@ -175,7 +177,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
           "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
-      - run: pnpm run build
+      - run: pnpm run build --host-graph
         shell: pwsh
       - name: Run compatibility boundaries
         id: compatibility
