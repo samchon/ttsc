@@ -258,8 +258,14 @@ export class RuntimeEmitBundle {
           throw new Error("invalid runtime output bundle body");
         const target = path.join(root, name);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, bytes, { flag: "wx" });
-        restored.push(target);
+        const output = fs.openSync(target, "wx");
+        try {
+          // A short write must leave the file in the caller's rollback list.
+          restored.push(target);
+          fs.writeFileSync(output, bytes);
+        } finally {
+          fs.closeSync(output);
+        }
         seed?.relativeNames.push(name);
       }
     } finally {
@@ -359,9 +365,11 @@ export class RuntimeEmitBundle {
       } catch {
         fs.copyFileSync(source, file, fs.constants.COPYFILE_EXCL);
       }
-    const fd = fs.openSync(file, source === undefined ? "wx" : "r");
+    // A successful link or copy already owns the path, even if open fails.
+    let fd: number | undefined;
     let completed = false;
     try {
+      fd = fs.openSync(file, source === undefined ? "wx" : "r");
       const own = fs.fstatSync(fd, { bigint: true });
       for (const name of new Set(
         outputs
@@ -385,12 +393,13 @@ export class RuntimeEmitBundle {
       return true;
     } finally {
       try {
-        fs.closeSync(fd);
+        if (fd !== undefined) fs.closeSync(fd);
       } catch (error) {
         completed = false;
         throw error;
       } finally {
-        if (!completed) fs.unlinkSync(file);
+        if (!completed && (source !== undefined || fd !== undefined))
+          fs.unlinkSync(file);
       }
     }
   }

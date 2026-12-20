@@ -400,7 +400,7 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/portability.md#os-neutral-implementation Uses node:path, RuntimeEmitBundle inspection/extraction or native file copies and rejects symbolic-link entries.
    * @evidence contracts/performance.md#efficient-algorithms One inspect/extract or copy pass visits each seeded file once; relocation parses one build-info document.
    * @evidence contracts/performance.md#reuse-equivalent-work Restores one verified previous generation's outputs and build-info so incremental emit can reuse unaffected outputs.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Tracks written files for rollback on failure and returns only path metadata owned by the caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Creates outputs exclusively and tracks owned files for rollback on failure and returns only path metadata owned by the caller.
    */
   export function seedEmitDir(props: {
     targetEmitDir: string;
@@ -880,7 +880,7 @@ export namespace RuntimeIncrementalState {
         fs.mkdirSync(dst, { recursive: true });
         copyTree(src, dst, rel, written, relativeNames);
       } else if (entry.isFile()) {
-        fs.copyFileSync(src, dst);
+        fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
         written.push(dst);
         relativeNames.push(rel);
       } else {
