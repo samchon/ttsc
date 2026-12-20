@@ -30,12 +30,12 @@ import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/sr
  *    and release the pin; require the carried module to be read from the
  *    earlier file and the small changed module to stay in memory.
  * 3. Dispose the joined generation and require the file to close.
- * 4. Collect the previous envelope while the successor still reads its map.
+ * 4. Collect the previous cache and envelope, then release the last reader.
  *
  * @evidence contracts/testing.md#behavioral-verification The real join, spill retain, pin, module selector and disposer run; delivery reads the carried module's bytes.
  * @evidence contracts/testing.md#independent-expectations The authored large and small texts fix the delivered code.
  * @evidence contracts/testing.md#distinguishing-cases The carried module reads from the earlier file after its owner was disposed, the changed module is not spilled because carried text does not count toward the threshold, and the file closes only after the last reader.
- * @evidence contracts/testing.md#execution-ownership A child with explicit collection checks reachability. Both fixtures use private storage.
+ * @evidence contracts/testing.md#execution-ownership A child with explicit collection checks reachability and release of a discarded cache pin. Both fixtures use private storage.
  */
 export async function test_joined_generation_reads_unchanged_modules_from_the_earlier_spill(): Promise<void> {
   const actor = spawnSync(

@@ -86,9 +86,8 @@ export namespace TransformOutputSpill {
   }
 
   /**
-   * Keep the files `result` reads from open until the returned function runs,
-   * for a holder that will join a later answer to it after its generation is
-   * disposed.
+   * Keep a predecessor's files open after generation disposal until its release
+   * callback runs or is collected with the abandoned cache.
    *
    * @evidence contracts/common.md#principled-implementation The pin counts as one more reader of each file.
    * @evidence contracts/common.md#clear-and-simple-design A returned function ends exactly this pin.
@@ -97,18 +96,21 @@ export namespace TransformOutputSpill {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No file is touched.
    * @evidence contracts/performance.md#efficient-algorithms Linear in the result's files.
    * @evidence contracts/performance.md#reuse-equivalent-work The next result inherits the open files.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The holder ends the pin when it lets the result go.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Explicit release unregisters the callback before decrementing counts. Collection of an abandoned callback can release the same counts without retaining the cache.
    */
   export function pin(result: ITtscCompilerTransformation): () => void {
     adopt(result);
-    const spills = new Set(held.get(result));
+    const files = held.get(result);
+    if (!files?.size) return () => {};
+    const spills = new Set(files);
     for (const spill of spills) spill.holders += 1;
-    let pinned = true;
-    return () => {
-      if (!pinned) return;
-      pinned = false;
-      releaseAll(spills);
+    // A predecessor cache may disappear without an explicit reset (#2192).
+    // Its pin has an independent lifetime from the original result.
+    const unpin = () => {
+      if (dropped.unregister(spills)) releaseAll(spills);
     };
+    dropped.register(unpin, spills, spills);
+    return unpin;
   }
 
   /**

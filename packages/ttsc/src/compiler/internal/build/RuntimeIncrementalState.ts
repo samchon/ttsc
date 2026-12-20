@@ -29,7 +29,7 @@ import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, missing or foreign build information triggers fallback rather than partial admission; stale seeded outputs for removed sources are deleted, and two generations are never combined without fresh proof.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains check-state concurrency safety, emit-seed provenance pairing and fresh build-info admission.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path resolution, directory-cached realpath identity and atomic temp-file rename operate across Windows and POSIX without shell commands or platform case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms Check-state I/O reads and writes one checksummed envelope per miss; emit seeding extracts verified outputs once and carried-output verification performs one linear pass over listed sources and build-info entries with one physical lookup per successfully resolved path across both lists.
+ * @evidence contracts/performance.md#efficient-algorithms Check-state I/O reads and writes one checksummed envelope per miss; emit seeding extracts verified outputs once and carried-output verification performs one linear pass over listed sources and build-info entries with shared path resolution across both lists. Blocked inputs add one file ID lookup per blocked path and distinct carried owner.
  * @evidence contracts/performance.md#reuse-equivalent-work Preserves upstream incremental build information and lint state across invocations so private edits check, lint and emit only affected files.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Run-private check directories are removed in cleanup, check-state documents are size-capped and join the collected cache root, and temporary files are unlinked on publication failure.
  */
@@ -568,8 +568,8 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/common.md#clear-and-simple-design One pass indexes predicted output owners, reads up-to-date build-info sources and returns carried ownership or a failure reason.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproven, ambiguous, missing or nonordinary outputs return ok false or are removed; generations are never combined without proof.
    * @evidence contracts/common.md#meaningful-documentation The doc comment states stale deletion, admission proof and clean fallback.
-   * @evidence contracts/portability.md#os-neutral-implementation node:path and cached native realpath compare physical identities without OS-specific case assumptions.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in listed sources, build-info entries and seeded outputs with cached directory realpaths.
+   * @evidence contracts/portability.md#os-neutral-implementation node:path and cached native realpath plus device and inode comparisons exclude blocked aliases without OS-specific case assumptions.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in listed sources, build-info entries and seeded outputs with cached directory realpaths. Blocked aliases require one native file ID per blocked path and distinct carried owner.
    * @evidence contracts/performance.md#reuse-equivalent-work Enables carried-over output reuse only under fresh upstream build-info proof.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Returns only the carried path map and retains no file handles.
    */
@@ -591,12 +591,12 @@ export namespace RuntimeIncrementalState {
       return { ok: true, carriedSources: Object.create(null) };
     }
     const resolvePhysical = createCachedPhysicalResolver();
-    const upToDate = readUpToDateBuildInfoSources(
+    const isUpToDate = buildInfoSourceProof(
       props.seed.buildInfoFile,
       props.emitDir,
       resolvePhysical,
     );
-    if (upToDate === undefined)
+    if (isUpToDate === undefined)
       return { ok: false, reason: "fresh incremental build-info unavailable" };
 
     // Index current Program sources that predict each output path.
@@ -652,7 +652,7 @@ export namespace RuntimeIncrementalState {
           ok: false,
           reason: `carried output owner identity moved: ${resolvedOutput}`,
         };
-      if (!upToDate.has(currentPhysical!))
+      if (!isUpToDate(currentPhysical!))
         return {
           ok: false,
           reason: `carried output source not proved up-to-date by build info: ${currentPhysical}`,
@@ -728,15 +728,14 @@ export namespace RuntimeIncrementalState {
   }
 
   /**
-   * Parse `buildInfoFile` and return the set of physical source paths that
-   * appear in `fileNames`, are NOT in `affectedFilesPendingEmit` and NOT in
-   * `changeFileSet`. Returns undefined when the file is missing or malformed.
+   * Check carried owners against versioned build information. A pending or
+   * unversioned alias vetoes reuse even through a different native name.
    */
-  function readUpToDateBuildInfoSources(
+  function buildInfoSourceProof(
     buildInfoFile: string,
     emitDir: string,
     resolvePhysical: (file: string) => string,
-  ): Set<string> | undefined {
+  ): ((file: string) => boolean) | undefined {
     let parsed: {
       version?: unknown;
       fileNames?: unknown;
@@ -816,8 +815,32 @@ export namespace RuntimeIncrementalState {
         /* A missing file cannot match any listed source. */
       }
     }
-    for (const file of blocked) upToDate.delete(file);
-    return upToDate;
+    if (blocked.size === 0) return (file) => upToDate.has(file);
+
+    // Real parent paths do not collapse hard links or case aliases (#2191).
+    // Only compare file IDs when a blocked name could veto a carried owner.
+    const identity = (file: string): string => {
+      const { dev, ino } = fs.statSync(file, { bigint: true });
+      return dev + ":" + ino;
+    };
+    const excluded = new Set<string>();
+    try {
+      for (const file of blocked) excluded.add(identity(file));
+    } catch {
+      return undefined;
+    }
+    const accepted = new Set<string>();
+    return (file) => {
+      if (!upToDate.has(file) || blocked.has(file)) return false;
+      if (accepted.has(file)) return true;
+      try {
+        if (excluded.has(identity(file))) return false;
+      } catch {
+        return false;
+      }
+      accepted.add(file);
+      return true;
+    };
   }
 
   function isBuildInfoDotRelative(entry: string): boolean {

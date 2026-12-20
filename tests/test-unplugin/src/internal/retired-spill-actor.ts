@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { ResidentTransformLineage } from "../../../../packages/ttsc/src/compiler/internal/ResidentTransformLineage";
 import { TransformOutputSpill } from "../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
+import { TtscTransformPredecessors } from "../../../../packages/unplugin/src/core/transform/cache/TtscTransformPredecessors";
 import { readProjectMembershipPolicy } from "../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../utils/src/TestProject";
 
@@ -23,17 +24,20 @@ async function join() {
     typescript: { "a.ts": "x".repeat(8388608), "b.ts": "old" },
     sourceMaps: { "a.ts": map },
   };
-  await TransformOutputSpill.retain(
-    {
-      projectRoot: root,
-      tsconfig,
-      inputHashes: {},
-      projectSnapshotComplete: true,
-      membershipPolicy: readProjectMembershipPolicy(tsconfig),
-      result: first,
-    },
-    () => true,
-  );
+  const cached = {
+    projectRoot: root,
+    tsconfig,
+    inputHashes: {},
+    projectSnapshotComplete: true,
+    membershipPolicy: readProjectMembershipPolicy(tsconfig),
+    result: first,
+  };
+  await TransformOutputSpill.retain(cached, () => true);
+  const unpin = TransformOutputSpill.pin(first);
+  unpin();
+  unpin();
+  // A dropped cache never explicitly resets its predecessor pin.
+  TtscTransformPredecessors.record(new Map(), "project", cached);
   assert.ok(Object.getOwnPropertyDescriptor(first.typescript, "a.ts")?.get);
   const next = {
     type: "success" as const,
@@ -60,3 +64,4 @@ assert.equal(
 assert.equal(next.typescript["a.ts"]!.length, 8388608);
 assert.deepEqual(next.sourceMaps?.["a.ts"], map);
 TransformOutputSpill.release(next);
+assert.throws(() => next.typescript["a.ts"], /missing spilled module/);
