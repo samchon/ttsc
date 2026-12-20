@@ -223,10 +223,12 @@ function captureWorkspaceFiles(
   );
   const snapshots = new Map<string, Entry>();
   for (const [key] of entries) {
-    if (snapshots.has(key)) continue;
     const entry = PluginBuildEnvironmentWitness.pathOf(key);
     if (entry === undefined) continue;
     const { file, kind } = entry;
+    // Content and metadata witnesses share one native polling entry.
+    const coordinate = kind === "stat" ? file : key;
+    if (snapshots.has(coordinate)) continue;
     const raw = RuntimeFilesystem.rawRealpath(file);
     if (raw === undefined && !path.isAbsolute(file)) continue;
     const native = raw ?? file;
@@ -240,7 +242,7 @@ function captureWorkspaceFiles(
           ? fs.lstatSync(native, { bigint: true })
           : fs.statSync(native, { bigint: true });
       if (kind === "directory" && !stat.isDirectory()) {
-        snapshots.set(key, snapshot);
+        snapshots.set(coordinate, snapshot);
         continue;
       }
       if (kind === "link")
@@ -269,7 +271,7 @@ function captureWorkspaceFiles(
     } catch {
       // The original witness uses the same unavailable-state rule.
     }
-    snapshots.set(key, snapshot);
+    snapshots.set(coordinate, snapshot);
   }
   if (!PluginBuildEnvironmentWitness.holds(entries)) return undefined;
   return [...snapshots.values()];

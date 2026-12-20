@@ -170,6 +170,7 @@ export namespace PluginBuildEnvironmentReadings {
         undefined,
         projectRoot,
       );
+      promote(witness, directory, projectRoot, env);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
       readings.set(key(directory, env), { environment, witness });
       return environment;
@@ -220,6 +221,7 @@ export namespace PluginBuildEnvironmentReadings {
     if (projectRoot !== undefined) projectRoot = anchorDirectory(projectRoot);
     const request = (async () => {
       const reading = await observe(directory, env, projectRoot);
+      promote(reading.witness, directory, projectRoot, env);
       if (
         identity !== key(directory, process.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness)
@@ -236,6 +238,27 @@ export namespace PluginBuildEnvironmentReadings {
     } finally {
       if (pending.get(identity) === request) pending.delete(identity);
     }
+  }
+
+  // A worker or a long Go probe can outlive the clock tick that prevented
+  // reuse at capture. Probe only for readings with a content dependency.
+  function promote(
+    witness: PluginBuildEnvironmentWitness.Record,
+    directory: string,
+    projectRoot: string | undefined,
+    env: NodeJS.ProcessEnv,
+  ): void {
+    PluginBuildEnvironmentWitness.promoteExecutables(witness, () => {
+      const store =
+        projectRoot === undefined
+          ? undefined
+          : PluginContentIdentities.open({
+              projectRoot,
+              env,
+              sources: [directory],
+            });
+      return store?.references ?? PluginContentIdentities.mintReference();
+    });
   }
 
   /**

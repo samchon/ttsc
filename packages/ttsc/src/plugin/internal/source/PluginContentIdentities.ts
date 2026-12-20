@@ -440,9 +440,7 @@ export namespace PluginContentIdentities {
    *
    * @param references The store's device references.
    * @param file The file, normally already resolved to its physical path.
-   * @param separateChangeTime Also require the change stamp to precede the
-   *   reference for selected runtime source-content reuse.
-   * @evidence contracts/common.md#principled-implementation Device, inode, mode, size and both stamps move on replacement or write; separability requires a same-device reference strictly newer than the modification stamp and, when requested, the change stamp.
+   * @evidence contracts/common.md#principled-implementation Device, inode, mode, size and both stamps move on replacement or write; separability requires a same-device reference strictly newer than both the modification and change stamps (#2197).
    * @evidence contracts/common.md#clear-and-simple-design One stat produces both fields used by digest.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A non-regular or unreadable file yields no observation, so the content reader decides.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the following-link semantics and undefined meaning.
@@ -454,14 +452,9 @@ export namespace PluginContentIdentities {
   export function fileObservation(
     references: ReadonlyMap<bigint, bigint>,
     file: string,
-    separateChangeTime = false,
   ): Observation | undefined {
     try {
-      return statObservation(
-        references,
-        fs.statSync(file, { bigint: true }),
-        separateChangeTime,
-      );
+      return statObservation(references, fs.statSync(file, { bigint: true }));
     } catch {
       return undefined;
     }
@@ -477,8 +470,6 @@ export namespace PluginContentIdentities {
    *
    * @param references The store's device references.
    * @param stats Metadata of the file, following links.
-   * @param separateChangeTime Also require the change stamp to precede the
-   *   reference.
    * @evidence contracts/common.md#principled-implementation The signature and separability are functions of one metadata reading, so a caller's reading and this observation cannot describe different states of the file.
    * @evidence contracts/common.md#clear-and-simple-design fileObservation delegates here; the signature has one definition.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A non-regular entry yields no observation, so the content reader decides.
@@ -491,11 +482,10 @@ export namespace PluginContentIdentities {
   export function statObservation(
     references: ReadonlyMap<bigint, bigint>,
     stats: fs.BigIntStats,
-    separateChangeTime = false,
   ): Observation | undefined {
     if (!stats.isFile()) return undefined;
     return {
-      separable: separable(references, stats, separateChangeTime),
+      separable: separable(references, stats, true),
       signature: [
         stats.dev,
         stats.ino,
@@ -578,7 +568,8 @@ export namespace PluginContentIdentities {
    * on another device, leaves nothing separable, and the proof reads the
    * files.
    *
-   * @param directory Cache-owned directory the probe is written in.
+   * @param directory Cache-owned directory, or omit to use the private per-user
+   *   temporary probe.
    * @evidence contracts/common.md#principled-implementation A unique freshly-written file supplies its native device/mtime reference; acquisition failure clears the witness, and observers require a matching device and strictly older reported stamp under the metadata policy.
    * @evidence contracts/common.md#clear-and-simple-design The function returns only device-to-stamp evidence and owns its transient probe from creation through cleanup.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Random probe identity avoids borrowing a concurrent call's witness; failed acquisition does not substitute wall-clock guesses for device evidence.
@@ -589,9 +580,11 @@ export namespace PluginContentIdentities {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unique call-owned probe is removed in finally even after acquisition failure; removal is best effort and the returned map contains at most its single observed device.
    */
   export function mintReference(
-    directory: string,
+    directory?: string,
   ): ReadonlyMap<bigint, bigint> {
-    return mint(directory).references;
+    return directory === undefined
+      ? temporaryReference(process.cwd(), new Map()).references
+      : mint(directory).references;
   }
 
   /**
