@@ -14,7 +14,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production carry verifier over private source, output and build info files.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes the owner and the one-based upstream file IDs.
- * @evidence contracts/testing.md#distinguishing-cases Valid versions, missing entries, pending tuples, changes, duplicate paths and native aliases separate proof from presence.
+ * @evidence contracts/testing.md#distinguishing-cases Valid versions, missing entries, pending tuples, changes, duplicate paths, moving directory links and native aliases separate proof from presence.
  * @evidence contracts/testing.md#execution-ownership The unit owns all files through TestProject and invokes no compiler.
  */
 export function test_runtime_incremental_requires_file_versions(): void {
@@ -51,6 +51,19 @@ export function test_runtime_incremental_requires_file_versions(): void {
   };
   assert.equal(accepts({}), true);
   assert.equal(accepts({ fileInfos: [{ version: "v1" }] }), true);
+  const linked = path.join(dir, "linked");
+  const throughLink = {
+    fileNames: ["./linked/a.ts", "./linked/./a.ts"],
+    fileInfos: ["v1", "v1"],
+  };
+  assert.equal(accepts(throughLink), false);
+  fs.symlinkSync(dir, linked, "junction");
+  try {
+    assert.equal(accepts(throughLink), true);
+  } finally {
+    fs.unlinkSync(linked);
+  }
+  assert.equal(accepts(throughLink), false);
   const alias = path.join(dir, "A.TS");
   const pendingAlias = {
     fileNames: ["./a.ts", "./A.TS"],
@@ -58,7 +71,9 @@ export function test_runtime_incremental_requires_file_versions(): void {
     changeFileSet: [2],
   };
   // The sibling may already refer to a.ts on this volume.
-  if (!fs.existsSync(alias)) {
+  if (fs.existsSync(alias)) {
+    assert.equal(accepts({ fileNames: ["./A.TS"] }), true);
+  } else {
     fs.writeFileSync(alias, "export const a = 2;");
     assert.equal(accepts(pendingAlias), true);
     fs.unlinkSync(alias);

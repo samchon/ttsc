@@ -31,9 +31,6 @@ export class RuntimeEmitBundle {
   private readonly prefix: string;
   private readonly ranges: ReadonlyMap<string, [number, number, string]>;
 
-  /** Physical spellings of the parent directories reads have named. */
-  private readonly parents = new Map<string, string>();
-
   /** Descriptor serving reads, opened by the first one and kept for the rest. */
   private descriptor: number | undefined;
 
@@ -46,7 +43,7 @@ export class RuntimeEmitBundle {
     outputs: [string, number, number, string][],
     private readonly dataOffset: number,
   ) {
-    this.root = fs.realpathSync.native(root);
+    this.root = root;
     this.prefix = this.root + path.sep;
     this.ranges = new Map(
       outputs.map(([name, offset, size, hash]) => [name, [offset, size, hash]]),
@@ -492,7 +489,7 @@ export class RuntimeEmitBundle {
     root: string,
     expectedAnnex?: string,
   ): RuntimeEmitBundle | undefined {
-    return this.opened(root, true, expectedAnnex);
+    return this.opened(root, true, false, expectedAnnex);
   }
 
   /**
@@ -503,11 +500,16 @@ export class RuntimeEmitBundle {
   private static opened(
     root: string,
     whole: boolean,
+    reuse: boolean,
     expectedAnnex?: string,
   ): RuntimeEmitBundle | undefined {
-    const file = path.join(root, this.filename);
+    let file: string;
     let stat: fs.BigIntStats;
     try {
+      // Two run roots may hard-link the same bytes. Bind the index to the
+      // physical root, even if a caller's directory link changes its target.
+      root = fs.realpathSync.native(path.resolve(root));
+      file = path.join(root, this.filename);
       stat = fs.lstatSync(file, { bigint: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -520,6 +522,12 @@ export class RuntimeEmitBundle {
       stat.size > BigInt(this.maxBytes)
     )
       throw new Error("invalid runtime output bundle file");
+    const signature = this.signature(stat);
+    if (reuse) {
+      const known = this.validated.get(root);
+      if (known?.signature === signature && (!whole || known.whole))
+        return known.bundle;
+    }
     const size = Number(stat.size);
     const fd = fs.openSync(file, "r");
     try {
@@ -537,11 +545,7 @@ export class RuntimeEmitBundle {
           throw new Error("invalid runtime output bundle body");
       }
       const bundle = new RuntimeEmitBundle(root, rows, start);
-      this.validated.set(path.resolve(file), {
-        signature: this.signature(stat),
-        bundle,
-        whole,
-      });
+      this.validated.set(root, { signature, bundle, whole });
       return bundle;
     } finally {
       fs.closeSync(fd);
@@ -551,23 +555,22 @@ export class RuntimeEmitBundle {
   /**
    * {@link open} for the owners of one run, which ask about the same artifact
    * several times: whether a generation emitted anything, its inventory, and
-   * its ownership index. The artifact is validated whole once per process and
-   * file state; later calls return that index while the file keeps its
-   * identity, size and stamps. Every read still verifies the hash of the range
-   * it returns, so a body changed afterwards is never served
-   * (samchon/ttsc#1852).
+   * its ownership index. The artifact is validated whole once per run and file
+   * state; later calls return that index while the file keeps its identity,
+   * size and stamps. Every read still verifies the hash of the range it
+   * returns, so a body changed afterwards is never served (samchon/ttsc#1852).
    *
    * @evidence contracts/common.md#principled-implementation The first call is a complete validation; reuse requires the same native identity, size and both stamps, and each read independently re-verifies its range hash and the file size.
    * @evidence contracts/common.md#clear-and-simple-design One memo serves the run's repeated queries; direct callers that must observe current validation keep using open.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Absence and invalid storage behave as in open; the memo never answers for a file whose metadata moved.
    * @evidence contracts/common.md#meaningful-documentation The prose states who calls it, the reuse condition and why serving stays safe.
    * @evidence contracts/portability.md#os-neutral-implementation Native bigint lstat supplies device, inode, size and nanosecond stamps.
-   * @evidence contracts/performance.md#efficient-algorithms A repeated call costs one lstat instead of hashing every body.
+   * @evidence contracts/performance.md#efficient-algorithms A repeated call resolves the root and checks one lstat instead of hashing every body.
    * @evidence contracts/performance.md#reuse-equivalent-work Callers in one process share one validated index per unchanged artifact.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one index per artifact opened in the process, without eviction; run artifacts are few per process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one index per physical run root until release.
    */
   public static shared(root: string): RuntimeEmitBundle | undefined {
-    return this.known(root, true) ?? this.opened(root, true);
+    return this.opened(root, true, true);
   }
 
   /**
@@ -587,32 +590,10 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation Native bigint lstat supplies the same identity, size and stamps as shared.
    * @evidence contracts/performance.md#efficient-algorithms Opening reads the header and index only; the B body bytes are read and hashed range by range as outputs are served.
    * @evidence contracts/performance.md#reuse-equivalent-work A process reuses any index it opened for the unchanged artifact, whole or not.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one index per artifact opened in the process, as for shared; no body is retained.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one index per physical root until release, as for shared; no body is retained.
    */
   public static indexed(root: string): RuntimeEmitBundle | undefined {
-    return this.known(root, false) ?? this.opened(root, false);
-  }
-
-  /**
-   * The index this process opened for the artifact in `root` while its file
-   * keeps the same identity, size and stamps, validated whole when `whole`.
-   */
-  private static known(
-    root: string,
-    whole: boolean,
-  ): RuntimeEmitBundle | undefined {
-    const file = path.join(root, this.filename);
-    const known = this.validated.get(path.resolve(file));
-    if (known === undefined || (whole && !known.whole)) return undefined;
-    try {
-      if (
-        this.signature(fs.lstatSync(file, { bigint: true })) === known.signature
-      )
-        return known.bundle;
-    } catch {
-      /* open reports absence and failure itself. */
-    }
-    return undefined;
+    return this.opened(root, false, true);
   }
 
   /**
@@ -680,9 +661,9 @@ export class RuntimeEmitBundle {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A coordinate outside the root returns null; the name grants no inventory membership or source ownership.
    * @evidence contracts/common.md#meaningful-documentation The prose states both routes to the name and its containment guarantee.
    * @evidence contracts/portability.md#os-neutral-implementation The same native parent resolution and exact reconstruction as resolve apply, with no OS-name dispatch.
-   * @evidence contracts/performance.md#efficient-algorithms A spelling below the root costs one resolve and one prefix comparison; other spellings attempt one memoized parent realpath.
+   * @evidence contracts/performance.md#efficient-algorithms A spelling below the root costs one resolve and one prefix comparison; other spellings attempt one parent realpath.
    * @evidence contracts/performance.md#reuse-equivalent-work Callers receive the name the containment check computed, so they never compute a relative path again.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each call returns its pair; only the per-parent realpath memo of the immutable private layout is retained.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each call returns its pair without retaining external alias paths.
    */
   public locate(file: string): [string, string] | null {
     const absolute = path.resolve(file);
@@ -701,14 +682,8 @@ export class RuntimeEmitBundle {
     const direct = contained(absolute);
     if (direct !== null) return direct;
     try {
-      // The run owns this private layout and never moves it, so each parent
-      // spelling is resolved once instead of once per module read.
-      const parent = path.dirname(absolute);
-      let resolved = this.parents.get(parent);
-      if (resolved === undefined) {
-        resolved = fs.realpathSync.native(parent);
-        this.parents.set(parent, resolved);
-      }
+      // Outside spellings are mutable even though the run root is private.
+      const resolved = fs.realpathSync.native(path.dirname(absolute));
       return contained(path.join(resolved, path.basename(absolute)));
     } catch {
       return null;
@@ -755,7 +730,7 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Close the descriptor of every artifact this process has read from. An owner
+   * Drop shared indexes and close all retained artifact descriptors. An owner
    * that removes run storage inside the reading process calls it first, since
    * an open file can keep its directory from being removed; a later read opens
    * its artifact again. Close failures are ignored: the process is giving the
@@ -768,7 +743,7 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation Closing before removal satisfies hosts that refuse to remove a directory holding an open file and is harmless elsewhere.
    * @evidence contracts/performance.md#efficient-algorithms One close per artifact that served a read.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Releasing handles shares no computation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The registry holds one entry per artifact with an open descriptor and is emptied here; process exit releases whatever no owner released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Both the descriptor registry and shared indexes are emptied here; process exit releases whatever no owner released.
    */
   public static release(): void {
     for (const bundle of RuntimeEmitBundle.reading) {
@@ -780,6 +755,7 @@ export class RuntimeEmitBundle {
       bundle.descriptor = undefined;
     }
     RuntimeEmitBundle.reading.clear();
+    RuntimeEmitBundle.validated.clear();
   }
 
   /** Read an entire bounded range or reject truncated storage. */

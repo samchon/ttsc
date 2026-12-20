@@ -12,11 +12,12 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  *
  * 1. Compare physical and bundled source ownership through a directory link.
  * 2. Read an owned output through canonical and aliased parents.
- * 3. Distinguish a real case alias from a native case-distinct sibling.
+ * 3. Retarget a link between roots with a shared artifact and release the index.
+ * 4. Distinguish a real case alias from a native case-distinct sibling.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual bundle/index calls must find and read authored output through both parent spellings. An outside native sibling must supply neither bundled bytes nor provenance, while an actual case alias remains usable.
  * @evidence contracts/testing.md#independent-expectations Literal source/output text and native realpath/device/inode establish expected identity independently of the product's relative-path logic or bundle metadata.
- * @evidence contracts/testing.md#distinguishing-cases Physical versus bundled representations, physical versus linked emit roots and provenance, unknown output names, outside parents and observed case alias versus distinct sibling cover containment without guessing OS case policy. A host exposing only one native case behavior exercises that branch; other CI hosts cover their actual behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Physical versus bundled representations, physical versus linked emit roots and provenance, unknown output names, retargeted aliases, released indexes, outside parents and observed case alias versus distinct sibling cover containment without guessing OS case policy. A host exposing only one native case behavior exercises that branch; other CI hosts cover their actual behavior.
  * @evidence contracts/testing.md#execution-ownership The named source unit calls maintained storage/ownership owners over owned native scratch. It launches no compiler, installer or real runtime host; finally removes its directory links before the root.
  */
 export function test_runtimeemitbundle_preserves_native_parent_identity(): void {
@@ -63,6 +64,30 @@ export function test_runtimeemitbundle_preserves_native_parent_identity(): void 
         const owner = RuntimeEmitBundle.open(alias)!;
         assert.equal(owner.read(path.join(alias, "missing.js")), null);
         assert.equal(owner.read(path.join(root, "main.js")), null);
+        const sibling = path.join(root, "linked-artifact");
+        fs.mkdirSync(sibling);
+        fs.linkSync(
+          path.join(emit, RuntimeEmitBundle.filename),
+          path.join(sibling, RuntimeEmitBundle.filename),
+        );
+        const first = RuntimeEmitBundle.shared(alias)!;
+        const sameIndex = RuntimeEmitBundle.indexed(emit) === first;
+        const file = path.join(alias, "main.js");
+        assert.equal(first.read(file), text);
+        fs.unlinkSync(alias);
+        fs.symlinkSync(sibling, alias, "junction");
+        const moved = RuntimeEmitBundle.shared(alias)!;
+        const oldRead = first.read(file);
+        RuntimeEmitBundle.release();
+        assert.deepEqual(
+          [
+            sameIndex,
+            oldRead,
+            moved.root,
+            RuntimeEmitBundle.shared(alias) === moved,
+          ],
+          [true, null, sibling, false],
+        );
       }
     }
     const lower = path.join(root, "emit");
@@ -97,6 +122,7 @@ export function test_runtimeemitbundle_preserves_native_parent_identity(): void 
           }),
       );
   } finally {
+    RuntimeEmitBundle.release();
     for (const link of links) fs.unlinkSync(link);
     fs.rmSync(root, { recursive: true });
   }
