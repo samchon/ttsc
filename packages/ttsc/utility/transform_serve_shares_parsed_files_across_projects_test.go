@@ -22,6 +22,7 @@ import (
 //  1. Answer relative requests for siblings alpha and beta from one host.
 //     On POSIX, follow a symlink and detect a changed directory target.
 //     Require one-shot answers, the requested cwd and shared parse trees.
+//     Only beta's two own sources need parsing after alpha (#2186).
 //  2. Edit beta and answer it again; require it to keep its own Program's
 //     unchanged files and alpha's kept Program to stay.
 //  3. Require a missing directory to preserve both Programs, then omit cwd
@@ -50,7 +51,7 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   write("alpha/tsconfig.json", config)
   alphaSource := write("alpha/src/index.ts", "export const alpha = 1;\n")
   write("beta/tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"..","outDir":"dist"},"include":["src"]}`)
-  write("beta/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const beta = alpha;\n")
+  betaSource := write("beta/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const beta = alpha;\n")
   betaOther := write("beta/src/other.ts", "export const other = 1;\n")
   alpha, beta := filepath.Join(root, "alpha"), filepath.Join(root, "beta")
   state := &transformServeState{
@@ -66,13 +67,21 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
     response, _ := askTransformServe(t, state, request)
     return response
   }
-  generation := func(label, project, cwd string) {
+  generation := func(label, project, cwd string, changed ...string) int {
     t.Helper()
-    response := answer(label, transformServeRequest{
+    request := transformServeRequest{
       Args:    []string{"--cwd", project, "--tsconfig", "tsconfig.json"},
       Project: project,
       Cwd:     cwd,
-    })
+    }
+    if len(changed) != 0 {
+      request.ProgramGeneration = state.sessions[project].id
+      request.Complete, request.Changed = true, changed
+    }
+    response := answer(label, request)
+    if len(changed) != 0 && response.Telemetry.ProgramUpdates != 1 {
+      t.Fatalf("%s did not advance the resident Program: %+v", label, response.Telemetry)
+    }
     oneShot := transformServeOracle(t, project, nil)
     if oneShot.Status != 0 || response.Status != oneShot.Status || response.Stdout != oneShot.Stdout {
       t.Fatalf("%s: resident %d %q, one-shot %d %q", label, response.Status, response.Stdout, oneShot.Status, oneShot.Stdout)
@@ -88,6 +97,7 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
     if same, err := sameDirectory(directory, expected); err != nil || !same {
       t.Fatalf("%s: the generation ran in %s, not %s", label, directory, expected)
     }
+    return response.Telemetry.ParsedFiles
   }
   kept := func(project, name string) any {
     t.Helper()
@@ -129,7 +139,9 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
     betaCwd = strings.Join([]string{"links", "to-alpha", "..", "beta"}, string(os.PathSeparator))
   }
   generation("alpha", alpha, "alpha")
-  generation("beta", beta, betaCwd)
+  if got := generation("beta", beta, betaCwd); got != 2 {
+    t.Errorf("beta parsed %d files, want its two new sources", got)
+  }
   if kept(beta, alphaSource) != kept(alpha, alphaSource) {
     t.Fatal("beta parsed alpha's source again")
   }
@@ -150,11 +162,18 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
       t.Fatal(err)
     }
     generation("new directory target", beta, "pivot")
+    // Re-enter by the absolute path the certified updates below will use.
+    generation("absolute beta", beta, beta)
   }
 
   alphaProgram, other := state.committed[alpha], kept(beta, betaOther)
   write("beta/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const beta = alpha + 1;\n")
-  generation("beta edit", beta, beta)
+  if got := generation("beta edit", beta, beta, betaSource); got != 1 {
+    t.Errorf("edit parsed %d files, want one", got)
+  }
+  if got := generation("unchanged save", beta, beta, betaSource); got != 0 {
+    t.Errorf("unchanged save parsed %d files", got)
+  }
   if kept(beta, betaOther) != other || state.committed[alpha] != alphaProgram {
     t.Fatal("a generation of beta disturbed an unchanged file or alpha's Program")
   }
@@ -165,7 +184,9 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   if failure.Status != 2 || failure.Stdout != "" || state.committed[alpha] != alphaProgram || state.committed[beta] != betaProgram {
     t.Fatalf("missing directory disturbed a project: %#v", failure)
   }
-  generation("startup directory", beta, "")
+  if got := generation("startup directory", beta, ""); got != 0 {
+    t.Errorf("unchanged project parsed %d files", got)
+  }
 
   released := answer("release", transformServeRequest{Release: []string{alpha}})
   if released.Status != 0 || released.Stdout != "" {

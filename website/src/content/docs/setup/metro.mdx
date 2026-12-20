@@ -115,7 +115,7 @@ Editing one source file misses only its own cache entry and modules whose eviden
 
 Workers use the unplugin transform cache. Large validated generations keep their source and map payloads in private temporary storage and read the requested module at delivery.
 
-Environment variables a native plugin reads through [`ctx.Env`](/docs/development/reference/driver-api#linked-plugins) are recorded per module and hashed into that result's evidence, distinguishing an unset variable from an empty value. A new read or a changed value invalidates the next cached result for modules that recorded it. Snapshots store names and private baselines plus result evidence store digests; none store plaintext environment values. Older snapshots start a fresh cache epoch.
+Environment variables a native plugin reads through [`ctx.Env`](/docs/development/reference/driver-api#linked-plugins) are recorded per module and hashed into that result's evidence, distinguishing an unset variable from an empty value. Metro checks the arguments the compiler receives, including an explicit `runExternalCode` setting. A changed value invalidates entries that recorded it. Any volatility marker prevents storage and reuse, including a malformed marker. Snapshots store names and private baselines plus result evidence store digests; none store plaintext environment values. Older snapshots start a fresh cache epoch.
 
 The recorded input set follows what the transform core derives per file, so a plugin that declares its reported dependency list [complete](/docs/development/concepts/protocol#dependency-completeness) for a file narrows that module's result evidence. Root-file membership still walks the project root regardless of any declaration.
 

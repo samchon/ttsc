@@ -10,6 +10,9 @@
 package driver
 
 import (
+  "sync/atomic"
+
+  "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/bundled"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -54,6 +57,28 @@ func DefaultFS() vfs.FS {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each returned host retains its supplied cwd/FS without a driver-owned cache or request coordinator; the native library provider owns any process-wide location sharing.
 func DefaultHost(cwd string, fs vfs.FS) shimcompiler.CompilerHost {
   return shimcompiler.NewHost(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
+}
+
+// Count below both lending and sharing. Comparing final trees misses work
+// during rebuilds and counts another project's cached trees as parses (#2186).
+type countingHost struct {
+  shimcompiler.CompilerHost
+  parses *atomic.Int64
+}
+
+func countSourceLoads(host shimcompiler.CompilerHost, parses *atomic.Int64) shimcompiler.CompilerHost {
+  if parses == nil {
+    return host
+  }
+  return &countingHost{CompilerHost: host, parses: parses}
+}
+
+func (h *countingHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
+  file := h.CompilerHost.GetSourceFile(opts)
+  if file != nil {
+    h.parses.Add(1)
+  }
+  return file
 }
 
 // projectHost is DefaultHost for a Program built from a parsed project: on the

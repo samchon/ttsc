@@ -5,6 +5,7 @@ import type {
 } from "@ttsc/unplugin/api";
 import {
   captureWatchInputBaseline,
+  resolveCompilerEnvironment,
   watchInputEvidenceMatchesBaseline,
 } from "@ttsc/unplugin/api";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -86,19 +87,33 @@ function environmentValueDigest(value: string | null): string {
 function environmentDigests(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
 ): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const [name, value] of Object.entries(environmentInputs ?? {})) {
-    result[nativeEnvironmentName(name)] = environmentValueDigest(value ?? null);
-  }
-  return result;
+  if (environmentInputs === undefined) return {};
+  return Object.fromEntries(
+    Object.entries(environmentInputs).map(([name, value]) => [
+      nativeEnvironmentName(name),
+      environmentValueDigest(value),
+    ]),
+  );
 }
 
 function environmentMatches(
   expected: Readonly<Record<string, string>>,
+  runExternalCode: boolean | undefined,
 ): boolean {
   for (const [name, digest] of Object.entries(expected)) {
     if (typeof digest !== "string") return false;
-    const value = process.env[name];
+    if (nativeEnvironmentName(name) !== name) return false;
+    // Only this channel changes under an explicit invocation permission.
+    // Resolve it lazily without copying unrelated process variables (#2185).
+    const inherited = Object.hasOwn(process.env, name)
+      ? process.env[name]
+      : undefined;
+    const value =
+      name === "TTSC_TSGO_ARGS" && runExternalCode !== undefined
+        ? resolveCompilerEnvironment(runExternalCode, {
+            TTSC_TSGO_ARGS: inherited,
+          }).TTSC_TSGO_ARGS
+        : inherited;
     if (environmentValueDigest(value === undefined ? null : value) !== digest) {
       return false;
     }
@@ -193,7 +208,8 @@ export function createTransformEvidenceMemo(): Map<
 }
 
 /**
- * Validate serialized evidence against fresh native facts.
+ * Validate serialized evidence against fresh native facts and effective
+ * compiler arguments. Only an absent volatility marker permits reuse (#2184).
  *
  * @evidence contracts/common.md#principled-implementation Re-captures current input baselines and compares every recorded evidence fact and environment value digest before admitting a cache result.
  * @evidence contracts/common.md#clear-and-simple-design One validator checks protocol shape, volatility, environment and inputs in that order, delegating codec comparison to the shared baseline owner.
@@ -208,6 +224,7 @@ export function validateTransformEvidence(
   evidence: unknown,
   base: string,
   memo: Map<string, TtscWatchInputBaseline | null>,
+  runExternalCode?: boolean,
 ): evidence is TransformEvidence {
   try {
     if (
@@ -220,12 +237,12 @@ export function validateTransformEvidence(
     const candidate = evidence as Partial<TransformEvidence>;
     if (
       candidate.version !== 1 ||
-      candidate.volatile === true ||
+      "volatile" in candidate ||
       !Array.isArray(candidate.inputs) ||
       typeof candidate.environment !== "object" ||
       candidate.environment === null ||
       Array.isArray(candidate.environment) ||
-      !environmentMatches(candidate.environment)
+      !environmentMatches(candidate.environment, runExternalCode)
     ) {
       return false;
     }

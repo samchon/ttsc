@@ -883,7 +883,7 @@ function pathIsWithin(child: string, parent: string): boolean {
  *   unstable observations take a fresh nonce; a run baseline must be immutable
  *   before workers can claim its coverage. Recorded environment names
  *   contribute digests of their current values in full mode; the first
- *   observation sorts the native environment keys when names exist.
+ *   and second observations sort native environment keys when names exist.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Observation maps are local to key computation and are released on return.
@@ -1022,11 +1022,17 @@ function observeProjectFingerprint(props: {
     string,
     { contents: string; identity: string }
   >();
-  const projectFingerprints: Array<{
-    inputs: Record<string, { hash: string; identity: string }>;
-    root: string;
-    tsconfig: string;
-  }> = [];
+  // Both observations still prove the complete baseline. Materialize only
+  // the projection consumed by this key. stableStringify sorts its keys (#2187).
+  const projectFingerprints: Array<
+    {
+      root: string;
+      tsconfig: string;
+    } & (
+      | { membership: Record<string, string> }
+      | { inputs: Record<string, { hash: string; identity: string }> }
+    )
+  > = [];
   const observedFiles =
     projectMap.projects.length > 1
       ? new Map<string, { signature: string; hash: string }>()
@@ -1067,10 +1073,13 @@ function observeProjectFingerprint(props: {
       if (!snapshot.complete) {
         throw new Error("Unable to read a complete Metro project walk.");
       }
-      const fingerprintedInputs: Record<
-        string,
-        { hash: string; identity: string }
-      > = {};
+      const projection: (typeof projectFingerprints)[number] = {
+        root,
+        tsconfig: project.tsconfig,
+        ...(props.staticKey
+          ? { membership: Object.create(null) }
+          : { inputs: Object.create(null) }),
+      };
       for (const [key, expected] of Object.entries(snapshot.hashes)) {
         const file = path.resolve(root, key);
         const baseline = addBaselineInput(
@@ -1082,16 +1091,15 @@ function observeProjectFingerprint(props: {
         if (baseline.hostHash !== expected) {
           throw new Error("A Metro project input changed while fingerprinted.");
         }
-        fingerprintedInputs[key] = {
-          hash: expected,
-          identity: baseline.identity,
-        };
+        if ("membership" in projection)
+          projection.membership[key] = baseline.identity;
+        else
+          projection.inputs[key] = {
+            hash: expected,
+            identity: baseline.identity,
+          };
       }
-      projectFingerprints.push({
-        inputs: fingerprintedInputs,
-        root,
-        tsconfig: project.tsconfig,
-      });
+      projectFingerprints.push(projection);
     }
   }
   const environment = captureEnvironmentDigests(
@@ -1101,20 +1109,23 @@ function observeProjectFingerprint(props: {
   // A plugin's Go source is a recorded input like any other, but no one
   // path's state stands for the files below it, so the key carries its state
   // (samchon/ttsc#1487).
-  const recorded: Record<
-    string,
-    {
-      hash: string;
-      identity: string;
-      tree?: string | null;
-      accessibleEntries?: TtscWatchInputBaseline["accessibleEntries"];
-      nativePredicates?: TtscWatchInputBaseline["nativePredicates"];
-    }
-  > = {};
+  const recorded:
+    | Record<
+        string,
+        {
+          hash: string;
+          identity: string;
+          tree?: string | null;
+          accessibleEntries?: TtscWatchInputBaseline["accessibleEntries"];
+          nativePredicates?: TtscWatchInputBaseline["nativePredicates"];
+        }
+      >
+    | undefined = props.staticKey ? undefined : {};
   for (const file of snapshot.files) {
     // The project's plugin cache records prove a plugin tree, so a Metro
     // worker does not read its sources and the SDK again (samchon/ttsc#1725).
     const baseline = addBaselineInput(inputs, file, baselineFor(file));
+    if (recorded === undefined) continue;
     recorded[snapshotPathKey(file)] = {
       hash: baseline.hostHash,
       identity: baseline.identity,
@@ -1130,28 +1141,15 @@ function observeProjectFingerprint(props: {
   const sortedConfigSources = [...configSources].sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0,
   );
-  const staticFingerprint = {
-    configSources: sortedConfigSources,
-    projects: projectFingerprints.map((project) => ({
-      root: project.root,
-      tsconfig: project.tsconfig,
-      membership: Object.fromEntries(
-        Object.entries(project.inputs)
-          .map(([key, input]) => [key, input.identity] as const)
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-      ),
-    })),
-    snapshot: { id: snapshot.id },
-  };
   return {
-    fingerprint:
-      props.staticKey === true
-        ? staticFingerprint
-        : {
-            configSources: sortedConfigSources,
-            projects: projectFingerprints,
-            snapshot: { id: snapshot.id, inputs: recorded, environment },
-          },
+    fingerprint: {
+      configSources: sortedConfigSources,
+      projects: projectFingerprints,
+      snapshot:
+        recorded === undefined
+          ? { id: snapshot.id }
+          : { id: snapshot.id, inputs: recorded, environment },
+    },
     environment,
     inputs,
     projects: [

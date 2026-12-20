@@ -776,6 +776,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     LendFrom:               opts.lendFrom,
     CheckLinkedPluginsOnly: opts.checkLinkedPluginsOnly,
     ParsedFiles:            opts.parsedFiles,
+    CountParses:            opts.residentTransform,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)

@@ -131,6 +131,32 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       "empty evidence preserves passthrough module results",
     );
 
+    for (const [index, volatile] of [
+      false,
+      null,
+      1,
+      "true",
+      {},
+      [],
+    ].entries()) {
+      const markerKey = Buffer.from(`invalid-marker-${index}`);
+      const entry = {
+        unstable_ttscMetroEvidence: { ...emptyEvidence, volatile },
+      };
+      await wrapped.set(markerKey, entry);
+      assert.equal(
+        await raw.get(markerKey),
+        null,
+        "invalid volatility must not persist",
+      );
+      await raw.set(markerKey, entry);
+      assert.equal(
+        await wrapped.get(markerKey),
+        null,
+        "invalid volatility must miss",
+      );
+    }
+
     const candidate = path.join(root, "resolve-candidate");
     const candidateBaseline = captureWatchInputBaseline(
       candidate,
