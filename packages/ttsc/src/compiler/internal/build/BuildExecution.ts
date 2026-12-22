@@ -1861,11 +1861,16 @@ export namespace BuildExecution {
       };
     };
     let seedVerificationFailed = false;
+    // Only an installed compiler reads options by the grammar ttsc knows; a
+    // custom executable answers for its own.
+    const project =
+      execution.tsgo.packageJson === "" ? undefined : execution.project;
     let result =
       options.forceEmitProvenance === true
         ? runExternalEmitProvenance({
             args,
             binary: execution.tsgo.binary,
+            project,
             cwd: execution.compilerSelection.compilerArgsCwd,
             additionalProjectRoots: [
               execution.projectRoot,
@@ -1895,6 +1900,7 @@ export namespace BuildExecution {
       result = runExternalEmitProvenance({
         args,
         binary: execution.tsgo.binary,
+        project,
         cwd: execution.compilerSelection.compilerArgsCwd,
         additionalProjectRoots: [
           execution.projectRoot,

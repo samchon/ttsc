@@ -22,9 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    referencing it, with `TTSC_EXPLAIN_CACHE=1`.
  * 2. Run `prepareExecution` twice on `apps/api/src/index.ts` (and `runBuild` twice
  *    on a `references`-bearing project with `forceEmitProvenance: true`): first
- *    run records a persistent build in `runtime-builds/`, second run reuses it
- *    without recompiling, although a ttsx program starts it
- *    (samchon/ttsc#2201).
+ *    run records a persistent build in `runtime-builds/` with one compiler
+ *    process (samchon/ttsc#2203), second run reuses it with none, although a
+ *    ttsx program starts it (samchon/ttsc#2201).
  * 3. Edit `packages/lib/tsconfig.json` and verify the next run invalidates and
  *    recompiles instead of serving stale output.
  * 4. Add a source that `apps/api` does not import to the referenced project and
@@ -33,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    recompiles.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production prepareExecution and runBuild with real TypeScript-Go compilation, real project references and real RuntimeBuildCache persistence/replay.
- * @evidence contracts/testing.md#independent-expectations Cache records on disk, captured TTSC_EXPLAIN_CACHE outcomes (`recorded` then `reused` then `miss`) and emitted JavaScript content are checked directly.
+ * @evidence contracts/testing.md#independent-expectations Cache records on disk, captured TTSC_EXPLAIN_CACHE outcomes (`recorded` then `reused` then `miss`), the observed starts of the compiler executable and emitted JavaScript content are checked directly.
  * @evidence contracts/testing.md#distinguishing-cases Covers cold record, warm reuse with zero source changes under a nested run's environment, invalidation when a referenced project's `tsconfig.json` or redirected declaration changes, and reuse when it gains a source this project does not import.
  * @evidence contracts/testing.md#execution-ownership Temporary workspace and cache roots live under os.tmpdir(), package links are unlinked before cleanup, and every created directory is removed in finally.
  */
@@ -160,9 +160,12 @@ export async function test_runtime_build_cache_reuses_and_invalidates_project_re
       'import { version } from "@org/lib";\nexport const out: number = version;\n',
     );
 
+    const compiler = resolveTsgo({ cwd: path.dirname(apiConfigPath) }).binary;
     const traceDir = fs.mkdtempSync(path.join(root, "trace-"));
     process.env.TTSC_E2E_TRACE = traceDir;
     let seenLines = 0;
+    // The arguments of each compiler process the last captured action started.
+    let compiles: string[][] = [];
     const captureExplain = (action: () => void): Record<string, unknown>[] => {
       action();
       const lines: string[] = [];
@@ -177,10 +180,17 @@ export async function test_runtime_build_cache_reuses_and_invalidates_project_re
       const fresh = lines.slice(seenLines);
       seenLines = lines.length;
       const events: Record<string, unknown>[] = [];
+      compiles = [];
       for (const line of fresh) {
-        const record = JSON.parse(line) as { data?: Record<string, unknown> };
+        const record = JSON.parse(line) as {
+          argv: string[];
+          data?: Record<string, unknown>;
+          event: string;
+        };
         if (record.data?.phase === "runtime-build-cache")
           events.push(record.data);
+        if (record.event === "process-attempt" && record.argv[0] === compiler)
+          compiles.push(record.argv.slice(1));
       }
       return events;
     };
@@ -231,14 +241,19 @@ export async function test_runtime_build_cache_reuses_and_invalidates_project_re
       true,
       `expected first run to record cache entry, got: ${JSON.stringify(first)}`,
     );
+    assert.equal(
+      compiles.length,
+      1,
+      `the emitting run is the only compiler a build starts, got: ${JSON.stringify(compiles)}`,
+    );
 
     // 2. Second run (no changes), started by a ttsx program whose environment
     // carries ttsx's preloads and compiler: must reuse the direct run's build
     const second = runCachedApi("2", {
       ...TtsxNodeOptions.give(process.env, "--require given-by-ttsx.js"),
-      TTSC_TSGO_BINARY: resolveTsgo({ cwd: path.dirname(apiConfigPath) })
-        .binary,
+      TTSC_TSGO_BINARY: compiler,
     });
+    assert.deepEqual(compiles, [], "a stored build starts no compiler");
     assert.equal(
       second.some((event) => event.outcome === "reused"),
       true,
