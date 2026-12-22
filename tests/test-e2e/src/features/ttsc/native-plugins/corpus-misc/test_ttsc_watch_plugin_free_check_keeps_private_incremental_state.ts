@@ -235,9 +235,7 @@ function installUndeclaredCompiler(root: string): void {
   const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
   fs.mkdirSync(path.join(modules, "@typescript"));
   fs.symlinkSync(
-    path.dirname(
-      createRequire(manifest).resolve(`${platform}/package.json`),
-    ),
+    path.dirname(createRequire(manifest).resolve(`${platform}/package.json`)),
     path.join(modules, platform),
     "junction",
   );
