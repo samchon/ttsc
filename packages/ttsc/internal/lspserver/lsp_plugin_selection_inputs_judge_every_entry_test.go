@@ -27,6 +27,8 @@ import (
 //  5. Install another compiler step by step: the session outlives the time
 //     without one and ends when two polls see the same finished files. A
 //     compiler that appears in a nearer, once absent place ends it as well.
+//  6. Install another version where each has a folder of its own: the removed
+//     folder of the former one is not waited for, a standing one is.
 //
 // @evidence contracts/testing.md#behavioral-verification The real constructor, currentness check and poll decide over wire values and real entries.
 // @evidence contracts/testing.md#independent-expectations Refusals follow from the documented wire shape, verdicts from the build's own rules for the files it reads.
@@ -292,6 +294,57 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
     write(t, nearer)
     if !current() || current() {
       t.Fatal("a nearer compiler does not end the session at the second poll")
+    }
+  })
+
+  t.Run("compiler in a folder of its version", func(t *testing.T) {
+    modules := filepath.Join(t.TempDir(), "node_modules")
+    version := filepath.Join(modules, ".pnpm", "typescript@1")
+    manifest := filepath.Join(modules, "typescript", "package.json")
+    binary := filepath.Join(version, "node_modules", "platform", "tsc")
+    install := func(location, text string) {
+      t.Helper()
+      if err := os.MkdirAll(filepath.Dir(location), 0o755); err != nil {
+        t.Fatal(err)
+      }
+      if err := os.WriteFile(location, []byte(text), 0o644); err != nil {
+        t.Fatal(err)
+      }
+    }
+    remove := func(location string) {
+      t.Helper()
+      if err := os.RemoveAll(location); err != nil {
+        t.Fatal(err)
+      }
+    }
+    install(manifest, "version 1")
+    install(binary, "version 1")
+    selection, err := newPluginSelectionInputs(NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{
+      observeWorkspaceFile(t, manifest, "stat", ""),
+      observeWorkspaceFile(t, binary, "stat", ""),
+    }})
+    if err != nil {
+      t.Fatal(err)
+    }
+    current := (&NativePluginSource{selection: selection}).polledPluginSelectionCheck()
+    for _, step := range []struct {
+      name    string
+      change  func()
+      current bool
+    }{
+      {"everything removed", func() { remove(modules) }, true},
+      {"everything still missing", func() {}, true},
+      {"another version installed", func() { install(manifest, "version 10") }, true},
+      {"install finished", func() {}, false},
+      {"former folder without its executable", func() { install(filepath.Join(filepath.Dir(binary), "readme"), "") }, true},
+      {"executable still missing", func() {}, true},
+      {"former folder pruned", func() { remove(version) }, true},
+      {"prune finished", func() {}, false},
+    } {
+      step.change()
+      if got := current(); got != step.current {
+        t.Fatalf("%s: the selection is current: %t", step.name, got)
+      }
     }
   })
 }

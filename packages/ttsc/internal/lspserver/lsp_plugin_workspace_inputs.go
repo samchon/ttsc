@@ -4,6 +4,7 @@ import (
   "encoding/base64"
   "fmt"
   "os"
+  "path/filepath"
   "runtime"
   "unicode/utf8"
 )
@@ -46,8 +47,9 @@ type pluginWorkspaceFile struct {
 // compilerReplacement describes the compiler installed in place of the one the
 // session runs, or is empty while there is none (samchon/ttsc#2832). A file
 // that stood at the selection and is gone now belongs to an unfinished install,
-// where a new session would find no compiler. The caller compares two
-// descriptions, since a file still being written changes between them.
+// where a new session would find no compiler, unless its whole installation is
+// gone. The caller compares two descriptions, since a file still being written
+// changes between them.
 func (inputs pluginSelectionInputs) compilerReplacement() string {
   replacement := ""
   for _, file := range inputs.compilerFiles {
@@ -56,7 +58,7 @@ func (inputs pluginSelectionInputs) compilerReplacement() string {
     }
     info, err := os.Stat(file.location)
     if err != nil {
-      if file.Mode != nil {
+      if file.Mode != nil && !installationRemoved(file.location) {
         return ""
       }
       continue
@@ -64,6 +66,23 @@ func (inputs pluginSelectionInputs) compilerReplacement() string {
     replacement += fmt.Sprintf("%s\x00%d\x00%d\x00", file.location, info.Size(), info.ModTime().UnixNano())
   }
   return replacement
+}
+
+// installationRemoved reports whether the node_modules directory that held
+// location is gone. pnpm gives each version one of its own, where the next
+// version is never written (samchon/ttsc#2868).
+func installationRemoved(location string) bool {
+  for directory := filepath.Dir(location); ; {
+    if filepath.Base(directory) == "node_modules" {
+      _, err := os.Stat(directory)
+      return os.IsNotExist(err)
+    }
+    parent := filepath.Dir(directory)
+    if parent == directory {
+      return false
+    }
+    directory = parent
+  }
 }
 
 // Decode the exact absolute pathname without cleaning its parent components.
