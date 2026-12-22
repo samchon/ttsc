@@ -39,12 +39,11 @@ import { ttscBuildLabel } from "./ttscBuildLabel";
  * write can share a recorded tick. References are minted on the cache root's
  * volume and on the volumes of the temporary directories the environment names,
  * which usually hold the project, its plugins and toolchain, and a
- * system-installed runtime together.
- * A record is written only when the signature observed before the content read
- * equals the one observed after it and both are separable. Reuse still assumes
- * the filesystem reports writes in its metadata (identity, size, modification
- * and change times); change time moves on every write and cannot be restored by
- * an ordinary process.
+ * system-installed runtime together. A record is written only when the
+ * signature observed before the content read equals the one observed after it
+ * and both are separable. Reuse still assumes the filesystem reports writes in
+ * its metadata (identity, size, modification and change times); change time
+ * moves on every write and cannot be restored by an ordinary process.
  *
  * Content is read when a device has no reference, a stamp is not separable, or
  * an observation or record cannot qualify. A package store path and a read-only

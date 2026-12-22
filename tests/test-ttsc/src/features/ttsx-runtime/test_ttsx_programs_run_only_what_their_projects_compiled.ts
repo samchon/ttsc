@@ -285,11 +285,8 @@ export const line = Number(frame[2]);
   write("empty/main.ts", "export const under = COMPILED_UNDER;\n");
   // The config that names this file alone is kept below its dependencies.
   fs.mkdirSync(at("empty/node_modules"));
-  const lowered = (
-    { commands }: AuthoredProgram.IResult,
-    name = "loose",
-  ): number =>
-    commands.filter((args) => args[0] === at(`node_modules/${name}/index.ts`))
+  const lowered = ({ commands }: AuthoredProgram.IResult): number =>
+    commands.filter((args) => args[0] === at("node_modules/loose/index.ts"))
       .length;
   // What `new URL(name, import.meta.url)` gives to an import or a worker.
   const url = (name: string): string => pathToFileURL(at(name)).href;
@@ -417,7 +414,6 @@ export const line = Number(frame[2]);
   assert.deepEqual(first.reports, expected);
   assert.equal(first.compiled, 1);
   assert.equal(lowered(first), 1);
-  assert.equal(lowered(first, "broken"), 0, "its project gave its output");
   // The project itself gave that output, not a second compile of the file.
   assert.equal(
     first.commands.filter(
@@ -492,16 +488,19 @@ export const line = Number(frame[2]);
     [JSON.stringify(projects)],
   );
 
-  // A run without a cache takes nothing from the store and leaves nothing.
+  // A run without a cache takes nothing from the store and leaves nothing. Each
+  // project compiles once: one that withheld its output for an error would have
+  // its file compiled again alone.
   const stored = fs.readdirSync(store).sort();
   const uncached = await launch([
     "--no-cache",
     "src/main.ts",
-    '[["owned"],["../solution/lib/part.ts"]]',
+    '[["owned"],["broken"],["../solution/lib/part.ts"]]',
   ]);
   assert.deepEqual(uncached.reports, [
     expected[0],
     ["owned", { owned: "text", under: ["es2020", null] }],
+    ["broken", { broken: "text", under: ["es2016", null] }],
     ["../solution/lib/part.ts", { under: ["es2023", null] }],
   ]);
   assert.equal(uncached.compiled, 1);
@@ -509,7 +508,7 @@ export const line = Number(frame[2]);
   assert.equal(
     uncached.commands.filter((args) => args.includes("--listEmittedFiles"))
       .length,
-    2,
+    3,
   );
   assert.deepEqual(fs.readdirSync(store).sort(), stored);
 

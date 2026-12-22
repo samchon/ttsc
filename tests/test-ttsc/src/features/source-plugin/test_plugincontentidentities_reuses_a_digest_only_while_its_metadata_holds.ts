@@ -28,10 +28,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Hand the store a second reference for another device; it must ask for it only
  *    when a proof needs one, once per store, and keep its own reference.
  * 6. Mint the references of the other devices from temporary directories on a
- *    covered device, on one that refuses, and twice on a new one, with a project
- *    whose own device is covered and one whose is not.
- * 7. List the directories a mint considers by itself. The unit worker's environment
- *    names its own folder alone, so a second drive or `/tmp` never appears.
+ *    covered device, on one that refuses, and twice on a new one, with a
+ *    project whose own device is covered and one whose is not.
+ * 7. List the directories a mint considers by itself. The unit worker's
+ *    environment names its own folder alone, so a second drive or `/tmp` never
+ *    appears.
  * 8. Mint the real reference from a private directory every mint reuses.
  *
  * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory, separable and temporaryReference run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, the requests for a second reference and the directory its probe leaves.
