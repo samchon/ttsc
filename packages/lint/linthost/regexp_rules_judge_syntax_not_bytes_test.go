@@ -60,6 +60,8 @@ func TestRegexpRulesJudgeSyntaxNotBytes(t *testing.T) {
     {"no-useless-quantifier", `/\u{41}b{1}/u`, `/\u{41}b/u`},
     {"no-useless-quantifier", `/[a{1}]/`, silent},
     {"no-useless-quantifier", `/[[a]\q{1}]/v`, silent},
+    {"no-useless-quantifier", `/[[a]b{1}/`, `/[[a]b/`},
+    {"no-useless-quantifier", `/]a{1}b/`, `/]ab/`},
     {"no-useless-quantifier", `/\{1}/`, silent},
     {"no-useless-quantifier", `/a{2{1}}/`, reported},
     {"no-useless-quantifier", `/\x4{1}a/`, reported},

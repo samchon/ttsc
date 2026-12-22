@@ -127,6 +127,7 @@ var bootstrapFileRules = []*bootstrapCountingFileRule{
   {name: "test/bootstrap-file-file"},
   {name: "test/bootstrap-file-file"},
   {name: "test/bootstrap-file-project"},
+  {name: ""},
 }
 
 var bootstrapPanickingFileRules = []*bootstrapPanickingFileRule{
@@ -141,6 +142,7 @@ var bootstrapProjectRules = []*bootstrapCountingProjectRule{
   {name: "test/bootstrap-project-project"},
   {name: "test/bootstrap-project-project"},
   {name: "test/bootstrap-file-project"},
+  {name: ""},
 }
 
 var bootstrapPanickingProjectRules = []*bootstrapPanickingProjectRule{
@@ -165,7 +167,8 @@ func init() {
 
 // TestMain verifies the only fresh-process bootstrap before ordinary tests
 // reuse Main. The init-time contributors above cover file/file, file/project
-// and project/project collisions and their named metadata panic stages. Real
+// and project/project collisions, entries without a name and their named
+// metadata panic stages. Real
 // entry calls check one-time inspection and initial registry ownership; this
 // fixture does not cover optional TypeAwareRule or TaggedRule panic stages.
 // The Name-panicking "metadata boom" fixture is registered by the init in
@@ -224,6 +227,8 @@ func verifyInitialContributorBootstrap() error {
     "metadata panicked: bootstrap IsFormat boom; dropping contributor entry",
     "metadata panicked: bootstrap VisitsDeclarationFiles boom; dropping contributor entry",
     "metadata panicked: bootstrap AcceptsTtscLintOptions boom; dropping contributor entry",
+    "contributor rule with empty name ignored",
+    "contributor project rule with empty name ignored",
     `contributor rule "test/bootstrap-file-file" collides with an existing rule; dropping contributor entry`,
     "metadata panicked: bootstrap project Name boom; dropping project contributor entry",
     "metadata panicked: bootstrap project AcceptsTtscLintOptions boom; dropping project contributor entry",
@@ -335,6 +340,13 @@ func verifyContributorMetadataCounts() error {
 }
 
 func verifyContributorCollisionSurvivors() error {
+  if registered.rules[""] != nil {
+    return fmt.Errorf("a file contributor without a name was installed")
+  }
+  if _, exists := registeredProjectRules[""]; exists {
+    return fmt.Errorf("a project contributor without a name was installed")
+  }
+
   fileFile, ok := registered.rules["test/bootstrap-file-file"].(contributorAdapter)
   if !ok || fileFile.inner != bootstrapFileRules[0] {
     return fmt.Errorf("file/file collision did not preserve the first contributor: %#v", registered.rules["test/bootstrap-file-file"])
