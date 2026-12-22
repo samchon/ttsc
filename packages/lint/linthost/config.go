@@ -3960,10 +3960,10 @@ func matchAnyGlob(patterns []string, rel string) bool {
 // mayMatchStoredCase is only a negative filter. A glob that cannot match rel
 // even without case has no stored-case match to discover.
 func mayMatchStoredCase(patterns []string, rel string) bool {
-  folded := foldCase(rel)
+  folded := equalFoldKey(rel)
   for _, pattern := range patterns {
     widened, ok := widenClasses(normalizeGlobPattern(pattern))
-    if !ok || matchGlob(foldCase(widened), folded) {
+    if !ok || matchGlob(equalFoldKey(widened), folded) {
       return true
     }
   }
@@ -3993,9 +3993,9 @@ func widenClasses(pattern string) (string, bool) {
   }
 }
 
-// foldCase gives two strings one spelling exactly when strings.EqualFold holds
-// for them, which is how storedEntryName compares two names.
-func foldCase(value string) string {
+// equalFoldKey gives two strings one spelling exactly when strings.EqualFold
+// holds for them, which is how storedEntryName compares two names.
+func equalFoldKey(value string) string {
   if isASCII(value) {
     return strings.ToUpper(value)
   }
