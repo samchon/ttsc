@@ -163,9 +163,11 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     const directory = String(options.cwd);
     assert.equal(path.dirname(directory), path.join(record, "identities"));
     assert.equal(command, node);
+    // The name lies in the values, so a failure shows both of them.
     assert.deepEqual(
-      args,
+      [name, ...args],
       [
+        name,
         launcher,
         "--binary",
         "pinned-tsgo",
@@ -179,7 +181,6 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
         "--no-cache",
         path.join(directory, "loader.mts"),
       ],
-      name,
     );
     assert.deepEqual(options, {
       cwd: directory,
