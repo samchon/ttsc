@@ -33,7 +33,7 @@ func matchASTSelector(ctx *Context, selector *astSelector) []*shimast.Node {
       }
       return
     }
-    for candidate := node; candidate != nil; candidate = selectorParent(candidate) {
+    for candidate := node; candidate != nil; candidate = candidate.Parent {
       for _, subject := range subjects {
         if !astSelectorMatchesNode(candidate, subject, nil) {
           continue
@@ -74,6 +74,8 @@ func astSelectorSubjects(selector, ancestor *astSelector) []*astSelector {
   return subjects
 }
 
+// astSelectorMatchesNode reports whether selector selects node. Within a :has,
+// scopeRoot is the node of the :has, and nothing around that node counts.
 func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot *shimast.Node) bool {
   if node == nil || selector == nil {
     return false
@@ -88,7 +90,7 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
   case astSelectorAttribute:
     return astSelectorMatchesAttribute(node, selector)
   case astSelectorField:
-    return astSelectorMatchesField(node, selector.path)
+    return astSelectorMatchesField(node, selector.path, scopeRoot)
   case astSelectorMatches:
     for _, alternative := range selector.selectors {
       if astSelectorMatchesNode(node, alternative, scopeRoot) {
@@ -125,7 +127,7 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
     })
     return found
   case astSelectorChild:
-    parent := selectorParent(node)
+    parent := selectorParent(node, scopeRoot)
     return parent != nil &&
       astSelectorMatchesNode(node, selector.right, scopeRoot) &&
       astSelectorMatchesNode(parent, selector.left, scopeRoot)
@@ -133,25 +135,22 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
     if !astSelectorMatchesNode(node, selector.right, scopeRoot) {
       return false
     }
-    for parent := selectorParent(node); parent != nil; parent = selectorParent(parent) {
+    for parent := selectorParent(node, scopeRoot); parent != nil; parent = selectorParent(parent, scopeRoot) {
       if astSelectorMatchesNode(parent, selector.left, scopeRoot) {
         return true
-      }
-      if scopeRoot != nil && parent == scopeRoot {
-        break
       }
     }
     return false
   case astSelectorSibling:
     if astSelectorMatchesNode(node, selector.right, scopeRoot) {
-      for _, sibling := range selectorSiblings(node, false) {
+      for _, sibling := range selectorSiblings(node, scopeRoot, false) {
         if astSelectorMatchesNode(sibling, selector.left, scopeRoot) {
           return true
         }
       }
     }
     if selector.left != nil && selector.left.subject && astSelectorMatchesNode(node, selector.left, scopeRoot) {
-      for _, sibling := range selectorSiblings(node, true) {
+      for _, sibling := range selectorSiblings(node, scopeRoot, true) {
         if astSelectorMatchesNode(sibling, selector.right, scopeRoot) {
           return true
         }
@@ -159,36 +158,35 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
     }
     return false
   case astSelectorAdjacent:
-    if astSelectorMatchesNode(node, selector.right, scopeRoot) {
-      if sibling := selectorAdjacent(node, false); sibling != nil {
-        return astSelectorMatchesNode(sibling, selector.left, scopeRoot)
-      }
+    if astSelectorMatchesNode(node, selector.right, scopeRoot) &&
+      astSelectorMatchesNode(selectorAdjacent(node, scopeRoot, false), selector.left, scopeRoot) {
+      return true
     }
-    if selector.left != nil && selector.left.subject && astSelectorMatchesNode(node, selector.left, scopeRoot) {
-      if sibling := selectorAdjacent(node, true); sibling != nil {
-        return astSelectorMatchesNode(sibling, selector.right, scopeRoot)
-      }
-    }
-    return false
+    return selector.left != nil && selector.left.subject &&
+      astSelectorMatchesNode(node, selector.left, scopeRoot) &&
+      astSelectorMatchesNode(selectorAdjacent(node, scopeRoot, true), selector.right, scopeRoot)
   case astSelectorNthChild:
-    return selectorChildIndex(node, false) == selector.index
+    index := selectorChildIndex(node, scopeRoot, false)
+    return index != 0 && index == selector.index
   case astSelectorNthLastChild:
-    return selectorChildIndex(node, true) == selector.index
+    index := selectorChildIndex(node, scopeRoot, true)
+    return index != 0 && index == selector.index
   case astSelectorClass:
     return astSelectorMatchesClass(node, selector.name)
   }
   return false
 }
 
-func selectorParent(node *shimast.Node) *shimast.Node {
-  if node == nil {
+// selectorParent returns the parent of node, or nil for the node of a :has.
+func selectorParent(node, scopeRoot *shimast.Node) *shimast.Node {
+  if node == nil || node == scopeRoot {
     return nil
   }
   return node.Parent
 }
 
-func selectorSiblings(node *shimast.Node, following bool) []*shimast.Node {
-  children, index := selectorNodeListPosition(node)
+func selectorSiblings(node, scopeRoot *shimast.Node, following bool) []*shimast.Node {
+  children, index := selectorNodeListPosition(node, scopeRoot)
   if index < 0 {
     return nil
   }
@@ -198,8 +196,8 @@ func selectorSiblings(node *shimast.Node, following bool) []*shimast.Node {
   return children[:index]
 }
 
-func selectorAdjacent(node *shimast.Node, following bool) *shimast.Node {
-  siblings := selectorSiblings(node, following)
+func selectorAdjacent(node, scopeRoot *shimast.Node, following bool) *shimast.Node {
+  siblings := selectorSiblings(node, scopeRoot, following)
   if len(siblings) == 0 {
     return nil
   }
@@ -209,8 +207,10 @@ func selectorAdjacent(node *shimast.Node, following bool) *shimast.Node {
   return siblings[len(siblings)-1]
 }
 
-func selectorChildIndex(node *shimast.Node, fromEnd bool) int {
-  children, index := selectorNodeListPosition(node)
+// selectorChildIndex returns the position of node in its list from 1, or 0
+// outside of a list.
+func selectorChildIndex(node, scopeRoot *shimast.Node, fromEnd bool) int {
+  children, index := selectorNodeListPosition(node, scopeRoot)
   if index < 0 {
     return 0
   }
@@ -225,8 +225,8 @@ func selectorChildIndex(node *shimast.Node, fromEnd bool) int {
 // entries in its arguments array. TypeScript-Go exposes traversal through
 // ForEachChild, so recover the node-list boundaries from the structural fields
 // supported by this selector adapter instead of flattening every child.
-func selectorNodeListPosition(node *shimast.Node) ([]*shimast.Node, int) {
-  parent := selectorParent(node)
+func selectorNodeListPosition(node, scopeRoot *shimast.Node) ([]*shimast.Node, int) {
+  parent := selectorParent(node, scopeRoot)
   if parent == nil {
     return nil, -1
   }
@@ -726,10 +726,10 @@ func astSelectorPathValue(value astSelectorRuntimeValue, path []string) astSelec
   return current
 }
 
-func astSelectorMatchesField(node *shimast.Node, path []string) bool {
+func astSelectorMatchesField(node *shimast.Node, path []string, scopeRoot *shimast.Node) bool {
   ancestor := node
   for range path {
-    ancestor = selectorParent(ancestor)
+    ancestor = selectorParent(ancestor, scopeRoot)
     if ancestor == nil {
       return false
     }
