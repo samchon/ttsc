@@ -29,12 +29,34 @@ export interface IGoBuildCachePruneOptions {
   /** Current wall-clock time in milliseconds since the Unix epoch. */
   now?: number;
 
-  /** Told each time the collector resolves its root, for a caller that measures. */
+  /**
+   * Told each time the collector resolves its root, for a caller that measures.
+   *
+   * @evidence contracts/common.md#principled-implementation Resolving the root is the first work a pass that is not due must avoid, so its count is the measure.
+   * @evidence contracts/common.md#clear-and-simple-design One callback names the step and carries nothing else.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The callback reports work and cannot change what the collector does.
+   * @evidence contracts/common.md#meaningful-documentation The comment states when it is called and for whom.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only and holds no resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only; the collector owns the strategy it reports.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The step name carries no operating system interface.
+   */
   onWork?: (work: "resolve") => void;
 
   /** Recent-age threshold for cohort selection, with the mtime allowance added. */
   protectedAgeMs?: number;
 
-  /** Removes one object; throws when the system refuses, `fs.rmSync` by default. */
+  /**
+   * Removes one object; throws when the system refuses, `fs.rmSync` by default.
+   *
+   * @evidence contracts/common.md#principled-implementation Whether an object is gone decides the remaining size, and only the removal itself can tell.
+   * @evidence contracts/common.md#clear-and-simple-design One effect on one file; which file goes stays with the collector.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A substitute throws the refusal instead of reporting a removal that did not happen.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the effect, the refusal and the default.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only and holds no resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only; the collector selects what is removed.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidence contracts/portability.md#os-neutral-implementation The file is a native path, and a refusal by any system arrives as a thrown error.
+   */
   remove?: (file: string) => void;
 }

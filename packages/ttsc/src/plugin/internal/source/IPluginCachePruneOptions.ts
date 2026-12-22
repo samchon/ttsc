@@ -24,6 +24,15 @@ export interface IPluginCachePruneOptions {
    * Takes the key of a coordination root that is about to be removed; `acquire`
    * is what the collector does itself. A caller that wraps it decides what other
    * processes do right before and right after.
+   *
+   * @evidence contracts/common.md#principled-implementation The removal is decided by what happened between its own look and its lease, so that step is the one a caller can stand in.
+   * @evidence contracts/common.md#clear-and-simple-design The member wraps the one acquisition and leaves both checks after it to the collector.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The wrapper receives the real acquisition; a refused lease stays null.
+   * @evidence contracts/common.md#meaningful-documentation The comment states what is wrapped and what a wrapper is for.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only; the collector releases the lease.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only; the acquisition owns its strategy.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The member passes a native lock path through unchanged; the acquisition owns the filesystem interfaces.
    */
   acquireRoot?: (
     lockDir: string,
@@ -42,6 +51,15 @@ export interface IPluginCachePruneOptions {
   /**
    * Told each time the collector resolves its root or takes a snapshot of its
    * entries, for a caller that measures its work.
+   *
+   * @evidence contracts/common.md#principled-implementation The two named steps are the work a pass that is not due must avoid, so their count is the measure.
+   * @evidence contracts/common.md#clear-and-simple-design One callback names the step and carries nothing else.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The callback reports work and cannot change what the collector does.
+   * @evidence contracts/common.md#meaningful-documentation The comment states when it is called and for whom.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only and holds no resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only; the collector owns the strategy it reports.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The two step names carry no operating system interface.
    */
   onWork?: (work: "resolve" | "snapshot") => void;
 
