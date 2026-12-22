@@ -64,7 +64,8 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * Where the installed compiler checks or emits by itself, ttsc's helper binary
  * answers from a Program it keeps, if it holds the same compiler. An edit then
  * starts no process and costs the files it affects (samchon/ttsc#2601).
- * Otherwise the compiler starts once per cycle with upstream incremental state.
+ * Otherwise the compiler starts once per cycle with upstream incremental
+ * state.
  *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
@@ -1017,11 +1018,10 @@ export class ResidentCheckWatchSession {
         ),
       execution,
       fallback: () =>
-        BuildExecution.runSharedNativeCheck(
-          plan,
-          execution,
-          { ...timing, enabled: false },
-        ),
+        BuildExecution.runSharedNativeCheck(plan, execution, {
+          ...timing,
+          enabled: false,
+        }),
       generation,
       key,
       plugin: plan.host,
@@ -1164,14 +1164,15 @@ export class ResidentCheckWatchSession {
 
   /**
    * Answer one run of the installed compiler from a host that keeps its Program
-   * (samchon/ttsc#2601), or return undefined when the compiler itself must run.
+   * (samchon/ttsc#2601), or return undefined when the compiler itself must
+   * run.
    *
    * The host is ttsc's helper binary, which holds the same compiler source. It
    * compares the commit it was built from with the one the installed package
    * declares, so a compiler without a declared commit, as every custom one is,
    * is not asked about. A host that declined, or that ended before its first
-   * answer, would do so again, so no other one starts before the next reset. One
-   * that ended later is replaced in the next cycle.
+   * answer, would do so again, so no other one starts before the next reset.
+   * One that ended later is replaced in the next cycle.
    */
   private async runResidentCompile(
     command: Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0],

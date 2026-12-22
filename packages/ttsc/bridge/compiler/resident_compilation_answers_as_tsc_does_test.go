@@ -197,8 +197,11 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //  3. Delete an output: it stays away until its source changes.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
-//     Move a parameter that a caller's report points at: the report follows, as
-//     in a build that finds no build information.
+//     Move a parameter that a caller's report points at, and delete the target
+//     of a barrel: the reports follow, as in a build that finds no build
+//     information. Start from what tsc recorded on such a disk: nothing is
+//     checked. Change an internal member while another file is broken: its
+//     user is checked after the repair.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //  6. Name an edited file as somebody else's input: the Program does not move.
 //     Leave an edit untold in an incomplete change: it is found.
@@ -300,6 +303,41 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.forgotten = project.buildInformation()
     project.disk.write(callee, "// Moved.\n\n"+text)
     project.compile("moved", ResidentChange{Complete: true, Paths: []string{callee}})
+  })
+  t.Run("lost export", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    project.edit("src/barrel.ts", 0)
+    project.edit("src/added.ts", 1)
+    project.compile("first", ResidentChange{})
+    // The barrel's declaration is the same text without its target.
+    deleted := project.compile("deleted", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", -1)}})
+    if !strings.Contains(deleted.Output, "has no exported member 'value'") {
+      t.Errorf("the importer of the barrel kept its result: %q", deleted.Output)
+    }
+  })
+  t.Run("folded names", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    project.disk.folds = true
+    project.tsc(project.disk, project.options.Args)
+    if first := project.compile("first", ResidentChange{}); first.Checked != 0 {
+      t.Errorf("checked %d files that tsc's build information covers", first.Checked)
+    }
+  })
+  t.Run("internal member", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"stripInternal":true`)
+    shape := "/project/src/shape.ts"
+    write := func(size string) string {
+      project.disk.write(shape, "export interface Shape {\n  /** @internal */\n  size: "+size+";\n}\n")
+      return shape
+    }
+    write("number")
+    project.disk.write("/project/src/user.ts", "import { Shape } from \"./shape\";\nexport const use = (shape: Shape): number => shape.size;\n")
+    project.compile("first", ResidentChange{})
+    // The emit of the broken cycle compares the shape, and no check does.
+    project.compile("broken elsewhere", ResidentChange{Complete: true, Paths: []string{write("string"), project.edit("src/value.ts", 3)}})
+    if repaired := project.compile("repaired", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 0)}}); repaired.Status == 0 {
+      t.Error("the user of the internal member kept its result")
+    }
   })
   t.Run("released", func(t *testing.T) {
     project := open(t, nil, `"strict":true`)
@@ -489,9 +527,18 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
     return &residentDisk{files: files, clock: p.disk.clock, folds: p.disk.folds}
   }
   _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
-  disk := copied()
+  disk, full := copied(), copied()
   status, output := p.tsc(disk, p.options.Args)
   result := p.host.Compile(change)
+  if result.Status != status || result.Output != output {
+    // tsc may have repeated what its build information holds although the edit
+    // outdated it. A build that finds none decides.
+    maps.DeleteFunc(full.files, func(name string, _ residentFile) bool {
+      return strings.HasSuffix(name, ".tsbuildinfo")
+    })
+    disk = full
+    status, output = p.tsc(disk, p.options.Args)
+  }
   if result.Declined || result.Status != status || result.Output != output {
     p.t.Fatalf("%s: declined=%v status=%d output=%q\ntsc status=%d output=%q", name, result.Declined, result.Status, result.Output, status, output)
   }
@@ -520,9 +567,9 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
   return result
 }
 
-// withoutUnwrittenSignatures takes out of tsc's build information the signatures
-// the resident compile does not record, which are those of files without a
-// written declaration. Everything else stays compared.
+// withoutUnwrittenSignatures takes out of both build informations the signatures
+// of files without a written declaration, which the resident compile need not
+// record. Everything else stays compared.
 func withoutUnwrittenSignatures(t *testing.T, own, tsc string) (string, string) {
   t.Helper()
   decode := func(text string) (document map[string]any, infos []any) {
@@ -551,7 +598,8 @@ func withoutUnwrittenSignatures(t *testing.T, own, tsc string) (string, string) 
     }
   }
   for index := range min(len(ourInfos), len(theirInfos)) {
-    if _, signed := ourInfos[index].(map[string]any)["signature"]; !signed && (!declares || refused[index+1]) {
+    if !declares || refused[index+1] {
+      delete(ourInfos[index].(map[string]any), "signature")
       delete(theirInfos[index].(map[string]any), "signature")
     }
   }

@@ -120,9 +120,11 @@ type ResidentCompilationResult struct {
 //     computes one only for a comparison. Writing the declaration records it
 //     again, so only a file that writes none stays without. The next build then
 //     compares more, never less.
-//   - A diagnostic that also names a place in an edited file names its place in
-//     the new text. tsc repeats the place in the old text while the edit leaves
-//     the declarations as they were, in its report with `--pretty` too.
+//   - tsc can repeat a diagnostic from build information that the edit outdated,
+//     in its report too. It compares declarations as text, so it keeps the
+//     results of the importers of a barrel whose target was deleted, and a place
+//     in the old text of another file. The answer here is that of a build that
+//     finds no build information.
 //
 // Commands that print something other than a build, that trace, or that run
 // code of the project's packages are declined, and so is a config that cannot
@@ -280,11 +282,9 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     }
     // The next Program takes this parse instead of making it again.
     parsedHost := &parsedFileHost{CompilerHost: host, file: parsed}
-    if sameJSXImport(next.Options(), file, parsed) {
-      if reused, _, ok := next.ReuseProgram(file.PathKey(), parsedHost, nil, nil); ok {
-        next = reused
-        continue
-      }
+    if reused, _, ok := next.ReuseProgram(file.PathKey(), parsedHost, nil, nil); ok {
+      next = reused
+      continue
     }
     // A Program built now reads every later edit of this change as well.
     return loadOver(ctx, c.config, next, parsedHost), true
@@ -413,18 +413,6 @@ func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, pre
   // The context is never cancelled, the only error this call reports.
   program, _ := innercompiler.NewProgram(ctx, NewProgramOptions(config, lending, false))
   return program
-}
-
-// sameJSXImport reports whether both parses of a JSX file name one runtime
-// module, which a pragma can change although no import did.
-func sameJSXImport(options *innercore.CompilerOptions, before, after *innerast.SourceFile) bool {
-  if before.ScriptKind != innercore.ScriptKindJSX && before.ScriptKind != innercore.ScriptKindTSX {
-    return true
-  }
-  runtime := func(file *innerast.SourceFile) string {
-    return innerast.GetJSXRuntimeImport(innerast.GetJSXImplicitImportBase(options, file), options)
-  }
-  return runtime(before) == runtime(after)
 }
 
 // fileStamp tells two states of one file apart. The zero value is no file.

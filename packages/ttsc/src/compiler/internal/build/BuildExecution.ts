@@ -715,10 +715,7 @@ export namespace BuildExecution {
         plan.tsgoArgs,
         plan.linked,
       );
-    if (
-      !plan.workspaceProjects &&
-      plan.options.onWorkspaceInputs === undefined
-    )
+    if (!plan.workspaceProjects && plan.options.onWorkspaceInputs === undefined)
       return run([]);
     const result = runNativeCheckWithObservations(
       plan.host,
