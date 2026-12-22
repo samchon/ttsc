@@ -166,8 +166,10 @@ function sharesOneReadingPerPass(): void {
     resetTtscTransformCache(cache);
   }
 
-  // The config readers answer each config once for one object.
+  // The config readers answer each config once for one object, the case rule
+  // its files are matched by included.
   const configs: string[] = [];
+  let rules = 0;
   const routing = TtscProjectRouting.create(filesystem, {
     isFile: (file) => {
       configs.push(`kind ${path.basename(file)}`);
@@ -175,10 +177,24 @@ function sharesOneReadingPerPass(): void {
     },
     readEntry: (file) => {
       configs.push(`entry ${path.basename(file)}`);
-      return readProjectSelectionEntry(file);
+      const entry = readProjectSelectionEntry(file);
+      return {
+        ...entry,
+        policy: {
+          ...entry.policy,
+          get useCaseSensitiveFileNames() {
+            rules += 1;
+            return entry.policy.useCaseSensitiveFileNames;
+          },
+        },
+      };
     },
   });
-  for (const file of ["a.ts", "b.ts"]) route(routing, at("src", file));
+  route(routing, at("src", "a.ts"));
+  const once = rules;
+  assert.ok(once > 0);
+  route(routing, at("src", "b.ts"));
+  assert.equal(rules, once);
   assert.deepEqual(configs, [
     "entry tsconfig.json",
     "kind tsconfig.app.json",

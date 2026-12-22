@@ -2,6 +2,7 @@ import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscProjectDiscoveryFilesystem } from "../../discovery/TtscProjectDiscoveryFilesystem";
 import { isFile } from "../../tsconfig/isFile";
+import { policyUsesCaseSensitiveFileNames } from "../../tsconfig/policyUsesCaseSensitiveFileNames";
 import { readProjectSelectionEntry } from "../../tsconfig/readProjectSelectionEntry";
 import type { TtscTransformCache } from "../cache/TtscTransformCache";
 import { transformCacheEpoch } from "../cache/transformCacheEpoch";
@@ -46,7 +47,7 @@ export interface TtscProjectRouting {
   /** The record storage prepared so far (`prepareProjectRecordDirectories`). */
   readonly prepared: Set<string>;
 
-  /** What a config selects and references. */
+  /** What a config selects and references, and by which case rule. */
   readonly readEntry: typeof readProjectSelectionEntry;
 
   /**
@@ -152,7 +153,20 @@ export namespace TtscProjectRouting {
       isFile: memoize(readers.isFile),
       observe: (configs) => configs.map(observed),
       prepared: new Set(),
-      readEntry: memoize(readers.readEntry),
+      // Without a compiler's report, the case rule is looked up at the cache's
+      // folder. Matching asks for it with every file, so it joins the reading.
+      readEntry: memoize((config) => {
+        const entry = readers.readEntry(config);
+        return {
+          ...entry,
+          policy: {
+            ...entry.policy,
+            useCaseSensitiveFileNames: policyUsesCaseSensitiveFileNames(
+              entry.policy,
+            ),
+          },
+        };
+      }),
     };
   }
 
