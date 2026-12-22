@@ -16,7 +16,12 @@
 // to disagree with.
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "unicode"
+  "unicode/utf8"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type consistentReturn struct{}
 
@@ -56,9 +61,19 @@ func (consistentReturn) Check(ctx *Context, node *shimast.Node) {
   // A function that returns a value on at least one path but can
   // also fall through the end of its block leaks an implicit
   // `undefined`. Flag it the same as the explicit mix above.
-  if withValue && statementListCompletion(body.Statements()).normal {
+  if withValue && !isConstructorFunction(node) && statementListCompletion(body.Statements()).normal {
     ctx.Report(node, "Function expected to either always or never specify a return value.")
   }
+}
+
+// isConstructorFunction reports whether a function is meant for `new`, which
+// supplies the result where its body ends: its own name starts with a capital.
+func isConstructorFunction(node *shimast.Node) bool {
+  if node.Kind != shimast.KindFunctionDeclaration && node.Kind != shimast.KindFunctionExpression {
+    return false
+  }
+  first, _ := utf8.DecodeRuneInString(identifierText(node.Name()))
+  return unicode.ToLower(first) != first
 }
 
 // walkConsistentReturnBody visits every `return` statement inside
