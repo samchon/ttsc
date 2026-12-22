@@ -52,6 +52,7 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "unicorn/prefer-event-target", name: "EventEmitter", source: "new EventEmitter();", module: "node:events"},
     {rule: "unicorn/prefer-import-meta-properties", name: "fileURLToPath", source: "fileURLToPath(import.meta.url);", module: "node:url"},
     {rule: "unicorn/prefer-json-parse-buffer", name: "JSON", source: "JSON.parse(a.toString());"},
+    {rule: "unicorn/prefer-set-size", name: "Set", source: "[...new Set(a)].length;"},
     // The label "utf-8" is right for the decoder and wrong everywhere else.
     {rule: "unicorn/text-encoding-identifier-case", name: "TextDecoder", source: "new TextDecoder('utf8');", module: "util"},
   } {
@@ -63,6 +64,21 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     }
     if row.module != "" && count(row.rule, "import { "+row.name+" } from '"+row.module+"'; "+row.source) == 0 {
       t.Errorf("%s reports nothing for the %s of %s", row.rule, row.name, row.module)
+    }
+  }
+  // A type has the same two readings.
+  for _, row := range []struct{ rule, name, source string }{
+    {rule: "functional/prefer-readonly-type", name: "Map", source: "let a: Map<b, c>;"},
+    {rule: "functional/readonly-type", name: "ReadonlyArray", source: "let a: ReadonlyArray<b>;"},
+    {rule: "typescript/array-type", name: "Array", source: "let a: Array<b>;"},
+    {rule: "typescript/no-unsafe-function-type", name: "Function", source: "let a: Function;"},
+    {rule: "unicorn/prefer-set-size", name: "Set", source: "let a: Set<b>; [...a].length;"},
+  } {
+    if count(row.rule, row.source) == 0 {
+      t.Errorf("%s reports nothing for %s", row.rule, row.source)
+    }
+    if count(row.rule, "type "+row.name+"<A, B> = given; "+row.source) != 0 {
+      t.Errorf("%s reports a local %s in %s", row.rule, row.name, row.source)
     }
   }
   // A module that is the built-in itself gives it to any name, and the same

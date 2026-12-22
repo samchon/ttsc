@@ -577,7 +577,7 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   }
   // Every function type extends `Function` anyway.
   if bases := interfaceBases(node); len(bases) > 1 ||
-    len(bases) == 1 && (identifierText(referencedTypeName(bases[0])) != "Function" || scopeShadowsGlobalType(node, "Function")) {
+    len(bases) == 1 && readsGlobalType(bases[0], "Function") == "" {
     return
   }
   if mergesWithType(node) {
@@ -907,20 +907,13 @@ type arrayType struct{}
 func (arrayType) Name() string           { return "typescript/array-type" }
 func (arrayType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
 func (arrayType) Check(ctx *Context, node *shimast.Node) {
-  ref := node.AsTypeReferenceNode()
-  if isHeritageType(node) {
+  if isHeritageType(node) || len(node.TypeArguments()) != 1 {
     return
   }
-  name := identifierText(ref.TypeName)
-  if name != "Array" && name != "ReadonlyArray" {
-    return
-  }
-  if ref.TypeArguments == nil || len(ref.TypeArguments.Nodes) != 1 || scopeShadowsGlobalType(node, name) {
-    return
-  }
-  if name == "Array" {
+  switch readsGlobalType(node, "Array", "ReadonlyArray") {
+  case "Array":
     ctx.Report(node, "Use 'T[]' instead of 'Array<T>'.")
-  } else {
+  case "ReadonlyArray":
     ctx.Report(node, "Use 'readonly T[]' instead of 'ReadonlyArray<T>'.")
   }
 }

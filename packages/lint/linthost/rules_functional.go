@@ -665,7 +665,7 @@ func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
   }
   switch node.Kind {
   case shimast.KindTypeReference:
-    if prefer == "keyword" && !isHeritageType(node) && identifierText(node.AsTypeReferenceNode().TypeName) == "ReadonlyArray" {
+    if prefer == "keyword" && !isHeritageType(node) && readsGlobalType(node, "ReadonlyArray") != "" {
       ctx.Report(node, "Use the readonly keyword instead of ReadonlyArray<T>.")
     }
   case shimast.KindTypeOperator:
@@ -1106,16 +1106,7 @@ func isFunctionalCollectionTypeNode(node *shimast.Node) bool {
 }
 
 func isMutableTypeReference(node *shimast.Node) bool {
-  ref := node.AsTypeReferenceNode()
-  if ref == nil || ref.TypeName == nil {
-    return false
-  }
-  switch identifierText(ref.TypeName) {
-  case "Array", "Map", "Set", "WeakMap", "WeakSet":
-    return true
-  default:
-    return false
-  }
+  return readsGlobalType(node, "Array", "Map", "Set", "WeakMap", "WeakSet") != ""
 }
 
 // functionalMembersAreMutable reports whether an interface or type literal has

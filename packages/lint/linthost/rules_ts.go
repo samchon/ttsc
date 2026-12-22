@@ -145,7 +145,7 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
   case shimast.KindSymbolKeyword:
     return callsGlobal(ctx, init, "Symbol")
   case shimast.KindTypeReference:
-    if identifierText(typeNode.AsTypeReferenceNode().TypeName) != "RegExp" || scopeShadowsGlobalType(typeNode, "RegExp") {
+    if readsGlobalType(typeNode, "RegExp") == "" {
       return false
     }
     return init.Kind == shimast.KindRegularExpressionLiteral || callsGlobal(ctx, init, "RegExp") ||

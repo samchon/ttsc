@@ -269,7 +269,7 @@ func (noUnsafeFunctionType) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
 }
 func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
-  if identifierText(referencedTypeName(node)) != "Function" || scopeShadowsGlobalType(node, "Function") {
+  if readsGlobalType(node, "Function") == "" {
     return
   }
   ctx.Report(node, "The Function type is unsafe. Use a specific function type instead.")

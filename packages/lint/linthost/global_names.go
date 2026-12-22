@@ -80,6 +80,16 @@ func readsGlobal(ctx *Context, node *shimast.Node, names ...string) string {
   return ""
 }
 
+// readsGlobalType returns the name in names of the global type that a type
+// reference reads, or "".
+func readsGlobalType(reference *shimast.Node, names ...string) string {
+  name := identifierText(referencedTypeName(reference))
+  if !slices.Contains(names, name) || scopeShadowsGlobalType(reference, name) {
+    return ""
+  }
+  return name
+}
+
 // readsGlobalMember reports whether node reads member of the global named
 // object, as `Math.pow` and `Math["pow"]` do.
 func readsGlobalMember(ctx *Context, node *shimast.Node, object, member string) bool {
