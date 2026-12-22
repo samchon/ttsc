@@ -6,6 +6,10 @@ import fs from "node:fs";
  * Bun uses a byte listing followed by native lstat for each name. A removed
  * child is omitted if the parent is still a directory.
  *
+ * @param directory The directory to read.
+ * @param system Whether Bun runs, and its two native reads; the running system by
+ *   default.
+ *
  * @evidence contracts/common.md#principled-implementation Both the typed listing and the separate lookup use byte operands. Bun's combined buffer and typed options can omit the name.
  * @evidence contracts/common.md#clear-and-simple-design Source snapshots and SDK traversal share the native reader.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A child disappearance does not make a live directory disappear. Uncertain kind lookups still fail the listing.
@@ -17,26 +21,31 @@ import fs from "node:fs";
  */
 export function readPosixDirectoryEntries(
   directory: string | Buffer,
+  system: {
+    bun: boolean;
+    names: (directory: Buffer) => readonly Buffer[];
+    kind: (entry: Buffer) => fs.Stats;
+  } = SYSTEM,
 ): Pick<
   fs.Dirent<Buffer>,
   "name" | "isFile" | "isDirectory" | "isSymbolicLink"
 >[] {
   const native =
     typeof directory === "string" ? Buffer.from(directory) : directory;
-  if (process.versions.bun === undefined)
+  if (!system.bun)
     return fs.readdirSync(native, { encoding: "buffer", withFileTypes: true });
 
   const prefix =
     native.at(-1) === 0x2f ? native : Buffer.concat([native, Buffer.from("/")]);
   const entries: ReturnType<typeof readPosixDirectoryEntries> = [];
-  for (const name of fs.readdirSync(native, { encoding: "buffer" })) {
+  for (const name of system.names(native)) {
     if (!Buffer.isBuffer(name))
       throw new Error(
         "ttsc: POSIX directory listing did not return byte names",
       );
     let kind: fs.Stats;
     try {
-      kind = fs.lstatSync(Buffer.concat([prefix, name]));
+      kind = system.kind(Buffer.concat([prefix, name]));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
@@ -55,3 +64,10 @@ export function readPosixDirectoryEntries(
   }
   return entries;
 }
+
+const SYSTEM = {
+  bun: process.versions.bun !== undefined,
+  names: (directory: Buffer): Buffer[] =>
+    fs.readdirSync(directory, { encoding: "buffer" }),
+  kind: (entry: Buffer): fs.Stats => fs.lstatSync(entry),
+};
