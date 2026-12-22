@@ -55,7 +55,7 @@ func (preferPromiseRejectErrors) Check(ctx *Context, node *shimast.Node) {
 func preferPromiseRejectErrorsIsRejectCall(ctx *Context, call *shimast.CallExpression, node *shimast.Node) bool {
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
   if ok && method == "reject" {
-    if identifierText(receiver) == "Promise" {
+    if readsGlobal(ctx, receiver, "Promise") != "" {
       return true
     }
     if ctx.Checker != nil && receiver != nil {
@@ -86,7 +86,7 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
   }
   declaration := shimast.SymbolValueDeclarationOf(symbol)
   for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
-    if !preferPromiseRejectErrorsIsPromiseExecutorFn(fn) {
+    if !preferPromiseRejectErrorsIsPromiseExecutorFn(ctx, fn) {
       continue
     }
     params := fn.Parameters()
@@ -105,7 +105,7 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
 // walk strips parentheses the same way `isPromiseCallbackFunctionFor`
 // does in rules_promise.go so `new Promise(((_, reject) => …))` still
 // matches.
-func preferPromiseRejectErrorsIsPromiseExecutorFn(fn *shimast.Node) bool {
+func preferPromiseRejectErrorsIsPromiseExecutorFn(ctx *Context, fn *shimast.Node) bool {
   if fn == nil || !isFunctionLikeKind(fn) {
     return false
   }
@@ -117,11 +117,8 @@ func preferPromiseRejectErrorsIsPromiseExecutorFn(fn *shimast.Node) bool {
   if newExpr == nil || newExpr.Kind != shimast.KindNewExpression {
     return false
   }
-  ne := newExpr.AsNewExpression()
-  if ne == nil || identifierText(ne.Expression) != "Promise" || ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
-    return false
-  }
-  return stripParens(ne.Arguments.Nodes[0]) == fn
+  arguments := newExpr.Arguments()
+  return len(arguments) != 0 && stripParens(arguments[0]) == fn && readsGlobal(ctx, newExpr.Expression(), "Promise") != ""
 }
 
 func init() {

@@ -46,11 +46,11 @@ func (unicornPreferSingleCall) Check(ctx *Context, node *shimast.Node) {
     return
   }
   for i := 1; i < len(stmts); i++ {
-    currReceiver, currMethod := unicornPreferSingleCallExtract(stmts[i])
+    currReceiver, currMethod := unicornPreferSingleCallExtract(ctx, stmts[i])
     if currReceiver == nil {
       continue
     }
-    prevReceiver, prevMethod := unicornPreferSingleCallExtract(stmts[i-1])
+    prevReceiver, prevMethod := unicornPreferSingleCallExtract(ctx, stmts[i-1])
     if prevMethod != currMethod || !sameReferenceExpression(prevReceiver, currReceiver) {
       continue
     }
@@ -65,7 +65,7 @@ func (unicornPreferSingleCall) Check(ctx *Context, node *shimast.Node) {
 // unicornPreferSingleCallExtract returns the receiver and the method of a
 // statement of the shape `<receiver>.<method>(…);` where `method` is one of the
 // variadic appenders the rule targets, or nil for any other shape.
-func unicornPreferSingleCallExtract(stmt *shimast.Node) (*shimast.Node, string) {
+func unicornPreferSingleCallExtract(ctx *Context, stmt *shimast.Node) (*shimast.Node, string) {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return nil, ""
   }
@@ -78,7 +78,7 @@ func unicornPreferSingleCallExtract(stmt *shimast.Node) (*shimast.Node, string) 
     return nil, ""
   }
   method := identifierText(callee.Name())
-  if method != "unshift" && (method != "push" || unicornPushesOneChunk(callee.Expression())) {
+  if method != "unshift" && (method != "push" || unicornPushesOneChunk(ctx, callee.Expression())) {
     return nil, ""
   }
   return callee.Expression(), method
@@ -86,7 +86,7 @@ func unicornPreferSingleCallExtract(stmt *shimast.Node) (*shimast.Node, string) 
 
 // unicornPushesOneChunk reports whether receiver is a stream by its name. The
 // `push` of a stream takes one chunk, and that of `this` may be its own.
-func unicornPushesOneChunk(receiver *shimast.Node) bool {
+func unicornPushesOneChunk(ctx *Context, receiver *shimast.Node) bool {
   receiver = stripParens(receiver)
   if receiver.Kind == shimast.KindThisKeyword {
     return true
@@ -103,7 +103,7 @@ func unicornPushesOneChunk(receiver *shimast.Node) bool {
   case "stream":
     return owner.Kind == shimast.KindThisKeyword
   case "stdin", "stdout", "stderr":
-    return identifierText(owner) == "process"
+    return readsProcess(ctx, owner)
   }
   return false
 }

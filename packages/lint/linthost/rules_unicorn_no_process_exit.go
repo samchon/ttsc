@@ -52,11 +52,8 @@ func unicornProcessMethod(ctx *Context, call *shimast.Node) string {
   default:
     return ""
   }
-  if readsGlobal(ctx, callee.object, "process") == "" {
-    source := securityModulePathOf(ctx, callee.object)
-    if source == nil || len(source.path) != 0 || source.module != "process" && source.module != "node:process" {
-      return ""
-    }
+  if !readsProcess(ctx, callee.object) {
+    return ""
   }
   return *callee.staticKey
 }

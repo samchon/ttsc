@@ -4,7 +4,7 @@
 // arguments and lengths belonging to another receiver remain meaningful.
 //
 // The shared structural reference comparator excludes repeated calls. This AST
-// baseline assumes ordinary array methods and Infinity, and reports without edits.
+// baseline assumes ordinary array methods, and reports without edits.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-array-splice-count.md
 package linthost
 
@@ -31,7 +31,7 @@ func (unicornNoUnnecessaryArraySpliceCount) Check(ctx *Context, node *shimast.No
   if method != "splice" && method != "toSpliced" {
     return
   }
-  if !unicornUnnecessaryCountArgument(node.Arguments(), access.Expression) {
+  if !unicornUnnecessaryCountArgument(ctx, node.Arguments(), access.Expression) {
     return
   }
   ctx.Report(call.Arguments.Nodes[1], "Use `splice(start)` without the count — `.length` / `Infinity` is the default.")
@@ -40,19 +40,15 @@ func (unicornNoUnnecessaryArraySpliceCount) Check(ctx *Context, node *shimast.No
 // unicornUnnecessaryCountArgument reports whether the second of exactly two
 // arguments is Infinity or the length of the receiver. A spread before it moves
 // its place. Structural reference comparison excludes effectful repeated calls.
-func unicornUnnecessaryCountArgument(arguments []*shimast.Node, receiver *shimast.Node) bool {
+func unicornUnnecessaryCountArgument(ctx *Context, arguments []*shimast.Node, receiver *shimast.Node) bool {
   if len(arguments) != 2 || arguments[0].Kind == shimast.KindSpreadElement {
     return false
   }
-  node := stripParens(arguments[1])
-  if object, name, ok := propertyAccessParts(node); ok {
-    return name == "length" && sameReferenceExpression(object, receiver) ||
-      name == "POSITIVE_INFINITY" && identifierText(stripParens(object)) == "Number"
+  count := arguments[1]
+  if object, name, ok := propertyAccessParts(count); ok && name == "length" {
+    return sameReferenceExpression(object, receiver)
   }
-  if node.Kind == shimast.KindIdentifier {
-    return identifierText(node) == "Infinity"
-  }
-  return false
+  return readsGlobal(ctx, count, "Infinity") != "" || readsGlobalMember(ctx, count, "Number", "POSITIVE_INFINITY")
 }
 
 func init() {

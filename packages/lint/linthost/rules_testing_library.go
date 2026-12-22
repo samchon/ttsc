@@ -1084,11 +1084,7 @@ func promiseCombinatorOf(array *shimast.Node) *shimast.Node {
   if call.Arguments == nil || len(call.Arguments.Nodes) == 0 || call.Arguments.Nodes[0] != child {
     return nil
   }
-  chain := callChain(call.Expression)
-  if len(chain) != 2 || chain[0] != "Promise" {
-    return nil
-  }
-  switch chain[1] {
+  switch method, _ := promiseStaticMethod(call.Expression); method {
   case "all", "allSettled", "any", "race":
     return parent
   }

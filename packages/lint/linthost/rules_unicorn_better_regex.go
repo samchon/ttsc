@@ -140,7 +140,7 @@ func unicornBetterRegexCheckLiteral(ctx *Context, node *shimast.Node) {
 // terminator.
 func unicornBetterRegexCheckConstructor(ctx *Context, node *shimast.Node) {
   newExpr := node.AsNewExpression()
-  if newExpr == nil || identifierText(newExpr.Expression) != "RegExp" {
+  if newExpr == nil || !readsBareGlobal(ctx, newExpr.Expression, "RegExp") {
     return
   }
   if newExpr.Arguments == nil || len(newExpr.Arguments.Nodes) < 1 {

@@ -8,6 +8,7 @@ package linthost
 
 import (
   "slices"
+  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -103,6 +104,27 @@ func globalMemberName(ctx *Context, node *shimast.Node, object string) string {
     return ""
   }
   return *parts.staticKey
+}
+
+// readsProcess reports whether node reads the `process` of Node.
+func readsProcess(ctx *Context, node *shimast.Node) bool {
+  return readsNodeGlobal(ctx, node, "process", "process")
+}
+
+// readsBuffer reports whether node reads the `Buffer` of Node.
+func readsBuffer(ctx *Context, node *shimast.Node) bool {
+  return readsNodeGlobal(ctx, node, "Buffer", "buffer", "Buffer")
+}
+
+// readsNodeGlobal reports whether node reads the global name of Node, either as
+// a global or as the member at path of the Node module that gives the same
+// value, as `import { Buffer } from "node:buffer"` does.
+func readsNodeGlobal(ctx *Context, node *shimast.Node, name, module string, path ...string) bool {
+  if readsGlobal(ctx, node, name) != "" {
+    return true
+  }
+  source := securityModulePathOf(ctx, node)
+  return source != nil && strings.TrimPrefix(source.module, "node:") == module && slices.Equal(source.path, path)
 }
 
 // readsParseInt reports whether node reads `parseInt` or `Number.parseInt`.

@@ -72,7 +72,7 @@ func (noUnsafeReturn) Check(ctx *Context, node *shimast.Node) {
   default:
     var pair *noUnsafeAssignmentTypePair
     for _, t := range promised {
-      pair = noUnsafeAssignmentCompareTypes(ctx.Checker, returned, t, stripParens(value), map[*shimchecker.Type]map[*shimchecker.Type]struct{}{})
+      pair = noUnsafeAssignmentCompareTypes(ctx, returned, t, stripParens(value), map[*shimchecker.Type]map[*shimchecker.Type]struct{}{})
       if pair == nil {
         return
       }

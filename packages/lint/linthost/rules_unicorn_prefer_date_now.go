@@ -2,8 +2,8 @@
 // construction used only to read its timestamp. Explicit constructor arguments
 // select another instant and are retained, including spread arguments.
 //
-// This AST baseline assumes the ordinary built-in Date API. It matches
-// getTime/valueOf calls without arguments and unary + on new Date().
+// It matches getTime/valueOf calls without arguments and unary + on new Date(),
+// and leaves a Date that the file declares alone.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-date-now.md
 package linthost
 
@@ -41,8 +41,7 @@ func (unicornPreferDateNow) Check(ctx *Context, node *shimast.Node) {
     if receiver == nil || receiver.Kind != shimast.KindNewExpression {
       return
     }
-    ne := receiver.AsNewExpression()
-    if ne == nil || identifierText(ne.Expression) != "Date" || (ne.Arguments != nil && len(ne.Arguments.Nodes) != 0) {
+    if !unicornMakesCurrentDate(ctx, receiver) {
       return
     }
     ctx.Report(node, "Prefer `Date.now()` over `new Date().getTime()` / `+new Date()`.")
@@ -55,12 +54,17 @@ func (unicornPreferDateNow) Check(ctx *Context, node *shimast.Node) {
     if operand == nil || operand.Kind != shimast.KindNewExpression {
       return
     }
-    ne := operand.AsNewExpression()
-    if ne == nil || identifierText(ne.Expression) != "Date" || (ne.Arguments != nil && len(ne.Arguments.Nodes) != 0) {
+    if !unicornMakesCurrentDate(ctx, operand) {
       return
     }
     ctx.Report(node, "Prefer `Date.now()` over `new Date().getTime()` / `+new Date()`.")
   }
+}
+
+// unicornMakesCurrentDate reports whether a construction makes a built-in Date
+// without arguments.
+func unicornMakesCurrentDate(ctx *Context, node *shimast.Node) bool {
+  return len(node.Arguments()) == 0 && readsGlobal(ctx, node.Expression(), "Date") != ""
 }
 
 func init() {

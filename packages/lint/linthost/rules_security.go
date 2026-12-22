@@ -169,7 +169,7 @@ func (securityDetectEvalWithExpression) Visits() []shimast.Kind {
 }
 func (securityDetectEvalWithExpression) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || callCalleeName(call) != "eval" || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if call == nil || !readsBareGlobal(ctx, call.Expression, "eval") || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return
   }
   if !isSecurityStaticExpression(ctx, call.Arguments.Nodes[0]) {
@@ -185,7 +185,7 @@ func (securityDetectNewBuffer) Visits() []shimast.Kind {
 }
 func (securityDetectNewBuffer) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsNewExpression()
-  if expr == nil || identifierText(expr.Expression) != "Buffer" || expr.Arguments == nil || len(expr.Arguments.Nodes) == 0 {
+  if expr == nil || !readsBuffer(ctx, expr.Expression) || expr.Arguments == nil || len(expr.Arguments.Nodes) == 0 {
     return
   }
   if isSecurityStaticExpression(ctx, expr.Arguments.Nodes[0]) {
@@ -236,9 +236,10 @@ func securityNewBufferReplacements(
     (src[removeEnd] == ' ' || src[removeEnd] == '\t' || src[removeEnd] == '\r' || src[removeEnd] == '\n') {
     removeEnd++
   }
-  successors := []string{"Buffer.from", "Buffer.alloc", "Buffer.allocUnsafe"}
+  successors := []string{".from", ".alloc", ".allocUnsafe"}
   suggestions := make([]Suggestion, 0, len(successors))
-  for _, successor := range successors {
+  for _, method := range successors {
+    successor := src[calleePos:calleeEnd] + method
     suggestions = append(suggestions, Suggestion{
       Title: "Replace with `" + successor + "`.",
       Edits: []TextEdit{
@@ -321,22 +322,8 @@ func (securityDetectNonLiteralRegexp) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (securityDetectNonLiteralRegexp) Check(ctx *Context, node *shimast.Node) {
-  var args []*shimast.Node
-  switch node.Kind {
-  case shimast.KindNewExpression:
-    expr := node.AsNewExpression()
-    if expr == nil || identifierText(expr.Expression) != "RegExp" || expr.Arguments == nil {
-      return
-    }
-    args = expr.Arguments.Nodes
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil || identifierText(call.Expression) != "RegExp" || call.Arguments == nil {
-      return
-    }
-    args = call.Arguments.Nodes
-  }
-  if len(args) == 0 {
+  args := node.Arguments()
+  if len(args) == 0 || readsGlobal(ctx, node.Expression(), "RegExp") == "" {
     return
   }
   if !isSecurityStaticExpression(ctx, args[0]) {
@@ -467,11 +454,11 @@ func (securityDetectUnsafeRegex) Check(ctx *Context, node *shimast.Node) {
     }
     pattern, flags = text[1:end], text[end+1:]
   } else {
-    expr := node.AsNewExpression()
-    if expr == nil || identifierText(expr.Expression) != "RegExp" || expr.Arguments == nil || len(expr.Arguments.Nodes) == 0 {
+    args := node.Arguments()
+    if len(args) == 0 || readsGlobal(ctx, node.Expression(), "RegExp") == "" {
       return
     }
-    pattern = stringLiteralText(expr.Arguments.Nodes[0])
+    pattern = stringLiteralText(args[0])
   }
   if repeatsRepetition(pattern, strings.Contains(flags, "v")) {
     ctx.Report(node, "Unsafe regular expression.")

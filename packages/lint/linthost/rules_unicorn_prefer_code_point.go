@@ -37,7 +37,7 @@ func (unicornPreferCodePoint) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Prefer `String#codePointAt()` / `String.fromCodePoint()` over `charCodeAt` / `fromCharCode`.")
   case "fromCharCode":
     // Static call — only the `String.fromCharCode(...)` shape.
-    if identifierText(access.Expression) != "String" {
+    if readsGlobal(ctx, access.Expression, "String") == "" {
       return
     }
     ctx.Report(node, "Prefer `String#codePointAt()` / `String.fromCodePoint()` over `charCodeAt` / `fromCharCode`.")

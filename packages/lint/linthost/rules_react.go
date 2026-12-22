@@ -81,7 +81,7 @@ func checkReactJSXKey(ctx *Context, node *shimast.Node) {
   if info.opening == nil || reactJSXHasAttr(info.attrs, "key") {
     return
   }
-  if reactJSXNeedsKey(node) {
+  if reactJSXNeedsKey(ctx, node) {
     ctx.Report(info.opening, "Missing key prop for element in array or iterator.")
   }
 }
@@ -108,15 +108,15 @@ func checkReactNoArrayIndexKey(ctx *Context, node *shimast.Node) {
   if !ok {
     return
   }
-  index := reactIteratorIndexName(node)
-  if index != "" && reactKeySpellsIndex(reactJSXAttrExpression(attr), index) && reactJSXNeedsKey(node) {
+  index := reactIteratorIndexName(ctx, node)
+  if index != "" && reactKeySpellsIndex(ctx, reactJSXAttrExpression(attr), index) && reactJSXNeedsKey(ctx, node) {
     ctx.Report(attr.node, "Do not use array index as key.")
   }
 }
 
 // reactKeySpellsIndex reports whether a key is the index, or a string that a
 // template, a concatenation or a conversion builds from it.
-func reactKeySpellsIndex(key *shimast.Node, index string) bool {
+func reactKeySpellsIndex(ctx *Context, key *shimast.Node, index string) bool {
   key = unwrapReferenceExpression(key)
   if key == nil {
     return false
@@ -126,18 +126,18 @@ func reactKeySpellsIndex(key *shimast.Node, index string) bool {
     return identifierText(key) == index
   case shimast.KindTemplateExpression:
     for _, span := range key.AsTemplateExpression().TemplateSpans.Nodes {
-      if reactKeySpellsIndex(span.AsTemplateSpan().Expression, index) {
+      if reactKeySpellsIndex(ctx, span.AsTemplateSpan().Expression, index) {
         return true
       }
     }
   case shimast.KindBinaryExpression:
     binary := key.AsBinaryExpression()
     return binary.OperatorToken.Kind == shimast.KindPlusToken &&
-      (reactKeySpellsIndex(binary.Left, index) || reactKeySpellsIndex(binary.Right, index))
+      (reactKeySpellsIndex(ctx, binary.Left, index) || reactKeySpellsIndex(ctx, binary.Right, index))
   case shimast.KindCallExpression:
     call := key.AsCallExpression()
-    if callCalleeName(call) == "String" {
-      return len(call.Arguments.Nodes) == 1 && reactKeySpellsIndex(call.Arguments.Nodes[0], index)
+    if readsGlobal(ctx, call.Expression, "String") != "" {
+      return len(call.Arguments.Nodes) == 1 && reactKeySpellsIndex(ctx, call.Arguments.Nodes[0], index)
     }
     object, method, ok := reactPropertyAccessParts(call.Expression)
     return ok && method == "toString" && identifierText(unwrapReferenceExpression(object)) == index
@@ -656,11 +656,11 @@ func nilSafeSourceFile(node *shimast.Node) *shimast.SourceFile {
   return nil
 }
 
-func reactJSXNeedsKey(node *shimast.Node) bool {
+func reactJSXNeedsKey(ctx *Context, node *shimast.Node) bool {
   if reactInsideArrayLiteral(node) {
     return true
   }
-  return reactIsMapCallbackReturn(node)
+  return reactIsMapCallbackReturn(ctx, node)
 }
 
 func reactInsideArrayLiteral(node *shimast.Node) bool {
@@ -678,9 +678,9 @@ func reactInsideArrayLiteral(node *shimast.Node) bool {
   return false
 }
 
-func reactIsMapCallbackReturn(node *shimast.Node) bool {
+func reactIsMapCallbackReturn(ctx *Context, node *shimast.Node) bool {
   fn := reactNearestFunctionLike(node)
-  if fn == nil || !reactIsMapCallback(fn) {
+  if fn == nil || !reactIsMapCallback(ctx, fn) {
     return false
   }
   body := fn.Body()
@@ -721,7 +721,7 @@ func reactJSXIsReturnedExpression(node, expr *shimast.Node) bool {
 
 // reactIsMapCallback reports whether fn makes the elements of an array: the
 // callback of map or flatMap, or the second argument of Array.from.
-func reactIsMapCallback(fn *shimast.Node) bool {
+func reactIsMapCallback(ctx *Context, fn *shimast.Node) bool {
   argument, parent := outsideWrappers(fn)
   if parent == nil || parent.Kind != shimast.KindCallExpression {
     return false
@@ -739,16 +739,16 @@ func reactIsMapCallback(fn *shimast.Node) bool {
   case "map", "flatMap":
     return position >= 0
   case "from":
-    return position == 1 && identifierText(stripParens(object)) == "Array"
+    return position == 1 && readsGlobal(ctx, object, "Array") != ""
   }
   return false
 }
 
 // reactIteratorIndexName names the index parameter of the callback that makes
 // node, or "" when there is none.
-func reactIteratorIndexName(node *shimast.Node) string {
+func reactIteratorIndexName(ctx *Context, node *shimast.Node) string {
   fn := reactNearestFunctionLike(node)
-  if fn == nil || !reactIsMapCallback(fn) {
+  if fn == nil || !reactIsMapCallback(ctx, fn) {
     return ""
   }
   params := fn.Parameters()

@@ -2906,7 +2906,7 @@ func (promiseAvoidNew) Visits() []shimast.Kind {
 }
 func (promiseAvoidNew) Check(ctx *Context, node *shimast.Node) {
   ne := node.AsNewExpression()
-  if ne != nil && identifierText(ne.Expression) == "Promise" {
+  if ne != nil && namesPromise(ne.Expression) {
     ctx.Report(node, "Avoid creating new promises directly.")
   }
 }
@@ -2942,7 +2942,7 @@ func (promiseValidParams) Check(ctx *Context, node *shimast.Node) {
   object, method, ok := promiseCallMethod(call)
   // `then`, `catch` and `finally` name a promise by themselves. A static
   // method does so on `Promise` only: `path.resolve(a, b)` is another API.
-  if !ok || !isPromiseInstanceMethod(method) && identifierText(object) != "Promise" {
+  if !ok || !isPromiseInstanceMethod(method) && !namesPromise(object) {
     return
   }
   count := len(call.Arguments.Nodes)
@@ -2978,7 +2978,7 @@ func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
   if !ok {
     return
   }
-  if identifierText(obj) == "Promise" {
+  if namesPromise(obj) {
     if prop == "prototype" {
       return
     }
@@ -2988,7 +2988,7 @@ func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
     return
   }
   base, baseProp, baseOK := promisePropertyAccessParts(obj)
-  if baseOK && identifierText(base) == "Promise" && baseProp == "prototype" && !isPromiseInstanceMethod(prop) {
+  if baseOK && namesPromise(base) && baseProp == "prototype" && !isPromiseInstanceMethod(prop) {
     ctx.Report(node, "Avoid using non-standard Promise.prototype."+prop+".")
   }
 }
@@ -3002,7 +3002,8 @@ func (promiseNoNative) Visits() []shimast.Kind {
 func (promiseNoNative) Check(ctx *Context, node *shimast.Node) {
   reported := false
   forEachFileNode(ctx, shimast.KindIdentifier, func(name *shimast.Node) {
-    if reported || identifierText(name) != "Promise" || !isValueReference(name) ||
+    // Any declaration, also an ambient one, states that the project brings one.
+    if reported || !namesPromise(name) || !isValueReference(name) ||
       lexicalScopesOf(ctx, name).bindingOf(name) != nil {
       return
     }
@@ -3097,33 +3098,35 @@ func (promiseAlwaysReturn) Check(ctx *Context, node *shimast.Node) {
     return
   }
   if !statementListCompletion(body.Statements()).normal ||
-    holdsProcessExit(body) && blockReturnsOrThrows(body) ||
-    endsPromiseChain(node) && fillsGlobalThis(body) {
+    holdsProcessExit(ctx, body) && blockReturnsOrThrows(ctx, body) ||
+    endsPromiseChain(node) && fillsGlobalThis(ctx, body) {
     return
   }
   ctx.Report(callback, "Each then() callback should return a value or throw.")
 }
 
 // isProcessExit reports whether stmt ends the process.
-func isProcessExit(stmt *shimast.Node) bool {
+func isProcessExit(ctx *Context, stmt *shimast.Node) bool {
   if stmt.Kind != shimast.KindExpressionStatement {
     return false
   }
   call := unwrapReferenceExpression(stmt.AsExpressionStatement().Expression)
-  return call != nil && call.Kind == shimast.KindCallExpression &&
-    (isMatchingPropertyAccess(call.AsCallExpression().Expression, "process", "exit") ||
-      isMatchingPropertyAccess(call.AsCallExpression().Expression, "process", "abort"))
+  if call == nil || call.Kind != shimast.KindCallExpression {
+    return false
+  }
+  object, method, ok := promisePropertyAccessParts(call.Expression())
+  return ok && (method == "exit" || method == "abort") && readsProcess(ctx, object)
 }
 
-func holdsProcessExit(body *shimast.Node) bool {
+func holdsProcessExit(ctx *Context, body *shimast.Node) bool {
   found := false
-  walkFunctionBody(body, func(node *shimast.Node) { found = found || isProcessExit(node) })
+  walkFunctionBody(body, func(node *shimast.Node) { found = found || isProcessExit(ctx, node) })
   return found
 }
 
 // fillsGlobalThis reports whether a statement of body assigns to a member of
 // `globalThis`, which is how a script hands on the result of its last callback.
-func fillsGlobalThis(body *shimast.Node) bool {
+func fillsGlobalThis(ctx *Context, body *shimast.Node) bool {
   for _, stmt := range body.Statements() {
     if stmt.Kind != shimast.KindExpressionStatement {
       continue
@@ -3144,7 +3147,7 @@ func fillsGlobalThis(body *shimast.Node) bool {
       }
       target = unwrapReferenceExpression(member.object)
     }
-    if identifierText(target) == "globalThis" {
+    if isGlobalObject(ctx, target, "globalThis") {
       return true
     }
   }
@@ -3574,9 +3577,16 @@ func (flow *resolverFlow) reach(target *resolverPath, in resolverPath) {
   }
 }
 
+// namesPromise reports whether node is called `Promise`. The rules of this file
+// ask no scope: a library such as Bluebird is imported by that name, makes
+// promises as well, and is what `spec-only` looks for.
+func namesPromise(node *shimast.Node) bool {
+  return identifierText(stripParens(node)) == "Promise"
+}
+
 func promiseExecutor(node *shimast.Node) *shimast.Node {
   ne := node.AsNewExpression()
-  if ne == nil || identifierText(ne.Expression) != "Promise" || ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
+  if ne == nil || !namesPromise(ne.Expression) || ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
     return nil
   }
   executor := stripParens(ne.Arguments.Nodes[0])
@@ -3618,7 +3628,7 @@ func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, boo
   if !ok {
     return nil, "", false
   }
-  if identifierText(object) == "Promise" && !isPromiseStaticMethod(method) {
+  if namesPromise(object) && !isPromiseStaticMethod(method) {
     return nil, "", false
   }
   return object, method, true
@@ -3626,7 +3636,7 @@ func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, boo
 
 func promiseStaticMethod(node *shimast.Node) (string, bool) {
   object, method, ok := promisePropertyAccessParts(node)
-  if !ok || identifierText(object) != "Promise" || !isPromiseStaticMethod(method) {
+  if !ok || !namesPromise(object) || !isPromiseStaticMethod(method) {
     return "", false
   }
   return method, true
@@ -3659,7 +3669,7 @@ func isPromiseExpression(node *shimast.Node) bool {
   if !ok {
     return false
   }
-  if identifierText(object) == "Promise" {
+  if namesPromise(object) {
     // It gives an object that holds a promise.
     return method != "withResolvers"
   }
@@ -3673,7 +3683,7 @@ func promiseResolveRejectCall(node *shimast.Node) (string, bool) {
   }
   call := node.AsCallExpression()
   object, method, ok := promiseCallMethod(call)
-  if !ok || identifierText(object) != "Promise" || (method != "resolve" && method != "reject") {
+  if !ok || !namesPromise(object) || (method != "resolve" && method != "reject") {
     return "", false
   }
   return method, true
@@ -3766,23 +3776,23 @@ func enclosingFunctionThat(node *shimast.Node, holds func(fn *shimast.Node) bool
   return nil
 }
 
-func blockReturnsOrThrows(block *shimast.Node) bool {
+func blockReturnsOrThrows(ctx *Context, block *shimast.Node) bool {
   if block == nil || block.Kind != shimast.KindBlock {
     return false
   }
-  return statementsReturnOrThrow(block.Statements())
+  return statementsReturnOrThrow(ctx, block.Statements())
 }
 
-func statementsReturnOrThrow(statements []*shimast.Node) bool {
+func statementsReturnOrThrow(ctx *Context, statements []*shimast.Node) bool {
   for _, stmt := range statements {
-    if statementReturnsOrThrows(stmt) {
+    if statementReturnsOrThrows(ctx, stmt) {
       return true
     }
   }
   return false
 }
 
-func statementReturnsOrThrows(stmt *shimast.Node) bool {
+func statementReturnsOrThrows(ctx *Context, stmt *shimast.Node) bool {
   if stmt == nil {
     return false
   }
@@ -3790,36 +3800,36 @@ func statementReturnsOrThrows(stmt *shimast.Node) bool {
   case shimast.KindReturnStatement, shimast.KindThrowStatement:
     return true
   case shimast.KindExpressionStatement:
-    return isProcessExit(stmt)
+    return isProcessExit(ctx, stmt)
   case shimast.KindBlock:
-    return statementsReturnOrThrow(stmt.Statements())
+    return statementsReturnOrThrow(ctx, stmt.Statements())
   case shimast.KindIfStatement:
     ifStmt := stmt.AsIfStatement()
     if ifStmt == nil || ifStmt.ThenStatement == nil || ifStmt.ElseStatement == nil {
       return false
     }
-    return statementReturnsOrThrows(ifStmt.ThenStatement) &&
-      statementReturnsOrThrows(ifStmt.ElseStatement)
+    return statementReturnsOrThrows(ctx, ifStmt.ThenStatement) &&
+      statementReturnsOrThrows(ctx, ifStmt.ElseStatement)
   case shimast.KindTryStatement:
-    return tryStatementReturnsOrThrows(stmt)
+    return tryStatementReturnsOrThrows(ctx, stmt)
   case shimast.KindSwitchStatement:
-    return switchStatementReturnsOrThrows(stmt)
+    return switchStatementReturnsOrThrows(ctx, stmt)
   case shimast.KindLabeledStatement:
     labeled := stmt.AsLabeledStatement()
-    return labeled != nil && statementReturnsOrThrows(labeled.Statement)
+    return labeled != nil && statementReturnsOrThrows(ctx, labeled.Statement)
   }
   return false
 }
 
-func tryStatementReturnsOrThrows(stmt *shimast.Node) bool {
+func tryStatementReturnsOrThrows(ctx *Context, stmt *shimast.Node) bool {
   tryStmt := stmt.AsTryStatement()
   if tryStmt == nil {
     return false
   }
-  if tryStmt.FinallyBlock != nil && statementsReturnOrThrow(tryStmt.FinallyBlock.Statements()) {
+  if tryStmt.FinallyBlock != nil && statementsReturnOrThrow(ctx, tryStmt.FinallyBlock.Statements()) {
     return true
   }
-  if tryStmt.TryBlock == nil || !statementsReturnOrThrow(tryStmt.TryBlock.Statements()) {
+  if tryStmt.TryBlock == nil || !statementsReturnOrThrow(ctx, tryStmt.TryBlock.Statements()) {
     return false
   }
   if tryStmt.CatchClause == nil {
@@ -3828,10 +3838,10 @@ func tryStatementReturnsOrThrows(stmt *shimast.Node) bool {
   catchClause := tryStmt.CatchClause.AsCatchClause()
   return catchClause != nil &&
     catchClause.Block != nil &&
-    statementsReturnOrThrow(catchClause.Block.Statements())
+    statementsReturnOrThrow(ctx, catchClause.Block.Statements())
 }
 
-func switchStatementReturnsOrThrows(stmt *shimast.Node) bool {
+func switchStatementReturnsOrThrows(ctx *Context, stmt *shimast.Node) bool {
   switchStmt := stmt.AsSwitchStatement()
   if switchStmt == nil || switchStmt.CaseBlock == nil {
     return false
@@ -3849,20 +3859,20 @@ func switchStatementReturnsOrThrows(stmt *shimast.Node) bool {
     if clauseNode.Kind == shimast.KindDefaultClause {
       hasDefault = true
     }
-    if !switchClauseEntryReturnsOrThrows(clauses[index:]) {
+    if !switchClauseEntryReturnsOrThrows(ctx, clauses[index:]) {
       return false
     }
   }
   return hasDefault
 }
 
-func switchClauseEntryReturnsOrThrows(clauses []*shimast.Node) bool {
+func switchClauseEntryReturnsOrThrows(ctx *Context, clauses []*shimast.Node) bool {
   for _, clauseNode := range clauses {
     clause := clauseNode.CaseOrDefaultClauseData()
     if clause == nil || clause.Statements == nil {
       return false
     }
-    if statementsReturnOrThrow(clause.Statements.Nodes) {
+    if statementsReturnOrThrow(ctx, clause.Statements.Nodes) {
       return true
     }
   }

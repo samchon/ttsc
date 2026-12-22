@@ -265,7 +265,7 @@ func noUnsafeAssignmentCheck(
   }
 
   result := noUnsafeAssignmentCompareTypes(
-    ctx.Checker,
+    ctx,
     senderType,
     receiverType,
     senderNode,
@@ -294,7 +294,7 @@ type noUnsafeAssignmentTypePair struct {
 // lost when sender goes to receiver, or nil. A nil receiver is a place whose type
 // nobody knows.
 func noUnsafeAssignmentCompareTypes(
-  checker *shimchecker.Checker,
+  ctx *Context,
   sender *shimchecker.Type,
   receiver *shimchecker.Type,
   senderNode *shimast.Node,
@@ -324,18 +324,18 @@ func noUnsafeAssignmentCompareTypes(
     sender.Target() != receiver.Target() {
     return nil
   }
-  if noUnsafeAssignmentIsEmptyMapConstructor(senderNode) {
+  if noUnsafeAssignmentIsEmptyMapConstructor(ctx, senderNode) {
     return nil
   }
 
-  senderArguments := checker.GetTypeArguments(sender)
-  receiverArguments := checker.GetTypeArguments(receiver)
+  senderArguments := ctx.Checker.GetTypeArguments(sender)
+  receiverArguments := ctx.Checker.GetTypeArguments(receiver)
   for index, senderArgument := range senderArguments {
     if index >= len(receiverArguments) {
       return nil
     }
     if noUnsafeAssignmentCompareTypes(
-      checker,
+      ctx,
       senderArgument,
       receiverArguments[index],
       senderNode,
@@ -356,13 +356,13 @@ func noUnsafeAssignmentIsUnknown(value *shimchecker.Type) bool {
   return value.Flags()&shimchecker.TypeFlagsUnknown != 0
 }
 
-func noUnsafeAssignmentIsEmptyMapConstructor(node *shimast.Node) bool {
+func noUnsafeAssignmentIsEmptyMapConstructor(ctx *Context, node *shimast.Node) bool {
   node = stripParens(node)
   if node == nil || node.Kind != shimast.KindNewExpression {
     return false
   }
-  return identifierText(node.Expression()) == "Map" &&
-    node.TypeArgumentList() == nil && len(node.Arguments()) == 0
+  return node.TypeArgumentList() == nil && len(node.Arguments()) == 0 &&
+    readsGlobal(ctx, node.Expression(), "Map") != ""
 }
 
 func noUnsafeAssignmentIsAnyArray(checker *shimchecker.Checker, value *shimchecker.Type) bool {

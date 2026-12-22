@@ -686,11 +686,11 @@ func (noImplicitCoercion) Check(ctx *Context, node *shimast.Node) {
     left := stripParens(bin.Left)
     right := stripParens(bin.Right)
     // Joining an empty string to another string converts nothing.
-    if isEmptyStringLiteral(left) && right != nil && !isStringExpression(right) {
+    if isEmptyStringLiteral(left) && right != nil && !isStringExpression(ctx, right) {
       ctx.Report(node, "Prefer `String(x)` over `\"\" + x` for explicit string coercion.")
       return
     }
-    if isEmptyStringLiteral(right) && left != nil && !isStringExpression(left) {
+    if isEmptyStringLiteral(right) && left != nil && !isStringExpression(ctx, left) {
       ctx.Report(node, "Prefer `String(x)` over `x + \"\"` for explicit string coercion.")
     }
   }
@@ -698,12 +698,12 @@ func (noImplicitCoercion) Check(ctx *Context, node *shimast.Node) {
 
 // isStringExpression reports whether the syntax alone shows a string: a string
 // or template literal, or a `String(…)` call.
-func isStringExpression(node *shimast.Node) bool {
+func isStringExpression(ctx *Context, node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindTemplateExpression:
     return true
   case shimast.KindCallExpression:
-    return identifierText(node.AsCallExpression().Expression) == "String"
+    return readsGlobal(ctx, node.Expression(), "String") != ""
   }
   return isStringLikeLiteral(node)
 }

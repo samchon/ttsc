@@ -854,8 +854,7 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
     }
   }
   for _, node := range s.newExprs {
-    expr := node.AsNewExpression()
-    if expr != nil && identifierText(stripParens(expr.Expression)) == "Proxy" {
+    if readsGlobal(ctx, node.Expression(), "Proxy") != "" {
       ctx.Report(node, "Proxy is incompatible with proxy-free Solid targets.")
     }
   }
@@ -864,7 +863,7 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
     if call == nil {
       continue
     }
-    if isMatchingPropertyAccess(call.Expression, "Proxy", "revocable") || s.callName(call) == "mergeProps" {
+    if readsGlobalMember(ctx, call.Expression, "Proxy", "revocable") || s.callName(call) == "mergeProps" {
       ctx.Report(node, "Avoid Proxy-based Solid APIs.")
     }
   }

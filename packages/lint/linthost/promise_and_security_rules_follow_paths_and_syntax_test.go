@@ -103,6 +103,7 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/always-return", "p.then(() => { if (a) { process.exit(); } }); p.then(() => { process.on('a', b); }); p.then(() => { a(() => { process.exit(); }); });", []string{"() => { if (a) { process.exit(); } }", "() => { process.on('a', b); }", "() => { a(() => { process.exit(); }); }"}},
     {"promise/always-return", "p.then((x) => { globalThis.a = x; }); void p.then((x) => { globalThis['a'].b = x; }).catch(c); (p.then((x) => { globalThis.a = x; }), c);", nil},
     {"promise/always-return", "q = p.then((x) => { globalThis.a = x; }); p.then((x) => { globalThis.b = x; }).then(d); p.then((x) => { a = x; });", []string{"(x) => { globalThis.a = x; }", "(x) => { globalThis.b = x; }", "(x) => { a = x; }"}},
+    {"promise/always-return", "import process from 'node:process'; p.then(() => { process.exit(); }); function f(process, globalThis) { p.then(() => { process.exit(); }); p.then((x) => { globalThis.a = x; }); }", []string{"() => { process.exit(); }", "(x) => { globalThis.a = x; }"}},
 
     {"promise/no-return-in-finally", "p.finally(() => { if (a) return; b(); }); p.finally(() => { q(() => { return 1; }); }); p.then(() => { return 1; });", nil},
     {"promise/no-return-in-finally", "p.finally(() => { if (a) return 1; return 2; });", []string{"return 1;", "return 2;"}},

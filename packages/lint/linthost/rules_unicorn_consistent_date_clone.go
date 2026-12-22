@@ -24,7 +24,7 @@ func (unicornConsistentDateClone) Visits() []shimast.Kind {
 }
 func (unicornConsistentDateClone) Check(ctx *Context, node *shimast.Node) {
   ne := node.AsNewExpression()
-  if ne == nil || identifierText(ne.Expression) != "Date" {
+  if ne == nil || readsGlobal(ctx, ne.Expression, "Date") == "" {
     return
   }
   if ne.Arguments == nil || len(ne.Arguments.Nodes) != 1 {

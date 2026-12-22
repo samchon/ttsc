@@ -577,7 +577,7 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   }
   // Every function type extends `Function` anyway.
   if bases := interfaceBases(node); len(bases) > 1 ||
-    len(bases) == 1 && identifierText(referencedTypeName(bases[0])) != "Function" {
+    len(bases) == 1 && (identifierText(referencedTypeName(bases[0])) != "Function" || scopeShadowsGlobalType(node, "Function")) {
     return
   }
   if mergesWithType(node) {
