@@ -91,7 +91,8 @@ export interface ITtscLintJestRules {
   "jest/no-duplicate-hooks"?: TtscLintRuleSetting;
 
   /**
-   * Reject `export` declarations in Jest test files.
+   * Reject `export` declarations and assignments to `module.exports` or a
+   * member of `exports` in files that declare a Jest test.
    *
    * Keep reusable helpers in separate modules so importing a helper does not
    * also load the test declarations in this file. This is an organization
@@ -124,7 +125,8 @@ export interface ITtscLintJestRules {
 
   /**
    * Reject duplicate test or `describe` titles at the same suite level — the
-   * runner cannot distinguish two tests with the same name in error output.
+   * runner cannot distinguish two tests with the same name in error output. The
+   * titles of `.each` tables are ignored, since a row completes them.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-identical-title.md
    */
@@ -153,10 +155,10 @@ export interface ITtscLintJestRules {
   "jest/no-test-prefixes"?: TtscLintRuleSetting;
 
   /**
-   * Reject explicit return statements in recognized Jest test bodies, including
-   * bare returns and returned Promises; the native check does not infer types.
+   * Reject `return` statements with a value in the callback of a Jest test. The
+   * rule reads no types, so it reports a returned Promise too: use `await`.
    *
-   * This is a source policy rather than observation of runner completion.
+   * Jest ignores a returned value that is no Promise.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-test-return-statement.md
    */

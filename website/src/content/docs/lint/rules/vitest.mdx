@@ -22,7 +22,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`vitest/no-focused-tests`](#rule-vitest-no-focused-tests): Reject `test.only`, `it.only`, and `describe.only`.
 - [`vitest/no-identical-title`](#rule-vitest-no-identical-title): Reject duplicate Vitest test or `describe` titles within the same suite scope.
 - [`vitest/no-standalone-expect`](#rule-vitest-no-standalone-expect): Reject `expect(...)` calls outside Vitest tests and hooks.
-- [`vitest/no-test-return-statement`](#rule-vitest-no-test-return-statement): Reject `return` statements that return non-Promise values from a Vitest test callback.
+- [`vitest/no-test-return-statement`](#rule-vitest-no-test-return-statement): Reject `return` statements with a value in the callback of a Vitest test.
 - [`vitest/prefer-to-have-length`](#rule-vitest-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`vitest/valid-describe-callback`](#rule-vitest-valid-describe-callback): Validate the shape of Vitest `describe` callbacks.
 - [`vitest/valid-expect`](#rule-vitest-valid-expect): Validate `expect(...)` arity and matcher chaining.
@@ -155,7 +155,7 @@ test.only("focused", () => {
 
 Reject duplicate Vitest test or `describe` titles within the same suite scope.
 
-The runner cannot disambiguate two siblings with identical names in its error output or filter flags.
+The runner cannot disambiguate two siblings with identical names in its error output or filter flags. The titles of `.each` and `.for` tables are ignored, since a row completes them.
 
 Example:
 
@@ -187,9 +187,9 @@ expect(value).toBe(1);
 
 ### `vitest/no-test-return-statement`
 
-Reject `return` statements that return non-Promise values from a Vitest test callback.
+Reject `return` statements with a value in the callback of a Vitest test.
 
-The runner ignores the value and following code is dead, which usually masks a missing `await` or stray early-exit.
+Vitest ignores a returned value that is no Promise. The rule reads no types, so it reports a returned Promise too: use `await`. A bare `return;` is not reported.
 
 Example:
 

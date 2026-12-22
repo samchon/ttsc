@@ -27,7 +27,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`jest/no-identical-title`](#rule-jest-no-identical-title): Reject duplicate test or `describe` titles at the same suite level.
 - [`jest/no-standalone-expect`](#rule-jest-no-standalone-expect): Reject `expect(...)` calls outside the body of a Jest test or lifecycle hook.
 - [`jest/no-test-prefixes`](#rule-jest-no-test-prefixes): Reject `xit`, `fit`, `xdescribe`, `fdescribe`, and the rest of the single-letter Jest test prefix aliases.
-- [`jest/no-test-return-statement`](#rule-jest-no-test-return-statement): Reject non-Promise `return` statements from Jest test bodies.
+- [`jest/no-test-return-statement`](#rule-jest-no-test-return-statement): Reject `return` statements with a value in the callback of a Jest test.
 - [`jest/prefer-to-have-length`](#rule-jest-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` directly with `toBe`.
 - [`jest/require-to-throw-message`](#rule-jest-require-to-throw-message): Require a message argument on `expect(...).toThrow(...)`.
 - [`jest/valid-describe-callback`](#rule-jest-valid-describe-callback): Validate the shape of Jest `describe` callbacks.
@@ -195,9 +195,9 @@ describe("suite", () => {
 
 ### `jest/no-export`
 
-Reject `export` declarations in Jest test files.
+Reject `export` declarations and assignments to `module.exports` or a member of `exports` in files that declare a Jest test.
 
-Tests are leaf consumers and should not expose helpers; the runner silently skips test files with any export, so a stray `export` can make a whole file disappear from the suite.
+Whoever imports a helper from a test file also runs the tests in it. Keep the helper in a module without tests, where the rule reports nothing.
 
 Example:
 
@@ -206,6 +206,10 @@ import { expect, test } from "@jest/globals";
 
 // reports: jest/no-export (error)
 export const helper = 1;
+
+test("uses helper", () => {
+  expect(helper).toBe(1);
+});
 ```
 
 <a id="rule-jest-no-focused-tests"></a>
@@ -262,6 +266,8 @@ beforeAll(() => {});
 ### `jest/no-identical-title`
 
 Reject duplicate test or `describe` titles at the same suite level, the runner cannot distinguish two tests with the same name in error output.
+
+The titles of `.each` tables are ignored, since a row completes them.
 
 Example:
 
@@ -320,9 +326,9 @@ fit("focuses", () => {
 
 ### `jest/no-test-return-statement`
 
-Reject non-Promise `return` statements from Jest test bodies.
+Reject `return` statements with a value in the callback of a Jest test.
 
-Jest only awaits returned thenables, so a plain `return` value is dropped and following code becomes dead, usually a symptom of a missing `await` or an accidental early exit.
+Jest ignores a returned value that is no Promise. The rule reads no types, so it reports a returned Promise too: use `await`. A bare `return;` is not reported.
 
 Example:
 

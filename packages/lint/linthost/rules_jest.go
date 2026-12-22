@@ -97,29 +97,10 @@ func jestCallbackArg(call *shimast.CallExpression) *shimast.Node {
   return nil
 }
 
-func jestTitleArg(call *shimast.CallExpression) *shimast.Node {
-  if call == nil || call.Arguments == nil {
-    return nil
-  }
-  for _, arg := range call.Arguments.Nodes {
-    arg = stripParens(arg)
-    if arg == nil {
-      continue
-    }
-    switch arg.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      return arg
-    }
-  }
-  return nil
-}
-
-func jestTitleText(call *shimast.CallExpression) (string, bool) {
-  title := jestTitleArg(call)
-  if title == nil {
-    return "", false
-  }
-  return stringLiteralText(title), true
+// jestTitleText returns the title of a test or suite, or "" when the source does
+// not tell it.
+func jestTitleText(call *shimast.CallExpression) string {
+  return stringLiteralText(jestCallArgument(call, 0))
 }
 
 func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
@@ -291,8 +272,35 @@ func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
   })
 }
 
+// isCommonJSExport reports whether an assignment sets `module.exports` or a
+// member of the exports. A variable of the file can have either name.
+func isCommonJSExport(ctx *Context, assignment *shimast.BinaryExpression) bool {
+  if assignment.OperatorToken == nil || assignment.OperatorToken.Kind != shimast.KindEqualsToken {
+    return false
+  }
+  target := stripParens(assignment.Left)
+  for target != nil && target.Kind == shimast.KindPropertyAccessExpression {
+    object := stripParens(target.Expression())
+    if identifierText(object) == "exports" ||
+      identifierText(object) == "module" && identifierText(target.Name()) == "exports" {
+      return lexicalScopesOf(ctx, object).bindingOf(object) == nil
+    }
+    target = object
+  }
+  return false
+}
+
 func runJestNoExport(ctx *Context, root *shimast.Node) {
+  declaresTest := false
+  forEachJestCall(ctx, isJestTestCall, func(*shimast.Node, *shimast.CallExpression, []string) {
+    declaresTest = true
+  })
+  if !declaresTest {
+    // A module without a test is a helper that tests import.
+    return
+  }
   forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindBinaryExpression,
     shimast.KindExportDeclaration,
     shimast.KindExportAssignment,
     shimast.KindVariableStatement,
@@ -303,6 +311,10 @@ func runJestNoExport(ctx *Context, root *shimast.Node) {
     shimast.KindEnumDeclaration,
   }, func(node *shimast.Node) {
     switch node.Kind {
+    case shimast.KindBinaryExpression:
+      if isCommonJSExport(ctx, node.AsBinaryExpression()) {
+        ctx.Report(node, "Unexpected export from Jest test file.")
+      }
     case shimast.KindExportDeclaration, shimast.KindExportAssignment:
       ctx.Report(node, "Unexpected export from Jest test file.")
     default:
@@ -316,8 +328,9 @@ func runJestNoExport(ctx *Context, root *shimast.Node) {
 func runJestNoIdenticalTitle(ctx *Context, root *shimast.Node) {
   seen := map[string]*shimast.Node{}
   forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    title, ok := jestTitleText(call)
-    if !ok || title == "" {
+    title := jestTitleText(call)
+    if title == "" || jestChainHas(chain, "each") {
+      // The row of a table completes the title.
       return
     }
     group := "test"
@@ -392,8 +405,7 @@ func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
 
 func runJestValidTitle(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    title, ok := jestTitleText(call)
-    if !ok || strings.TrimSpace(title) == "" {
+    if strings.TrimSpace(jestTitleText(call)) == "" {
       ctx.Report(node, "Jest test title must be a non-empty string.")
     }
   })
@@ -425,7 +437,7 @@ func runJestNoTestReturnStatement(ctx *Context, root *shimast.Node) {
       return
     }
     walkJestBody(callback.Body(), func(child *shimast.Node) {
-      if child.Kind == shimast.KindReturnStatement {
+      if child.Kind == shimast.KindReturnStatement && child.AsReturnStatement().Expression != nil {
         ctx.Report(child, "Unexpected return statement in Jest test.")
       }
     })

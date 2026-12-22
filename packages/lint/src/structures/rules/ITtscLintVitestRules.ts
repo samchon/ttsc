@@ -83,7 +83,8 @@ export interface ITtscLintVitestRules {
    * scope.
    *
    * The runner cannot disambiguate two siblings with identical names in its
-   * error output or filter flags.
+   * error output or filter flags. The titles of `.each` and `.for` tables are
+   * ignored, since a row completes them.
    *
    * @reference https://github.com/vitest-dev/eslint-plugin-vitest/blob/main/docs/rules/no-identical-title.md
    */
@@ -100,11 +101,11 @@ export interface ITtscLintVitestRules {
   "vitest/no-standalone-expect"?: TtscLintRuleSetting;
 
   /**
-   * Reject explicit return statements in recognized Vitest test callbacks,
-   * including bare returns and returned Promises; return types are not
-   * inferred.
+   * Reject `return` statements with a value in the callback of a Vitest test.
+   * The rule reads no types, so it reports a returned Promise too: use
+   * `await`.
    *
-   * The rule is an AST source policy and does not execute runner completion.
+   * Vitest ignores a returned value that is no Promise.
    *
    * @reference https://github.com/vitest-dev/eslint-plugin-vitest/blob/main/docs/rules/no-test-return-statement.md
    */

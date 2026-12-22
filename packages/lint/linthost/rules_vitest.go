@@ -146,7 +146,7 @@ func (vitestNoTestReturnStatement) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindReturnStatement}
 }
 func (vitestNoTestReturnStatement) Check(ctx *Context, node *shimast.Node) {
-  if vitestIsInsideTestFunction(node) {
+  if node.AsReturnStatement().Expression != nil && vitestIsInsideTestFunction(node) {
     ctx.Report(node, "Do not return from Vitest tests.")
   }
 }
@@ -495,7 +495,8 @@ func vitestCheckDuplicateTitlesInScope(ctx *Context, node *shimast.Node, seen ma
     if call != nil && !vitestIsNestedCalleeCallNode(node) && vitestIsAnyTestLikeCall(call) {
       titleNode := vitestTitleArg(call)
       title := vitestStaticTitle(titleNode)
-      if title != "" {
+      // The row of a table completes the title.
+      if info := vitestCallInfoOf(call); title != "" && !info.has("each") && !info.has("for") {
         key := vitestTitleKind(call) + "\x00" + title
         if seen[key] != nil {
           ctx.Report(titleNode, "Duplicate Vitest title '"+title+"'.")
