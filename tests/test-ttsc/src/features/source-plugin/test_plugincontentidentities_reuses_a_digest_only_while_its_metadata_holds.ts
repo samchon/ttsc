@@ -304,6 +304,18 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
       },
     );
     assert.deepEqual(considered, [TestProject.physicalPath(os.tmpdir()), root]);
+    // A Windows profile can lie on another drive than TEMP (#2802).
+    for (const [platform, expected] of [
+      ["linux", [os.tmpdir()]],
+      [
+        "win32",
+        [os.tmpdir(), path.join(os.homedir(), "AppData", "Local", "Temp")],
+      ],
+    ] as const)
+      assert.deepEqual(
+        systemTempOutsideProject.environmentTemporaries(platform),
+        expected,
+      );
   });
   verify("a reference comes from one private directory", () => {
     const temporary = systemTempOutsideProject(root);

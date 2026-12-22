@@ -144,9 +144,13 @@ export namespace systemTempOutsideProject {
    * Windows the profile's. The other candidates, POSIX `/tmp` and the profile
    * of the account database, ignore a redirected environment. They are for an
    * owner that must have a directory, not for one that could do without.
+   *
+   * @param platform The system whose places are named; the host by default.
    */
-  export function environmentTemporaries(): string[] {
-    return process.platform === "win32"
+  export function environmentTemporaries(
+    platform: NodeJS.Platform = process.platform,
+  ): string[] {
+    return platform === "win32"
       ? [os.tmpdir(), path.join(os.homedir(), "AppData", "Local", "Temp")]
       : [os.tmpdir()];
   }
