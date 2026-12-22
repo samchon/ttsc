@@ -76,7 +76,7 @@ export function inlineServedSourceMap(
     inlineCache.set(emittedPath, cached);
     return cached.rewritten;
   }
-  const rewritten = rewrite(source, sourcePath, match, map);
+  const rewritten = rewrite(source, sourcePath, match, map, compilerEmitted);
   inlineCache.delete(emittedPath);
   inlineCache.set(emittedPath, {
     source,
@@ -142,6 +142,7 @@ function rewrite(
   sourceFile: string | undefined,
   match: RegExpExecArray | null,
   map: ReturnType<typeof readSourceMap>,
+  compilerEmitted: boolean,
 ): string {
   if (match === null) {
     return source;
@@ -159,11 +160,34 @@ function rewrite(
       ? source
       : source.slice(0, match.index).replace(/\r?\n$/, "");
   }
-  const inlined = inlineComment(map.json, path.dirname(map.anchor), sourceFile);
-  if (inlined === null) {
+  const anchored =
+    (compilerEmitted && sourceFile !== undefined
+      ? anchorCompilerMap(map.json, sourceFile)
+      : null) ?? anchorMap(map.json, path.dirname(map.anchor), sourceFile);
+  if (anchored === null) {
     return source;
   }
-  return source.slice(0, match.index) + inlined;
+  return `${source.slice(0, match.index)}//# sourceMappingURL=data:application/json;charset=utf-8;base64,${Buffer.from(anchored, "utf8").toString("base64")}`;
+}
+
+/**
+ * The head of a map TypeScript-Go writes for one source. The names and mappings
+ * after it do not depend on where the source lies.
+ */
+const COMPILER_MAP_HEAD =
+  /^(\{"version":3,"file":"(?:[^"\\]|\\.)*",)(?:"sourceRoot":"(?:[^"\\]|\\.)*",)?"sources":\["(?:[^"\\]|\\.)*"\](?=,"names":)/;
+
+/**
+ * Anchor the map of a runtime emit at its head, or `null` for another form.
+ *
+ * Every served module pays this in every process, and parsing the whole map
+ * cost more the longer its mappings were (samchon/ttsc#2520).
+ */
+function anchorCompilerMap(json: string, sourceFile: string): string | null {
+  const head = COMPILER_MAP_HEAD.exec(json);
+  return head === null
+    ? null
+    : `${head[1]!}"sources":[${JSON.stringify(pathToFileURL(sourceFile).href)}]${json.slice(head[0].length)}`;
 }
 
 /** Read map JSON and retain the path that owns its relative source entries. */
@@ -208,8 +232,8 @@ function decodeDataUri(url: string): string | null {
   }
 }
 
-/** Parse the map, absolutize its `sources`, and re-encode it as a `data:` URI. */
-function inlineComment(
+/** Parse the map and absolutize its `sources`. */
+function anchorMap(
   json: string,
   mapDir: string,
   sourceFile: string | undefined,
@@ -234,8 +258,7 @@ function inlineComment(
     // original metadata rather than silently become a native path.
     return null;
   }
-  const encoded = Buffer.from(JSON.stringify(map), "utf8").toString("base64");
-  return `//# sourceMappingURL=data:application/json;charset=utf-8;base64,${encoded}`;
+  return JSON.stringify(map);
 }
 
 /**
