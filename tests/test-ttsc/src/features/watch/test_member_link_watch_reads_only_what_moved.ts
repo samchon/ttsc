@@ -27,7 +27,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 6. Install other packages where the topology hears nothing: a package, its
  *    return after a removal, a scope, a package of it and one installed while
  *    the build ran are told once each. A removal, a cache and a repeated event
- *    tell nothing (samchon/ttsc#2542).
+ *    tell nothing (samchon/ttsc#2542). The nearer package that stood before is
+ *    given to be heard, once (samchon/ttsc#2578).
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real directories and links; the listing is counted at its own parameter.
  * @evidence contracts/testing.md#independent-expectations Node's resolution fixes which directories can supply the package; the counts follow from which directories moved.
@@ -77,12 +78,14 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     const errors: unknown[] = [];
     const listed: string[] = [];
     const moved: string[][] = [];
+    const stood: string[][] = [];
     const watch = new MemberLinkWatch(
       {
         hears: () => () => heard,
         onArrived: (location) => arrived.push(location),
         onError: (error) => errors.push(error),
         onMoved: (links) => moved.push([...links]),
+        onStanding: (directories) => stood.push([...directories]),
         openDirectoryWatch: backend.open,
       },
       ((location: string, options: { withFileTypes: true }) => {
@@ -100,6 +103,7 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
         await turn();
         return moved.splice(0);
       },
+      stood,
       watch,
       watches: backend.watches,
     };
@@ -224,6 +228,11 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     create(path.join(scoped, "index.d.ts"));
     await tells([scoped], scope, "scoped", "a package of the scope");
     assert.deepEqual(await installs.moves(), []);
+    assert.deepEqual(
+      installs.stood,
+      [[path.join(nearer, "dep")]],
+      "the empty nearer package is given once",
+    );
   } finally {
     installs.watch.close();
   }

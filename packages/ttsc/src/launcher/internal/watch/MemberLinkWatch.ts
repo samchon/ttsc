@@ -35,6 +35,10 @@ import type { watchDirectory } from "./watchDirectory";
  * itself: the topology decides it as every created directory and hears what is
  * written inside (samchon/ttsc#2515).
  *
+ * One that stood there from the start without supplying anything, as a package
+ * that is not built yet, is heard inside for the same reason
+ * (samchon/ttsc#2578).
+ *
  * Any other package can be one an installed declaration looked for in vain,
  * which `skipLibCheck` tells nobody. So whatever appears in a directory of
  * packages the topology does not hear is handed over to it as well
@@ -106,6 +110,9 @@ export class MemberLinkWatch {
                 path: path.join(place.path, name),
                 target: "",
               });
+            // Any package in it may be one an installed declaration misses.
+            if (!topology.hears()(place.path))
+              next.push({ entries: true, path: place.path, target: "" });
             continue;
           }
           const target = stateOf(place);
@@ -242,6 +249,7 @@ export class MemberLinkWatch {
         target: "",
       })),
     ]);
+    const arrived = new Set<string>();
     if (since !== undefined) {
       const raced = (location: string): boolean =>
         !heard.has(location) &&
@@ -256,8 +264,10 @@ export class MemberLinkWatch {
         this.topology.onMoved([]);
       const entries = new Set(fresh.flatMap(({ entries }) => [...entries]));
       for (const { path: place, target } of nearer)
-        if (target !== "" && entries.has(place) && raced(place))
+        if (target !== "" && entries.has(place) && raced(place)) {
           this.topology.onArrived(place);
+          arrived.add(place);
+        }
       // A package installed while the build ran, which it may have looked for.
       const told = new Set([
         ...links.keys(),
@@ -273,6 +283,14 @@ export class MemberLinkWatch {
         )
           this.topology.onArrived(entry);
     }
+    // One waited for before is told when it moves.
+    for (const { path: place, target } of nearer)
+      if (
+        target !== "" &&
+        heard.get(place)?.nearer !== true &&
+        !arrived.has(place)
+      )
+        this.stand(place, since);
     this.places.settle();
   }
 
@@ -339,10 +357,60 @@ export class MemberLinkWatch {
   }
 
   /**
+   * Have a nearer package heard that stands already and supplies no member, as
+   * one that is not built yet. What changed in it since the build began, or
+   * before its watches opened, was announced to nothing, so it is then told as
+   * an arrival. Files appear, leave and are renamed in the time of their
+   * directory, and only a manifest decides by its content.
+   */
+  private stand(location: string, since: number = Date.now()): void {
+    const directories: string[] = [];
+    const pending = [location];
+    for (
+      let directory = pending.pop();
+      directory !== undefined;
+      directory = pending.pop()
+    ) {
+      let entries: fs.Dirent[];
+      try {
+        entries = this.readDirectory(directory, { withFileTypes: true });
+      } catch {
+        // One that is a file, vanished or cannot be read holds nothing.
+        continue;
+      }
+      directories.push(directory);
+      for (const entry of entries)
+        // Its own packages supply nothing while it supplies nothing itself.
+        if (
+          entry.isDirectory() &&
+          !entry.name.startsWith(".") &&
+          entry.name !== "node_modules"
+        )
+          pending.push(path.join(directory, entry.name));
+    }
+    this.topology.onStanding(directories);
+    const moved = (place: string): boolean => {
+      const changedAt = WatchFileSnapshot.changedAt(
+        WatchFileSnapshot.stat(place),
+      );
+      return changedAt !== undefined && !changedBeforeRead(changedAt, since);
+    };
+    if (
+      directories.some(
+        (directory) =>
+          moved(directory) || moved(path.join(directory, "package.json")),
+      )
+    )
+      this.topology.onArrived(location);
+  }
+
+  /**
    * Where a package of a member can stand nearer to a source than the
    * `node_modules` that supplies it, and whether one stands there that holds no
    * member. Only directories below such a `node_modules` count, and of an
-   * installed package only its own folder.
+   * installed package only its own folder. A `node_modules` none stands at yet
+   * is waited for above it too: an installed declaration may miss a package
+   * that would appear there.
    */
   private nearerPlaces(directories: ReadonlySet<string>): Link[] {
     const places: Link[] = [];
@@ -360,12 +428,13 @@ export class MemberLinkWatch {
       return answer;
     };
     for (const directory of directories) {
-      if (!receivesPackages(directory) || !supplied(directory)) continue;
+      if (!receivesPackages(directory)) continue;
       const holder = path.join(directory, "node_modules");
       if (!this.holders.has(holder)) {
         places.push({ nearer: true, path: holder, target: "" });
         continue;
       }
+      if (!supplied(directory)) continue;
       for (const name of this.names) {
         const place = path.join(holder, name);
         // A member's own directory tells when it goes.
@@ -426,6 +495,8 @@ type Owner = {
    * that led to no member then may have moved.
    */
   onMoved: (links: readonly string[]) => void;
+  /** Directories of a package to hear, which stood when the build read. */
+  onStanding: (directories: readonly string[]) => void;
   openDirectoryWatch: typeof watchDirectory;
 };
 

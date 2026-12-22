@@ -35,6 +35,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 5. While a build runs, create one package whole and the other empty in a nearer
  *    `node_modules` that exists already: the build's report starts one more.
  * 6. Write the declarations of the empty one: one build starts.
+ * 7. Start again over both packages standing without declarations. One gets them in
+ *    a folder deep inside while the first build runs, the other afterwards: each
+ *    starts a build (samchon/ttsc#2578).
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Node's resolution order, written out over the same tree, fixes which copy each source receives.
@@ -225,6 +228,11 @@ async function wait(
       nested,
       "a package no member belongs to, inside a package",
     );
+    assert.equal(
+      watch.asked.includes(path.join(nested, "other", "index.d.ts")),
+      host !== "none",
+      named("the host is asked about a package of a new node_modules"),
+    );
     create(nested, "@scope", "scoped", "index.d.ts");
     await expect(
       true,
@@ -263,5 +271,37 @@ async function wait(
     );
   } finally {
     building.topology.close();
+  }
+
+  // 7.
+  const unbuilt = ["dep", path.join("@scope", "scoped")].map((name) =>
+    path.join(nearer, name),
+  );
+  for (const directory of unbuilt) {
+    fs.rmSync(directory, { recursive: true });
+    create(directory, "package.json");
+    fs.mkdirSync(path.join(directory, "dist"));
+  }
+  await waitPastFileTimeSlack(base);
+  const standing = open();
+  try {
+    standing.topology.refresh(false, undefined, "reportFollows");
+    assert.equal(await standing.builds(), false);
+    const read = list();
+    const startedAt = Date.now();
+    create(unbuilt[1]!, "dist", "index.d.ts");
+    standing.topology.refresh(true, read, undefined, startedAt, startedAt);
+    assert.equal(
+      await standing.builds(),
+      true,
+      named("declarations deep in a standing package during the build"),
+    );
+    assert.equal(
+      await standing.event(create(unbuilt[0]!, "dist", "index.d.ts")),
+      true,
+      named("declarations of a package that stood before the watch"),
+    );
+  } finally {
+    standing.topology.close();
   }
 }

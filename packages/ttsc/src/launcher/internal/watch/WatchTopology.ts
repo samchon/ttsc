@@ -510,6 +510,7 @@ export class WatchTopology {
         for (const link of links) this.links.doubt(link);
         this.renewReplacedDirectories(links);
       },
+      onStanding: (directories) => this.watchBelow(directories),
       openDirectoryWatch: this.openDirectoryWatch,
     });
     this.pendingRoots = new PlaceWatch({
@@ -3242,9 +3243,12 @@ export class WatchTopology {
    * @returns Whether a watch was asked for.
    */
   private watchArrivals(arrivals: readonly CreatedDirectory[]): boolean {
-    const directories = this.unheardDirectories(
-      arrivals.flatMap((arrival) => arrival.directories),
-    );
+    return this.watchBelow(arrivals.flatMap((arrival) => arrival.directories));
+  }
+
+  /** Watch those of the given directories nothing hears yet. */
+  private watchBelow(named: readonly string[]): boolean {
+    const directories = this.unheardDirectories(named);
     if (directories.length === 0) return false;
     const identities = this.projectInputIdentities();
     let added = false;
