@@ -72,6 +72,10 @@ func TestResponseFileReadsRemainCompilerGraphInputs(t *testing.T) {
         t.Fatalf("missing effective extension %s: %#v", extension, suffixes)
       }
     }
+    // A declaration suffix ends in one of these, so it adds no possible root.
+    if len(suffixes) != 9 {
+      t.Fatalf("redundant or unknown extensions: %#v", suffixes)
+    }
     errors := driver.CountErrors(program.Diagnostics())
     if (strict == "--strict" && errors == 0) || (strict != "--strict" && errors != 0) {
       t.Fatalf("strictness %s: %#v", strict, program.Diagnostics())

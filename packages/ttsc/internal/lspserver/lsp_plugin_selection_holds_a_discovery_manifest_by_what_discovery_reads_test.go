@@ -24,7 +24,8 @@ import (
 //     the discovery members, and a leading UTF-8 byte order mark, keep it.
 //  2. Edit `dependencies`, add `devDependencies`, duplicate `exports`, add a
 //     `Main` member, break the JSON, append a second value and write invalid
-//     UTF-8: each ends the selection; restoring the bytes makes it current.
+//     UTF-8: each ends the selection, also when only a folder above it is
+//     reported; restoring the bytes makes it current.
 //  3. Edit the descriptor that is not a discovery manifest outside any member,
 //     and construct from a manifest whose bytes moved after the launcher's
 //     digest: each keeps its whole digest, so the edit ends the selection.
@@ -116,6 +117,19 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     write(manifest, edit.text)
     if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), manifest) {
       t.Fatalf("an edit of %s ends the selection", edit.name)
+    }
+  }
+  // A client may report a whole tree as one change, and one elsewhere says
+  // nothing about the manifest.
+  for location, ends := range map[string]bool{
+    root:                                 true,
+    filepath.Dir(root):                   true,
+    root + "-other":                      false,
+    filepath.Join(root, "lib", "a.json"): false,
+    filepath.Join(root+"-other", "a"):    false,
+  } {
+    if inputs.matchesChange(newProjectInputProbes(), location) != ends {
+      t.Fatalf("a change at %s ends the selection: want %v", location, ends)
     }
   }
   write(manifest, original)

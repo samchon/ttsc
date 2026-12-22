@@ -24,7 +24,8 @@ import (
 //  2. Require every written output with its sorted owners, and none where an
 //     owner is unproven, unknown or unobserved.
 //  3. Publish the record: a relative path and an absent record are refused, and
-//     an older record that has a second name keeps its text under it.
+//     an older record that has a second name keeps its text under it. One that
+//     cannot be published fails and leaves nothing behind.
 //
 // @evidence contracts/testing.md#behavioral-verification The production recorder wraps an authored writer over a real Program, and its record is published to disk and read back.
 // @evidence contracts/testing.md#independent-expectations The project's rootDir and outDir decide each output's sources; the test itself fails, skips or unproves the others.
@@ -123,5 +124,17 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
   }
   if want := map[string]string{"kept.json": "old", "record.json": `{"/out.js":["/in.ts"],"/unknown.js":[]}`}; !maps.Equal(contents, want) {
     t.Errorf("the folder holds %q, want %q", contents, want)
+  }
+
+  // A folder at the record's place cannot be replaced by it.
+  taken := t.TempDir()
+  if err := os.MkdirAll(filepath.Join(taken, "record.json", "inner"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  if err := WriteEmitProvenanceJSON(filepath.Join(taken, "record.json"), want); err == nil {
+    t.Error("a record that was not published was reported as written")
+  }
+  if left, err := os.ReadDir(taken); err != nil || len(left) != 1 {
+    t.Errorf("an unpublished record left %v, %v", left, err)
   }
 }

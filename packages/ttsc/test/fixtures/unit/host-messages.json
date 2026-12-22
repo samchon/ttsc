@@ -229,5 +229,86 @@
       "checkedFiles": 7,
       "parsedFiles": 8
     }
+  },
+  "languageServer": {
+    "initialProjectInputs": {
+      "/store/lint-host\u00001": {
+        "root": "/project",
+        "files": ["/project/lint.config.ts"],
+        "globs": ["/project/rules/**"],
+        "reloadFiles": ["/project/tsconfig.json"],
+        "reloadDirectories": ["/project"],
+        "reloadDirectoryEntries": { "/project": ["package.json"] },
+        "reloadFileDigests": {
+          "/project/tsconfig.json": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "reloadDirectoryDigests": {
+          "/project": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    },
+    "plugins": [{ "config": { "transform": "lint" }, "name": "lint", "stage": "check" }],
+    "lspPlugins": [
+      {
+        "binary": "/store/lint-host",
+        "initialProjectInputKey": "/store/lint-host\u00001",
+        "name": "lint",
+        "projectDiagnostics": true,
+        "projectInputs": true,
+        "projectContextArgs": true,
+        "stage": "check"
+      },
+      {
+        "binary": "/store/other-host",
+        "initialProjectInputs": { "root": "/project", "files": [], "globs": [] }
+      }
+    ],
+    "projectContext": { "physicalProjectRoot": "/project" },
+    "selectionInputs": {
+      "descriptorFiles": {
+        "/project": {
+          "package.json": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      },
+      "discoveryManifests": ["/project/package.json"],
+      "discoveryManifestMembers": ["dependencies"],
+      "rawDescriptorFiles": {
+        "L3Byb2plY3Qv/w==": "4444444444444444444444444444444444444444444444444444444444444444"
+      },
+      "workspaceFiles": [
+        {
+          "path": "L3Byb2plY3QvZ28ud29yaw==",
+          "kind": "stat",
+          "mode": 33188,
+          "modified": "1",
+          "size": "2",
+          "changed": "3",
+          "device": "4",
+          "inode": "5"
+        },
+        {
+          "path": "L3Byb2plY3Q=",
+          "kind": "directory",
+          "mode": 16877,
+          "owner": "6",
+          "group": "7",
+          "physical": "L3Byb2plY3Q="
+        },
+        {
+          "path": "L3Byb2plY3QvbGluaw==",
+          "kind": "link",
+          "mode": 41471,
+          "target": "L3Byb2plY3Q="
+        }
+      ],
+      "sourceFiles": {
+        "/project/rules": {
+          "rule.go": "5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      },
+      "omittedNames": ["go.work"],
+      "omittedSuffixes": ["~"],
+      "prunedDirectoryNames": ["node_modules"]
+    }
   }
 }

@@ -106,7 +106,8 @@ func collect(value reflect.Value, members map[string]bool) {
   case reflect.Struct:
     for index := range value.NumField() {
       field := value.Type().Field(index)
-      if !field.IsExported() && !field.Anonymous {
+      // A member tagged "-" belongs to the host alone.
+      if !field.IsExported() && !field.Anonymous || field.Tag.Get("json") == "-" {
         continue
       }
       name := value.Type().String() + "." + field.Name

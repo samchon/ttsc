@@ -13,7 +13,8 @@ import (
 //
 // 1. Decode argv, environment and binary stdin containing shell-shaped text.
 // 2. Require exact values and a deterministic environment vector.
-// 3. Reject unknown fields, invalid payloads, trailing JSON and timeout overflow.
+// 3. Reject unknown fields, invalid payloads, trailing JSON and timeout overflow,
+//    beside a literal request with every member the SDK writes.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual protocol decoder and stdin/environment adapters preserve explicit arguments, empty values and binary input while refusing malformed or unsupported protocol records.
 // @evidence contracts/testing.md#independent-expectations Literal argument/environment vectors and byte sequences follow the version-one JSON contract; malformed records are independently enumerated rather than generated from decoder decisions.
@@ -80,6 +81,13 @@ func TestRequestPreservesNativeCommandInputs(t *testing.T) {
         t.Fatal("invalid request was admitted")
       }
     })
+  }
+  // The names the SDK writes; an unknown one is refused.
+  written := `{"version":1,"command":"tool","argv0":"name","args":["a"],"cwd":` + quoted(root) + `,"env":{"A":"1"},"inputBase64":"AA==","windowsVerbatimArguments":true,"timeoutMs":5}`
+  name := "name"
+  want := request{Version: 1, Command: "tool", Argv0: &name, Args: []string{"a"}, Cwd: root, Env: map[string]string{"A": "1"}, InputBase64: "AA==", WindowsVerbatimArguments: true, TimeoutMs: 5}
+  if actual, err := decodeRequest([]byte(written)); err != nil || !reflect.DeepEqual(actual, want) {
+    t.Fatalf("the SDK's request was read as %#v, %v", actual, err)
   }
   if _, err := decodeRequest(append(data, []byte(" {}")...)); err == nil {
     t.Fatal("trailing JSON was admitted")

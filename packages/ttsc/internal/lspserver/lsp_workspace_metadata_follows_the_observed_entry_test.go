@@ -19,6 +19,7 @@ import (
 //
 //  1. Observe a file, a directory link as a link and as a directory, and on
 //     POSIX a path that leaves a linked directory through "..": all hold.
+//     Change one observed value of the file at a time: each is refused.
 //  2. Replace the file under identical bytes and modification time: refused.
 //  3. Rename the directory and retarget its link: the physical spelling
 //     refuses it, and the directory's own metadata still holds.
@@ -69,6 +70,36 @@ func TestLSPWorkspaceMetadataFollowsTheObservedEntry(t *testing.T) {
   for _, input := range selection.workspaceFiles {
     if !input.current() {
       t.Fatalf("unchanged %s metadata differs: %#v", input.Kind, input.NativePluginWorkspaceFile)
+    }
+  }
+
+  absent, directoryMode := filepath.Join(root, "absent"), uint32(0o040666)
+  for name, row := range map[string]struct {
+    change  func(*NativePluginWorkspaceFile)
+    path    string
+    current bool
+  }{
+    "another type":       {change: func(entry *NativePluginWorkspaceFile) { entry.Mode = &directoryMode }},
+    "another device":     {change: func(entry *NativePluginWorkspaceFile) { entry.Device += "1" }},
+    "another inode":      {change: func(entry *NativePluginWorkspaceFile) { entry.Inode += "1" }},
+    "another size":       {change: func(entry *NativePluginWorkspaceFile) { entry.Size += "1" }},
+    "another write time": {change: func(entry *NativePluginWorkspaceFile) { entry.Modified += "1" }},
+    "another change":     {change: func(entry *NativePluginWorkspaceFile) { entry.Changed += "1" }},
+    "no times":           {change: func(entry *NativePluginWorkspaceFile) { entry.Modified, entry.Changed = "", "" }, current: true},
+    "appeared":           {change: func(entry *NativePluginWorkspaceFile) { *entry = NativePluginWorkspaceFile{Kind: "stat"} }},
+    "disappeared":        {path: absent},
+    "still absent":       {path: absent, change: func(entry *NativePluginWorkspaceFile) { *entry = NativePluginWorkspaceFile{Kind: "stat"} }, current: true},
+    "still no directory": {change: func(entry *NativePluginWorkspaceFile) { *entry = NativePluginWorkspaceFile{Kind: "directory"} }, current: true},
+  } {
+    entry := selection.workspaceFiles[0]
+    if row.change != nil {
+      row.change(&entry.NativePluginWorkspaceFile)
+    }
+    if row.path != "" {
+      entry.location = row.path
+    }
+    if entry.current() != row.current {
+      t.Errorf("%s: the entry is current: want %v", name, row.current)
     }
   }
 

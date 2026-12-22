@@ -14,7 +14,8 @@ import (
 // Verifies that only an existing, byte-identical regular file is preserved.
 // 1. Write missing and changed outputs in watch mode and read their bytes.
 // 2. Mark identical outputs with an old timestamp and compare watch and normal writes.
-// 3. Exercise blocked parents, read-only outputs and a symlink against normal writes.
+// 3. Compare an output that was replaced before or after it was opened.
+// 4. Exercise blocked parents, read-only outputs and a symlink against normal writes.
 //
 // @evidence contracts/testing.md#behavioral-verification The direct disk writer creates and changes real files, preserves an unchanged watch output's timestamp and mode, and still reports native write failures.
 // @evidence contracts/testing.md#independent-expectations Authored literal bytes and a fixed old timestamp establish the expected output independently of the writer; normal mode on an equivalent file is the permission/error reference.
@@ -121,6 +122,48 @@ func TestWriteFileWithWatchMode(t *testing.T) {
       }
       if string(data) != step.text || info.ModTime().Equal(old) == step.written {
         t.Fatalf("long output ending in %q: holds the text %v, modified %v, want written %v", step.text[len(step.text)-1:], string(data) == step.text, info.ModTime(), step.written)
+      }
+    }
+  })
+
+  // Two equal files stand for the output before and after another process put a
+  // new one in its place while it was compared.
+  t.Run("replaced while compared", func(t *testing.T) {
+    root := t.TempDir()
+    first, second := filepath.Join(root, "first.js"), filepath.Join(root, "second.js")
+    infos := map[string]os.FileInfo{}
+    for _, file := range []string{first, second} {
+      if err := os.WriteFile(file, []byte("same"), 0o600); err != nil {
+        t.Fatal(err)
+      }
+      if err := os.Chtimes(file, old, old); err != nil {
+        t.Fatal(err)
+      }
+      info, err := os.Lstat(file)
+      if err != nil {
+        t.Fatal(err)
+      }
+      infos[file] = info
+    }
+    for _, row := range []struct {
+      name, before, after string
+      same                bool
+    }{
+      {"never", first, first, true},
+      {"before it was opened", second, first, false},
+      {"after it was opened", first, second, false},
+      {"by nothing", first, filepath.Join(root, "absent.js"), false},
+    } {
+      file, err := os.Open(first)
+      if err != nil {
+        t.Fatal(err)
+      }
+      same := matchesOpenRegularOutput(file, row.after, infos[row.before], "same")
+      if err := file.Close(); err != nil {
+        t.Fatal(err)
+      }
+      if same != row.same {
+        t.Errorf("replaced %s: unchanged %v", row.name, same)
       }
     }
   })

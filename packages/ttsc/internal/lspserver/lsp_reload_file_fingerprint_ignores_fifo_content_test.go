@@ -18,6 +18,7 @@ import (
 //
 //  1. Create a real pipe and a link to it without opening a writer.
 //  2. Fingerprint the link and require the link-target and missing-content frame.
+//  3. Put a pipe into a plugin source directory and require its selection to stay.
 //
 // @evidence contracts/testing.md#behavioral-verification The production fingerprint returns without a FIFO peer and retains the observed link target.
 // @evidence contracts/testing.md#independent-expectations A literal frame includes the authored absolute target and missing marker, hashed independently of the production helper.
@@ -46,5 +47,20 @@ func TestLSPReloadFileFingerprintIgnoresFIFOContent(t *testing.T) {
       unix.Close(fd)
     }
     t.Fatal("fingerprinting the link waited for a FIFO writer")
+  }
+
+  sources := filepath.Join(root, "sources")
+  if err := os.Mkdir(sources, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  selection, err := newPluginSelectionInputs(NativePluginSelectionInputs{SourceFiles: map[string]map[string]string{sources: {}}})
+  if err != nil {
+    t.Fatal(err)
+  }
+  if err := unix.Mkfifo(filepath.Join(sources, "input.pipe"), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  if !selection.current() {
+    t.Fatal("a pipe the build never reads ended the plugin selection")
   }
 }
