@@ -1,2 +1,4 @@
-const message: string = "junction-ok";
-console.log(message);
+import { message } from "linked";
+
+const text: string = message;
+console.log(text);
