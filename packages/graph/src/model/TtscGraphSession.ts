@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+
 import { GraphHost } from "../internal/GraphHost";
 import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
@@ -55,6 +58,9 @@ export class TtscGraphSession {
    * session can notice.
    */
   private artifacts: IPublishedArtifactsResident | undefined;
+
+  /** Names the files only this session writes, and only its server reads. */
+  private readonly exchange = randomUUID();
   private readonly resolver: ReturnType<IGraphHost["resolver"]>;
 
   /**
@@ -105,7 +111,9 @@ export class TtscGraphSession {
           ...this.retiredDaemons,
           this.resolver.close(),
         ]);
+        const published = this.artifacts;
         this.artifacts = undefined;
+        this.removeExchange(published);
         const failures = results
           .filter(
             (result): result is PromiseRejectedResult =>
@@ -240,6 +248,7 @@ export class TtscGraphSession {
           cwd: this.cwd,
           tsconfig: this.tsconfig,
           runExternalCode: this.runExternalCode,
+          exchange: this.exchange,
           signal: active,
         },
         (plugin, environment) => {
@@ -260,14 +269,19 @@ export class TtscGraphSession {
       // is released before the new one becomes this session's authority.
       await this.artifacts?.discovery.release();
       active.throwIfAborted();
+      const replaced = this.artifacts;
       this.artifacts = next;
       next = undefined;
+      this.removeExchange(replaced);
     } catch (error) {
       failure = error;
       throw error;
     } finally {
       const closing: Promise<void>[] = [];
-      if (next !== undefined) closing.push(next.discovery.release());
+      if (next !== undefined) {
+        closing.push(next.discovery.release());
+        this.removeExchange(next);
+      }
       if (active.aborted) {
         for (const binary of publishers) {
           const daemon = this.daemons.get(binary);
@@ -288,6 +302,19 @@ export class TtscGraphSession {
           [...(failure === undefined ? [] : [failure]), ...failures],
           "@ttsc/graph: artifact cleanup failed",
         );
+    }
+  }
+
+  /** Remove a set's file, unless the current set is in the same one. */
+  private removeExchange(
+    published: IPublishedArtifactsResident | undefined,
+  ): void {
+    const file = published?.file ?? null;
+    if (file === null || file === this.artifacts?.file) return;
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // A retiring server may still read it; the process removes it at exit.
     }
   }
 

@@ -102,13 +102,16 @@ export function publishArtifacts(
  * environment supplies inherited invocation context; explicit permission is
  * applied once, and the daemon and fallback receive that same captured value.
  *
+ * A session names its own exchange. Its server reads the file while other
+ * sessions of the process run, so no other publication may write it.
+ *
  * @evidence contracts/common.md#principled-implementation Both paths ask the same configured sidecar verbs; input identity is captured before publication and invalidation clears the daemon's stale Program first.
  * @evidence contracts/common.md#clear-and-simple-design The caller supplies daemon and asynchronous resolver ownership while this function owns ordered input and artifact phases and the shared result assembly.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed daemon falls back to the public direct verb, not an invented empty-success result or a reimplementation of its parser.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains resident reuse, direct-command fallback and the reason to invalidate the Program before input collection.
  * @evidence contracts/performance.md#efficient-algorithms Independent publishers run concurrently within each of two ordered phases; deduplication avoids repeatedly hashing the same declared file path.
  * @evidence contracts/performance.md#reuse-equivalent-work Session-owned daemons reuse process and plugin loading only while binary, manifest, project and compiler argument contexts match; changed inputs rebuild the publication.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the resolver and daemons. Failed publication joins every selected verb and releases its proof; successful publication transfers proof release to the session. Cancellation closes and joins an active daemon or supervised direct command. The exchange files stay until the process exits, one per project and compiler context.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the resolver and daemons. Failed publication joins every selected verb and releases its proof; successful publication transfers proof release to the session. Cancellation closes and joins an active daemon or supervised direct command. The session removes its exchange file; the process removes what is left at exit.
  * @evidence contracts/portability.md#os-neutral-implementation The fallback preserves native argument-vector invocation and Node path resolution; daemon ownership uses the same cross-platform process boundary.
  */
 export async function publishArtifactsResident(
@@ -117,6 +120,7 @@ export async function publishArtifactsResident(
     tsconfig: string;
     runExternalCode?: boolean;
     environment?: NodeJS.ProcessEnv;
+    exchange?: string;
     signal?: AbortSignal;
   },
   daemon: (
@@ -415,6 +419,7 @@ function assemble<
     cwd: string;
     tsconfig: string;
     environment: NodeJS.ProcessEnv;
+    exchange?: string;
     host: Pick<IGraphHost, "temporary" | "atExit">;
   },
   inputs: IArtifactInputs,
@@ -440,7 +445,8 @@ function assemble<
   // between the moment it was written and the moment the first session's child
   // reads the path it was handed — and a graph answering with another project's
   // artifacts is exactly the silently-wrong answer this channel exists to make
-  // impossible.
+  // impossible. Two sessions of one project are kept apart by their exchange
+  // names: a server may read its file while the other session writes (#2400).
   //
   // The parent is the temp directory the shared selector qualifies against the
   // project (#1888): a TEMP inside the user's repository would leave the file
@@ -816,7 +822,7 @@ function projectContextArgs(plugin: {
 }
 
 /**
- * The project and compiler context a published set belongs to, as a
+ * The project, compiler context and session a published set belongs to, as a
  * filename-safe tag.
  *
  * Short rather than the whole digest: it distinguishes the projects one process
@@ -827,6 +833,7 @@ function projectKey(options: {
   cwd: string;
   tsconfig: string;
   environment: NodeJS.ProcessEnv;
+  exchange?: string;
 }): string {
   return createHash("sha256")
     .update(
@@ -835,6 +842,7 @@ function projectKey(options: {
         options.tsconfig,
         options.environment.TTSC_TSGO_ARGS,
         options.environment.TTSC_TSGO_ARGS_CWD,
+        options.exchange,
       ]),
     )
     .digest("hex")

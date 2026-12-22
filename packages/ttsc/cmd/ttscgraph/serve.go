@@ -204,7 +204,7 @@ type graphSession struct {
 
   // artifactsDigest is the content of the set currently applied. Content, and
   // not the path or its modification time: the client overwrites one file per
-  // process and project, so the path never moves for a given session, and a
+  // session, so the path never moves for a given session, and a
   // republish triggered by a document whose headings did not actually change
   // writes the same bytes and must therefore avoid decoding and projection.
   artifactsDigest [sha256.Size]byte

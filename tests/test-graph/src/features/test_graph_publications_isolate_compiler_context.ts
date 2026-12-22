@@ -21,7 +21,8 @@ import { suppliedGraphHost } from "./internal/suppliedGraphHost";
  *    killed process left there is gone.
  * 3. Sweep the directory and publish the first context again: the file has its
  *    first name and the new set, and each discovery proof is released.
- * 4. Run what the process does when it exits: nothing is left.
+ * 4. Publish that context for another session: the first file is untouched.
+ * 5. Run what the process does when it exits: nothing is left.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the real resident publication owner with authored dependency ports and reads its actual exchange files. Both phases must share the captured environment, fallback must receive that same object, and a second context must not overwrite the first publication.
  * @evidence contracts/testing.md#independent-expectations Literal argv, cwd, node records and an environment edit during discovery define expected behavior independently of the implementation's hash or serialization helpers.
@@ -43,6 +44,7 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
       [1, false, "first"],
       [2, true, "second"],
       [3, true, "first"],
+      [4, true, "first"],
     ] as const) {
       const inherited = {
         TTSC_TSGO_ARGS: '["--runExternalCode=true"]',
@@ -81,6 +83,7 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
           tsconfig: "tsconfig.json",
           runExternalCode: permission,
           environment: inherited,
+          exchange: index === 4 ? "another session" : undefined,
         },
         (_plugin, environment) => {
           captured ??= environment;
@@ -121,11 +124,13 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
           JSON.parse(fs.readFileSync(published.file, "utf8")),
           nodes,
         );
-        if (index === 1) {
-          assert.notEqual(records[0], records[1]);
+        // Another permission, then another session, leaves the file before it.
+        if (index === 1 || index === 4) {
+          const before = index - 1;
+          assert.notEqual(records[before], records[index]);
           assert.equal(
-            JSON.parse(fs.readFileSync(records[0]!, "utf8"))[0].name,
-            "publication 0",
+            JSON.parse(fs.readFileSync(records[before]!, "utf8"))[0].name,
+            `publication ${before}`,
           );
         }
       } finally {

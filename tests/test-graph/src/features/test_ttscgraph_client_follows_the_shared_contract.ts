@@ -29,6 +29,8 @@ import { SuppliedChild, suppliedGraphHost } from "./internal/suppliedGraphHost";
  *    by its direct commands.
  * 3. At each step that records a dump, load it as a one-shot graph and require the
  *    session's graph to equal it.
+ * 4. The session's artifact file is its own, and is gone once the set is withdrawn
+ *    or the session is closed.
  *
  * @evidence contracts/testing.md#behavioral-verification The public session and loader build every argument, request line and artifact file themselves and decode the server's own bytes; only the programs are supplied.
  * @evidence contracts/testing.md#independent-expectations The answers and dumps are what the real server and dump command printed, held current by the Go case; the dump is a separate projection of the same project, not one the client made.
@@ -53,24 +55,25 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
     lint.exchange.find(({ command }) => command[0] === verb)!.reply;
   const asked: string[] = [];
   const sidecar: string[] = [];
+  const spawn = ({ binary }: { binary: string }) => {
+    const child = new SuppliedChild();
+    child.onWrite = (line) => {
+      if (binary === publisher.binary) {
+        sidecar.push(line);
+        const reply = exchange(JSON.parse(line).verb);
+        child.stdout.write(`${JSON.stringify(reply)}\n`);
+      } else {
+        asked.push(line);
+        child.stdout.write(`${JSON.stringify(steps[index]!.response)}\n`);
+      }
+    };
+    child.onEnd = () => child.close(0);
+    return child;
+  };
   const supplied = suppliedGraphHost({
     temporary,
     plugins: () => (published() === null ? [] : [publisher]),
-    spawn: ({ binary }) => {
-      const child = new SuppliedChild();
-      child.onWrite = (line) => {
-        if (binary === publisher.binary) {
-          sidecar.push(line);
-          const reply = exchange(JSON.parse(line).verb);
-          child.stdout.write(`${JSON.stringify(reply)}\n`);
-        } else {
-          asked.push(line);
-          child.stdout.write(`${JSON.stringify(steps[index]!.response)}\n`);
-        }
-      };
-      child.onEnd = () => child.close(0);
-      return child;
-    },
+    spawn,
     run: ({ binary, args }) => ({
       stdout:
         binary === publisher.binary
@@ -90,12 +93,19 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
       .readdirSync(temporary)
       .find((name) => name.startsWith("ttsc-graph-artifacts-"));
     if (directory === undefined) return text;
-    const [file] = fs.readdirSync(path.join(temporary, directory));
-    return text.replace(
-      JSON.stringify(path.join(temporary, directory, file!)),
-      '"/project/artifacts.json"',
-    );
+    // The session and the one-shot loads write a file each.
+    return fs
+      .readdirSync(path.join(temporary, directory))
+      .reduce(
+        (replaced, file) =>
+          replaced.replace(
+            JSON.stringify(path.join(temporary, directory, file)),
+            '"/project/artifacts.json"',
+          ),
+        text,
+      );
   };
+  let exchanged: string | undefined;
   try {
     let previous: TtscGraphMemory | undefined;
     for (; index < steps.length; index++) {
@@ -115,9 +125,10 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
         assert.equal(graph, previous, `${step.name} rebuilt the graph`);
       previous = graph;
       if (published() !== null) {
-        const file = JSON.parse(asked.at(-1)!).artifacts;
-        assert.equal(fs.readFileSync(file, "utf8"), published());
-      }
+        exchanged = JSON.parse(asked.at(-1)!).artifacts as string;
+        assert.equal(fs.readFileSync(exchanged, "utf8"), published());
+      } else if (exchanged !== undefined)
+        assert.ok(!fs.existsSync(exchanged), `${step.name} left its file`);
       if (step.dump === undefined) continue;
 
       const once = loadGraph(project, supplied.host);
@@ -151,6 +162,23 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
         .map(({ args }) => args),
       lint.exchange.map(({ command }) => [...command, ...lint.serve.slice(3)]),
     );
+
+    // A session that closes with a published set takes its file along.
+    index = 0;
+    const second = new TtscGraphSession(
+      project,
+      suppliedGraphHost({ temporary, plugins: () => [publisher], spawn }).host,
+    );
+    try {
+      await second.graph();
+      const file = JSON.parse(asked.at(-1)!).artifacts as string;
+      assert.notEqual(file, exchanged);
+      assert.ok(fs.existsSync(file));
+      await second.close();
+      assert.ok(!fs.existsSync(file), "a closed session left its file");
+    } finally {
+      await second.close();
+    }
   } finally {
     await session.close();
     fs.rmSync(temporary, { recursive: true, force: true });
