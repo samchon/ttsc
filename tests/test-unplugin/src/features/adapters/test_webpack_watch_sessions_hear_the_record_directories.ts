@@ -12,7 +12,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *
  * 1. Give each form, by directory and by file name, and assert which paths are
  *    still ignored.
- * 2. Give forms that ignore nothing, and assert the options stay the same object.
+ * 2. Give forms that ignore nothing, and a list the bundler refuses, and assert
+ *    the options stay the same object.
  * 3. Admit the directories twice, and before a session exists.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls watchProjectRecords on plain sessions and asks the resulting `ignored` about paths, as Watchpack does.
@@ -76,6 +77,12 @@ export function test_webpack_watch_sessions_hear_the_record_directories(): void 
     ],
     [stateful, [library, neighbor], [git, source]],
     [/NODE_modules/i, [library, neighbor], [git, source]],
+    // A sticky pattern matches at the start of a path and nowhere else.
+    [
+      /\/app \(1\)\/node_modules/y,
+      [library, neighbor],
+      [git, source, `/x${library}`],
+    ],
     ["**/node_modules", [library, neighbor], [git, source]],
     ["**/node_modules/**", [library, neighbor], [git, source]],
     [
@@ -107,7 +114,7 @@ export function test_webpack_watch_sessions_hear_the_record_directories(): void 
     ledger.row(String(ignored), () => assertForm(ignored, kept, heard));
   ledger.throwIfFailed("a session hears other paths");
 
-  for (const ignored of [undefined, "", []]) {
+  for (const ignored of [undefined, "", [], ["**/node_modules", /x/]]) {
     const options = { ignored };
     const session = { watchOptions: options };
     watchProjectRecords(session, directories);

@@ -24,7 +24,7 @@
  * @evidence contracts/common.md#meaningful-documentation The prose states which default hides the signals, what stays ignored and why globs are translated.
  * @evidence contracts/portability.md#os-neutral-implementation Watchpack compares paths with slashes and other watchers natively, so the exemption accepts both separators.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the pattern's text per session, and one prefix test more for each path the watcher asks about.
- * @evidence contracts/performance.md#reuse-equivalent-work Options made here stay the same object in the session's later builds, which keeps what Watchpack derived from them. So do options that ignore nothing.
+ * @evidence contracts/performance.md#reuse-equivalent-work Options made here stay the same object in the session's later builds, which keeps what Watchpack derived from them. So do options that ignore nothing or hold no known form.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The options belong to the session and are remembered weakly.
  */
 export function watchProjectRecords(
@@ -61,15 +61,21 @@ function without(
   );
 }
 
-/** One expression for a declarative `ignored`, or none if it ignores nothing. */
+/**
+ * One expression for a declarative `ignored`, or none if it ignores nothing or
+ * is no form of the option, which the bundler itself reports.
+ */
 function patternOf(ignored: unknown): RegExp | undefined {
-  // A global or sticky expression remembers where its last test ended.
+  // A global or sticky expression remembers where its last test ended, and a
+  // sticky one matches only there: at the start of every path, once it forgets.
   if (ignored instanceof RegExp)
-    return new RegExp(ignored.source, ignored.flags.replace(/[gy]/g, ""));
+    return new RegExp(
+      ignored.sticky ? `^(?:${ignored.source})` : ignored.source,
+      ignored.flags.replace(/[gy]/g, ""),
+    );
   const values: unknown[] = Array.isArray(ignored) ? ignored : [ignored];
-  const globs = values.filter(
-    (glob): glob is string => typeof glob === "string" && glob.length !== 0,
-  );
+  if (!values.every((glob) => typeof glob === "string")) return undefined;
+  const globs = values.filter((glob) => glob.length !== 0);
   return globs.length === 0
     ? undefined
     : new RegExp(globs.map((glob) => `^${globSource(glob)}(?:$|/)`).join("|"));
