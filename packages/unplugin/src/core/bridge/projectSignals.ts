@@ -42,12 +42,34 @@ import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Every descriptor closes in a finally block. One signal remains per delivered module that still exists; listing drops the others, and removal follows the record.
  */
 export namespace projectSignals {
-  /** The file that runs every module of the record's project. */
+  /**
+   * The file that runs every module of the record's project.
+   *
+   * @evidence contracts/common.md#principled-implementation The name follows from the record's own, so every process and session finds the same file.
+   * @evidence contracts/common.md#clear-and-simple-design One expression; {@link recordOf} reads it back.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The name is computed whether or not the file exists, and creation stays with {@link ensure}.
+   * @evidence contracts/common.md#meaningful-documentation The summary states which modules the file runs.
+   * @evidence contracts/portability.md#os-neutral-implementation Only the extension of the native record path changes.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Two short strings are joined.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Joining them again costs no more than keeping the name.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
   export function ofProject(record: string): string {
     return `${stem(record)}${SUFFIX}`;
   }
 
-  /** The file that runs one module, named by the spelling its host uses. */
+  /**
+   * The file that runs one module, named by the spelling its host uses.
+   *
+   * @evidence contracts/common.md#principled-implementation The resolved module path decides the name, so a later session finds the file of a module it never delivered.
+   * @evidence contracts/common.md#clear-and-simple-design One digest between the record's name and the suffix.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A digest of 128 bits separates modules instead of a shortened path that two could share.
+   * @evidence contracts/common.md#meaningful-documentation The summary states whose spelling names the file.
+   * @evidence contracts/portability.md#os-neutral-implementation Hexadecimal digits are valid in every filesystem, and no case policy is assumed.
+   * @evidence contracts/performance.md#efficient-algorithms One digest of one path.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The bridge keeps the name with the module.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
   export function ofModule(record: string, module: string): string {
     const name = crypto
       .createHash("sha256")
@@ -62,6 +84,14 @@ export namespace projectSignals {
    *
    * @param module The module it runs, or an empty text for the project's.
    * @throws When it cannot be created, or its path holds something else.
+   * @evidence contracts/common.md#principled-implementation Exclusive creation leaves an existing signal untouched, so a delivery never makes its own host run again.
+   * @evidence contracts/common.md#clear-and-simple-design Look, create, write and date one file.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a file another process created meanwhile is accepted after a failed creation; every other failure reaches the caller.
+   * @evidence contracts/common.md#meaningful-documentation Parameter and failures are stated, and the namespace explains the date.
+   * @evidence contracts/portability.md#os-neutral-implementation The exclusive open flag and descriptor times behave alike on Windows and POSIX.
+   * @evidence contracts/performance.md#efficient-algorithms A present signal costs one metadata read after its directory was prepared.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every later delivery uses the file the first one created.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in a finally block.
    */
   export function ensure(
     file: string,
@@ -100,6 +130,14 @@ export namespace projectSignals {
    * @returns Whether there was one to move. A missing signal stays missing,
    *   since no host depends on it.
    * @throws When an existing signal cannot be written.
+   * @evidence contracts/common.md#principled-implementation A new random text changes the content and the modification time, whichever of the two a host compares.
+   * @evidence contracts/common.md#clear-and-simple-design One look and one write in place.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A link, a directory or an unsafe private file is refused, and a failed write is never counted as a move.
+   * @evidence contracts/common.md#meaningful-documentation Result and failure are stated, with why a missing signal stays missing.
+   * @evidence contracts/portability.md#os-neutral-implementation Writing in place keeps the file a native watcher observes on every system.
+   * @evidence contracts/performance.md#efficient-algorithms The write replaces the text at the start and leaves the module's path.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each move is an event of its own.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The writer closes its descriptor in a finally block.
    */
   export function move(file: string, privateStorage = false): boolean {
     const present = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -117,6 +155,15 @@ export namespace projectSignals {
    * Add the module signals beside a record that `known` lacks, each with the
    * module it runs. One whose module no longer exists is removed instead. One
    * that cannot be read is added without a module.
+   *
+   * @evidence contracts/common.md#principled-implementation The path inside each signal names its module, which also finds those that only a host's cache still knows.
+   * @evidence contracts/common.md#clear-and-simple-design One pass over the directory adds to the caller's table.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A signal without a readable module stays listed without one, so its caller moves it instead of losing it.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what is added, what is removed and what an unreadable signal means.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths join the listed names, and a file another process holds is left for the next listing.
+   * @evidence contracts/performance.md#efficient-algorithms One directory listing, then one read and one existence check for each unknown signal.
+   * @evidence contracts/performance.md#reuse-equivalent-work A signal in `known` is not read again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the table, and signals of deleted modules leave the disk.
    */
   export function list(
     record: string,
@@ -147,7 +194,18 @@ export namespace projectSignals {
     }
   }
 
-  /** Tell the host's other processes that a delivery answered this signal. */
+  /**
+   * Tell the host's other processes that a delivery answered this signal.
+   *
+   * @evidence contracts/common.md#principled-implementation The copied text names the exact move that was answered, so a later move asks again.
+   * @evidence contracts/common.md#clear-and-simple-design One short file beside the signal carries the answer between processes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed write leaves the signal unanswered, which costs a run and never hides one.
+   * @evidence contracts/common.md#meaningful-documentation The summary states who is told, and the comment what a failure costs.
+   * @evidence contracts/portability.md#os-neutral-implementation Plain file contents need no native lock or signal.
+   * @evidence contracts/performance.md#efficient-algorithms Two short reads, and one short write when the answer is new.
+   * @evidence contracts/performance.md#reuse-equivalent-work An answer that already stands is not written again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One file per signal, removed with it.
+   */
   export function acknowledge(file: string): void {
     const token = text(file)?.slice(0, TOKEN_LENGTH);
     if (token === undefined || text(`${file}${ACKNOWLEDGED}`) === token) return;
@@ -158,13 +216,36 @@ export namespace projectSignals {
     }
   }
 
-  /** Whether some process delivered after the signal last moved. */
+  /**
+   * Whether some process delivered after the signal last moved.
+   *
+   * @evidence contracts/common.md#principled-implementation Equal texts show an answer to the last move; no times of two files are compared.
+   * @evidence contracts/common.md#clear-and-simple-design One comparison of two short texts.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or unreadable file is no answer.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what a true answer means.
+   * @evidence contracts/portability.md#os-neutral-implementation File contents read alike on every system.
+   * @evidence contracts/performance.md#efficient-algorithms Two short reads.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Another process may answer at any time, so each question reads anew.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
   export function acknowledged(file: string): boolean {
     const token = text(file)?.slice(0, TOKEN_LENGTH);
     return token !== undefined && text(`${file}${ACKNOWLEDGED}`) === token;
   }
 
-  /** Remove every signal of a record whose project is gone. */
+  /**
+   * Remove every signal of a record whose project is gone.
+   *
+   * @throws When the directory cannot be listed or a file cannot be removed.
+   * @evidence contracts/common.md#principled-implementation The record's name prefixes all its signals and their answers, and only those are removed.
+   * @evidence contracts/common.md#clear-and-simple-design One pass over the record's directory.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed removal reaches the caller, which keeps the record for the next proof.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when a record's signals go, and the tag how it fails.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths and a removal that accepts a file already gone.
+   * @evidence contracts/performance.md#efficient-algorithms One listing and one removal per signal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A project is removed once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing of the project stays beside its record.
+   */
   export function remove(record: string): void {
     const directory = path.dirname(record);
     const prefix = `${path.basename(stem(record))}.`;
@@ -176,7 +257,18 @@ export namespace projectSignals {
         fs.rmSync(path.join(directory, name), { force: true });
   }
 
-  /** The record a project signal belongs to, or `undefined` for other names. */
+  /**
+   * The record a project signal belongs to, or `undefined` for other names.
+   *
+   * @evidence contracts/common.md#principled-implementation It inverts {@link ofProject}; a module's signal has one more part in its name and is told by it.
+   * @evidence contracts/common.md#clear-and-simple-design One look at the file name.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every name of another form yields nothing instead of a guessed record.
+   * @evidence contracts/common.md#meaningful-documentation The summary states both answers.
+   * @evidence contracts/portability.md#os-neutral-implementation The native path module splits and joins the path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One short name is read.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each listed name is asked about once.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
   export function recordOf(file: string): string | undefined {
     const name = path.basename(file);
     return name.endsWith(SUFFIX) && !name.slice(0, -SUFFIX.length).includes(".")
