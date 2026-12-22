@@ -18,7 +18,9 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * 2. Hold the lock with this process's PID and assert a private token without
  *    changing the epoch or pending worker.
  * 3. Hold it with an owner of another process table, whose lock stays until it is a
- *    day old.
+ *    day old. So does the lock of a pid that lives and one with an empty record.
+ *    Leave a young and an old copy of everything a killed process leaves; only
+ *    the preparation that takes the lock removes the old ones.
  * 4. Replace the owner with a process the system reports gone, verify retirement
  *    and retained work, then prepare again and verify the unchanged epoch and
  *    merge.
@@ -28,7 +30,7 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls source fingerprint.prepareSnapshot directly over a real temporary directory. Live ownership produces nonce: plus 32 hex digits without rewriting the main epoch or removing the worker. A proven-dead owner produces the same token grammar, retires the fixed lock to its token-named quarantine and retains the worker; a later preparation keeps the epoch, includes the recorded path and removes every worker document.
  * @evidence contracts/testing.md#independent-expectations The current PID and an id above every system's limit establish ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal version-five document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
- * @evidence contracts/testing.md#distinguishing-cases Live ownership contrasts proven-dead ownership and the subsequent successful merge. The dead-owner discovery itself must not consume the worker. An inconclusive native query fails preparation of this case rather than being treated as death or skipped. Malformed owner records, competing reapers and real concurrent 150-round compaction are not exercised here.
+ * @evidence contracts/testing.md#distinguishing-cases Live ownership contrasts proven-dead ownership and the subsequent successful merge. The dead-owner discovery itself must not consume the worker. An inconclusive native query fails preparation of this case rather than being treated as death or skipped. An empty record and a living pid each stand an hour before and after the day, as does every leftover beside another tool's file. Competing reapers and real concurrent 150-round compaction are not exercised here.
  * @evidence contracts/testing.md#execution-ownership Source unit discovered as this exported test under src/features/cache. It invokes the authored fingerprint operation in-process through TestMetroRuntime. No process runs. The owned temporary root is removed in finally. This case does not replace the shipped-package or concurrent-process E2E boundaries.
  */
 export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_owner =
@@ -117,6 +119,73 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
         assert.deepEqual(workers(), [workerName]);
       }
 
+      // A live pid may be a later process's, and a power loss can empty the
+      // record. Neither can be asked, so their locks end at a day too, and the
+      // election record starts a day of its own.
+      const hoursOld = (file: string, hours: number) => {
+        const time = new Date(Date.now() - hours * 3_600_000);
+        fs.utimesSync(file, time, time);
+      };
+      for (const record of [
+        JSON.stringify({ pid: process.pid, token: "5".repeat(32) }),
+        "",
+      ])
+        for (const [hours, held] of [
+          [23, true],
+          [25, false],
+        ] as const) {
+          fs.rmSync(lock, { force: true, recursive: true });
+          fs.mkdirSync(lock);
+          fs.writeFileSync(path.join(lock, "owner.json"), record);
+          hoursOld(lock, hours);
+          const before = new Set(fs.readdirSync(directory));
+          assert.match(
+            fingerprint.prepareSnapshot(root),
+            /^nonce:[a-f0-9]{32}$/,
+          );
+          const label = `${hours} hours with ${record || "no record"}`;
+          assert.equal(fs.existsSync(lock), held, label);
+          assert.deepEqual(workers(), [workerName], label);
+          const stale = fs
+            .readdirSync(directory)
+            .filter((name) => !before.has(name));
+          assert.equal(stale.length, held ? 0 : 1, label);
+          for (const name of stale) {
+            assert.match(name, /^\.snapshot-compaction-stale-/);
+            assert.ok(
+              Date.now() - fs.statSync(path.join(directory, name)).mtimeMs <
+                3_600_000,
+              label,
+            );
+          }
+        }
+
+      // What killed processes left under every other name, young and old.
+      const parent = path.dirname(directory);
+      const leftovers = (age: string) => [
+        path.join(directory, `.snapshot-compaction-1-${age}`),
+        path.join(directory, `.snapshot-compaction-released-${age}`),
+        path.join(directory, `.snapshot-compaction-stale-${age}`),
+        path.join(directory, `graph-inputs.json.${age}.tmp`),
+        path.join(parent, `ttsc-metro.unhealthy-${age}.json.0.tmp`),
+      ];
+      const foreign = path.join(parent, "another-tool.tmp");
+      for (const [age, hours] of [
+        ["young", 23],
+        ["old", 25],
+      ] as const)
+        for (const file of [
+          ...leftovers(age),
+          ...(age === "old" ? [foreign] : []),
+        ]) {
+          if (file.endsWith(".tmp")) fs.writeFileSync(file, "{");
+          else {
+            fs.mkdirSync(file);
+            fs.writeFileSync(path.join(file, "owner.json"), "{}");
+          }
+          hoursOld(file, hours);
+        }
+
       // No system gives out an id this large, so its process is gone.
       const dead = 0x7fffffff;
       assert.throws(
@@ -146,8 +215,17 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       assert.equal(JSON.parse(fs.readFileSync(mainFile, "utf8")).id, identity);
       assert.deepEqual(workers(), [workerName]);
 
+      for (const file of [...leftovers("old"), ...leftovers("young")])
+        assert.equal(fs.existsSync(file), true, `kept without the lock: ${file}`);
       assert.match(fingerprint.prepareSnapshot(root), /^[a-f0-9]{32}$/);
-      const main = JSON.parse(fs.readFileSync(mainFile, "utf8"));
+      assert.deepEqual(
+        [...leftovers("old"), ...leftovers("young"), foreign].filter((file) =>
+          fs.existsSync(file),
+        ),
+        [...leftovers("young"), foreign],
+        "a compaction removes what is a day old and nothing else",
+      );
+      const main =JSON.parse(fs.readFileSync(mainFile, "utf8"));
       assert.equal(main.id, identity);
       assert.deepEqual(main.files, [recorded]);
       assert.deepEqual(workers(), []);

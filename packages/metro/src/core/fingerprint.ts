@@ -153,6 +153,15 @@ const HOST_SNAPSHOT_READ_OPERATIONS: SnapshotReadOperations = {
 /** Directory lock serializing the one mutable main-snapshot rewrite. */
 const SNAPSHOT_COMPACTION_LOCK = "snapshot-compaction.lock";
 
+/** Prefix of a lock directory before it is published and after it is retired. */
+const SNAPSHOT_COMPACTION_PREFIX = ".snapshot-compaction-";
+
+/**
+ * The age at which a lock or a temp file belongs to nobody. A compaction takes
+ * seconds, and one that wakes up later finds its lock lost.
+ */
+const SNAPSHOT_LEFTOVER_AGE_MS = 24 * 60 * 60 * 1000;
+
 /** Complete owner record stored inside an atomically published lock. */
 const SNAPSHOT_COMPACTION_OWNER = "owner.json";
 
@@ -1347,9 +1356,10 @@ function nonce(): string {
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Preparation owns its compaction lock and retires it in finally. Claimed
  *   workers and recovery files are removed after publication; failed removals
- *   stay represented for retry. Temporary files and baselines have age sweeps,
- *   but cumulative input paths and stale-owner election records have no fixed
- *   bound. Removing these without a generation protocol could erase evidence.
+ *   stay represented for retry. Temporary files, unpublished, retired and
+ *   recovered lock directories and baselines have age sweeps, but cumulative
+ *   input paths have no fixed bound. Removing these without a generation
+ *   protocol could erase evidence.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Retries serve locked-file/recovery contracts rather than masking an
@@ -1358,7 +1368,7 @@ function nonce(): string {
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Node join, mkdir, rename and rm implement native cache paths.
  *   Windows-locked files remain represented for a later removal attempt; only
- *   a definite process-query absence permits dead-owner recovery. No shell
+ *   a definite process-query absence or a day permits lock recovery. No shell
  *   process checks or patched fs methods are used.
  *
  * @evidence contracts/common.md#meaningful-documentation
@@ -1484,12 +1494,12 @@ export function prepareSnapshot(
       ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
       ...recovery.paths,
       ...recovery.corruptPaths,
-      ...listTemporaryFiles(directory),
+      ...listSnapshotLeftovers(directory),
       ...listExpiredKeyBaselines(directory),
     ]) {
       held.assert();
       try {
-        operations.rmSync(file, { force: true });
+        operations.rmSync(file, { force: true, recursive: true });
       } catch {
         // A locked file stays for a later compaction. The main snapshot names
         // claimed workers it merged, so readers do not replay them.
@@ -1558,21 +1568,18 @@ interface SnapshotCompactionLock {
  * degrades immediately to a nonce. The owner retires the directory atomically
  * after every success or failure path has persisted its verdict.
  *
- * A lock is reaped only when its recorded owner is gone (`ProcessOwner.gone`).
- * The project can lie on a volume that several process tables share, two
- * containers for one, and the pid of an owner elsewhere says nothing here
- * (samchon/ttsc#2521). Its lock is reaped once it is a day old, long after any
- * compaction. An owner that still wakes up then finds its lock lost before it
- * replaces the main snapshot or removes a file, keeps what it merged in a
- * recovery document and reports its run as non-reusable.
+ * A lock is reaped as soon as its recorded owner is gone (`ProcessOwner.gone`),
+ * and otherwise once it is a day old, long after any compaction. Three owners
+ * cannot be judged by asking: one whose process table lies elsewhere, because
+ * two containers can share the volume (samchon/ttsc#2521), one whose process id
+ * now belongs to a live process, where the system does not tell when a process
+ * started, and one whose record a power loss damaged (samchon/ttsc#2645). An
+ * owner that still wakes up after a day finds its lock lost before it replaces
+ * the main snapshot or removes a file, keeps what it merged in a recovery
+ * document and reports its run as non-reusable.
  *
- * Where the system does not tell when a process started, a dead owner whose
- * process id now belongs to a live process still reads as alive, and so does a
- * lock with an unreadable owner record: every run that meets it takes a nonce
- * key and no reuse is lost silently, but the cache stays unusable until that
- * process exits or
- * `node_modules/.cache/ttsc-metro/snapshot-compaction.lock` is deleted by hand.
- * Readers also treat a held lock as unsettled state.
+ * Until a lock is reaped, every run that meets it takes a nonce key, and
+ * readers treat it as unsettled state.
  */
 function acquireSnapshotCompactionLock(
   directory: string,
@@ -1582,7 +1589,7 @@ function acquireSnapshotCompactionLock(
   const token = randomBytes(16).toString("hex");
   const candidate = path.join(
     directory,
-    `.snapshot-compaction-${process.pid.toString(36)}-${token}`,
+    `${SNAPSHOT_COMPACTION_PREFIX}${process.pid.toString(36)}-${token}`,
   );
   let candidateCreated = false;
   try {
@@ -1628,7 +1635,7 @@ function acquireSnapshotCompactionLock(
       assert();
       const retired = path.join(
         directory,
-        `.snapshot-compaction-released-${token}`,
+        `${SNAPSHOT_COMPACTION_PREFIX}released-${token}`,
       );
       operations.renameSync(lock, retired);
       try {
@@ -1673,55 +1680,85 @@ function readSnapshotCompactionOwner(
 }
 
 /**
- * Remove a lock whose recorded owner is gone.
+ * Remove a lock whose recorded owner is gone, or that is a day old.
  *
- * The dead owner's random token also names its quarantine. At most one
- * contender can move the fixed lock there. The quarantine remains as a tiny
- * election record, so a delayed contender can never move a newer owner's lock
- * after the first contender has recovered the fixed name. A document the owner
- * left unpublished is removed from it.
+ * The dead owner's random token also names its quarantine, and the lock's own
+ * identity does where no owner can be read. At most one contender can move the
+ * fixed lock there. The quarantine remains for a day as a tiny election record,
+ * so a delayed contender cannot move a newer owner's lock after the first
+ * contender has recovered the fixed name. A document the owner left unpublished
+ * is removed from it.
  */
 function reapDeadSnapshotCompactionLock(lock: string): void {
-  const record = readSnapshotCompactionOwner(lock);
-  if (record === undefined || !ProcessOwner.gone(record.owner, lock)) return;
-  const quarantine = path.join(
-    path.dirname(lock),
-    `.snapshot-compaction-stale-${record.token}`,
-  );
   try {
+    const record = readSnapshotCompactionOwner(lock);
+    const stats = fs.lstatSync(lock, { bigint: true });
+    if (
+      Number(stats.mtimeMs) >= Date.now() - SNAPSHOT_LEFTOVER_AGE_MS &&
+      (record === undefined || !ProcessOwner.gone(record.owner))
+    )
+      return;
+    const quarantine = path.join(
+      path.dirname(lock),
+      `${SNAPSHOT_COMPACTION_PREFIX}stale-${record?.token ?? `${stats.ino}-${stats.mtimeNs}`}`,
+    );
     fs.renameSync(lock, quarantine);
-    fs.rmSync(path.join(quarantine, pendingSnapshotName(record.token)), {
-      force: true,
-    });
+    // The rename keeps the lock's own time, and the record's day starts now.
+    const now = new Date();
+    fs.utimesSync(quarantine, now, now);
+    if (record !== undefined)
+      fs.rmSync(path.join(quarantine, pendingSnapshotName(record.token)), {
+        force: true,
+      });
   } catch {
-    // Another contender recovered this owner, the lock changed after the read,
-    // or the document is locked and stays in the quarantine.
+    // Another contender recovered this lock, it changed after the read, or the
+    // document is locked and stays in the quarantine.
   }
 }
 
 /**
- * Crash-leftover temp files from the atomic writer, swept at compaction. Only
- * files older than a day qualify: a young temp file may belong to a live writer
- * in a concurrently running Metro instance, and deleting it mid-write would
- * silently drop that writer's recordings.
+ * What killed processes left, swept at compaction: temp files of the atomic
+ * writer, those of recovery documents in the parent directory, and lock
+ * directories that were never published, already retired or recovered. Only
+ * entries older than a day qualify: a young one may belong to a live process in
+ * a concurrently running Metro instance, and deleting its temp file mid-write
+ * would silently drop its recordings.
  */
-function listTemporaryFiles(directory: string): string[] {
-  const horizon = Date.now() - 24 * 60 * 60 * 1000;
-  try {
-    return fs
-      .readdirSync(directory)
-      .filter((name) => name.endsWith(".tmp"))
-      .map((name) => path.join(directory, name))
+function listSnapshotLeftovers(directory: string): string[] {
+  const horizon = Date.now() - SNAPSHOT_LEFTOVER_AGE_MS;
+  const list = (
+    parent: string,
+    selects: (name: string) => boolean,
+  ): string[] => {
+    let names: string[];
+    try {
+      names = fs.readdirSync(parent);
+    } catch {
+      return [];
+    }
+    return names
+      .filter(selects)
+      .map((name) => path.join(parent, name))
       .filter((file) => {
         try {
-          return fs.statSync(file).mtimeMs < horizon;
+          return fs.lstatSync(file).mtimeMs < horizon;
         } catch {
           return false;
         }
       });
-  } catch {
-    return [];
-  }
+  };
+  return [
+    ...list(
+      directory,
+      (name) =>
+        name.endsWith(".tmp") || name.startsWith(SNAPSHOT_COMPACTION_PREFIX),
+    ),
+    ...list(
+      path.dirname(directory),
+      (name) =>
+        name.startsWith(UNHEALTHY_SNAPSHOT_PREFIX) && name.endsWith(".tmp"),
+    ),
+  ];
 }
 
 /** Old run baselines that cannot belong to an ordinary live Metro session. */
