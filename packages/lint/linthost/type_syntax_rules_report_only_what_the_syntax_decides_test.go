@@ -148,6 +148,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     // Only the longest chain is reported, and a further `&&` need not continue it.
     {"typescript/prefer-optional-chain", "a && a.b && c; a && a.b && a.b.c; a && a[0]; a && a.b && a.b.c && d && e;", []string{"a && a.b", "a && a.b && a.b.c", "a && a[0]", "a && a.b && a.b.c"}},
     {"typescript/prefer-optional-chain", "a && b.c; a && ab.c; a || a.b; a && a.b(1); a && b[0];", nil},
+    {"typescript/prefer-optional-chain", "a.b && a.b\n.c; a !== null && a !== undefined && a.b; a[0] && a[0].b; a && a!.b; a && (a).b; null != a && a.b.c; a.b && a.b(); a && a.b().c; this.a && this['a'].b; a?.b && a?.b.c;", []string{"a.b && a.b\n.c", "a !== null && a !== undefined && a.b", "a[0] && a[0].b", "a && a!.b", "a && (a).b", "null != a && a.b.c", "a.b && a.b()", "a && a.b().c", "this.a && this['a'].b", "a?.b && a?.b.c"}},
+    {"typescript/prefer-optional-chain", "a && a?.b; a.b && a.b?.(); a && a(); a && a().b; a && (a as B).c; a && a.b(1).c; f() && f().a; a !== 1 && a.b; a[i++] && a[i++].b; a && b[a]; a && b(a); a && `${a.b}`; a = b && a.b;", nil},
     {"typescript/no-confusing-void-expression", "a = b && void c; f(void a, 1); void a && b; for (; void a;) {} b = (1, void c); void a ? 1 : 2;", []string{"void c", "void a", "void a", "void a", "void c", "void a"}},
     {"typescript/no-confusing-void-expression", "a && void b; a ? void b : void c; for (void a; ; void b) {} void a, void b; f(() => a && void b); b = (void a, 1);", nil},
   } {

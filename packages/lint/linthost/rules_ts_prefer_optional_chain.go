@@ -4,17 +4,14 @@
 // instead of the leftmost falsy value, which is almost always what the
 // author wanted when guarding a property access against a nullish base.
 //
-// This is the AST-only baseline: the rule fires when the receiver of
-// the right-hand member access textually starts with the left-hand
-// guard expression. Cases where the chain crosses through a call
-// expression with arguments are skipped — those have observable side
-// effects, so the `?.` form is not equivalent.
+// This is the AST-only baseline: the rule fires when the right-hand chain
+// reads a member of the very reference that the left-hand side guards. Chains
+// that cross a call with arguments are skipped, because `?.` would not
+// evaluate those arguments.
 // https://typescript-eslint.io/rules/prefer-optional-chain/
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -25,199 +22,93 @@ func (preferOptionalChain) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 func (preferOptionalChain) Check(ctx *Context, node *shimast.Node) {
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
-  if expr.OperatorToken.Kind != shimast.KindAmpersandAmpersandToken {
-    return
-  }
-  if !preferOptionalChainGuardsRight(ctx, expr) {
+  if !preferOptionalChainGuardsRight(node) {
     return
   }
   // An outer `&&` that continues the chain reports all of it. Reporting
   // every inner conjunct as well would flood `a && a.b && a.b.c` with two
   // diagnostics on the same chain. In `a && a.b && c` the outer one guards
   // nothing, so the inner one reports.
-  if outer := skipParents(node); outer.Parent != nil && outer.Parent.Kind == shimast.KindBinaryExpression {
-    parent := outer.Parent.AsBinaryExpression()
-    if parent.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken && parent.Left == outer &&
-      preferOptionalChainGuardsRight(ctx, parent) {
-      return
-    }
+  if outer := skipParents(node); outer.Parent != nil && outer.Parent.Kind == shimast.KindBinaryExpression &&
+    outer.Parent.AsBinaryExpression().Left == outer && preferOptionalChainGuardsRight(outer.Parent) {
+    return
   }
   ctx.Report(node, "Prefer an optional chain (`a?.b`) over `a && a.b` — shorter and short-circuits to `undefined` instead of the leftmost falsy value.")
 }
 
-// preferOptionalChainGuardsRight reports whether the left operand of an `&&`
-// guards the object that its right operand reads.
-func preferOptionalChainGuardsRight(ctx *Context, expr *shimast.BinaryExpression) bool {
-  guardText, ok := preferOptionalChainGuardText(ctx, expr.Left)
-  return ok && preferOptionalChainRightMatches(ctx, stripParens(expr.Right), guardText)
-}
-
-// preferOptionalChainRightmostConjunct returns the rightmost operand
-// of a left-associative `&&` chain. For `(a && a.b) && a.b.c` the
-// rightmost conjunct of the left is `a.b`, which is the immediate
-// guard the outer `&&` was extending.
-func preferOptionalChainRightmostConjunct(node *shimast.Node) *shimast.Node {
-  node = stripParens(node)
-  for node != nil && node.Kind == shimast.KindBinaryExpression {
-    inner := node.AsBinaryExpression()
-    if inner == nil || inner.OperatorToken == nil ||
-      inner.OperatorToken.Kind != shimast.KindAmpersandAmpersandToken ||
-      inner.Right == nil {
-      return node
-    }
-    node = stripParens(inner.Right)
+// preferOptionalChainGuardsRight reports whether node is an `&&` whose left
+// operand guards the object that its right operand reads.
+func preferOptionalChainGuardsRight(node *shimast.Node) bool {
+  expr := node.AsBinaryExpression()
+  if expr.OperatorToken.Kind != shimast.KindAmpersandAmpersandToken {
+    return false
   }
-  return node
+  guard := preferOptionalChainGuard(expr.Left)
+  return guard != nil && preferOptionalChainReads(expr.Right, guard)
 }
 
-// preferOptionalChainGuardText returns the textual identity of the
-// guard expression on the left of `&&`. The guard may be an identifier
-// (`a && a.b`), a property access (`a.b && a.b.c`), or a `!= null` /
-// `!== null` / `!== undefined` comparison (`a != null && a.b`). For the
-// comparison form, the returned text is the non-null side, which is
-// what the right-hand access must start with.
-func preferOptionalChainGuardText(ctx *Context, left *shimast.Node) (string, bool) {
+// preferOptionalChainGuard returns the expression that left tests for a
+// missing value: itself, the other side of `!= null`, or what the last operand
+// of an `&&` tests. It returns nil for another comparison.
+func preferOptionalChainGuard(left *shimast.Node) *shimast.Node {
   left = stripParens(left)
-  if left == nil {
-    return "", false
+  if left.Kind != shimast.KindBinaryExpression {
+    return left
   }
-  switch left.Kind {
-  case shimast.KindIdentifier, shimast.KindPropertyAccessExpression:
-    text := nodeText(ctx.File, left)
-    return text, text != ""
-  case shimast.KindBinaryExpression:
-    inner := left.AsBinaryExpression()
-    if inner == nil || inner.OperatorToken == nil {
-      return "", false
+  expr := left.AsBinaryExpression()
+  switch expr.OperatorToken.Kind {
+  case shimast.KindAmpersandAmpersandToken:
+    return preferOptionalChainGuard(expr.Right)
+  case shimast.KindExclamationEqualsToken, shimast.KindExclamationEqualsEqualsToken:
+    if preferOptionalChainIsNullish(expr.Right) {
+      return stripParens(expr.Left)
     }
-    // Chain extension: `(x && a.b) && a.b.c` — peel down to the
-    // rightmost conjunct (`a.b`) and use it as the guard against
-    // the outer right side.
-    if inner.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken {
-      conjunct := preferOptionalChainRightmostConjunct(left)
-      if conjunct == nil {
-        return "", false
+    if preferOptionalChainIsNullish(expr.Left) {
+      return stripParens(expr.Right)
+    }
+  }
+  return nil
+}
+
+func preferOptionalChainIsNullish(node *shimast.Node) bool {
+  node = stripParens(node)
+  return node.Kind == shimast.KindNullKeyword || identifierText(node) == "undefined"
+}
+
+// preferOptionalChainReads reports whether the chain at node reads a member of
+// guard. A call that reads no member, such as `a()`, has no object to fold, and
+// an asserted object has a type that the guard does not test.
+func preferOptionalChainReads(node, guard *shimast.Node) bool {
+  for {
+    node = stripParens(node)
+    if node.Kind == shimast.KindNonNullExpression {
+      node = node.Expression()
+      continue
+    }
+    if node.Kind == shimast.KindCallExpression {
+      call := node.AsCallExpression()
+      if len(call.Arguments.Nodes) != 0 || stripParens(call.Expression).Kind != shimast.KindPropertyAccessExpression {
+        return false
       }
-      switch conjunct.Kind {
-      case shimast.KindIdentifier, shimast.KindPropertyAccessExpression:
-        text := nodeText(ctx.File, conjunct)
-        return text, text != ""
+      if sameReferenceExpression(call.Expression, guard) {
+        return call.QuestionDotToken == nil
       }
-      return "", false
+      node = call.Expression
+      continue
     }
-    if inner.OperatorToken.Kind != shimast.KindExclamationEqualsToken &&
-      inner.OperatorToken.Kind != shimast.KindExclamationEqualsEqualsToken {
-      return "", false
-    }
-    lhs := stripParens(inner.Left)
-    rhs := stripParens(inner.Right)
-    if subject, ok := preferOptionalChainNullishCompareSubject(ctx, lhs, rhs); ok {
-      return subject, true
-    }
-    if subject, ok := preferOptionalChainNullishCompareSubject(ctx, rhs, lhs); ok {
-      return subject, true
-    }
-  }
-  return "", false
-}
-
-// preferOptionalChainNullishCompareSubject returns the textual identity
-// of `subject` when `nullish` is `null` or `undefined` and `subject` is
-// an identifier or property access. Returns the empty text otherwise.
-func preferOptionalChainNullishCompareSubject(
-  ctx *Context,
-  subject, nullish *shimast.Node,
-) (string, bool) {
-  if subject == nil || nullish == nil {
-    return "", false
-  }
-  if !preferOptionalChainIsNullOrUndefined(nullish) {
-    return "", false
-  }
-  switch subject.Kind {
-  case shimast.KindIdentifier, shimast.KindPropertyAccessExpression:
-    text := nodeText(ctx.File, subject)
-    return text, text != ""
-  }
-  return "", false
-}
-
-// preferOptionalChainIsNullOrUndefined reports whether node is the
-// `null` keyword or the `undefined` identifier.
-func preferOptionalChainIsNullOrUndefined(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  if node.Kind == shimast.KindNullKeyword {
-    return true
-  }
-  if node.Kind == shimast.KindIdentifier {
-    return identifierText(node) == "undefined"
-  }
-  return false
-}
-
-// preferOptionalChainRightMatches reports whether `right` is a property
-// or element access or a call expression whose receiver textually starts
-// with `guardText` followed by `.` or `[`. Calls with arguments are
-// rejected — the `?.` rewrite would not preserve side-effect ordering
-// when the arguments themselves can have side effects.
-func preferOptionalChainRightMatches(
-  ctx *Context,
-  right *shimast.Node,
-  guardText string,
-) bool {
-  if right == nil || guardText == "" {
-    return false
-  }
-  switch right.Kind {
-  case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-    return preferOptionalChainHasPrefix(ctx, right, guardText)
-  case shimast.KindCallExpression:
-    call := right.AsCallExpression()
-    if call == nil || call.Expression == nil {
+    member, ok := referenceMemberParts(node)
+    if !ok {
       return false
     }
-    // Skip calls with arguments — their evaluation cannot be
-    // observed identically through `?.()`.
-    if call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
-      return false
+    object := stripParens(member.object)
+    if object.Kind == shimast.KindNonNullExpression {
+      object = stripParens(object.Expression())
     }
-    // The callee receiver must itself be a property access; a
-    // bare identifier call (`a()`) has no chain to fold.
-    callee := stripParens(call.Expression)
-    if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
-      return false
+    if object == unwrapReferenceExpression(object) && sameReferenceExpression(object, guard) {
+      return !member.optional
     }
-    return preferOptionalChainHasPrefix(ctx, right, guardText)
+    node = object
   }
-  return false
-}
-
-// preferOptionalChainHasPrefix returns whether the textual form of
-// `node` begins with `guard` followed by a `.` or `[` — the only
-// continuations that mean "a property of the guarded value".
-func preferOptionalChainHasPrefix(
-  ctx *Context,
-  node *shimast.Node,
-  guard string,
-) bool {
-  text := nodeText(ctx.File, node)
-  if !strings.HasPrefix(text, guard) {
-    return false
-  }
-  if len(text) == len(guard) {
-    return false
-  }
-  switch text[len(guard)] {
-  case '.', '[', '(':
-    return true
-  }
-  return false
 }
 
 func init() {

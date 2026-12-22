@@ -970,9 +970,9 @@ export interface ITtscLintTypeScriptRules {
    * The optional-chain form is shorter and short-circuits to `undefined`
    * instead of the leftmost falsy value, which is almost always the intent when
    * guarding a property or element access against a nullish base. AST-only: the
-   * rule matches by the textual identity of the guard against the receiver of
-   * the right-hand access, and skips chains that cross a call expression with
-   * arguments.
+   * rule fires when the right-hand chain reads a member of the same reference
+   * that the left side guards, and skips chains that cross a call expression
+   * with arguments.
    *
    * @reference https://typescript-eslint.io/rules/prefer-optional-chain
    */
