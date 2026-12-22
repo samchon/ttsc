@@ -53,6 +53,7 @@ export function test_retirelockdirectory_keeps_a_refused_probe_removal_from_deci
     mkdirSync: (location) => fs.mkdirSync(location),
     rmSync: fs.rmSync,
     existsSync: fs.existsSync,
+    now: () => 0,
     platform: "win32",
     ...overrides,
   });
