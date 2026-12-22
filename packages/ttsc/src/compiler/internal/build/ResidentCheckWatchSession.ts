@@ -551,7 +551,7 @@ export class ResidentCheckWatchSession {
       } finally {
         // Imports compared across changes nobody scanned could hide one that
         // came back (samchon/ttsc#2848).
-        if (asked || !scanned || !finished) this.joining.forget();
+        if (!scanned || !finished) this.joining.forget();
       }
       this.assertOpen(generation);
       // An emit another producer owns needs no host, and nothing else would

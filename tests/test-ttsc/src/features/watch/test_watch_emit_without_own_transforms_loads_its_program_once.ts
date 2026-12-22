@@ -81,6 +81,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   const log: string[] = [];
   let program: readonly string[] = [entry];
   let compile = { reports: true, status: 0 };
+  let listStatus = 0;
   const manifest = at("pnpm-workspace.yaml");
   let listed: readonly string[] | undefined;
   let whileCompiling: (() => void) | undefined;
@@ -168,7 +169,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
         output: [],
         pid: 1,
         signal: null,
-        status: lists ? 0 : compile.status,
+        status: lists ? listStatus : compile.status,
         stderr: "",
         stdout: files.map((file) => `${file}\n`).join(""),
       };
@@ -286,6 +287,14 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     compile = { reports: true, status: 0 };
     assert.deepEqual(await edit("export {};"), listing);
     assert.deepEqual(await edit('import "absent";'), listing);
+    // Nor one whose listing failed.
+    listStatus = 1;
+    await assert.rejects(
+      edit('import "./absent";'),
+      /before its list of files was whole/,
+    );
+    listStatus = 0;
+    assert.deepEqual(await steps(), listing);
     // Nor one of a source that left, was edited outside and returned.
     const editHelper = (text: string): Promise<string[]> => {
       fs.writeFileSync(helper, text, "utf8");
