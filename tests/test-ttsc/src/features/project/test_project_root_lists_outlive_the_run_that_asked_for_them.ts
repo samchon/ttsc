@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { Session } from "node:inspector/promises";
+import path from "node:path";
+
+import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
+import { ProjectRootFiles } from "../../../../../packages/ttsc/src/compiler/internal/project/ProjectRootFiles";
+import { prepareExecution } from "../../../../../packages/ttsc/src/launcher/internal/prepareExecution";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { answerCommands } from "../../internal/answerCommands";
+
+/**
+ * Verifies the root list of a referenced project is asked of the compiler once
+ * per state of its inputs, whichever run asks.
+ *
+ * Every ttsx run of a solution started `tsc --showConfig` once per referenced
+ * config although nothing had changed (samchon/ttsc#2455). A stored list that
+ * misses one input selects the wrong project for a file, so each input moves
+ * here alone.
+ *
+ * 1. Ask twice from one state: only the first question starts the compiler.
+ * 2. Move each input of the list and one file that is none of them, and return
+ *    to an earlier state.
+ * 3. Fail the compiler, and add a file while it lists: neither answer is kept.
+ * 4. Ask where an input cannot be named: the compiler answers every time.
+ * 5. Prepare a solution twice through the launcher: the second, unchanged run
+ *    starts nothing, and an ordinary project's config is parsed only by the
+ *    config reader (samchon/ttsc#2456).
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production expansion, record store and launcher preparation run over real files; the authored compiler lists what lies on disk and counts its commands.
+ * @evidence contracts/testing.md#independent-expectations Every list and count is a literal of the edit made before it.
+ * @evidence contracts/testing.md#distinguishing-cases Each input moves alone, an unrelated file moves beside them, and a failed, a raced, a linked, a package-based, a custom and a storeless question are separate rows.
+ * @evidence contracts/testing.md#execution-ownership The case owns one temporary project with its cache. No process starts, and the inspector session ends in finally.
+ */
+export async function test_project_root_lists_outlive_the_run_that_asked_for_them(): Promise<void> {
+  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-root-lists-"));
+  const compiler = new AuthoredCompiler(root);
+  const at = (name: string): string => path.join(root, ...name.split("/"));
+  const write = (name: string, value: unknown): void => {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(
+      at(name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  };
+  const config = at("tsconfig.lib.json");
+  const cacheDir = at("node_modules/.cache/ttsc");
+  const open = () =>
+    PluginContentIdentities.open({ projectRoot: root, cacheDir, env: {} });
+  // Each question opens the store as another process would.
+  const ask = (binary?: string, store = open()) => {
+    let foreign = 0;
+    compiler.taken();
+    const roots = compiler.run(
+      () => ProjectRootFiles.expand(config, binary, {}, store),
+      () => {
+        foreign++;
+        return { stdout: '{"files":["./src/main.ts"]}' };
+      },
+    );
+    assert.equal(roots.complete, true);
+    return [
+      compiler.taken().length + foreign,
+      ...[...roots.files]
+        .map((file) => path.relative(root, file).replaceAll(path.sep, "/"))
+        .sort(),
+    ];
+  };
+
+  // 1. One state, one question.
+  write("package.json", { name: "app" });
+  const lib = { extends: "./tsconfig.base.json", include: ["src"] };
+  write("tsconfig.base.json", { compilerOptions: { strict: true } });
+  write("tsconfig.lib.json", lib);
+  write("src/main.ts", "export const main = 1;\n");
+  write("src/nested/deep.ts", "export const deep = 1;\n");
+  assert.notEqual(open(), undefined);
+  const start = ["src/main.ts", "src/nested/deep.ts"];
+  assert.deepEqual(ask(), [1, ...start]);
+  assert.deepEqual(ask(), [0, ...start]);
+
+  // 2. Every input alone.
+  const added = [...start, "src/new/more.ts"];
+  for (const [name, move, asked, files] of [
+    ["an unmatched file", () => write("src/notes.md", "text"), 0, start],
+    [
+      "the text of a source",
+      () => write("src/main.ts", "export const main = 2;\n"),
+      0,
+      start,
+    ],
+    [
+      "a new root",
+      () => write("src/added.ts", "export {};\n"),
+      1,
+      ["src/added.ts", ...start],
+    ],
+    ["an earlier state", () => fs.rmSync(at("src/added.ts")), 0, start],
+    [
+      "a root in a new directory",
+      () => write("src/new/more.ts", "export {};\n"),
+      1,
+      added,
+    ],
+    [
+      "an inherited option",
+      () => write("tsconfig.base.json", { compilerOptions: { allowJs: true } }),
+      1,
+      added,
+    ],
+    [
+      "a name that option makes a root",
+      () => write("src/plain.js", "export {};\n"),
+      1,
+      added,
+    ],
+    [
+      "a pattern",
+      () => write("tsconfig.lib.json", { ...lib, include: ["src", "late"] }),
+      1,
+      added,
+    ],
+    [
+      "a directory a pattern waits for",
+      () => write("late/file.ts", "export {};\n"),
+      1,
+      ["late/file.ts", ...added],
+    ],
+    [
+      "a link back to its own directory",
+      () => fs.symlinkSync(at("src"), at("src/loop"), "junction"),
+      1,
+      ["late/file.ts", ...added],
+    ],
+    [
+      "the compiler",
+      () => fs.appendFileSync(compiler.binary, "another compiler\n"),
+      1,
+      ["late/file.ts", ...added],
+    ],
+  ] as const) {
+    move();
+    assert.deepEqual(ask(), [asked, ...files], name);
+    assert.deepEqual(ask(), [0, ...files], `${name}, again`);
+  }
+  // A pattern can name one file, whose presence alone decides.
+  write("tsconfig.lib.json", { ...lib, include: ["late/only.ts"] });
+  for (const present of [false, true]) {
+    if (present) write("late/only.ts", "export {};\n");
+    let asked = 0;
+    for (let turn = 0; turn < 2; turn++)
+      assert.equal(
+        answerCommands(
+          () => {
+            asked++;
+            return {
+              stdout: JSON.stringify({ files: present ? ["late/only.ts"] : [] }),
+            };
+          },
+          () => ProjectRootFiles.expand(config, undefined, {}, open()),
+        ).files.size,
+        present ? 1 : 0,
+      );
+    assert.equal(asked, 1, `present: ${present}`);
+  }
+
+  // 3. Answers that prove nothing.
+  write("tsconfig.lib.json", lib);
+  write("src/failed.ts", "export {};\n");
+  assert.equal(
+    answerCommands(
+      () => ({ status: 1 }),
+      () => ProjectRootFiles.expand(config, undefined, {}, open()),
+    ).complete,
+    false,
+  );
+  assert.deepEqual(ask(), [1, "src/failed.ts", ...added]);
+  fs.renameSync(at("src/failed.ts"), at("src/early.ts"));
+  answerCommands(
+    () => {
+      write("src/raced.ts", "export {};\n");
+      return { stdout: '{"files":["./src/raced.ts"]}' };
+    },
+    () => ProjectRootFiles.expand(config, undefined, {}, open()),
+  );
+  fs.rmSync(at("src/raced.ts"));
+  assert.deepEqual(ask(), [1, "src/early.ts", ...added]);
+  fs.rmSync(at("src/early.ts"));
+
+  // 4. Inputs that cannot be named.
+  write("custom/tsc", "");
+  const always = (name: string, ...props: Parameters<typeof ask>): void => {
+    for (let turn = 0; turn < 2; turn++)
+      assert.equal(ask(...props)[0], 1, name);
+  };
+  always("a custom compiler", at("custom/tsc"));
+  compiler.taken();
+  for (let turn = 1; turn <= 2; turn++) {
+    compiler.run(() => ProjectRootFiles.expand(config, undefined, {}));
+    assert.equal(compiler.commands.length, turn, "no store");
+  }
+  // The authored compiler reads the preset beside the config, ttsc reads it
+  // where Node finds the package.
+  write("preset/tsconfig.json", {});
+  write("node_modules/preset/tsconfig.json", {});
+  write("tsconfig.lib.json", { ...lib, extends: "preset/tsconfig.json" });
+  always("a config from a package");
+  write("tsconfig.lib.json", lib);
+  if (process.platform !== "win32") {
+    fs.renameSync(at("tsconfig.base.json"), at("tsconfig.moved.json"));
+    fs.symlinkSync(at("tsconfig.moved.json"), at("tsconfig.base.json"));
+    always("a linked config");
+    fs.rmSync(at("tsconfig.base.json"));
+    fs.renameSync(at("tsconfig.moved.json"), at("tsconfig.base.json"));
+  }
+
+  // 5. The launcher selects the entry's project from the stored lists.
+  fs.unlinkSync(at("src/loop"));
+  write("other.ts", "export {};\n");
+  write("tsconfig.other.json", { files: ["other.ts"] });
+  write("tsconfig.json", {
+    files: [],
+    references: [
+      { path: "./tsconfig.other.json" },
+      { path: "./tsconfig.lib.json" },
+    ],
+  });
+  write("plain/tsconfig.json", { include: ["src"] });
+  write("plain/src/main.ts", "export const plain = 1;\n");
+  const session = new Session();
+  session.connect();
+  try {
+    await session.post("Profiler.enable");
+    await session.post("Profiler.startPreciseCoverage", {
+      callCount: true,
+      detailed: false,
+    });
+    for (const [entry, shown] of [
+      ["src/main.ts", 3],
+      ["plain/src/main.ts", 0],
+    ] as const)
+      for (const run of ["first", "unchanged"]) {
+        compiler.settle();
+        compiler.taken();
+        await session.post("Profiler.takePreciseCoverage");
+        const execution = compiler.run(() =>
+          prepareExecution(entry, {
+            cwd: root,
+            cacheDir,
+            env: { TTSC_TSGO_BINARY: undefined },
+            runtimeCacheKey: "run",
+          }),
+        );
+        const coverage = await session.post("Profiler.takePreciseCoverage");
+        const commands = compiler.taken();
+        for (const publication of execution.publications) publication.park();
+        RuntimeEmitBundle.release();
+        fs.rmSync(execution.cleanupDir, { recursive: true });
+        if (run === "first") {
+          assert.equal(
+            commands.filter(({ args }) => args.includes("--showConfig")).length,
+            shown,
+            entry,
+          );
+          continue;
+        }
+        assert.deepEqual(commands, [], entry);
+        if (shown !== 0) continue;
+        const calls = (name: string): number =>
+          coverage.result
+            .filter(({ url }) =>
+              url.replaceAll("\\", "/").endsWith(`/${name}.ts`),
+            )
+            .flatMap(({ functions }) => functions)
+            .filter(({ functionName }) => functionName === name)
+            .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0);
+        assert.notEqual(calls("readProjectConfig"), 0);
+        assert.equal(calls("readJsoncFile"), calls("readProjectConfig"));
+      }
+    await session.post("Profiler.stopPreciseCoverage");
+  } finally {
+    session.disconnect();
+  }
+}

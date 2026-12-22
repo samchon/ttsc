@@ -28,6 +28,9 @@ import { readJsoncFile } from "../project/readJsoncFile";
 export namespace CompilerRootNames {
   const TYPESCRIPT = [".ts", ".tsx", ".mts", ".cts"];
 
+  /** Gives the parsed config of a path, or throws when it cannot be read. */
+  type ConfigReader = (file: string) => Readonly<Record<string, unknown>>;
+
   /**
    * Extensions that can be compilation roots under a config chain, or undefined
    * when the raw listing must be kept: a config cannot be read, or the command
@@ -41,6 +44,8 @@ export namespace CompilerRootNames {
    *
    * @param configPaths The project's config chain, base configs first.
    * @param compilerArgs The compiler arguments the project is compiled with.
+   * @param read Gives the parsed config of a path; a caller that has just
+   *   parsed the chain passes its own.
    * @evidence contracts/common.md#principled-implementation The extensions follow the effective `allowJs`, `checkJs` and `resolveJsonModule` of the chain, as the compiler merges and defaults them.
    * @evidence contracts/common.md#clear-and-simple-design One merge of the chain decides the list.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable config or a restated option answers undefined, which keeps the raw listing.
@@ -53,6 +58,7 @@ export namespace CompilerRootNames {
   export function extensions(
     configPaths: readonly string[],
     compilerArgs: readonly string[] = [],
+    read: ConfigReader = readJsoncFile,
   ): readonly string[] | undefined {
     if (
       compilerArgs.some((arg) =>
@@ -60,7 +66,7 @@ export namespace CompilerRootNames {
       )
     )
       return undefined;
-    const declared = declaredOptions(configPaths);
+    const declared = declaredOptions(configPaths, read);
     if (declared === undefined) return undefined;
     const { options, include } = declared;
     const names = [...TYPESCRIPT];
@@ -84,14 +90,15 @@ export namespace CompilerRootNames {
    */
   function declaredOptions(
     configPaths: readonly string[],
+    read: ConfigReader = readJsoncFile,
   ): { options: Record<string, unknown>; include: unknown } | undefined {
     if (configPaths.length === 0) return undefined;
     const options: Record<string, unknown> = {};
     let include: unknown;
     for (const file of configPaths) {
-      let config: Record<string, unknown>;
+      let config: Readonly<Record<string, unknown>>;
       try {
-        config = readJsoncFile(file);
+        config = read(file);
       } catch {
         return undefined;
       }

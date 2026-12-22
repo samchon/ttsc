@@ -15,6 +15,7 @@ import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess"
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
+import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
@@ -631,10 +632,24 @@ function discoverOwningProject(
     file,
     projectRoot: options.projectRoot,
   });
+  const env = SidecarEnvironment.merge(process.env, options.env);
   const owning = resolveOwningProjectConfig({
     binary: options.binary,
-    env: SidecarEnvironment.merge(process.env, options.env),
+    env,
     file,
+    parsed: nearest.configFiles,
+    // The root the run's own records go to, so an unchanged solution is
+    // selected without a compiler (samchon/ttsc#2455).
+    records: () =>
+      options.runtimeCache === false ||
+      env.TTSX_DISABLE_CACHE === "1" ||
+      env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
+        ? undefined
+        : PluginContentIdentities.open({
+            projectRoot: nearest.root,
+            cacheDir: resolveCacheDir(cwd, options.cacheDir),
+            env,
+          }),
     tsconfig: nearest.path,
   });
   return owning === path.resolve(nearest.path)

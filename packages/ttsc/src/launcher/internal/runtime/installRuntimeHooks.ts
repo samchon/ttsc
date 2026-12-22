@@ -2750,16 +2750,22 @@ function owningTsconfig(real: string): string | null {
     expansions: ownerExpansions,
     file: real,
     onConfig: (config) => recordPluginDescriptorProjectInputs([config]),
+    records: () =>
+      process.env.TTSX_DISABLE_CACHE === "1" ? undefined : runtimeRecordStore(),
     tsconfig: nearest,
-    unreferenced: unreferencedConfigs,
+    configs: ownerConfigs,
   });
 }
 
 /**
- * Configs `owningTsconfig` found to declare no reference, with the metadata
- * they had; an unchanged one owns its files without being parsed per module.
+ * What each config `owningTsconfig` read declares as references, with the
+ * metadata it had; an unchanged one is not parsed again per module.
  */
-const unreferencedConfigs = new Map<string, string>();
+const ownerConfigs: NonNullable<
+  Parameters<
+    typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
+  >[0]["configs"]
+> = new Map();
 
 /** The nearest config of each directory a served module lived in. */
 const nearestConfigs = new Map<string, string | null>();

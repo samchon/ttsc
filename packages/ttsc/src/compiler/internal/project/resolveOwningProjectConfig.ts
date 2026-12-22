@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createFilesystemPathIdentityContext } from "../../../internal/pathIdentity/createFilesystemPathIdentityContext";
+import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { ProjectRootFiles } from "./ProjectRootFiles";
 import { readJsoncFile } from "./readJsoncFile";
 import { selectReferencedProject } from "./selectReferencedProject";
@@ -42,7 +43,9 @@ import { selectReferencedProject } from "./selectReferencedProject";
  * as the caller keeps the map. Later requests can otherwise see changed
  * configs, inherited options, directory membership or compiler inputs; a config
  * pathname alone cannot establish that the expansion is still valid. A file
- * created after a kept expansion was taken is still expanded for afresh. The
+ * created after a kept expansion was taken is still expanded for afresh. With
+ * `records`, an expansion is answered from the store under every input the
+ * compiler reads for it, so a later process asks no compiler either. The
  * callback observes direct config reads, not every inherited config or compiler
  * input consulted by expansion. Synchronous compiler work has no explicit
  * execution deadline in this operation.
@@ -59,9 +62,9 @@ import { selectReferencedProject } from "./selectReferencedProject";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Solution handling follows references and actual compiler root lists rather than guessed include patterns or named project layouts; stale cross-request answers are not preserved by compensating target checks.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership order, fallback, callbacks and lookup-scoped reuse, with parameter explanations separated from acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Node path operations select native config spellings, actual filesystem identity compares target and roots, and ProjectRootFiles owns compiler invocation rather than applying OS-name case guesses.
- * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry. Decoding indexes each reported root spelling once per expansion. Exact membership costs one set lookup; an alias can require a scan with native identity queries. DFS stack depth follows the reference chain.
- * @evidence contracts/performance.md#reuse-equivalent-work The lookup reuses discovered reference edges and filesystem identity observations; visited keys prevent expansion of a repeated observed identity, while later requests rerun because paths alone cannot prove unchanged inheritance, directory membership or compiler selection, unless the caller keeps expansions for a lifetime its own builds already assume. A caller may also keep the configs that declare no reference: such an answer depends on that file alone, so it is reused only while the file's identity, size and both stamps are the ones it was read under. Best-effort identity cannot guarantee deduplication of every physical alias.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Identity maps, visited keys and root observations are lookup-local; only caller-supplied maps retain anything: root lists, one per config, and one metadata signature per config without references, for the caller's lifetime. Synchronous expansion delegates capture cleanup to ProjectRootFiles and spawnNative's finally path, whose cleanup failures are suppressed; output storage and child duration have no configured ceiling here. A nonterminating child prevents the lookup from finishing, rather than being released by this graph traversal.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry. Decoding indexes each reported root spelling once per expansion. Exact membership costs one set lookup; the first alias question of an expansion resolves its roots once. DFS stack depth follows the reference chain.
+ * @evidence contracts/performance.md#reuse-equivalent-work The lookup reuses discovered reference edges and filesystem identity observations; visited keys prevent expansion of a repeated observed identity, while later requests rerun because paths alone cannot prove unchanged inheritance, directory membership or compiler selection, unless the caller keeps expansions for a lifetime its own builds already assume, or a store that proves those inputs by content. A caller may also keep what each config declares: that depends on the file alone, so it is reused only while the file's identity, size and both stamps are the ones it was read under. Best-effort identity cannot guarantee deduplication of every physical alias.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Identity maps, visited keys and root observations are lookup-local; only caller-supplied maps retain anything, for the caller's lifetime: one root list and one declaration with its metadata signature per config. Synchronous expansion delegates capture cleanup to ProjectRootFiles and spawnNative's finally path, whose cleanup failures are suppressed; output storage and child duration have no configured ceiling here. A nonterminating child prevents the lookup from finishing, rather than being released by this graph traversal.
  */
 export function resolveOwningProjectConfig(props: {
   /** Absolute or invocation-relative spelling of the discovered config. */
@@ -91,47 +94,38 @@ export function resolveOwningProjectConfig(props: {
   expansions?: Map<string, ProjectRootFiles.IRoots>;
 
   /**
-   * Configs found to declare no reference, by path, with the metadata they had
-   * when read, kept across lookups by a caller that asks once per served
-   * module. Such a config owns the file itself, and only an edit of it can
-   * change that, so an unchanged one is not read and parsed again
-   * (samchon/ttsc#1852). A config that declares references is always read.
+   * What each read config declares as references, with the metadata it had when
+   * read, kept across lookups by a caller that asks once per served module.
+   * Only an edit of a config can change its declaration, so an unchanged one is
+   * not read and parsed again (samchon/ttsc#1852, samchon/ttsc#2458). What the
+   * declared paths name on disk is asked by every lookup.
    */
-  unreferenced?: Map<string, string>;
+  configs?: Map<string, ConfigReading>;
+
+  /** Configs the caller has just parsed, by path, which are not read again. */
+  parsed?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+
+  /**
+   * The record store that answers an expansion whose inputs did not move,
+   * opened only when a config has to be expanded (samchon/ttsc#2455).
+   */
+  records?: () => PluginContentIdentities.Store | undefined;
 }): string {
   const discovered = path.resolve(props.tsconfig);
-  const kept =
-    props.unreferenced === undefined ? undefined : configSignature(discovered);
-  if (kept !== undefined && props.unreferenced!.get(discovered) === kept) {
-    props.onConfig?.(discovered);
-    return discovered;
-  }
-  const discoveredResult = readReferences(discovered, props.onConfig);
-  const discoveredReferences = discoveredResult.references;
-  if (discoveredReferences.length === 0) {
-    // Only a config that was read whole and names no reference is kept: one
-    // whose references name nothing on disk yet can gain an owner without
-    // being edited. The metadata is taken again after the read, so a config
-    // that moved under it is read once more by the next lookup.
-    if (
-      kept !== undefined &&
-      discoveredResult.declaresNoReference &&
-      configSignature(discovered) === kept
-    )
-      props.unreferenced!.set(discovered, kept);
-    else props.unreferenced?.delete(discovered);
-    return discovered;
-  }
-  props.unreferenced?.delete(discovered);
+  const discoveredReferences = readReferences(discovered, props);
+  if (discoveredReferences.length === 0) return discovered;
   const identities = createFilesystemPathIdentityContext({
     throwOnRealpathError: false,
   });
   const file = path.resolve(props.file);
+  let records:
+    | { store: PluginContentIdentities.Store | undefined }
+    | undefined;
   /**
    * Compare a compiler root observation with this lookup's target identity.
    *
-   * An exact spelling answers from the expansion's set. Alias lookups compare
-   * current identities, since a link can change after the expansion.
+   * An exact spelling answers from the expansion's set, and an alias from the
+   * physical identities resolved once for that expansion.
    */
   function listed(roots: ProjectRootFiles.IRoots): boolean {
     return ProjectRootFiles.lists(roots, file, identities);
@@ -161,66 +155,94 @@ export function resolveOwningProjectConfig(props: {
 
   /** Expand `config` now, and keep the expansion when the caller asked to. */
   function expand(config: string): ProjectRootFiles.IRoots {
-    const roots = ProjectRootFiles.expand(config, props.binary, props.env);
+    const roots = ProjectRootFiles.expand(
+      config,
+      props.binary,
+      props.env,
+      (records ??= { store: props.records?.() }).store,
+    );
     props.expansions?.set(config, roots);
     return roots;
   }
   return selectReferencedProject(discovered, discoveredReferences, {
     identity: (config) => identities.resolve(config).key,
     contains,
-    readReferences: (config) =>
-      readReferences(config, props.onConfig).references,
+    readReferences: (config) => readReferences(config, props),
   });
 }
 
+/** The references one config declares, under the metadata it was read with. */
+interface ConfigReading {
+  /** Identity, size and both stamps of the config. */
+  signature: string;
+
+  /** Each declared path, absolute, whatever it names on disk. */
+  targets: readonly string[];
+}
+
 /**
- * The config files `config` references, resolved, in declaration order,
- * together with whether the parsed config declares no `references` entry at all
- * (absent or empty list) so no later filesystem change short of editing it can
- * give it a reference edge. A reference that names nothing on disk is skipped,
- * as the compiler reports it on its own.
+ * The config files `config` references, resolved, in declaration order. A
+ * reference that names nothing on disk is skipped, as the compiler reports it
+ * on its own.
  *
- * Only string paths in a references array become candidates. Node anchors them
- * at this config's native directory and stat distinguishes files from directory
- * shorthand. References are direct edges, not inherited through extends.
- *
- * One read/parse pass preserves declaration order without sorting and avoids a
- * second read/parse to classify unreferenced configs. The caller's visited set
- * prevents duplicate config traversal; this helper retains no historical graph
- * and rereads current edges for a later request.
+ * What a declared path names is asked now, whether the declaration was read or
+ * kept, so a reference can gain its target without an edit of the config.
  */
 function readReferences(
   config: string,
-  onConfig: ((config: string) => void) | undefined,
-): { references: string[]; declaresNoReference: boolean } {
-  onConfig?.(config);
-  let parsed: unknown;
-  try {
-    parsed = readJsoncFile(config);
-  } catch {
-    return { references: [], declaresNoReference: false };
-  }
-  const references = (parsed as { references?: unknown }).references;
-  if (references === undefined) {
-    return { references: [], declaresNoReference: true };
-  }
-  if (!Array.isArray(references)) {
-    return { references: [], declaresNoReference: false };
-  }
-  if (references.length === 0) {
-    return { references: [], declaresNoReference: true };
-  }
+  props: Pick<
+    Parameters<typeof resolveOwningProjectConfig>[0],
+    "configs" | "onConfig" | "parsed"
+  >,
+): string[] {
+  props.onConfig?.(config);
   const out: string[] = [];
-  for (const reference of references) {
-    const spelled = (reference as { path?: unknown } | null)?.path;
-    if (typeof spelled !== "string") continue;
-    const target = path.resolve(path.dirname(config), spelled);
+  for (const target of declaredReferences(config, props)) {
     const file = isDirectory(target)
       ? path.join(target, "tsconfig.json")
       : target;
     if (isFile(file)) out.push(file);
   }
-  return { references: out, declaresNoReference: false };
+  return out;
+}
+
+/**
+ * The paths `config` declares as references, from the kept reading while its
+ * metadata is unchanged. The metadata is taken again after a read, so a config
+ * that moved under it is read once more by the next lookup. An unreadable
+ * config declares nothing and is not kept.
+ *
+ * Only string paths in a references array count. They are anchored at this
+ * config's directory and never inherited through extends.
+ */
+function declaredReferences(
+  config: string,
+  props: Pick<
+    Parameters<typeof resolveOwningProjectConfig>[0],
+    "configs" | "parsed"
+  >,
+): readonly string[] {
+  const signature =
+    props.configs === undefined ? undefined : configSignature(config);
+  const kept = props.configs?.get(config);
+  if (kept !== undefined && kept.signature === signature) return kept.targets;
+  props.configs?.delete(config);
+  let references: unknown;
+  try {
+    references = (props.parsed?.get(config) ?? readJsoncFile(config))
+      .references;
+  } catch {
+    return [];
+  }
+  const targets: string[] = [];
+  for (const reference of Array.isArray(references) ? references : []) {
+    const spelled = (reference as { path?: unknown } | null)?.path;
+    if (typeof spelled === "string")
+      targets.push(path.resolve(path.dirname(config), spelled));
+  }
+  if (signature !== undefined && configSignature(config) === signature)
+    props.configs!.set(config, { signature, targets });
+  return targets;
 }
 
 /**

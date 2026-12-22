@@ -32,6 +32,9 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  * edge still selects and observes its lexical candidates before reuse; config
  * bytes, canonical declaring directories and the final configDir are shared
  * within the invocation. Another read performs fresh discovery and evaluation.
+ * The parsed files leave with the result (`configFiles`), so its consumer reads
+ * a member such as `references` from the same bytes instead of the disk again
+ * (samchon/ttsc#2456).
  *
  * @param opts Config selection, invocation directory and optional project root.
  * @returns Resolved options, plugin origins, selected identity and config
@@ -58,10 +61,11 @@ export function readProjectConfig(
   const identity = resolveProjectIdentity(opts, onInput);
   const tsconfig = identity.physicalConfigPath;
   const root = identity.physicalProjectRoot;
+  const completed = new Map<string, CompletedConfig>();
   const compilerOptions = readResolvedCompilerOptions(
     tsconfig,
     new Set(),
-    new Map(),
+    completed,
     path.dirname(tsconfig),
     onInput,
   );
@@ -75,6 +79,9 @@ export function readProjectConfig(
     configInputs: [...configInputs].sort(),
     configInputsComplete: compilerOptions.configInputsComplete,
     configPaths: compilerOptions.configPaths,
+    configFiles: new Map(
+      [...completed].map(([file, { parsed }]) => [file, parsed]),
+    ),
     compilerOptions: {
       ...compilerOptions.options,
       // A null reset merges as `null`, exactly as the compiler reads it; the
@@ -189,6 +196,13 @@ type ResolvedCompilerOptions = {
   pluginsDeclared: boolean;
   plugins: ITtscProjectPluginConfig[];
 };
+
+/** A finished config of the chain: its merged options and its own text. */
+interface CompletedConfig {
+  resolved: ResolvedCompilerOptions;
+  parsed: Record<string, unknown>;
+}
+
 /**
  * Type guard: accept any non-null object as a plugin config entry. This is
  * intentionally loose because the shape is validated later by plugin loaders.
@@ -224,7 +238,7 @@ function resolveAbsolutePath(cwd: string, target: string): string {
 function readResolvedCompilerOptions(
   tsconfig: string,
   seen: Set<string>,
-  completed: Map<string, ResolvedCompilerOptions>,
+  completed: Map<string, CompletedConfig>,
   configDir: string,
   onInput?: (file: string) => void,
 ): ResolvedCompilerOptions {
@@ -234,10 +248,10 @@ function readResolvedCompilerOptions(
     throw new Error(`ttsc: circular tsconfig extends detected: ${canonical}`);
   }
   const cached = completed.get(canonical);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return cached.resolved;
   seen.add(canonical);
   try {
-    const parsed = readJsoncFile(canonical) as {
+    const parsed = readJsoncFile(canonical) as Record<string, unknown> & {
       extends?: unknown;
       compilerOptions?: Record<string, unknown> & {
         plugins?: unknown;
@@ -287,7 +301,7 @@ function readResolvedCompilerOptions(
       pluginsDeclared: pluginsDeclared || base.pluginsDeclared,
       plugins,
     };
-    completed.set(canonical, resolved);
+    completed.set(canonical, { resolved, parsed });
     return resolved;
   } finally {
     seen.delete(canonical);
@@ -309,7 +323,7 @@ function resolveBaseCompilerOptions(
   tsconfig: string,
   extended: unknown,
   seen: Set<string>,
-  completed: Map<string, ResolvedCompilerOptions>,
+  completed: Map<string, CompletedConfig>,
   configDir: string,
   onInput?: (file: string) => void,
 ): ResolvedCompilerOptions {

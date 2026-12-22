@@ -12,14 +12,16 @@ import { answerCommands } from "../../internal/answerCommands";
  * config again.
  *
  * Under ttsx every served module asks which project owns it. Each lookup once
- * parsed the same nearest config again (samchon/ttsc#1852) and, under a
- * solution-style config, expanded each referenced project again
+ * parsed the same configs again (samchon/ttsc#1852, samchon/ttsc#2458) and,
+ * under a solution-style config, expanded each referenced project again
  * (samchon/ttsc#1747).
  *
  * 1. Look up through a config without references: nothing is asked, and the kept
  *    config is read again only after an edit.
- * 2. Look up through a solution: require the exact command, the owner, and that a
- *    kept expansion answers until a file appears after it.
+ * 2. Look up through a solution: require the exact command, the owner, that a
+ *    kept reference is followed once its target exists, that a config the
+ *    caller parsed is not read (samchon/ttsc#2456), and that a kept expansion
+ *    answers for every spelling until a file appears after it.
  * 3. Answer the compiler's command with every failure and malformed text: the
  *    discovered config stays, and the compiler's error is not taken for an
  *    empty project.
@@ -81,15 +83,21 @@ export function test_owning_project_lookup_asks_the_compiler_only_what_moved(): 
   };
 
   // 1. A config that declares no reference owns its files.
-  const unreferenced = new Map<string, string>();
-  for (const label of ["first", "kept"]) {
-    assert.deepEqual(
-      lookup({ unreferenced }),
-      { asked: [], observed: ["tsconfig.json"], owner: nearest },
-      label,
-    );
-    assert.ok(unreferenced.has(nearest));
-  }
+  const configs: NonNullable<Props["configs"]> = new Map();
+  assert.deepEqual(lookup({ configs }), {
+    asked: [],
+    observed: ["tsconfig.json"],
+    owner: nearest,
+  });
+  const reading = configs.get(nearest)!;
+  assert.deepEqual(reading.targets, []);
+  // A declaration the file does not make shows that it is not read again.
+  configs.set(nearest, { ...reading, targets: [library] });
+  assert.deepEqual(lookup({ configs }), {
+    asked: ["tsconfig.json", "tsconfig.lib.json"],
+    observed: ["tsconfig.json"],
+    owner: library,
+  });
   const solution = {
     files: [],
     references: [
@@ -101,15 +109,37 @@ export function test_owning_project_lookup_asks_the_compiler_only_what_moved(): 
   fs.writeFileSync(nearest, JSON.stringify(solution));
   // A file that changed after the question is asked for again.
   while (Date.now() <= fs.statSync(module).ctimeMs);
-  const edited = lookup({ unreferenced });
+  const edited = lookup({ configs });
   assert.equal(edited.owner, library, "an edited config is read again");
-  assert.equal(unreferenced.has(nearest), false);
+  const absent = path.join(root, "absent.json");
+  assert.deepEqual(configs.get(nearest)!.targets, [
+    path.join(root, "tsconfig.other.json"),
+    absent,
+    library,
+  ]);
 
   // 2. A solution asks in declaration order, and a kept answer is not asked.
   const everything = ["tsconfig.json", "tsconfig.other.json", "tsconfig.lib.json"];
   assert.deepEqual(edited.asked, everything);
   // The owner itself is not read for references of its own.
   assert.deepEqual(edited.observed, everything.slice(0, 2));
+  // A kept reference that led nowhere is followed once its target exists.
+  fs.writeFileSync(absent, '{"files":["absent.ts"]}');
+  assert.deepEqual(lookup({ configs }).asked, [
+    ...everything.slice(0, 2),
+    "absent.json",
+    "tsconfig.lib.json",
+  ]);
+  fs.rmSync(absent);
+  // A config the caller has parsed is not read: its references differ here.
+  assert.deepEqual(
+    lookup({
+      parsed: new Map([
+        [nearest, { references: [{ path: "./tsconfig.lib.json" }] }],
+      ]),
+    }).asked,
+    ["tsconfig.json", "tsconfig.lib.json"],
+  );
   const expansions: NonNullable<Props["expansions"]> = new Map();
   assert.deepEqual(lookup({ expansions }).asked, everything);
   const kept = expansions.get(library);
@@ -119,6 +149,24 @@ export function test_owning_project_lookup_asks_the_compiler_only_what_moved(): 
     observed: edited.observed,
     owner: library,
   });
+  // Another spelling is found by identity, and the listed files are resolved
+  // for the first such question only.
+  fs.symlinkSync(
+    path.join(root, "src"),
+    path.join(root, "alias"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const spelled = path.join(root, "alias", "module.ts");
+  assert.equal(kept.physical, undefined);
+  assert.equal(lookup({ expansions, file: spelled }).owner, library);
+  const physical = kept.physical;
+  assert.equal(physical?.size, 1);
+  assert.deepEqual(lookup({ expansions, file: spelled }), {
+    asked: [],
+    observed: edited.observed,
+    owner: library,
+  });
+  assert.equal(kept.physical, physical);
   const created = path.join(root, "src", "created.ts");
   while (Date.now() <= kept.takenAt);
   fs.writeFileSync(created, "export const created = 1;\n");

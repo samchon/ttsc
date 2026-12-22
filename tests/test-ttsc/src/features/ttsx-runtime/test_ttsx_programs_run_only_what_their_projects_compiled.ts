@@ -280,6 +280,11 @@ export const under = COMPILED_UNDER;
     1,
     JSON.stringify(second.commands),
   );
+  // The solution's root lists outlive the run too (samchon/ttsc#2455).
+  const listed = ({ commands }: AuthoredProgram.IResult): number =>
+    commands.filter((args) => args.includes("--showConfig")).length;
+  assert.notEqual(listed(first), 0);
+  assert.equal(listed(second), 0);
   write("node_modules/loose/index.ts", 'export const loose = "two";\n');
   const third = await launch(["src/main.ts", '[["loose"]]']);
   assert.deepEqual(third.reports, [expected[0], ["loose", { loose: "two" }]]);

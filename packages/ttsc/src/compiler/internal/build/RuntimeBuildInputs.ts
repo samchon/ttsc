@@ -237,9 +237,14 @@ export namespace RuntimeBuildInputs {
     // `--build` (already refused above); replayed builds observe referenced
     // configs and inputs directly, while legacy non-replayed capture refuses
     // them separately below.
+    // The options come from the bytes the project was resolved from. Each
+    // config is also an input of the stored build, so one that moved since
+    // refuses the proof there (samchon/ttsc#2456).
+    const configFile = (config: string): Readonly<Record<string, unknown>> =>
+      execution.project.configFiles?.get(config) ?? readJsoncFile(config);
     const declaresUnsupportedConfiguration = (): boolean =>
       execution.project.configPaths.some((config) => {
-        const declared = readJsoncFile(config) as {
+        const declared = configFile(config) as {
           compilerOptions?: Record<string, unknown>;
         };
         return [
@@ -257,7 +262,7 @@ export namespace RuntimeBuildInputs {
       });
     const declaresProjectReferences = (): boolean =>
       execution.project.configPaths.some((config) => {
-        const declared = readJsoncFile(config) as {
+        const declared = configFile(config) as {
           references?: unknown;
         };
         return (

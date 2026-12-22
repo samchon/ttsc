@@ -30,6 +30,13 @@ export interface ITtscParsedProjectConfig {
   /** Every resolved tsconfig/jsconfig in the inherited `extends` chain. */
   configPaths: readonly string[];
 
+  /**
+   * The parsed file of each {@link configPaths} entry, as this read found it,
+   * for a consumer that needs a member the merged options leave out, such as
+   * `references`. Omitted by manual records, whose files are read again.
+   */
+  configFiles?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+
   /** Compiler options after extends inheritance has been applied. */
   compilerOptions: {
     /** Absolute output directory when configured. */
