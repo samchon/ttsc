@@ -629,8 +629,8 @@ func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
         }
       }
       result := project.compile(c.name+", "+s.name, change)
-      if result.Loaded || result.Checked != s.checked {
-        t.Errorf("%s, %s: loaded=%v checked=%d, want %d", c.name, s.name, result.Loaded, result.Checked, s.checked)
+      if result.Loaded || result.Parsed != min(s.checked, 1) || result.Checked != s.checked {
+        t.Errorf("%s, %s: loaded=%v parsed=%d checked=%d, want %d checked", c.name, s.name, result.Loaded, result.Parsed, result.Checked, s.checked)
       }
       // Upstream resolves the places of package manifests for each build
       // information it may write.

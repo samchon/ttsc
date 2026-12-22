@@ -1245,7 +1245,6 @@ export class ResidentCheckWatchSession {
         this.edges?.resident?.(options) ?? new ResidentCheckProcess(options);
       this.processes.set(key, host);
       this.compilerHostKey = key;
-      this.compilerHostFiles = undefined;
     }
     // Whatever it answers, it may have written some outputs, which no other
     // state knows.
@@ -1288,7 +1287,7 @@ export class ResidentCheckWatchSession {
       return undefined;
     }
     // An update in place keeps the Program's files, so the host names them only
-    // when it loaded one.
+    // when it loaded one, which its first answer always did.
     this.compilerHostFiles =
       reply.programFiles ??
       (reply.telemetry.reused ? this.compilerHostFiles : undefined);
