@@ -15,6 +15,7 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  * 2. Contrast directory membership, content changes and missing proof.
  * 3. Refuse a changed, newly set or newly unset recorded environment read.
  * 4. Refuse producer-declared incompleteness and unsupported native codecs.
+ * 5. Admit inputs given by hash and place alone, and what a caller has seen.
  *
  * @evidence contracts/testing.md#behavioral-verification Production admission reads real files and compares authored witnesses; equivalent compiler text with different BOM bytes stays valid until the independent raw host witness is supplied, while source changes, candidate creation and directory members invalidate reuse. A recorded environment read admits only the build environment that still has its value or absence.
  * @evidence contracts/testing.md#independent-expectations Standard SHA-256 of authored text and raw bytes supplies the two distinct witness codecs. Literal existence, sorted members and failure markers define expectations without calling a product hash helper. Environment expectations are the literal recorded values and authored environments.
@@ -160,6 +161,70 @@ export function test_runtimeinputproof_replays_content_absence_and_membership():
       } as never,
     ];
     assert.equal(holds(), false);
+
+    // A producer that names no questions gives a hash and a place per input.
+    fs.writeFileSync(source, text);
+    const hashed: TtscBuildResult = {
+      diagnostics: [],
+      graph: {
+        configs: [],
+        edges: {},
+        globals: [],
+        inputHashes: { "missing.ts": null, "source.ts": hash(text) },
+        inputRealpaths: { "missing.ts": null, "source.ts": source },
+        useCaseSensitiveFileNames: true,
+      },
+      hostInputHashes: { [source]: "observed" },
+      hostInputRealpaths: { [source]: source },
+      hostInputs: [source],
+      status: 0,
+      stderr: "",
+      stdout: "",
+    };
+    // What the caller has just seen of a host input is not read again.
+    const proven = (compilerReplayed = false, seen = "observed"): boolean =>
+      RuntimeInputProof.holds(
+        hashed,
+        root,
+        path.join(root, "emit"),
+        {},
+        compilerReplayed,
+        new Map([[source, [source, seen]]]),
+      );
+    assert.equal(proven(), true);
+    assert.equal(proven(false, "moved"), false);
+    fs.writeFileSync(candidate, text);
+    assert.equal(proven(), false, "an absent input is there");
+    assert.equal(proven(true), true, "the caller replays the compiler's own");
+    fs.unlinkSync(candidate);
+    fs.writeFileSync(source, "export const value = 8;\n");
+    assert.equal(proven(), false, "an edited input");
+    fs.writeFileSync(source, text);
+    hashed.graph!.inputRealpaths!["source.ts"] = candidate;
+    assert.equal(proven(), false, "an input that lay elsewhere");
+    hashed.graph!.inputRealpaths!["source.ts"] = source;
+    // A plugin's own questions are asked whoever replays the compiler's, but
+    // never about what the build itself writes.
+    for (const [name, expected] of [
+      ["source.ts", false],
+      ["emit/made.js", true],
+    ] as const) {
+      hashed.graph!.inputObservations = {
+        [name]: {
+          nativePredicates: [
+            {
+              digest: "another",
+              identityStable: true,
+              kind: "file",
+              realpath: source,
+              scope: "cache",
+              version: 1,
+            },
+          ],
+        },
+      };
+      assert.equal(proven(true), expected, name);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

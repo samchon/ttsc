@@ -19,6 +19,8 @@ import type { ITtscCompilerTransformation } from "../../../../../packages/ttsc/s
  * 1. Author a small tree and the observations a compiler would record for it.
  * 2. Replay them unchanged, then after each single change, restoring it after.
  * 3. Assert the replay holds, or names the path whose answer moved.
+ * 4. Ask each kind of answer alone of a file, a directory and nothing, and several
+ *    moved ones at once.
  *
  * @evidence contracts/testing.md#behavioral-verification The production replay runs over real files with a real content session; each change is made on disk and the returned path is the observable verdict.
  * @evidence contracts/testing.md#independent-expectations The observations are authored from the tree itself with Node's SHA-256 and native realpath, and each expectation is the one path the test just changed.
@@ -72,14 +74,17 @@ export function test_runtimeinputproof_replays_every_compiler_observation(): voi
       // The producer's own private output is never an input.
       [produced]: { fileExists: false },
     };
-    const replay = (): string | undefined => {
+    const replay = (
+      asked: typeof observations = observations,
+      first?: readonly string[],
+    ): string | undefined => {
       const contents = RuntimeInputContents.open(
         path.join(root, "tsconfig.json"),
         undefined,
         RuntimeInputProof.textCodec,
       );
       try {
-        return RuntimeInputProof.replay(observations, emit, contents);
+        return RuntimeInputProof.replay(asked, emit, contents, first);
       } finally {
         contents.close();
       }
@@ -170,6 +175,64 @@ export function test_runtimeinputproof_replays_every_compiler_observation(): voi
       () => fs.renameSync(helper, moved),
       () => fs.renameSync(moved, helper),
     );
+
+    // Each answer alone, asked of a file, a directory and nothing.
+    const places = {
+      file: main,
+      directory: path.join(root, "bare"),
+      missing: path.join(root, "nothing"),
+    };
+    fs.mkdirSync(places.directory);
+    for (const [kind, place] of Object.entries(places))
+      for (const [name, answer, holding] of [
+        ["a file", { fileExists: true }, ["file"]],
+        ["no file", { fileExists: false }, ["directory", "missing"]],
+        ["a directory", { directoryExists: true }, ["directory"]],
+        ["no directory", { directoryExists: false }, ["file", "missing"]],
+        ["the kind file", { stat: "file" }, ["file"]],
+        ["the kind directory", { stat: "directory" }, ["directory"]],
+        ["the kind missing", { stat: "missing" }, ["missing"]],
+        ["no text", { readFile: { ok: false } }, ["directory", "missing"]],
+        ["no real path", { realpath: { ok: false } }, ["missing"]],
+        [
+          "its own real path",
+          { realpath: { ok: true, path: place } },
+          ["file", "directory", "missing"],
+        ],
+        [
+          "another real path",
+          { realpath: { ok: true, path: path.join(root, "other") } },
+          [],
+        ],
+      ] as [
+        string,
+        ITtscCompilerTransformation.IInputObservation,
+        string[],
+      ][])
+        try {
+          assert.equal(
+            replay({ [place]: answer }),
+            holding.includes(kind) ? undefined : place,
+          );
+        } catch (cause) {
+          failures.push(new Error(`${name} of ${kind}`, { cause }));
+        }
+
+    // Of several moved answers, one that moved before is named first, then a
+    // source of the user, then one of an installed package.
+    const installed = path.join(root, "node_modules", "dep", "index.ts");
+    const stale = { readFile: { ok: true as const, hash: "" } };
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, "");
+    const several = {
+      [places.missing]: { fileExists: true },
+      [installed]: stale,
+      [main]: stale,
+    };
+    assert.equal(replay(several), main);
+    assert.equal(replay(several, [places.missing]), places.missing);
+    delete several[main];
+    assert.equal(replay(several), installed);
     if (failures.length)
       throw new AggregateError(failures, "compiler observation replay");
   } finally {
