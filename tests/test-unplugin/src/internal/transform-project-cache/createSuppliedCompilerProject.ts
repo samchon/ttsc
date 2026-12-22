@@ -9,9 +9,11 @@ import { compilerInputTextHash } from "ttsc/internal/compiler-input";
 
 import type { TtscUnpluginOptions } from "../../../../../packages/unplugin/src/core/options/TtscUnpluginOptions";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
+import type { TtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformCache";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/resetTtscTransformCache";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
+import { shareTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/session/shareTtscTransformCache";
 import { transformTtsc } from "../../../../../packages/unplugin/src/core/transform/transformTtsc";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -87,29 +89,47 @@ export function createSuppliedCompilerProject() {
       throw new Error("no notifications");
     },
   };
-  const cache = createTtscTransformCache(operations);
+  const caches: TtscTransformCache[] = [];
+  /** One host process: a cache of its own and what it is asked for. */
+  const open = () => {
+    const cache = createTtscTransformCache(operations);
+    caches.push(cache);
+    return {
+      cache,
+      request: (name: string, options: TtscUnpluginOptions = {}) =>
+        transformTtsc(
+          path.join(root, "src", name),
+          read(`src/${name}`),
+          resolveOptions({
+            project: path.join(root, "tsconfig.json"),
+            ...options,
+          }),
+          undefined,
+          cache,
+        ).then((result) => result?.code),
+    };
+  };
+  const main = open();
   const project = {
     /** The compiler's next answers; replace it to answer otherwise. */
     answer: async (): Promise<ITtscCompilerTransformation> => compiled(),
     /** Requests since the last call. */
     asked: () => requests.splice(0),
-    cache,
+    cache: main.cache,
     compiled,
     file: (name: string) => path.join(root, "src", name),
     read: (name: string) => read(`src/${name}`),
-    release: () => resetTtscTransformCache(cache),
-    request: (name: string, options: TtscUnpluginOptions = {}) =>
-      transformTtsc(
-        path.join(root, "src", name),
-        read(`src/${name}`),
-        resolveOptions({
-          project: path.join(root, "tsconfig.json"),
-          ...options,
-        }),
-        undefined,
-        cache,
-      ).then((result) => result?.code),
+    release: () => {
+      for (const cache of caches) resetTtscTransformCache(cache);
+    },
+    request: main.request,
     root,
+    /** A further worker that shares its compiles through `store`. */
+    worker: (store: string) => {
+      const worker = open();
+      shareTtscTransformCache(worker.cache, store);
+      return worker;
+    },
     write: (name: string, text: string) =>
       fs.writeFileSync(path.join(root, "src", name), text),
   };
