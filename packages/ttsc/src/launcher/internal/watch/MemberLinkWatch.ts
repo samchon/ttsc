@@ -235,7 +235,7 @@ export class MemberLinkWatch {
         (location) => packageNameOf(location) ?? [],
       ),
     );
-    const nearer = this.nearerPlaces(directories).filter(
+    const nearer = this.nearerPlaces(directories, links).filter(
       ({ path: place }) => !links.has(place),
     );
     const named = new Set(nearer.map(({ path: place }) => place));
@@ -471,7 +471,10 @@ export class MemberLinkWatch {
    * is waited for above it too: an installed declaration may miss a package
    * that would appear there.
    */
-  private nearerPlaces(directories: ReadonlySet<string>): Link[] {
+  private nearerPlaces(
+    directories: ReadonlySet<string>,
+    links: ReadonlyMap<string, string>,
+  ): Link[] {
     const places: Link[] = [];
     if (this.names.size === 0) return places;
     const answers = new Map<string, boolean>();
@@ -494,10 +497,13 @@ export class MemberLinkWatch {
         continue;
       }
       if (!supplied(directory)) continue;
+      const target = links.get(holder) || holder;
       for (const name of this.names) {
         const place = path.join(holder, name);
-        // A member's own directory tells when it goes.
-        if (directories.has(place)) continue;
+        // A member's own directory tells when it goes, and where the holder is
+        // a link, that link tells when it leads elsewhere.
+        if (directories.has(place) || directories.has(path.join(target, name)))
+          continue;
         const taken = this.holders.get(path.dirname(place))?.entries.has(place);
         places.push({
           nearer: true,
