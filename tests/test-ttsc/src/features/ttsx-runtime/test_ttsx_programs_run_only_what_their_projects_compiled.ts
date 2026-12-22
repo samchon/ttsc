@@ -285,8 +285,11 @@ export const line = Number(frame[2]);
   write("empty/main.ts", "export const under = COMPILED_UNDER;\n");
   // The config that names this file alone is kept below its dependencies.
   fs.mkdirSync(at("empty/node_modules"));
-  const lowered = ({ commands }: AuthoredProgram.IResult): number =>
-    commands.filter((args) => args[0] === at("node_modules/loose/index.ts"))
+  const lowered = (
+    { commands }: AuthoredProgram.IResult,
+    name = "loose",
+  ): number =>
+    commands.filter((args) => args[0] === at(`node_modules/${name}/index.ts`))
       .length;
   // What `new URL(name, import.meta.url)` gives to an import or a worker.
   const url = (name: string): string => pathToFileURL(at(name)).href;
@@ -414,6 +417,7 @@ export const line = Number(frame[2]);
   assert.deepEqual(first.reports, expected);
   assert.equal(first.compiled, 1);
   assert.equal(lowered(first), 1);
+  assert.equal(lowered(first, "broken"), 0, "its project gave its output");
   // The project itself gave that output, not a second compile of the file.
   assert.equal(
     first.commands.filter(
