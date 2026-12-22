@@ -252,6 +252,8 @@ export const under = COMPILED_UNDER;
     include: ["none"],
   });
   write("empty/main.ts", "export const under = COMPILED_UNDER;\n");
+  // The config that names this file alone is kept below its dependencies.
+  fs.mkdirSync(at("empty/node_modules"));
   const lowered = ({ commands }: AuthoredProgram.IResult): number =>
     commands.filter((args) => args[0] === at("node_modules/loose/index.ts"))
       .length;
@@ -394,9 +396,7 @@ export const under = COMPILED_UNDER;
         JSON.parse(fs.readFileSync(path.join(configs, name), "utf8")) as {
           compilerOptions: { typeRoots: string[] };
         },
-    )
-    // The project that selects nothing declares no type roots.
-    .filter(({ compilerOptions }) => compilerOptions.typeRoots !== undefined);
+    );
   assert.notEqual(kept.length, 0);
   for (const { compilerOptions } of kept)
     assert.deepEqual(
