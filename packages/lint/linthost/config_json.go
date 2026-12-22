@@ -26,8 +26,8 @@ func decodeConfigJSON(raw []byte) (any, error) {
   }
   config := make(map[string]any, len(members))
   for name, member := range members {
-    trimmedMember := bytes.TrimSpace(member)
-    if name == "rules" && len(trimmedMember) != 0 && trimmedMember[0] == '{' {
+    // The decoder hands over each value without the space around it.
+    if name == "rules" && member[0] == '{' {
       rules, err := decodeConfigRuleEntries(member)
       if err != nil {
         return nil, err
@@ -56,8 +56,7 @@ func decodeConfigRuleEntries(raw json.RawMessage) (map[string]any, error) {
   }
   rules := make(map[string]any, len(entries))
   for name, entry := range entries {
-    trimmed := bytes.TrimSpace(entry)
-    if len(trimmed) == 0 || trimmed[0] != '[' {
+    if entry[0] != '[' {
       var value any
       if err := json.Unmarshal(entry, &value); err != nil {
         return nil, err
@@ -75,7 +74,7 @@ func decodeConfigRuleEntries(raw json.RawMessage) (map[string]any, error) {
         if err := json.Unmarshal(slot, &tuple[index]); err != nil {
           return nil, err
         }
-      } else if !bytes.Equal(bytes.TrimSpace(slot), []byte("null")) {
+      } else if string(slot) != "null" {
         tuple[index] = slot
       }
     }
