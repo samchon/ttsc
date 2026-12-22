@@ -1,4 +1,8 @@
-import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
+import {
+  type ChildProcess,
+  type SpawnOptions,
+  spawn,
+} from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { Worker } from "node:worker_threads";

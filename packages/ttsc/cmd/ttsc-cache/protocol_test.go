@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the production protocol loop against an actual temporary store, parses its public JSON responses, reads the post-close local usage receipt and reopens the store after a failure.
 // @evidence contracts/testing.md#independent-expectations The cacheprog Request and Response fields, identical in Go 1.26 and 1.27, the extra request separator, and SHA-256 of literal bytes define expected framing and identities.
-// @evidence contracts/testing.md#distinguishing-cases Covers startup, two misses, a large put/hit, empty body, unknown command, close, malformed JSON, bad base64, a body that ends early and a response nobody reads; E2E cases connect the shipped helper to stock Go.
+// @evidence contracts/testing.md#distinguishing-cases Covers startup, two misses, a large put/hit, empty body, unknown command, close, malformed JSON, bad base64, a body that ends early and a response nobody reads.
 // @evidence contracts/testing.md#execution-ownership This Go unit test calls serve directly without compiling a helper or launching a Go client; the failures share one temporary store whose earlier hit they must not damage.
 func TestCacheProtocol(t *testing.T) {
   action := bytes.Repeat([]byte{0x1a}, 32)
@@ -136,15 +136,40 @@ func TestCacheProtocol(t *testing.T) {
   if err := fail(t, strings.NewReader(requestLine(1, "put", action, emptyID[:], 0)), io.Discard); !errors.Is(err, io.EOF) {
     t.Fatalf("a client that leaves without closing returned %v", err)
   }
-  for name, malformed := range map[string]string{
-    "json":      "{not json}\n",
-    "base64":    requestLine(1, "put", missing, outputID[:], 3) + "\"!!!\"\n",
-    "truncated": requestLine(1, "put", missing, outputID[:], 3) + "\"YQ==",
+  for name, broken := range map[string]struct{ request, refusal string }{
+    "json":       {"{not json}\n", "decoding Go cache request"},
+    "member":     {`{"ID":1,"Command":"close","Future":true}` + "\n", "unknown field"},
+    "oversized":  {requestLine(1, "put", missing, outputID[:], 512<<20+1), "identity or body size"},
+    "negative":   {requestLine(1, "put", missing, outputID[:], -1), "identity or body size"},
+    "identity":   {requestLine(1, "put", missing, outputID[:31], 3), "identity or body size"},
+    "separator":  {strings.TrimSuffix(requestLine(1, "put", missing, outputID[:], 3), "\n") + "\"YXJj\"\n", "request separator"},
+    "unquoted":   {requestLine(1, "put", missing, outputID[:], 3) + "YXJj\"\n", "missing Go cache body framing"},
+    "unended":    {requestLine(1, "put", missing, outputID[:], 3) + "\"YXJjZ\n", "truncated Go cache body framing"},
+    "terminator": {requestLine(1, "put", missing, outputID[:], 3) + "\"YXJj\"x", "body terminator"},
+    "base64":     {requestLine(1, "put", missing, outputID[:], 3) + "\"!!!\"\n", ""},
+    "truncated":  {requestLine(1, "put", missing, outputID[:], 3) + "\"YQ==", ""},
   } {
     t.Run(name, func(t *testing.T) {
-      fail(t, strings.NewReader(malformed), io.Discard)
+      if err := fail(t, strings.NewReader(broken.request), io.Discard); !strings.Contains(err.Error(), broken.refusal) {
+        t.Fatalf("refused for another reason: %v", err)
+      }
     })
   }
+  t.Run("another body", func(t *testing.T) {
+    // The frame is whole, so the exchange goes on; only this put is refused.
+    var output bytes.Buffer
+    fail(t, strings.NewReader(requestLine(1, "put", missing, outputID[:], 3)+"\"YXJj\"\n"+requestLine(2, "get", missing[:31], nil, 0)), &output)
+    lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+    if len(lines) != 3 {
+      t.Fatalf("expected startup and two responses, got %q", lines)
+    }
+    for index, reason := range []string{"differs from its OutputID", "invalid full Go ActionID"} {
+      var answer response
+      if err := json.Unmarshal([]byte(lines[index+1]), &answer); err != nil || answer.ID != int64(index+1) || !strings.Contains(answer.Err, reason) || answer.DiskPath != "" || answer.Miss {
+        t.Errorf("a refused request was answered %s", lines[index+1])
+      }
+    }
+  })
   t.Run("killed", func(t *testing.T) {
     // The state while the body arrives is what a killed helper leaves.
     observed := false

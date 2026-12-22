@@ -9,8 +9,8 @@ import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/lau
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that one waiter recovers the lock of an ended owner, and that no late
- * step of a former holder touches its successor.
+ * Verifies that one waiter recovers the lock of an ended owner, and that no
+ * late step of a former holder touches its successor.
  *
  * Every step names the generation it acts on, so the order in which contenders
  * act decides the outcome, not the process they run in. This case performs the

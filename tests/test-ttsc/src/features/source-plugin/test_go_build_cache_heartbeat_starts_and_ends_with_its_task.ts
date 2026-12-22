@@ -11,12 +11,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
- * Verifies a Go build's cache record stays fresh as long as the build runs, from
- * a worker or from the child that replaces a denied one, and no longer.
+ * Verifies a Go build's cache record stays fresh as long as the build runs,
+ * from a worker or from the child that replaces a denied one, and no longer.
  *
- * Without the heartbeat a build of more than an hour loses its lease and another
- * process prunes the objects it still reads. A heartbeat that outlives its build
- * keeps a dead lease and disables pruning.
+ * Without the heartbeat a build of more than an hour loses its lease and
+ * another process prunes the objects it still reads. A heartbeat that outlives
+ * its build keeps a dead lease and disables pruning.
  *
  * 1. Refresh a record from a real worker, stop it and join its end.
  * 2. Refuse the worker in each way Node can, and require the exact child request
@@ -285,7 +285,13 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
     ["half-written", '{"stat', running, on, false],
     ["complete", '{"status":"complete"}', running, off, false],
     ["ended-parent", '{"status":"active"}', gone, off, false],
-    ["replaced-parent", '{"status":"active"}', { ...running, ppid: 1 }, off, false],
+    [
+      "replaced-parent",
+      '{"status":"active"}',
+      { ...running, ppid: 1 },
+      off,
+      false,
+    ],
   ] as const) {
     const record = create(`script-${name}.json`, text);
     assert.deepEqual(run(record, parent), expected, name);
@@ -293,5 +299,8 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
   }
   assert.deepEqual(run(path.join(root, "removed.json"), running), off);
   // It cannot acknowledge a start, so it does not stay.
-  assert.deepEqual(run(path.join(root, "absent", "x.json"), running).exits[0], 1);
+  assert.deepEqual(
+    run(path.join(root, "absent", "x.json"), running).exits[0],
+    1,
+  );
 }

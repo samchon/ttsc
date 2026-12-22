@@ -22,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies the inputs of a native process whose end is unknown stay until that
  * process is confirmed joined.
  *
- * 1. Under a key lock and a Go cache lease, begin a native process and settle it as
- *    unknown.
+ * 1. Under a key lock and a Go cache lease, begin a native process and settle it
+ *    as unknown.
  * 2. Try to steal, complete, age out, prune and clean each retained path.
  * 3. Recover the exact boundary as joined: the deferred cleanup runs and the key
  *    can be taken again.

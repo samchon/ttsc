@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Run work under the lock: nobody else acquires it meanwhile, and anybody can
  *    afterwards, also when the work failed.
- * 2. Leave the lock with an owner that ended, and hold a termination listener:
- *    the next work enters after one wait, with the listener set aside until the
+ * 2. Leave the lock with an owner that ended, and hold a termination listener: the
+ *    next work enters after one wait, with the listener set aside until the
  *    event loop turns.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production wrapper over real lock files, with the production acquisition as the contender, and reads Node's listener list.
@@ -32,6 +32,8 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
   );
   const runtime = path.join(root, "ttsx");
   const lock = `${runtime}.lock`;
+  // An empty parent would make Windows ask a program how it compares names.
+  fs.mkdirSync(runtime);
 
   // 1. The lock spans the work, however the work ends.
   assert.equal(

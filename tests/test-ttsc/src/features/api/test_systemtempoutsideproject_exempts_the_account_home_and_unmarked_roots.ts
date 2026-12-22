@@ -16,8 +16,8 @@ import { assert, fs, path } from "../../internal/script-unit";
  *    that one, and observe the candidate accepted and refused through
  *    `invocationRoot`, while the same directory supplied as a selected root or
  *    as the project root always bounds placement.
- * 3. Offer the temp directory of a marked profile that is not the account's own and
- *    observe it refused.
+ * 3. Offer the temp directory of a marked profile that is not the account's own
+ *    and observe it refused.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production marker walk, candidate selector and child check on temp directories of owned fixtures.
  * @evidence contracts/testing.md#independent-expectations The fixture layout defines which directories hold markers and which roots contain the temp directory. The account home is an explicit argument, so the expectation never depends on the real profile.

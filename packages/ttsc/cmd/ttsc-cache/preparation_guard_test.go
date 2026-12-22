@@ -107,6 +107,23 @@ func TestPreparationGuardEndsWithItsHolder(t *testing.T) {
     }
     t.Fatalf("a second preparation took a held guard: %v", err)
   }
+  // A link in the guard's place would lock another file.
+  if err := store.root.WriteFile("receipts/target", nil, 0600); err != nil {
+    t.Fatal(err)
+  }
+  linked := filepath.Join(store.path, "base", "staging", "linked.guard")
+  if err := os.Symlink(filepath.Join("..", "..", "receipts", "target"), linked); err == nil {
+    if guard, err := holdPreparation(store, "linked"); err == nil || errors.Is(err, errPreparationHeld) {
+      if guard != nil {
+        guard.Close()
+      }
+      t.Fatalf("a linked guard was answered with %v", err)
+    }
+    if err := os.Remove(linked); err != nil {
+      t.Fatal(err)
+    }
+  }
+
   // The system closes the handles of a process that ends, however it ends.
   if err := holder.Close(); err != nil {
     t.Fatal(err)

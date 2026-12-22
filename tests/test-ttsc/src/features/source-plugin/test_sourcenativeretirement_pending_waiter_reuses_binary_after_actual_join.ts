@@ -15,10 +15,10 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * Verifies a waiter does not adopt a published binary while a native process of
  * the build that published it may still run.
  *
- * 1. Hold the build lock with one native process begun and not settled, and publish
- *    the binary.
- * 2. Let a waiter on another thread register its fence, and require that it has not
- *    returned.
+ * 1. Hold the build lock with one native process begun and not settled, and
+ *    publish the binary.
+ * 2. Let a waiter on another thread register its fence, and require that it has
+ *    not returned.
  * 3. Settle the process as joined and release the lock: the waiter returns, takes
  *    the lock and reads the published bytes.
  *
@@ -174,7 +174,7 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
     record(error);
   } finally {
     if (worker !== undefined && !workerJoined) {
-    try {
+      try {
         await worker.terminate();
       } catch (error) {
         record(error);
@@ -183,9 +183,9 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
     }
     try {
       release();
-      } catch (error) {
-        record(error);
-      }
+    } catch (error) {
+      record(error);
+    }
     if (
       !releaseCompleted ||
       fs.existsSync(path.join(protocol, "current")) ||

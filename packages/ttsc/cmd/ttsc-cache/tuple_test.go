@@ -98,4 +98,13 @@ func TestReadGoTuple(t *testing.T) {
   if _, err := read(nil, "", errors.New("tool is missing")); err == nil {
     t.Error("a missing tool was admitted")
   }
+  if _, err := readGoTupleFrom("go", nil); err == nil || !strings.Contains(err.Error(), "absolute") {
+    t.Errorf("a relative executable was refused with %v", err)
+  }
+  if err := os.Truncate(goBinary, 256<<20+1); err != nil {
+    t.Fatal(err)
+  }
+  if _, err := read(nil, "link version", nil); err == nil || !strings.Contains(err.Error(), "too large") {
+    t.Errorf("an oversized executable was refused with %v", err)
+  }
 }

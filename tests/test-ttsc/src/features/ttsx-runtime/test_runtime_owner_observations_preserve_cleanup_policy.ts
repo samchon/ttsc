@@ -204,10 +204,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
   );
   check("join a removed run", () => {
     const directory = path.join(root, "removed");
-    assert.equal(
-      ProcessOwnedDirectory.join(directory, [process.ppid]),
-      false,
-    );
+    assert.equal(ProcessOwnedDirectory.join(directory, [process.ppid]), false);
     assert.equal(fs.existsSync(directory), false);
   });
   if (failures.length !== 0)

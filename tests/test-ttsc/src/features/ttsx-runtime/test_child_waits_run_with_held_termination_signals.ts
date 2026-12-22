@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
@@ -25,7 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The production spawn, low-descriptor broker, Go tool and package helper run up to the point where the child starts; the task's own command relay stands there and reads Node's listeners.
  * @evidence contracts/testing.md#independent-expectations process.listeners is Node's own record of what a signal reaches, and one hold means one listener.
- * @evidence contracts/testing.md#distinguishing-cases Each child wait follows its own lock wait, so one that restores the listeners cannot hide another that does not; the count shows a second installation.
+ * @evidence contracts/testing.md#distinguishing-cases Each child wait follows its own lock wait, so one that restores the listeners cannot hide another that does not, and the Go tool is launched by the rules of either system, directly and through a command wrapper; the count shows a second installation.
  * @evidence contracts/testing.md#execution-ownership The relay answers in place of every child, so no process starts; the hold is released in finally.
  */
 export async function test_child_waits_run_with_held_termination_signals(): Promise<void> {
@@ -34,6 +35,8 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
   const installed = (): number =>
     process.listeners("SIGINT").filter((entry) => entry === listener).length;
   const release = HeldTerminationSignals.hold("SIGINT", listener);
+  const wrapper = path.join(root, "go.cmd");
+  fs.writeFileSync(wrapper, "@echo off\n");
   const digest = "0".repeat(64);
   const output = {
     stdout: path.join(root, "stdout"),
@@ -46,10 +49,20 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
         "low-descriptor broker",
         () => spawnSyncWithLowDescriptors("tool", [], {}, output),
       ],
-      [
-        "Go tool",
-        () => spawnGoTool(process.execPath, ["version"], { encoding: "utf8" }),
-      ],
+      ...(
+        [
+          ["linux", "/go/bin/go"],
+          ["win32", "C:\\go\\bin\\go.exe"],
+          ["win32", wrapper],
+        ] as const
+      ).map(
+        ([platform, binary]) =>
+          [
+            `Go tool ${binary}`,
+            () =>
+              spawnGoTool(binary, ["version"], { encoding: "utf8", platform }),
+          ] as const,
+      ),
       [
         "package helper",
         () =>

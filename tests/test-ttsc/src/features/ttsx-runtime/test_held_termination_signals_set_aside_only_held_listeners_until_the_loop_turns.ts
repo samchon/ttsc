@@ -14,10 +14,10 @@ import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/interna
  *    install a foreign one: only the held ones are aside during the wait.
  * 2. After the wait and a later shared sleep, before the loop turns: the held
  *    listeners, and one held meanwhile, are still aside.
- * 3. Before a child wait of the same stretch: the held listeners are back, once, so
- *    an interrupt that ends the child reaches their cleanup.
- * 4. After the loop turns: still once, the released one stays gone,
- *    and the foreign one never moved.
+ * 3. Before a child wait of the same stretch: the held listeners are back, once,
+ *    so an interrupt that ends the child reaches their cleanup.
+ * 4. After the loop turns: still once, the released one stays gone, and the
+ *    foreign one never moved.
  *
  * @evidence contracts/testing.md#behavioral-verification The production namespace runs its own wait, sleep and child wait; process.listeners is Node's own record of what a signal would reach.
  * @evidence contracts/testing.md#independent-expectations Which listeners a signal reaches follows from Node's listener list and from the hold and release calls the test made, not from the code under test.

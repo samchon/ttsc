@@ -6,8 +6,8 @@ import { probeLocalProcess } from "../../../../../packages/ttsc/src/internal/pro
 import { PluginBuildLockOwner } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockOwner";
 
 /**
- * Verifies which owner of a lock, run or reader token counts as ended, for every
- * answer a kernel gives and on every platform.
+ * Verifies which owner of a lock, run or reader token counts as ended, for
+ * every answer a kernel gives and on every platform.
  *
  * Signal zero reaches a zombie. Under a parent that never collects, such as a
  * container's PID 1 that is not an init, a ttsx run directory or plugin build
@@ -15,8 +15,8 @@ import { PluginBuildLockOwner } from "../../../../../packages/ttsc/src/plugin/in
  * alone also names a later process, or one of another container with the same
  * host name (samchon/ttsc#2245).
  *
- * 1. Probe one pid under each pair of answers to signal zero and to the read of the
- *    Linux process record, and on a system without that record.
+ * 1. Probe one pid under each pair of answers to signal zero and to the read of
+ *    the Linux process record, and on a system without that record.
  * 2. Name the process table of each platform, also where a namespace or `/proc` is
  *    missing.
  * 3. Observe owners of this table, of another one, of an earlier ttsc version and
@@ -42,26 +42,102 @@ export function test_local_process_probe_counts_an_uncollected_zombie_as_exited(
     return text;
   };
   for (const [name, kernel, expected] of [
-    ["no process", { signal: refuse("ESRCH") }, { result: "absent", errorCode: "ESRCH" }],
-    ["no process, whatever the record", { signal: refuse("ESRCH"), record: record(line("S", 1)) }, { result: "absent", errorCode: "ESRCH" }],
-    ["another failure", { signal: refuse("EINVAL"), record: record(line("Z", 1)) }, { result: "unknown", errorCode: "EINVAL" }],
+    [
+      "no process",
+      { signal: refuse("ESRCH") },
+      { result: "absent", errorCode: "ESRCH" },
+    ],
+    [
+      "no process, whatever the record",
+      { signal: refuse("ESRCH"), record: record(line("S", 1)) },
+      { result: "absent", errorCode: "ESRCH" },
+    ],
+    [
+      "another failure",
+      { signal: refuse("EINVAL"), record: record(line("Z", 1)) },
+      { result: "unknown", errorCode: "EINVAL" },
+    ],
     ["no records on this system", { signal }, { result: "present" }],
-    ["another user, no records", { signal: refuse("EPERM") }, { result: "unknown", errorCode: "EPERM" }],
-    ["running", { signal, record: record(line("R", 11)) }, { result: "present", start: "8812" }],
-    ["sleeping", { signal, record: record(line("S", 1)) }, { result: "present", start: "8812" }],
-    ["stopped", { signal, record: record(line("T", 1)) }, { result: "present", start: "8812" }],
-    ["zombie", { signal, record: record(line("Z", 1)) }, { result: "absent", state: "Z" }],
-    ["dead", { signal, record: record(line("X", 1)) }, { result: "absent", state: "X" }],
-    ["ended leader, running threads", { signal, record: record(line("Z", 2)) }, { result: "present", start: "8812" }],
-    ["command that imitates fields", { signal, record: record(line("S", 1, "a) Z 1 (b) Z")) }, { result: "present", start: "8812" }],
-    ["zombie with such a command", { signal, record: record(line("Z", 1, "a) S 1 (b")) }, { result: "absent", state: "Z" }],
-    ["another user, running", { signal: refuse("EPERM"), record: record(line("S", 1)) }, { result: "unknown", errorCode: "EPERM", start: "8812" }],
-    ["another user, zombie", { signal: refuse("EPERM"), record: record(line("Z", 1)) }, { result: "absent", state: "Z" }],
-    ["another user, hidden record", { signal: refuse("EPERM"), record: refuse("ENOENT") }, { result: "unknown", errorCode: "EPERM" }],
-    ["collected before the read", { signal, record: refuse("ENOENT") }, { result: "absent", errorCode: "ENOENT" }],
-    ["collected during the read", { signal, record: refuse("ESRCH") }, { result: "absent", errorCode: "ESRCH" }],
-    ["unreadable record", { signal, record: refuse("EACCES") }, { result: "unknown", errorCode: "EACCES" }],
-    ["cut record", { signal, record: record("7 (node) S 1") }, { result: "present" }],
+    [
+      "another user, no records",
+      { signal: refuse("EPERM") },
+      { result: "unknown", errorCode: "EPERM" },
+    ],
+    [
+      "running",
+      { signal, record: record(line("R", 11)) },
+      { result: "present", start: "8812" },
+    ],
+    [
+      "sleeping",
+      { signal, record: record(line("S", 1)) },
+      { result: "present", start: "8812" },
+    ],
+    [
+      "stopped",
+      { signal, record: record(line("T", 1)) },
+      { result: "present", start: "8812" },
+    ],
+    [
+      "zombie",
+      { signal, record: record(line("Z", 1)) },
+      { result: "absent", state: "Z" },
+    ],
+    [
+      "dead",
+      { signal, record: record(line("X", 1)) },
+      { result: "absent", state: "X" },
+    ],
+    [
+      "ended leader, running threads",
+      { signal, record: record(line("Z", 2)) },
+      { result: "present", start: "8812" },
+    ],
+    [
+      "command that imitates fields",
+      { signal, record: record(line("S", 1, "a) Z 1 (b) Z")) },
+      { result: "present", start: "8812" },
+    ],
+    [
+      "zombie with such a command",
+      { signal, record: record(line("Z", 1, "a) S 1 (b")) },
+      { result: "absent", state: "Z" },
+    ],
+    [
+      "another user, running",
+      { signal: refuse("EPERM"), record: record(line("S", 1)) },
+      { result: "unknown", errorCode: "EPERM", start: "8812" },
+    ],
+    [
+      "another user, zombie",
+      { signal: refuse("EPERM"), record: record(line("Z", 1)) },
+      { result: "absent", state: "Z" },
+    ],
+    [
+      "another user, hidden record",
+      { signal: refuse("EPERM"), record: refuse("ENOENT") },
+      { result: "unknown", errorCode: "EPERM" },
+    ],
+    [
+      "collected before the read",
+      { signal, record: refuse("ENOENT") },
+      { result: "absent", errorCode: "ENOENT" },
+    ],
+    [
+      "collected during the read",
+      { signal, record: refuse("ESRCH") },
+      { result: "absent", errorCode: "ESRCH" },
+    ],
+    [
+      "unreadable record",
+      { signal, record: refuse("EACCES") },
+      { result: "unknown", errorCode: "EACCES" },
+    ],
+    [
+      "cut record",
+      { signal, record: record("7 (node) S 1") },
+      { result: "present" },
+    ],
   ] as const)
     assert.deepEqual(probeLocalProcess(7, kernel), expected, name);
 
@@ -101,17 +177,83 @@ export function test_local_process_probe_counts_an_uncollected_zombie_as_exited(
   const running = { result: "present", start: "8812" } as const;
   const owner = { hostname: "build-host", pid: 7 };
   for (const [name, recorded, host, answer, expected] of [
-    ["same process", { ...owner, scope: linux, start: "8812" }, linux, running, { result: "present" }],
-    ["later process with its pid", { ...owner, scope: linux, start: "8811" }, linux, running, { result: "absent", state: "reused" }],
-    ["later process of another user", { ...owner, scope: linux, start: "8811" }, linux, { result: "unknown", errorCode: "EPERM", start: "8812" }, { result: "absent", state: "reused" }],
-    ["record without a start", { ...owner, scope: linux }, linux, running, { result: "present" }],
-    ["system without starts", { ...owner, scope: linux, start: "8811" }, linux, { result: "present" }, { result: "present" }],
-    ["ended", { ...owner, scope: linux, start: "8812" }, linux, { result: "absent", errorCode: "ESRCH" }, { result: "absent", errorCode: "ESRCH" }],
-    ["unknown", { ...owner, scope: linux }, linux, { result: "unknown", errorCode: "EPERM" }, { result: "unknown", errorCode: "EPERM" }],
-    ["older record of this host", { ...owner, hostname: "BUILD-HOST" }, linux, running, { result: "present" }],
-    ["older record of another host", { ...owner, hostname: "other" }, linux, undefined, { result: "remote" }],
-    ["another container, same host name", { ...owner, scope: "linux/b7e1/pid:[1]/" }, linux, undefined, { result: "remote" }],
-    ["named table where this one has no name", { ...owner, scope: linux }, "", undefined, { result: "remote" }],
+    [
+      "same process",
+      { ...owner, scope: linux, start: "8812" },
+      linux,
+      running,
+      { result: "present" },
+    ],
+    [
+      "later process with its pid",
+      { ...owner, scope: linux, start: "8811" },
+      linux,
+      running,
+      { result: "absent", state: "reused" },
+    ],
+    [
+      "later process of another user",
+      { ...owner, scope: linux, start: "8811" },
+      linux,
+      { result: "unknown", errorCode: "EPERM", start: "8812" },
+      { result: "absent", state: "reused" },
+    ],
+    [
+      "record without a start",
+      { ...owner, scope: linux },
+      linux,
+      running,
+      { result: "present" },
+    ],
+    [
+      "system without starts",
+      { ...owner, scope: linux, start: "8811" },
+      linux,
+      { result: "present" },
+      { result: "present" },
+    ],
+    [
+      "ended",
+      { ...owner, scope: linux, start: "8812" },
+      linux,
+      { result: "absent", errorCode: "ESRCH" },
+      { result: "absent", errorCode: "ESRCH" },
+    ],
+    [
+      "unknown",
+      { ...owner, scope: linux },
+      linux,
+      { result: "unknown", errorCode: "EPERM" },
+      { result: "unknown", errorCode: "EPERM" },
+    ],
+    [
+      "older record of this host",
+      { ...owner, hostname: "BUILD-HOST" },
+      linux,
+      running,
+      { result: "present" },
+    ],
+    [
+      "older record of another host",
+      { ...owner, hostname: "other" },
+      linux,
+      undefined,
+      { result: "remote" },
+    ],
+    [
+      "another container, same host name",
+      { ...owner, scope: "linux/b7e1/pid:[1]/" },
+      linux,
+      undefined,
+      { result: "remote" },
+    ],
+    [
+      "named table where this one has no name",
+      { ...owner, scope: linux },
+      "",
+      undefined,
+      { result: "remote" },
+    ],
   ] as const)
     assert.deepEqual(
       ProcessIdentity.observe(
