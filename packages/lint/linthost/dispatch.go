@@ -74,8 +74,26 @@ func MainWithIO(args []string, stdout, stderr io.Writer) int {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The interface touches no path.
 type ParsedFiles interface {
   // Cache is the parse cache, or nil to parse every file.
+  //
+  // @evidence contracts/common.md#principled-implementation The host hands out one cache, so all commands compare a file with the same earlier tree.
+  // @evidence contracts/common.md#clear-and-simple-design The accessor returns the cache; which Program may use it stays with the engine.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts A host without a cache says so by nil, and the engine makes none up.
+  // @evidence contracts/common.md#meaningful-documentation The comment states the value and what nil means.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method returns a value the host holds.
+  // @evidence contracts/performance.md#reuse-equivalent-work A command takes the files that an earlier command of the host parsed.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The cache holds files weakly; Keep owns the strong list.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The method touches no path.
   Cache() *shimcompiler.ParsedFileCache
   // Keep holds the files of the Program that a command loaded.
+  //
+  // @evidence contracts/common.md#principled-implementation The cache refers to files weakly, so the host's strong list decides what the next command still finds.
+  // @evidence contracts/common.md#clear-and-simple-design A command hands over its file list once, after it loaded its Program.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The engine hands over trees as they were parsed, because a changed one would be served as parsed text.
+  // @evidence contracts/common.md#meaningful-documentation The comment states which files the host receives.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method passes one slice.
+  // @evidence contracts/performance.md#reuse-equivalent-work Files that no Program holds any more survive between two commands.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The host owns the list and decides when to release it.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The method touches no path.
   Keep(files []*shimast.SourceFile)
 }
 
