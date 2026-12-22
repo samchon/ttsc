@@ -16,6 +16,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Clean under inherited, overridden, unset, blank and relative selectors.
  * 2. Clean an explicit directory, with the caller's GOCACHE beside and inside it.
+ *    Add a machine-wide directory, which only a clean without one removes.
  * 3. Clean two instances whose environment objects change after construction.
  * 4. Clean through a linked project and compare the reported spellings.
  *
@@ -52,6 +53,7 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     "owned/ttsc/plugins",
     "owned/ttsc/go-build",
     "user-go",
+    "machine/ttsc",
     "src",
     ...always,
   ];
@@ -171,8 +173,30 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
           projectRoot: project,
           cacheDir: cacheDir === undefined ? undefined : at(cacheDir),
           env: SidecarEnvironment.merge(...layers),
-        }),
+        }).removed,
         [...removed, ...always],
+      ),
+    );
+
+  // What the command adds for someone who upgraded.
+  for (const cacheDir of [undefined, "selected"])
+    check(`a machine-wide directory beside ${cacheDir ?? "the default"}`, () =>
+      requireRemoved(
+        cleanCompilerCaches({
+          projectRoot: project,
+          cacheDir: cacheDir === undefined ? undefined : at(cacheDir),
+          env: {},
+          others: () => {
+            assert.equal(cacheDir, undefined, "asked only without a directory");
+            return [at("machine/ttsc")];
+          },
+        }).removed,
+        [
+          ...(cacheDir === undefined
+            ? [...byDefault, "machine/ttsc"]
+            : [cacheDir]),
+          ...always,
+        ],
       ),
     );
 

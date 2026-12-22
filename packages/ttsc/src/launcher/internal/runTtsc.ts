@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { TtscCompiler } from "../../TtscCompiler";
@@ -7,23 +6,16 @@ import { CompilerProjectSelection } from "../../compiler/internal/project/Compil
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveProjectConfig } from "../../compiler/internal/project/resolveProjectConfig";
 import { runSingleFileEmit } from "../../compiler/internal/runSingleFileEmit";
-import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { getBoolean } from "../../flags/getBoolean";
 import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
-import { cacheEntryExists } from "../../internal/cacheEntryExists";
-import { installationAnswerTargets } from "../../internal/installationAnswerTargets";
-import { metroSnapshotTargets } from "../../internal/metroSnapshotTargets";
+import { cleanCompilerCaches } from "../../internal/cleanCompilerCaches";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
-import { resolveSafeCacheCleanupTargets } from "../../internal/resolveSafeCacheCleanupTargets";
-import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { legacyGlobalCacheTargets } from "../../plugin/internal/source/legacyGlobalCacheTargets";
-import { resolveCleanTargets } from "../../plugin/internal/source/resolveCleanTargets";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
-import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
 import type { TtscBuildMode } from "./TtscBuildMode";
 import { createWorkspaceProjectChecks } from "./createWorkspaceProjectChecks";
 import { getCompilerVersionText } from "./getCompilerVersionText";
@@ -33,8 +25,6 @@ import { prepareTtscBuildMode } from "./prepareTtscBuildMode";
 import { relativeToCwd } from "./relativeToCwd";
 import { resolveCacheDir } from "./resolveCacheDir";
 import { resolveSingleFileOutput } from "./resolveSingleFileOutput";
-import { resolveRuntimeCleanTargets } from "./runtime/resolveRuntimeCleanTargets";
-import { withRuntimeDirectoryLock } from "./runtime/withRuntimeDirectoryLock";
 import { runWatch } from "./watch/runWatch";
 
 /**
@@ -189,96 +179,17 @@ function runClean(argv: readonly string[]): number {
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
-  const explicitCacheDir = options.cacheDir
-    ? path.resolve(cwd, options.cacheDir)
-    : undefined;
-  if (explicitCacheDir !== undefined) {
-    return runCleanWithContext(cwd, projectRoot, explicitCacheDir, false);
-  }
-  const runtimeRoot = path.join(
-    resolveSourceBuildCachePaths(projectRoot).root,
-    SourceBuildCacheLayout.RUNTIME_CACHE_DIRNAME,
-  );
-  return cacheEntryExists(runtimeRoot)
-    ? withRuntimeDirectoryLock(runtimeRoot, (sustain) => {
-        sustain();
-        return runCleanWithContext(cwd, projectRoot, undefined, true);
-      })
-    : runCleanWithContext(cwd, projectRoot, undefined, false);
-}
-
-/** Resolve and remove the complete safe target set inside the runtime lock. */
-function runCleanWithContext(
-  cwd: string,
-  projectRoot: string,
-  explicitCacheDir: string | undefined,
-  includeRuntime: boolean,
-): number {
-  // The runtime directories of runs no process still owns. A run that may
-  // still be in progress keeps its own, and is reported.
-  const runtime =
-    includeRuntime && explicitCacheDir === undefined
-      ? resolveRuntimeCleanTargets(
-          resolveSourceBuildCachePaths(projectRoot).root,
-        )
-      : { kept: [], targets: [] };
-  const targets = explicitCacheDir
-    ? // Explicit `ttsc clean --cache-dir X`: the user names X as the cache to
-      // remove for this command, so remove it wholesale plus the legacy
-      // project-local caches.
-      [
-        explicitCacheDir,
-        path.join(projectRoot, "node_modules", ".ttsc"),
-        path.join(projectRoot, ".ttsc"),
-        // ttsx keeps single-root configs below the project's config whatever
-        // the cache directory is.
-        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
-        ...installationAnswerTargets(projectRoot),
-        ...metroSnapshotTargets(projectRoot),
-      ]
-    : // Default / TTSC_CACHE_DIR: remove only ttsc-owned subdirectories (a
-      // possibly-shared root is never deleted) plus the pre-0.17 machine-global
-      // cache so upgraders reclaim that disk.
-      [
-        ...resolveCleanTargets(projectRoot),
-        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
-        ...installationAnswerTargets(projectRoot),
-        ...metroSnapshotTargets(projectRoot),
-        ...runtime.targets,
-        ...legacyGlobalCacheTargets(),
-      ];
-  // Check the complete deletion set before removing the first directory. An
-  // environment-selected TTSC_GO_CACHE_DIR and a legacy-global cache can be as
-  // destructive as an explicit --cache-dir when either equals or contains the
-  // project through its lexical spelling or a filesystem alias.
-  const providedGoCache = SidecarEnvironment.read(
-    process.env,
-    "GOCACHE",
-  )?.trim();
-  const protectedDirectories =
-    providedGoCache === undefined ||
-    providedGoCache.length === 0 ||
-    providedGoCache === "off"
-      ? []
-      : [path.resolve(projectRoot, providedGoCache)];
-  // Every lane, including explicit and legacy/runtime candidates, preserves
-  // the caller's Go cache even when a ttsc-owned spelling overlaps it.
-  const safeTargets = resolveSafeCacheCleanupTargets(
+  const { kept, removed } = cleanCompilerCaches({
     projectRoot,
-    targets,
-    {},
-    protectedDirectories,
-  );
-  const removed: string[] = [];
-  const visited = new Set<string>();
-  for (const target of safeTargets) {
-    if (visited.has(target.path)) continue;
-    visited.add(target.path);
-    if (!target.exists || !cacheEntryExists(target.path)) continue;
-    fs.rmSync(target.path, { recursive: true, force: true });
-    removed.push(target.requestedPath);
-  }
-  if (removed.length === 0 && runtime.kept.length === 0) {
+    cacheDir: options.cacheDir
+      ? path.resolve(cwd, options.cacheDir)
+      : undefined,
+    env: process.env,
+    // Someone who upgraded gets the disk of the pre-0.17 machine-global cache
+    // back.
+    others: legacyGlobalCacheTargets,
+  });
+  if (removed.length === 0 && kept.length === 0) {
     process.stdout.write(
       `ttsc: no cache directories found under ${projectRoot}\n`,
     );
@@ -286,7 +197,7 @@ function runCleanWithContext(
   for (const target of removed) {
     process.stdout.write(`ttsc: removed ${formatProjectPath(cwd, target)}\n`);
   }
-  for (const directory of runtime.kept) {
+  for (const directory of kept) {
     process.stdout.write(
       `ttsc: kept ${formatProjectPath(cwd, directory)}: a run that may still be in progress owns it\n`,
     );

@@ -188,7 +188,7 @@ export class TtscCompiler {
       // The environment that prepare(), compile() and transform() build with,
       // so clean removes exactly the artifacts of this instance.
       env: SidecarEnvironment.merge(process.env, this.context.env),
-    });
+    }).removed;
   }
 
   /**

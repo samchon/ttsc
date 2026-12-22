@@ -9,7 +9,7 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
 /**
  * Exercise clean's actual source dispatcher, effects and returned report text.
  *
- * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero and writes exact kept lines; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
+ * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero, writes exact kept lines and removes the machine-wide cache of earlier versions; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
  * @evidence contracts/testing.md#independent-expectations Authored directory paths, empty legacy main.js and malformed owner bytes define independent protected inputs; exact kept strings, absence after explicit selection and empty-tree removal distinguish preservation from deletion.
  * @evidence contracts/testing.md#distinguishing-cases Default conservative cleanup contrasts with explicit whole-cache authorization; an empty runtime tree is independently removable. No dead process, acquired dead lock or simultaneous waiting-run lifecycle is fabricated or covered.
  * @evidence contracts/testing.md#execution-ownership One source-unit entry calls runTtsc and TtscCompiler over an owned workspace. Synchronous stdout/stderr capture and ambient environment inputs restore in finally, with native migration roots checked inside the fixture before effects. No process or worker starts. CLI process bootstrap/exit transport remains separate.
@@ -42,6 +42,9 @@ export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_ex
     fs.writeFileSync(path.join(legacy, "main.js"), "", "utf8");
     fs.mkdirSync(unknown);
     fs.writeFileSync(path.join(unknown, "owner-12.json"), "{", "utf8");
+    // Where versions before 0.17 kept plugins, below the captured home.
+    const former = path.join(root, "clean-process-home", ".cache", "ttsc");
+    fs.mkdirSync(path.join(former, "plugins"), { recursive: true });
     const ordinary = withCapturedTtscCacheCommand(root, [
       "clean",
       "--cwd",
@@ -49,6 +52,9 @@ export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_ex
     ]);
     check("default status", () =>
       assert.equal(ordinary.status, 0, ordinary.stderr),
+    );
+    check("machine-wide cache gone", () =>
+      assert.equal(fs.existsSync(path.join(former, "plugins")), false),
     );
     check("legacy kept", () => assert.equal(fs.existsSync(legacy), true));
     check("malformed kept", () => assert.equal(fs.existsSync(unknown), true));

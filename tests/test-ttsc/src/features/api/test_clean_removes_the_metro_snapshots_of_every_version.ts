@@ -51,7 +51,9 @@ export function test_clean_removes_the_metro_snapshots_of_every_version(): void 
         cacheDir === undefined ? undefined : path.join(project, cacheDir),
       env,
     })
-      .map((target) => path.relative(project, target).replaceAll("\\", "/"))
+      .removed.map((target) =>
+        path.relative(project, target).replaceAll("\\", "/"),
+      )
       .sort();
 
   TestProject.writeFiles(project, { "package.json": '{"private":true}' });

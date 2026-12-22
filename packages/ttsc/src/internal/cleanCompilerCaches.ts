@@ -15,8 +15,8 @@ import { metroSnapshotTargets } from "./metroSnapshotTargets";
 import { resolveSafeCacheCleanupTargets } from "./resolveSafeCacheCleanupTargets";
 
 /**
- * Remove the caches that `TtscCompiler.clean` owns, whose documentation states
- * the policy.
+ * Remove the caches of a project, for `TtscCompiler.clean`, whose documentation
+ * states the policy, and for the `ttsc clean` command.
  *
  * Every selector is a parameter: this function reads neither `process.env` nor
  * the working directory.
@@ -25,9 +25,12 @@ import { resolveSafeCacheCleanupTargets } from "./resolveSafeCacheCleanupTargets
  * @param props.cacheDir Absolute cache directory to remove as a whole.
  * @param props.env The complete environment of the instance, which selects the
  *   caches without a `cacheDir` and always names the caller's `GOCACHE`.
- * @returns Cache directories that were removed, as they were requested.
+ * @param props.others Names directories outside the project to remove with its
+ *   own. It is asked only when no `cacheDir` is named.
+ * @returns Cache directories that were removed, as they were requested, and the
+ *   run directories kept because their run may still be in progress.
  * @evidence contracts/common.md#principled-implementation Explicit and default ownership select different sets, and the complete set is validated before the first removal; a caller's GOCACHE is protected in both.
- * @evidence contracts/common.md#clear-and-simple-design One operation decides whether the runtime lock is needed, then one plan and one removal follow; the compiler class only resolves its selectors.
+ * @evidence contracts/common.md#clear-and-simple-design One operation decides whether the runtime lock is needed, then one plan and one removal follow; the compiler class and the command only resolve their selectors, so neither can miss a cache the other removes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ownership follows declared selectors and observed physical identities; a refused target fails the whole clean instead of being skipped.
  * @evidence contracts/common.md#meaningful-documentation The parameters state which selector wins and that nothing ambient is read; the public method owns the policy text.
  * @evidence contracts/portability.md#os-neutral-implementation Native path operations and native environment-name lookup are delegated to their shared owners.
@@ -39,8 +42,10 @@ export function cleanCompilerCaches(props: {
   projectRoot: string;
   cacheDir: string | undefined;
   env: NodeJS.ProcessEnv;
-}): string[] {
-  if (props.cacheDir !== undefined) return remove(props, []);
+  others?: () => readonly string[];
+}): { kept: string[]; removed: string[] } {
+  const unlocked = () => ({ kept: [], removed: remove(props, []) });
+  if (props.cacheDir !== undefined) return unlocked();
   const { root } = resolveSourceBuildCachePaths(
     props.projectRoot,
     undefined,
@@ -50,11 +55,13 @@ export function cleanCompilerCaches(props: {
     root,
     SourceBuildCacheLayout.RUNTIME_CACHE_DIRNAME,
   );
-  if (!cacheEntryExists(runtimeRoot)) return remove(props, []);
+  if (!cacheEntryExists(runtimeRoot)) return unlocked();
   return withRuntimeDirectoryLock(runtimeRoot, (sustain) => {
     sustain();
-    // The runtime directories of runs no process still owns.
-    return remove(props, resolveRuntimeCleanTargets(root).targets);
+    // The runtime directories of runs no process still owns. A run that may
+    // still be in progress keeps its own.
+    const { kept, targets } = resolveRuntimeCleanTargets(root);
+    return { kept, removed: remove(props, targets) };
   });
 }
 
@@ -65,9 +72,8 @@ function remove(
 ): string[] {
   const { cacheDir, env, projectRoot } = props;
   const targets = [
-    // An explicit directory is removed as a whole, like `ttsc clean --cache-dir`
-    // does. Otherwise only the ttsc-owned subdirectories are, so a possibly
-    // shared root survives.
+    // An explicit directory is removed as a whole. Otherwise only the
+    // ttsc-owned subdirectories are, so a possibly shared root survives.
     ...(cacheDir !== undefined
       ? [
           cacheDir,
@@ -81,7 +87,11 @@ function remove(
     ...installationAnswerTargets(projectRoot),
     ...metroSnapshotTargets(projectRoot),
     ...runtimeTargets,
+    ...(cacheDir === undefined ? (props.others?.() ?? []) : []),
   ];
+  // One directory that equals or contains the project refuses them all, before
+  // the first is removed. The caller's Go cache stays even where a name of ttsc
+  // overlaps it.
   const goCache = SidecarEnvironment.read(env, "GOCACHE")?.trim();
   return removeExistingDirectories(
     resolveSafeCacheCleanupTargets(
