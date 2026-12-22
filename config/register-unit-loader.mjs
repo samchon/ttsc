@@ -112,8 +112,28 @@ function rewriteCommonJsReExports(filename, source) {
   });
 }
 
+const UNTRANSFORMED_TYPIA = new URL(
+  "./untransformed-typia.cjs",
+  import.meta.url,
+);
+const REQUIRE_UNTRANSFORMED_TYPIA = `require(${JSON.stringify(
+  fileURLToPath(UNTRANSFORMED_TYPIA),
+)})`;
+
 function compileCommonjs(filename) {
-  return rewriteCommonJsReExports(filename, transpileCommonjs(filename));
+  return rewriteCommonJsReExports(
+    filename,
+    transpileCommonjs(filename),
+  ).replaceAll('require("typia")', () => REQUIRE_UNTRANSFORMED_TYPIA);
+}
+
+/** Whether an authored ES module imports typia, which no unit transforms. */
+function importsTypia(specifier, { conditions, parentURL }) {
+  return (
+    specifier === "typia" &&
+    [...(conditions ?? [])].includes("import") &&
+    !parentURL?.includes("/node_modules/")
+  );
 }
 
 // A `require()` inside a CommonJS module does not pass through registerHooks,
@@ -146,6 +166,8 @@ export const hooks = registerHooks({
     return load(url, context, nextLoad);
   },
   resolve(specifier, context, nextResolve) {
+    if (importsTypia(specifier, context))
+      return nextResolve(UNTRANSFORMED_TYPIA.href, context);
     if (specifier === "@ttsc/unplugin/api")
       return resolve(
         fileURLToPath(

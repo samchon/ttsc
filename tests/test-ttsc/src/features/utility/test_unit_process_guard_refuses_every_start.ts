@@ -19,7 +19,8 @@ import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProc
  *
  * 1. Guard a module object of its own, call each start with and without arguments,
  *    and require a refusal that names the case and the command.
- * 2. Require the refusals of the open case only, and nothing of an earlier one.
+ * 2. Require the refusals of the open case only, and nothing of an earlier one. The
+ *    runner hears of a refusal as it happens.
  * 3. Start a program through both module systems in a thread that evaluates its
  *    source, which skips `--import`, in one that loads a file, and in one with
  *    flags of its own.
@@ -78,9 +79,11 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
   ].map((command) => `start ${command}`);
   assert.deepEqual(first(), commands);
 
-  const second = enter("test_second");
-  assert.deepEqual(second(), []);
+  let heard = 0;
+  const second = enter("test_second", () => heard++);
+  assert.deepEqual([second(), heard], [[], 0]);
   assert.throws(() => target.spawnSync("go"), /start go: test_second$/);
+  assert.equal(heard, 1);
   assert.deepEqual(second(), ["start go"]);
   assert.deepEqual(first(), commands);
 

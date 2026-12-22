@@ -12,7 +12,12 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  * whose promise never settles drains the event loop and ends the process, which
  * the pool reports as that case's failure.
  *
+ * A refused case can wait without end for what was refused, inside a product
+ * that caught the error. It gets one grace period to settle, and then fails.
+ *
  * @param host The worker's pipe, process and unit guard.
+ * @returns Whether the worker may exit normally. After `false` an abandoned
+ *   case is still running, so the process has to be ended.
  * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the case, a turn of the event loop and the restored state, so an early end belongs to exactly one file.
  * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling to UnitWorkerPool.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused deed are failures of their own, and no outcome is replaced or retried.
@@ -22,7 +27,7 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  * @evidence contracts/performance.md#reuse-equivalent-work Modules a case loaded stay loaded for the next file of the same worker; outcomes are never reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only the unread rest of the pipe is kept between cases; the host owns the pipe.
  */
-export async function serveUnitCases(host: IHost): Promise<void> {
+export async function serveUnitCases(host: IHost): Promise<boolean> {
   const { state } = host;
   const send = (report: UnitWorkerPool.Report): void => {
     let bytes = Buffer.from(JSON.stringify(report) + "\n");
@@ -33,7 +38,7 @@ export async function serveUnitCases(host: IHost): Promise<void> {
     send({ type: "entered" });
     const environment = { ...state.env };
     const directory = state.cwd();
-    const results = await runFile(host, file);
+    const { results, abandoned } = await runFile(host, file);
     // A rejection nobody handled ends the process here, inside its own case.
     await new Promise((resolve) => setImmediate(resolve));
     restore(state, environment, directory);
@@ -48,14 +53,19 @@ export async function serveUnitCases(host: IHost): Promise<void> {
       state.exitCode = undefined;
     }
     send({ type: "settled", results });
+    if (abandoned) return false;
   }
+  return true;
 }
 
-/** Import one file and invoke each test it exports, in the order of names. */
+/**
+ * Import one file and invoke each test it exports, in the order of names. An
+ * abandoned test ends the file.
+ */
 async function runFile(
   host: IHost,
   file: string,
-): Promise<UnitWorkerPool.IResult[]> {
+): Promise<{ results: UnitWorkerPool.IResult[]; abandoned: boolean }> {
   const { pid, trace } = host;
   const expected = path.basename(file, ".ts");
   const moduleUrl = pathToFileURL(file).href;
@@ -80,7 +90,10 @@ async function runFile(
     requireNoRefusal(refusals());
   } catch (error) {
     recordImport("threw", error ?? "undefined");
-    return [fail(host, expected, `Test import failed: ${file}`, error)];
+    return {
+      results: [fail(host, expected, `Test import failed: ${file}`, error)],
+      abandoned: false,
+    };
   }
   recordImport("returned");
   // A case's own time starts after its import, so a slow one is named here.
@@ -88,11 +101,15 @@ async function runFile(
   if (elapsed >= SLOW_IMPORT_MS)
     host.print(`  … ${expected} took ${elapsed.toLocaleString()} ms to import`);
   if (typeof exports[expected] !== "function")
-    return [
-      fail(host, expected, `Missing callable export ${expected} in ${file}`),
-    ];
+    return {
+      results: [
+        fail(host, expected, `Missing callable export ${expected} in ${file}`),
+      ],
+      abandoned: false,
+    };
 
   const results: UnitWorkerPool.IResult[] = [];
+  let abandoned = false;
   for (const [name, run] of Object.entries(exports)) {
     if (!name.startsWith("test_") || typeof run !== "function") continue;
     const data = { writerRuntime: process.version, file, name };
@@ -103,10 +120,20 @@ async function runFile(
         pid,
         data: { ...data, outcome, assertionCoverageCertified: false },
       });
-    const refusals = host.enterCase(name);
+    let announce!: () => void;
+    const refused = new Promise<void>((resolve) => (announce = resolve));
+    const refusals = host.enterCase(name, announce);
+    let ended = false;
+    const overdue = refused.then(host.grace).then(() => {
+      if (ended) return;
+      abandoned = true;
+      throw new Error(
+        `The case did not end after it tried to ${refusals().join(", ")}`,
+      );
+    });
     const started = Date.now();
     try {
-      const skipped = (await run()) === false;
+      const skipped = (await Promise.race([run(), overdue])) === false;
       requireNoRefusal(refusals());
       recordResult(skipped ? "skipped" : "returned");
       results.push({
@@ -120,9 +147,12 @@ async function runFile(
         ...fail(host, name, `Test failed: ${name} (${file})`, error),
         milliseconds: Date.now() - started,
       });
+    } finally {
+      ended = true;
     }
+    if (abandoned) break;
   }
-  return results;
+  return { results, abandoned };
 }
 
 /** The product may have caught the refusal; the case still fails. */
@@ -198,8 +228,13 @@ interface IHost {
   print(text: string): void;
   /** Milliseconds of a clock, to measure imports. */
   now(): number;
-  /** Open a case for the unit guard; the result lists what it refused. */
-  enterCase(name: string): () => readonly string[];
+  /**
+   * Open a case for the unit guard; the result lists what it refused, and
+   * `onRefused` hears of each refusal as it happens.
+   */
+  enterCase(name: string, onRefused?: () => void): () => readonly string[];
+  /** Resolves once a refused case had its time to settle. */
+  grace(): Promise<void>;
   /** Process state that cases may change. */
   state: Pick<NodeJS.Process, "chdir" | "cwd" | "env" | "exitCode">;
   pid: number;

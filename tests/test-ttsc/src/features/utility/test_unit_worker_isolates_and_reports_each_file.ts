@@ -17,11 +17,12 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *    accept the reports in parts, and compare every report and receipt.
  * 3. Change the environment, the folder and the exit code in one file, also after
  *    it returned, and read them in the next.
- * 4. End the pipe as POSIX and as Windows do, and fail it in another way.
+ * 4. Let a refused case wait without end, and require its failure and no later run.
+ * 5. End the pipe as POSIX and as Windows do, and fail it in another way.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state, the guard and the trace, and reads what arrives there.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
- * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one the case waits on, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
@@ -51,6 +52,11 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
   host.start("git");
   return false;
 };`,
+    test_waits: `export const test_waits = () => {
+  host.start("a server");
+  return new Promise(() => {});
+};
+export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     test_exit_code: "export const test_exit_code = () => { host.state.exitCode = 3; };",
     test_changes: `export const test_changes = async () => {
   const { env } = host.state;
@@ -87,12 +93,14 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     printed: string[];
     receipts: string[];
     reports: UnitWorkerPool.Report[];
+    finished: boolean;
   }> => {
     const ran: string[] = [];
     const entered: string[] = [];
     const printed: string[] = [];
     const receipts: string[] = [];
     let refusals: string[] = [];
+    let announce: (() => void) | undefined;
     let directory = "package";
     let clock = 0;
     const state = {
@@ -104,7 +112,10 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     Object.assign(shared, {
       ran,
       state,
-      start: (command: string) => refusals.push(`start ${command}`),
+      start: (command: string) => {
+        refusals.push(`start ${command}`);
+        announce?.();
+      },
       advance: (milliseconds: number) => void (clock += milliseconds),
     });
     let commands: Buffer = Buffer.from(
@@ -115,7 +126,7 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     );
     let written: Buffer = Buffer.alloc(0);
     let invocations = 0;
-    await serveUnitCases({
+    const finished = await serveUnitCases({
       read: (buffer) => {
         if (!commands.length) return end();
         const length = commands.copy(buffer, 0, 0, 7);
@@ -129,12 +140,14 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
       },
       print: (text) => void printed.push(text),
       now: () => clock,
-      enterCase: (name) => {
+      enterCase: (name, onRefused) => {
         entered.push(name);
         const own: string[] = [];
         refusals = own;
+        announce = onRefused;
         return () => own;
       },
+      grace: () => new Promise((resolve) => setImmediate(resolve)),
       state,
       pid: 7,
       trace: {
@@ -155,6 +168,7 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
       entered,
       printed,
       receipts,
+      finished,
       reports: written
         .toString("utf8")
         .split("\n")
@@ -163,8 +177,9 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     };
   };
 
-  const names = Object.keys(sources);
+  const names = Object.keys(sources).filter((name) => name !== "test_waits");
   const all = await serve(names, () => 0);
+  assert.equal(all.finished, true);
   assert.deepEqual(
     all.reports.map((report) =>
       report.type === "entered"
@@ -223,6 +238,23 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     "test_second",
     "test_skips",
   ]);
+
+  // A refused case that waits for an answer fails, and nothing runs beside it.
+  const waiting = await serve(["test_waits", "test_healthy"], () => 0);
+  assert.equal(waiting.finished, false);
+  assert.deepEqual(waiting.ran, []);
+  assert.deepEqual(
+    waiting.reports.map((report) =>
+      report.type === "entered"
+        ? "entered"
+        : report.results.map(({ name, status }) => `${name} ${status}`),
+    ),
+    ["entered", ["test_waits failed"]],
+  );
+  assert.match(
+    waiting.printed.join("\n"),
+    /did not end after it tried to start a server/u,
+  );
 
   const receipts = await serve(
     ["test_import_throws", "test_healthy", "test_skips", "test_throws"],

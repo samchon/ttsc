@@ -13,6 +13,8 @@ import { serveUnitCases } from "./serveUnitCases";
 const { readSync, writeSync } = fs;
 const CHANNEL = 3;
 const LINGER_MS = 30_000;
+const GRACE_MS = 1_000;
+const { setTimeout } = globalThis;
 
 const require = createRequire(import.meta.url);
 const traceRuntime = require(E2eProcessTrace.runtimePath);
@@ -20,18 +22,21 @@ const traceRuntime = require(E2eProcessTrace.runtimePath);
 const { enterCase } = require("./installUnitProcessGuard.cjs") as {
   enterCase: ReturnType<typeof createUnitRefusals>["enter"];
 };
-await serveUnitCases({
+const finished = await serveUnitCases({
   read: (buffer) => readSync(CHANNEL, buffer, 0, buffer.length, null),
   write: (bytes) => writeSync(CHANNEL, bytes),
   print: (text) => console.log(text),
   now: Date.now,
   enterCase,
+  grace: () => new Promise((resolve) => setTimeout(resolve, GRACE_MS)),
   state: process,
   pid: process.pid,
   trace: process.env.TTSC_UNIT_TRACE
     ? traceRuntime.unitReceipts
     : traceRuntime,
 });
+// The pool starts another worker for the files that are left.
+if (!finished) process.exit(1);
 
 // The worker ends once nothing is open. A handle a case leaked would keep it,
 // and with it the whole run, alive without a word.

@@ -10,7 +10,7 @@
  * are not registered yet.
  *
  * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike.
- * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and exports the one function its worker needs.
+ * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads. Its worker opens cases with enterCase, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload and what a thread gets.
  * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folder is open under both its given and its physical spelling, which differ on Windows and macOS.
@@ -89,4 +89,4 @@ for (const attempt of [
   }
 if (refusals().length !== 3) throw new Error("The unit guard is not active");
 
-module.exports = { enterCase: enter };
+module.exports = { enterCase: enter, refuse };
