@@ -41,22 +41,28 @@ export function sharedBuildTransformCache(
   key: string,
   /** Create the cache of a key that has none. */
   create: () => TtscTransformCache = createTtscTransformCache,
+  /** Schedules the grace of a pair created here. */
+  timers?: Parameters<typeof createTransformCacheLease>[2],
 ): TtscSharedBuildTransformCache {
   let entry = SHARED_BUILD_TRANSFORM_CACHES.get(key);
   if (entry === undefined) {
     const cache = create();
     const owned: TtscSharedBuildTransformCache = {
       cache,
-      lease: createTransformCacheLease(cache, {
-        acquire() {
-          if (!SHARED_BUILD_TRANSFORM_CACHES.has(key))
-            SHARED_BUILD_TRANSFORM_CACHES.set(key, owned);
+      lease: createTransformCacheLease(
+        cache,
+        {
+          acquire() {
+            if (!SHARED_BUILD_TRANSFORM_CACHES.has(key))
+              SHARED_BUILD_TRANSFORM_CACHES.set(key, owned);
+          },
+          idle() {
+            if (SHARED_BUILD_TRANSFORM_CACHES.get(key) === owned)
+              SHARED_BUILD_TRANSFORM_CACHES.delete(key);
+          },
         },
-        idle() {
-          if (SHARED_BUILD_TRANSFORM_CACHES.get(key) === owned)
-            SHARED_BUILD_TRANSFORM_CACHES.delete(key);
-        },
-      }),
+        timers,
+      ),
     };
     entry = owned;
     SHARED_BUILD_TRANSFORM_CACHES.set(key, entry);

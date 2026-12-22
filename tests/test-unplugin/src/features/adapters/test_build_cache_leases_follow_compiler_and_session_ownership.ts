@@ -39,17 +39,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#behavioral-verification Calls createEsbuildBuildLifecycle, createViteBuildLifecycle, createTransformCacheLease, beginTtscTransformBuild, sharedBuildTransformCache and actual raw webpack/Rspack registration, watchClose and shutdown callbacks; exact promise and pair identity after both session closures and controlled idle distinguish premature compiler-lease reclamation and stale registry retention.
  * @evidence contracts/testing.md#independent-expectations Active owners and ordinary pass boundaries retain the same promise; final idle removes it. Literal tap names, one restoration rule, 2000ms requested grace and callback cancellation specify independent ownership expectations, not compile counts.
  * @evidence contracts/testing.md#distinguishing-cases Two overlapping owners, duplicate idle release, reacquisition before grace, final idle, equal and distinct option keys, both compiler hook families and a later fresh pair are contrasted. Both compiler sessions close before either compiler shuts down; running idle must preserve their shared promise and pair until actual shutdown releases the final compiler. The actual Vite controller contrasts duplicate/unstarted owners, replacement-before-end, final serve reset, ordinary grace reacquisition, non-nullish watch values, close and late end. Esbuild distinguishes unstarted, duplicate, unknown, overlapping and late disposal identities; two actual coordinator deliveries observe different pass epochs after repeated starts while retaining the exact Promise. The last esbuild disposal starts the grace, which another plugin of equal options cancels. A Rollup session contrasts repeated watching phases, overlapping one-shot builds and unmatched ends. No compiler output production or installed-host equivalence is inferred.
- * @evidence contracts/testing.md#execution-ownership This exported source unit calls real owners in process. It replaces only controlled testbody global timer descriptors, joins the two ready coordinator deliveries, and restores exact descriptors in finally; no Go peer, host, artifact or wall-clock wait is used.
+ * @evidence contracts/testing.md#execution-ownership This exported source unit calls real owners in process. The leases take scripted timers as a parameter, and the two ready coordinator deliveries are joined; no global is replaced and no Go peer, host, artifact or wall-clock wait is used.
  */
 export async function test_build_cache_leases_follow_compiler_and_session_ownership(): Promise<void> {
-  const timerDescriptor = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "setTimeout",
-  )!;
-  const clearDescriptor = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "clearTimeout",
-  )!;
   const scheduled = new Map<object, () => void>();
   const delays: number[] = [];
   let unrefs = 0;
@@ -59,31 +51,27 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
       callback();
     }
   };
-  Object.defineProperty(globalThis, "setTimeout", {
-    ...timerDescriptor,
-    value: (callback: () => void, delay: number) => {
+  const timers = {
+    setTimeout: (callback: () => void, delay: number) => {
       const handle = {
         unref: () => {
           unrefs += 1;
         },
-      };
+      } as unknown as NodeJS.Timeout;
       delays.push(delay);
       scheduled.set(handle, callback);
       return handle;
     },
-  });
-  Object.defineProperty(globalThis, "clearTimeout", {
-    ...clearDescriptor,
-    value: (handle: object) => {
-      scheduled.delete(handle);
-    },
-  });
+    clearTimeout: (handle: NodeJS.Timeout) => void scheduled.delete(handle),
+  };
+  const leaseOf = (cache: ReturnType<typeof createTtscTransformCache>) =>
+    createTransformCacheLease(cache, undefined, timers);
   const shutdowns: (() => void)[] = [];
   try {
     const cache = createTtscTransformCache();
     const pending = new Promise<TtscCachedProjectTransform>(() => {});
     cache.set("consumer", pending);
-    const lease = createTransformCacheLease(cache);
+    const lease = leaseOf(cache);
     lease.acquire();
     lease.acquire();
     for (let pass = 0; pass < 3; pass += 1) {
@@ -105,18 +93,21 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     assert.equal(cache.size, 0);
 
     const options = { project: "ownership-only-never-compiled.tsconfig.json" };
-    const plugins = (["webpack", "rspack"] as const).map((framework) => ({
+    // The first request creates the pair, so both compilers get this one.
+    const key = JSON.stringify(resolveOptions(options));
+    const share = (name: string) =>
+      sharedBuildTransformCache(name, undefined, timers);
+    const shared = share(key);
+    const plugins =(["webpack", "rspack"] as const).map((framework) => ({
       framework,
       plugin: unplugin.raw(options, {
         framework,
         [framework]: { compiler: {} },
       } as never),
     }));
-    const key = JSON.stringify(resolveOptions(options));
-    const shared = sharedBuildTransformCache(key);
-    assert.equal(sharedBuildTransformCache(key), shared);
-    const distinct = sharedBuildTransformCache(key + "distinct");
-    assert.notEqual(distinct, shared);
+    assert.equal(scheduled.size, 0, "a compiler holds the pair it finds");
+    assert.equal(share(key), shared);
+    assert.notEqual(share(key + "distinct"), shared);
     runIdle();
     shared.cache.set("consumer", pending);
     for (const { framework, plugin } of plugins) {
@@ -179,8 +170,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     );
     runIdle();
     assert.equal(shared.cache.size, 0);
-    const fresh = sharedBuildTransformCache(key);
-    assert.notEqual(fresh, shared);
+    assert.notEqual(share(key), shared);
     runIdle();
 
     const fixture = createCachedDeliveryUnitFixture();
@@ -193,7 +183,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     let opened = 0;
     const split = createViteBuildLifecycle(own, () => {
       opened += 1;
-      return { cache: lent, lease: createTransformCacheLease(lent) };
+      return { cache: lent, lease: leaseOf(lent) };
     });
     const container = {};
     split.configure({ command: "serve" });
@@ -217,7 +207,10 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     assert.equal(lent.size, 0);
     assert.equal(opened, 1);
 
-    const lifecycle = createViteBuildLifecycle(fixture.cache);
+    const lifecycle = createViteBuildLifecycle(fixture.cache, () => ({
+      cache: fixture.cache,
+      lease: leaseOf(fixture.cache),
+    }));
     const first = {};
     const replacement = {};
     const seed = (): void => {
@@ -396,7 +389,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
       });
       const esbuildOwner = Promise.resolve(observed);
       // Another plugin with equal options holds the pair first.
-      const esbuildLease = createTransformCacheLease(fixture.cache);
+      const esbuildLease = leaseOf(fixture.cache);
       const pair = { cache: fixture.cache, lease: esbuildLease };
       const sibling = createEsbuildBuildLifecycle(pair);
       const esbuildLifecycle = createEsbuildBuildLifecycle(pair);
@@ -500,7 +493,5 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
   } finally {
     for (const shutdown of shutdowns) shutdown();
     runIdle();
-    Object.defineProperty(globalThis, "setTimeout", timerDescriptor);
-    Object.defineProperty(globalThis, "clearTimeout", clearDescriptor);
   }
 }
