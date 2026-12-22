@@ -1,9 +1,9 @@
 import { FixtureFiles } from "../../../internal/FixtureFiles";
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 import { isolatedCacheEnvironment } from "../../../internal/ttsc/internal/isolated-cache-environment";
 import {
   assert,
   createFakeNativePreview,
-  createProject,
   fs,
   path,
   spawnWithoutTsgoOverride,
@@ -44,7 +44,7 @@ export function test_compiler_consumer_local_native_compiler_receives_the_launch
 ): void {
   const root =
     preparedRoot ??
-    createProject(FixtureFiles.read("ttsc/compiler/consumer-fake"));
+    ProjectFixtures.create(FixtureFiles.read("ttsc/compiler/consumer-fake"));
   const logFile = path.join(root, "tsgo-invocations.jsonl");
   const writeConfig = (compilerOptions: Record<string, unknown>): void =>
     fs.writeFileSync(

@@ -48,7 +48,7 @@ import {
  * @evidence contracts/e2e.md#preserved-coverage New coverage; no existing assertion moved here.
  */
 export function test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection(): void {
-  const root = ProjectFixtures.copyStandalone("go-source-plugin");
+  const root = ProjectFixtures.copy("go-source-plugin");
   const transformer = path.join(root, "go-transformer");
   copyDirectory(
     path.join(workspaceRoot, "packages", "ttsc", "test", "go-transformer"),

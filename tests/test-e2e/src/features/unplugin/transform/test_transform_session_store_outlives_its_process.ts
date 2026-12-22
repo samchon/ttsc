@@ -2,13 +2,13 @@ import { TestProject, TestUnpluginRuntime } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { pathIsWithin } from "../../../../../../packages/unplugin/lib/core/transform/filesystem/pathIsWithin.mjs";
 import type { TtscSharedCompilePublication } from "../../../../../../packages/unplugin/lib/core/transform/session/TtscSharedCompilePublication.mjs";
 import { claimSharedCompile } from "../../../../../../packages/unplugin/lib/core/transform/session/claimSharedCompile.mjs";
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
+import { standaloneParent } from "../../../internal/standaloneParent";
 
 const { spawnSync } = E2eProcessTrace;
 
@@ -37,17 +37,8 @@ const { spawnSync } = E2eProcessTrace;
  * @evidence contracts/e2e.md#preserved-coverage Original Next seven location/inheritance/cleanup/lifetime assertions, both API success checks and persistent/dead/live/foreign/mode assertions, and all claim publication/takeover/fencing/unusable assertions execute here. The first API call follows Next opening in the same fresh process; the second independently opens with its inherited capability cleared. Portable identity assertions retain their source-unit owner.
  */
 export async function test_transform_session_store_outlives_its_process(): Promise<void> {
-  const inherited = fs.realpathSync.native(
-    process.env.E2E_INHERITED_TMPDIR ?? os.tmpdir(),
-  );
-  const repository = fs.realpathSync.native(TestProject.WORKSPACE_ROOT);
-  assert.equal(
-    pathIsWithin(inherited, repository),
-    false,
-    `The session opener needs the inherited system temporary directory outside ${repository}`,
-  );
   const temporary = fs.realpathSync.native(
-    TestProject.tmpdir("ttsc-unplugin-session-root-", inherited),
+    TestProject.tmpdir("ttsc-unplugin-session-root-", standaloneParent()),
   );
   const user = process.getuid?.();
   const root = path.join(
@@ -73,7 +64,7 @@ export async function test_transform_session_store_outlives_its_process(): Promi
       errors.push(new Error(label, { cause: error }));
     }
   };
-  const env:NodeJS.ProcessEnv = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     TEMP: temporary,
     TMP: temporary,

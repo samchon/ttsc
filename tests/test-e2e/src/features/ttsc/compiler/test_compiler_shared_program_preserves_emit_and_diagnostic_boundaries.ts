@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { FixtureFiles } from "../../../internal/FixtureFiles";
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 import { isolatedCacheEnvironment } from "../../../internal/ttsc/internal/isolated-cache-environment";
 import {
   assertNoProjectAbove,
@@ -64,7 +65,7 @@ export async function test_compiler_shared_program_preserves_emit_and_diagnostic
       ([name, contents]) => [`subprojects/${name}`, contents],
     ),
   ]);
-  const workspace = preparedWorkspace ?? TestProject.createProject(files);
+  const workspace = preparedWorkspace ?? ProjectFixtures.create(files);
   if (preparedWorkspace) {
     for (const [relative, bytes] of Object.entries(files)) {
       const file = path.join(workspace, relative);

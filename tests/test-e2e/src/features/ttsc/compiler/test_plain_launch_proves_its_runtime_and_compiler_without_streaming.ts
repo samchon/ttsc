@@ -39,7 +39,7 @@ import {
  * @evidence contracts/e2e.md#preserved-coverage New coverage; no existing assertion moved here.
  */
 export function test_plain_launch_proves_its_runtime_and_compiler_without_streaming(): void {
-  const root = ProjectFixtures.copyStandalone("plain-launch");
+  const root = ProjectFixtures.copy("plain-launch");
   const env = { NODE_OPTIONS: "", TTSC_CACHE_DIR: "" };
   const sink = process.env.TTSC_E2E_TRACE;
   const launch = (bin: string, args: string[], label: string) => {
