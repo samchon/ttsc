@@ -25,7 +25,7 @@ import { resolveFlagSpec } from "./resolveFlagSpec";
 export function parseFlags(opts: ParseOptions): ParseResult {
   const accepted = launcherFlagsForSubcommand(opts.subcommand);
 
-  const values = new Map<string, string | boolean | number>();
+  const values = new Map<string, string | boolean | number | null>();
   const repeated = new Map<string, (string | boolean | number)[]>();
   const passthrough: string[] = [];
   const positional: string[] = [];
@@ -200,10 +200,12 @@ function launcherFlagsForSubcommand(
 /**
  * Pull the value for `flag` from either `inlineValue` (`--flag=value`) or the
  * next argv token (`--flag value`), validate it per the schema, and write it to
- * the result map.
+ * the result map. A separate `null` operand resets an option the compiler
+ * declares too, as the compiler itself reads it; a flag only ttsc declares
+ * takes it as a plain value.
  */
 function consumeFlag(
-  values: Map<string, string | boolean | number>,
+  values: Map<string, string | boolean | number | null>,
   repeated: Map<string, (string | boolean | number)[]>,
   flag: FlagSpec,
   token: string,
@@ -218,6 +220,16 @@ function consumeFlag(
     if (list === undefined) repeated.set(flag.name, [value]);
     else list.push(value);
   };
+  if (
+    inlineValue === undefined &&
+    rest.tokens[rest.index] === "null" &&
+    readCompilerOptionOccurrence(rest.tokens, rest.index - 1).option !==
+      undefined
+  ) {
+    rest.index++;
+    values.set(flag.name, null);
+    return;
+  }
   if (flag.kind === "boolean") {
     if (inlineValue !== undefined) {
       // `--flag=false` / `--flag=true` inline form. Anything other than

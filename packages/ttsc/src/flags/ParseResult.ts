@@ -1,8 +1,9 @@
 /**
  * Per-subcommand parse result. `values` is keyed by the canonical flag name
  * (e.g. `"--singleThreaded"`); boolean flags resolve to `true`/`false`, value
- * flags to the parsed value type. Callers narrow with the helpers below
- * (`getBoolean`, `getString`, `getNumber`).
+ * flags to the parsed value type, and `null` is the compiler's explicit reset
+ * (`--outDir null`). Callers narrow with the helpers below (`getBoolean`,
+ * `getString`, `getNumber`), which read a reset as an absent value.
  *
  * @evidence contracts/common.md#principled-implementation Canonical-name maps retain typed launcher values separately from ordered passthrough, positional and program-tail tokens; the repeated map preserves all occurrences when last-value selection is insufficient.
  * @evidence contracts/common.md#clear-and-simple-design Each result member names one destination or occurrence policy, so consumers need no second parsing pass to reconstruct compiler versus program arguments.
@@ -14,8 +15,8 @@
  * @evidenceExclude contracts/portability.md#os-neutral-implementation This type declaration describes a data shape only; it opens no file, builds no path and branches on no platform.
  */
 export interface ParseResult {
-  /** Canonical flag name → resolved value. */
-  readonly values: ReadonlyMap<string, string | boolean | number>;
+  /** Canonical flag name → resolved value, or `null` for an explicit reset. */
+  readonly values: ReadonlyMap<string, string | boolean | number | null>;
 
   /**
    * Canonical flag name → every accepted value, in argv order. Populated only

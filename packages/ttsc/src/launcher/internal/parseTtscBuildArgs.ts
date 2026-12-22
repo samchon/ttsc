@@ -33,8 +33,12 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
     // flag/value pairs reach tsgo in their original order.
     isPositional: looksLikeInputFile,
     onConsumedFlag: (name, value, passthroughIndex) => {
-      if (name === "--tsconfig" && typeof value === "string")
-        compilerProjectSelections.push({ passthroughIndex, value });
+      // The empty selector searches for the project again, as a reset does.
+      if (name === "--tsconfig" && (value === null || typeof value === "string"))
+        compilerProjectSelections.push({
+          passthroughIndex,
+          value: value ?? "",
+        });
     },
     subcommand: "build",
   });
@@ -47,7 +51,11 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
   const quietFlag = getBoolean(result, "--quiet");
   const quiet = verbose === true ? false : (quietFlag ?? true);
   const explicitEmit = getBoolean(result, "--emit");
-  const explicitNoEmit = getBoolean(result, "--noEmit");
+  // A reset clears the project's `noEmit` too, so it means `false` here.
+  const explicitNoEmit =
+    result.values.get("--noEmit") === null
+      ? false
+      : getBoolean(result, "--noEmit");
   const emit = resolveExplicitEmit(explicitEmit, explicitNoEmit);
 
   // `isPositional: looksLikeInputFile` guarantees every `result.positional`
@@ -56,6 +64,14 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
   // needed here.
   const files = [...result.positional];
   const passthrough = [...result.passthrough];
+  // Only the compiler can clear a configured `outDir`. The reset goes first,
+  // where an `--outDir` of the launcher would stand, so it neither overrides a
+  // response file nor becomes the operand of an incomplete last option.
+  if (result.values.get("--outDir") === null) {
+    passthrough.unshift("--outDir", "null");
+    for (const selection of compilerProjectSelections)
+      selection.passthroughIndex += 2;
+  }
 
   return {
     binary: getString(result, "--binary"),

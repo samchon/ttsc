@@ -62,7 +62,8 @@ export function resolveSingleFileOutput(
     return path.resolve(options.cwd, options.cliOutDir, jsRelative);
   }
 
-  if (project?.outDir !== undefined) {
+  // `--outDir null` clears the configured directory.
+  if (project?.outDir !== undefined && forwarded.get("outDir") !== null) {
     // The project resolves to its physical directory, while the file is spelled
     // as the cwd reaches it. Related as spelled through a link, the file lies
     // outside `rootDir` and its mirrored place is lost, so both are related as
