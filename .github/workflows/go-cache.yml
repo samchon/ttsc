@@ -1,8 +1,9 @@
 name: go-cache
 
-# Keeps one Go snapshot per system on master. A pull request can read master's
-# caches and its own, never another pull request's, so without these its first
-# test run compiles the whole compiler on every system.
+# Keeps one Go snapshot per system on master, and the compiled sources of the
+# TypeScript units beside it. A pull request can read master's caches and its
+# own, never another pull request's, so without these its first test run
+# compiles the whole compiler and every test source on every system.
 on:
   push:
     branches: [master]
@@ -33,6 +34,11 @@ jobs:
       matrix:
         # The systems of test.yml.
         runner: [windows-2025, ubuntu-latest, macos-15, ubuntu-24.04-arm]
+        # Those that run the units, by their names in test.yml.
+        include:
+          - { platform: win32-x64, runner: windows-2025 }
+          - { platform: linux-x64, runner: ubuntu-latest }
+          - { platform: darwin-arm64, runner: macos-15 }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -64,6 +70,17 @@ jobs:
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
         env:
           CGO_ENABLED: "1"
+      # The units compile their sources into a store that test.yml restores by
+      # this prefix. A failed case belongs to test.yml.
+      - run: pnpm run test:units
+        id: units
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.platform != '' }}
+        continue-on-error: true
+      - uses: actions/cache/save@v4
+        if: ${{ steps.units.outcome == 'success' || steps.units.outcome == 'failure' }}
+        with:
+          path: node_modules/.cache/ttsc-test-modules
+          key: ttsc-test-modules-v1-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
       # A case of these two cells compiles a published plugin, which no build
       # above does. A failed case belongs to test.yml and must not cost the
       # snapshot.

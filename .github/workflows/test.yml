@@ -75,7 +75,19 @@ jobs:
         if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           CGO_ENABLED: "1"
+      # The compiled test and product sources of an earlier run. Each entry holds
+      # digests of its source and content, so a stale one is compiled again
+      # (config/transpile-store.mjs).
+      - name: Restore the compiled sources of the units
+        id: unit-sources
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: node_modules/.cache/ttsc-test-modules
+          key: ttsc-test-modules-v1-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ttsc-test-modules-v1-${{ matrix.platform }}-
       - name: Run pnpm run test:units
+        id: units
         if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         timeout-minutes: 30
         env:
@@ -85,6 +97,13 @@ jobs:
           [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
           pnpm run test:units
           exit $LASTEXITCODE
+      # A red case leaves the compiled sources as valid as a green one.
+      - name: Save the compiled sources of the units
+        if: ${{ !cancelled() && (steps.units.outcome == 'success' || steps.units.outcome == 'failure') }}
+        uses: actions/cache/save@v4
+        with:
+          path: node_modules/.cache/ttsc-test-modules
+          key: ${{ steps.unit-sources.outputs.cache-primary-key }}
       - name: Require migrated unit outcomes
         if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         run: node .github/workflows/scripts/verify-test-transfers.mjs
