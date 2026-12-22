@@ -183,9 +183,16 @@ export async function test_resident_transform_process_settles_every_request_when
   ];
   const ledger = new TestFailureLedger();
   for (const [cause, end, grace] of ends)
-    await ledger.rowAsync(String(cause), () =>
-      refuses(open({ line: (_, host) => end(host) }, grace), cause),
-    );
+    await ledger.rowAsync(String(cause), () => {
+      // Two requests wait, and the host ends once, at the first of them.
+      let ended = false;
+      const line = (_: string, host: AuthoredHostProcess): void => {
+        if (ended) return;
+        ended = true;
+        end(host);
+      };
+      return refuses(open({ line }, grace), cause);
+    });
   ledger.throwIfFailed("an end of the host lost its cause or a request");
   const verbose = open({
     line: (_, host) => {

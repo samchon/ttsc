@@ -88,8 +88,8 @@ export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): vo
         fs.utimesSync(lock, past, past);
       }
       const seen = inspectPluginBuildLock(lock);
-      assert.equal(seen.state, state);
       assert.ok(seen.state !== "released");
+      assert.equal(seen.state, state);
       assert.match(seen.state === "active" ? seen.owner : seen.reason, label);
       assert.equal(seen.fence.protocol, "legacy");
       assert.match(seen.fence.generation, /^[0-9a-f]{32}$/);
