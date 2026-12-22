@@ -30,14 +30,15 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  *
  * 1. Prepare one fixture, one count hook and a dependency outside its walk.
  * 2. Configure the built adapter and join two independent workers.
- * 3. Compact their records, edit the dependency and require new output.
+ * 3. Start again, edit the dependency, and require an unmoved static key and new
+ *    output.
  * 4. Join Metro and Turbopack through declaration, root and config changes.
  * 5. Require both residents to report the edited module's type failure and deliver
  *    the repair.
  *
  * @evidence contracts/testing.md#behavioral-verification A Node config uses the built CommonJS entry and forks actual Node workers that require its returned transformer. Output, exit and native count bytes come from the real producer and authored upstream callback.
  * @evidence contracts/testing.md#independent-expectations The fixture independently expects PLUGIN:FIRST, PLUGIN:SECOND and PLUGIN:RECOVERED. The Go producer witnesses the actual read of the dependency in its reference graph, then appends one byte per successful invocation. Missing dependency diagnostics must name the authored path.
- * @evidence contracts/testing.md#distinguishing-cases Metro workers share a generation, survive compaction, rekey after an edit, forward an excluded file, reject a missing dependency and deliver after restoration. The native pool distinguishes warm and excluded-file reuse from isolated declaration, root-membership and configuration changes. Authored input hashes, native counts and output remain observable through type failure and repair.
+ * @evidence contracts/testing.md#distinguishing-cases Metro workers share a generation, keep the static key across a restart and an external edit, deliver that edit, forward an excluded file, reject a missing dependency and deliver after restoration. The native pool distinguishes warm and excluded-file reuse from isolated declaration, root-membership and configuration changes. Authored input hashes, native counts and output remain observable through type failure and repair.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner invokes this function and awaits the fixture driver. The source-unit runner owns prepared cache-key and snapshot policy tests.
  * @evidence contracts/e2e.md#necessary-boundary Public config resolution, inherited session state, native compilation and actual worker shutdown cross Node processes. Prepared snapshots cannot certify the connection.
  * @evidence contracts/e2e.md#shared-execution Two workers share Metro's first fixture. A third consumes its edited, failed and recovered states. One separate native configuration serves Metro and Turbopack residents through the same success, failure and repair sequence. Their shared ApplyProgram counter distinguishes independent compiles.

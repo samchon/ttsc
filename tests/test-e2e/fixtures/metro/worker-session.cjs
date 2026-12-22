@@ -25,6 +25,12 @@ async function configure() {
   const coldKey = cache.getCacheKey({ projectRoot: root });
   assert.match(coldKey, /^[a-f0-9]{64}$/);
   assert.equal(cache.getCacheKey({ projectRoot: root }), coldKey);
+  // This process keeps the options of its first start, so a later start's
+  // static fingerprint is asked for directly.
+  const fingerprint = () =>
+    computeProjectFingerprint({ projectRoot: root, staticKey: true });
+  const cold = fingerprint();
+  assert.match(cold, /^[a-f0-9]{64}$/);
 
   const run = async (workerMode) => {
     const { stdout } = await execFile(
@@ -48,17 +54,14 @@ async function configure() {
 
   const editStart = performance.now();
   withTtsc(config, options);
-  const stored = readSnapshotState(root);
-  assert.ok(stored?.files.includes(helper), "the worker dependency survived compaction");
-  const key = () => computeProjectFingerprint({ projectRoot: root });
-  const before = key();
-  assert.match(before, /^[a-f0-9]{64}$/);
-  assert.equal(key(), before);
+  assert.deepEqual(
+    readSnapshotState(root)?.files,
+    [],
+    "a worker leaves its inputs to the result's own evidence",
+  );
+  assert.equal(fingerprint(), cold, "what the workers recorded moves no key");
   fs.writeFileSync(helper, "second\n");
-  const after = key();
-  assert.match(after, /^[a-f0-9]{64}$/);
-  assert.notEqual(after, before);
-  assert.equal(key(), after);
+  assert.equal(fingerprint(), cold, "an external edit moves no other module");
 
   const repaired = await run("edit-and-repair");
   assert.match(repaired.edited, /PLUGIN:SECOND/);
