@@ -42,7 +42,7 @@ func (restrictTemplateExpressions) Check(ctx *Context, node *shimast.Node) {
     if typeIsAlwaysOf(ctx.Checker, ctx.Checker.GetTypeAtLocation(value), restrictTemplateExpressionsAccepted) {
       continue
     }
-    ctx.Report(value,"Template interpolations must be string-like (`string`, `number`, `bigint`, or `boolean`) — convert the value explicitly to avoid coercing to `\"[object Object]\"`, `\"null\"`, or `\"undefined\"`.")
+    ctx.Report(value, "Template interpolations must be string-like (`string`, `number`, `bigint`, or `boolean`) — convert the value explicitly to avoid coercing to `\"[object Object]\"`, `\"null\"`, or `\"undefined\"`.")
   }
 }
 
