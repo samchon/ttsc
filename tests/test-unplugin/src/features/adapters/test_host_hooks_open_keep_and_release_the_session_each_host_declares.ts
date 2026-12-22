@@ -1,0 +1,497 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+
+import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
+import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
+import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/core/createTtscPluginOptions";
+import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
+import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
+
+/**
+ * Verifies each host's hooks over one session: what they open, how many
+ * compiles a module costs, which channel a delivery is handed to, and what the
+ * session's end releases.
+ *
+ * A pass boundary taken for a session end compiles the project again on every
+ * rebuild (samchon/ttsc#1300, samchon/ttsc#1301), and an end taken for a pass
+ * boundary keeps every watcher open. Each host names the two differently.
+ *
+ * 1. Build once and again with Rollup, Rolldown and Vite, without a watcher.
+ * 2. Run two passes of each watching build, and close its watcher.
+ * 3. Serve with Vite, with and without a watcher, over an overlapping restart.
+ * 4. Run a webpack, an Rspack and a Farm session.
+ * 5. Deliver a module whose output no cache may hold.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
+ * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
+ * @evidence contracts/testing.md#distinguishing-cases One-shot and watching builds, a watching and a watcherless server, overlapping containers, declared polling, and hosts with and without a cache the plugin answers.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit. The working directory and the environment are parameters, and no process or native watch opens.
+ */
+export async function test_host_hooks_open_keep_and_release_the_session_each_host_declares(): Promise<void> {
+  await assertBuilds();
+  await assertServers();
+  await assertCompilers();
+  await assertFarm();
+  await assertVolatile();
+}
+
+const ROLLUP = { rollupVersion: "4.0.0" };
+const ROLLDOWN = { rolldownVersion: "1.0.0", rollupVersion: "4.0.0" };
+
+/** One plugin instance of a framework, and the ledger of what it asks for. */
+function createSession(
+  framework: "farm" | "rolldown" | "rollup" | "rspack" | "vite" | "webpack",
+  environment: NodeJS.ProcessEnv = {},
+) {
+  const project = createSuppliedCompilerProject();
+  const calls: string[] = [];
+  const state = { owed: false };
+  let sequence = 0;
+  const begin = (owner: string) => (): number => {
+    sequence += 1;
+    calls.push(`${owner} begin ${sequence}`);
+    return sequence;
+  };
+  const record = projectRecordFile(
+    hostToolDirectory(project.root),
+    path.join(project.root, "tsconfig.json"),
+  );
+  const bridge: HostWatchBridge = {
+    begin: begin("bridge"),
+    close: async () => void calls.push("bridge close"),
+    compiled: (depends) =>
+      void calls.push(`bridge compiled ${depends(record)} ${depends("other")}`),
+    owes: () => state.owed,
+    register: (file, _inputs, failed, startedAt) => {
+      assert.equal(file, record);
+      calls.push(`bridge register ${startedAt}${failed ? " failed" : ""}`);
+    },
+  };
+  const serve: ViteServeInputWatch = {
+    attach: () => void calls.push("serve attach"),
+    begin: begin("serve"),
+    dispose: async () => void calls.push("serve dispose"),
+    forget: (file) => void calls.push(`serve forget ${path.basename(file)}`),
+    replace: (file, _inputs, failed, startedAt) =>
+      void calls.push(
+        `serve replace ${path.basename(file)} ${startedAt}${failed ? " failed" : ""}`,
+      ),
+  };
+  const raw = createTtscPluginOptions(
+    { project: path.join(project.root, "tsconfig.json") },
+    { framework } as never,
+    {
+      createCache: () => project.cache,
+      createServeInputs: () => serve,
+      cwd: () => project.root,
+      environment,
+      openBridge: (root, _operations, polling, announce) => {
+        assert.equal(root, project.root);
+        calls.push(
+          `bridge open${polling ? " polling" : ""}${announce ? " announcing" : ""}`,
+        );
+        return bridge;
+      },
+    },
+  );
+  const watched: string[] = [];
+  return {
+    asked: () => project.asked().length,
+    /** Calls since the last look. */
+    calls: () => calls.splice(0),
+    /** The context of a host with one file channel. */
+    context: (meta: object) => ({
+      addWatchFile: (file: string) => void watched.push(file),
+      meta,
+    }),
+    project,
+    raw,
+    record,
+    state,
+    transform: async (self: unknown, name: string) => {
+      const result = (await run(
+        raw.transform,
+        self,
+        project.read(name),
+        project.file(name),
+      )) as { code: string; meta?: Record<string, unknown> };
+      assert.equal(result.code, `/* compiled */ ${project.read(name)}`);
+      return result.meta;
+    },
+    /** Files handed to the host since the last look. */
+    watched: () => watched.splice(0),
+  };
+}
+
+/** Call a hook on its host's context. */
+function run(hook: unknown, self: unknown, ...values: unknown[]): unknown {
+  assert.equal(typeof hook, "function");
+  return (hook as (...values: unknown[]) => unknown).call(self, ...values);
+}
+
+async function assertBuilds(): Promise<void> {
+  for (const { framework, meta, polls, vite } of [
+    { framework: "rollup", meta: ROLLUP, polls: false, vite: false },
+    { framework: "rolldown", meta: ROLLDOWN, polls: true, vite: false },
+    { framework: "vite", meta: ROLLUP, polls: true, vite: true },
+  ] as const) {
+    // Rollup alone asks before it serves a module from its cache.
+    const answered = framework !== "rolldown";
+
+    // 1. One-shot builds: no bridge opens, and the record is the only file.
+    const once = createSession(framework);
+    try {
+      const context = once.context({ ...meta, watchMode: false });
+      const block = once.raw[framework] as Record<string, unknown>;
+      if (vite)
+        await run(block.configResolved, context, {
+          build: {},
+          command: "build",
+          optimizeDeps: {},
+          resolve: { alias: [{ find: "@lib", replacement: "/src" }] },
+          root: once.project.root,
+        });
+      await run(once.raw.buildStart, context);
+      const delivered = await once.transform(context, "a.ts");
+      await once.transform(context, "b.ts");
+      const [request, ...others] = once.project.asked();
+      assert.equal(others.length, 0, `${framework}: one compile a build`);
+      const alias: string[] | undefined = JSON.parse(request!.config)
+        .compilerOptions?.paths?.["@lib"];
+      assert.equal(
+        alias && path.resolve(alias[0]!),
+        vite ? path.join(once.project.root, "src") : undefined,
+        `${framework}: an alias belongs to the root of its host`,
+      );
+      assert.deepEqual(once.watched(), [once.record, once.record], framework);
+      const kept = delivered?.[once.raw.name] as
+        | { record: { file: string } }
+        | undefined;
+      assert.equal(kept?.record.file, answered ? once.record : undefined);
+      assert.equal(
+        await run(
+          once.raw.transform,
+          context,
+          "",
+          `${once.project.file("a.ts")}?raw`,
+        ),
+        undefined,
+        "a wrapper of the host is not the file's program",
+      );
+      await run(block.buildEnd, context);
+      assert.deepEqual(once.calls(), vite ? ["serve dispose"] : [], framework);
+      // Vite builds its next environment from the same generation.
+      assert.equal(once.project.cache.size, vite ? 1 : 0, framework);
+      await run(once.raw.buildStart, context);
+      await once.transform(context, "a.ts");
+      assert.equal(once.asked(), vite ? 0 : 1, `${framework}: the next build`);
+    } finally {
+      once.project.release();
+    }
+
+    // 2. A watching build: one bridge and one generation over its passes.
+    const watching = createSession(
+      framework,
+      framework === "rolldown" ? { CHOKIDAR_USEPOLLING: "true" } : {},
+    );
+    try {
+      const context = watching.context({ ...meta, watchMode: true });
+      const block = watching.raw[framework] as Record<string, unknown>;
+      const ended = vite ? ["serve dispose"] : [];
+      if (vite)
+        await run(block.configResolved, context, {
+          build: { watch: { chokidar: { usePolling: true } } },
+          command: "build",
+          optimizeDeps: {},
+          resolve: { alias: [] },
+          root: watching.project.root,
+        });
+      await run(watching.raw.buildStart, context);
+      assert.deepEqual(
+        watching.calls(),
+        [`bridge open${polls ? " polling" : ""}`, "bridge begin 1"],
+        framework,
+      );
+      const meta1 = await watching.transform(context, "a.ts");
+      await watching.transform(context, "b.ts");
+      assert.deepEqual(watching.calls(), [
+        "bridge register 1",
+        "bridge register 1",
+      ]);
+      assert.deepEqual(watching.watched(), [watching.record, watching.record]);
+      assert.equal(watching.asked(), 1);
+      if (answered) {
+        const ask = (): unknown =>
+          run(block.shouldTransformCachedModule, context, {
+            id: watching.project.file("a.ts"),
+            meta: meta1,
+          });
+        assert.equal(ask(), null, "a module of the current generation");
+        watching.state.owed = true;
+        assert.equal(ask(), true, "a signal is still owed");
+        watching.state.owed = false;
+      } else assert.equal(block.shouldTransformCachedModule, undefined);
+      await run(block.buildEnd, context);
+      assert.deepEqual(watching.calls(), ended, `${framework}: a pass ended`);
+      assert.equal(watching.project.cache.size, 1, framework);
+
+      watching.project.write("a.ts", "export const a = 22;\n");
+      await run(watching.raw.buildStart, context);
+      await watching.transform(context, "a.ts");
+      assert.deepEqual(
+        watching.calls(),
+        ["bridge begin 2", "bridge register 2"],
+        `${framework}: the bridge stays open`,
+      );
+      const [rebuilt, ...repeated] = watching.project.asked();
+      assert.equal(repeated.length, 0);
+      assert.equal(rebuilt!.reuse?.previous.type, "success", framework);
+
+      await run(block.closeWatcher, context);
+      assert.deepEqual(watching.calls(), [...ended, "bridge close"], framework);
+      assert.equal(watching.project.cache.size, 0, framework);
+    } finally {
+      watching.project.release();
+    }
+  }
+}
+
+async function assertServers(): Promise<void> {
+  for (const watch of [{}, null]) {
+    const session = createSession("vite");
+    try {
+      const vite = session.raw.vite as Record<string, unknown>;
+      const refuse = () => assert.fail("a compiler input is no import");
+      const [old, next] = [{}, {}].map(() => ({
+        addWatchFile: refuse,
+        meta: ROLLDOWN,
+      }));
+      const optimizeDeps: {
+        rolldownOptions?: {
+          plugins: {
+            transform(source: string, file: string): Promise<{ code: string }>;
+          }[];
+        };
+      } = {};
+      await run(vite.configResolved, old, {
+        command: "serve",
+        optimizeDeps,
+        resolve: { alias: [] },
+        root: session.project.root,
+        server: { watch },
+      });
+      await run(vite.configureServer, old, {});
+      await run(session.raw.buildStart, old);
+      await run(session.raw.buildStart, next);
+      assert.deepEqual(session.calls(), ["serve attach"]);
+
+      const heard = (name: string, at: number): string[] =>
+        watch === null
+          ? []
+          : [`serve begin ${at}`, `serve replace ${name} ${at}`];
+      assert.equal(await session.transform(old, "a.ts"), undefined);
+      assert.deepEqual(session.calls(), heard("a.ts", 1));
+      const scanned = await optimizeDeps.rolldownOptions!.plugins[0]!.transform(
+        session.project.read("b.ts"),
+        session.project.file("b.ts"),
+      );
+      assert.equal(
+        scanned.code,
+        `/* compiled */ ${session.project.read("b.ts")}`,
+      );
+      assert.deepEqual(session.calls(), heard("b.ts", 2));
+      assert.equal(session.asked(), 1, "the scan shares the generation");
+      if (watch !== null) {
+        session.project.write("a.ts", "export const a = 22;\n");
+        await session.transform(old, "a.ts");
+        assert.deepEqual(session.calls(), heard("a.ts", 3));
+        assert.equal(session.asked(), 1);
+      }
+
+      const file = `${session.project.file("a.ts")}?v=1`;
+      await run(vite.watchChange, old, file, { event: "update" });
+      assert.deepEqual(session.calls(), []);
+      await run(vite.watchChange, old, file, { event: "delete" });
+      assert.deepEqual(session.calls(), ["serve forget a.ts"]);
+
+      await run(vite.buildEnd, old);
+      assert.deepEqual(session.calls(), [], "a restarted server still runs");
+      assert.equal(session.project.cache.size, 1);
+      await run(vite.buildEnd, next);
+      assert.deepEqual(session.calls(), ["serve dispose"]);
+      assert.equal(session.project.cache.size, 0);
+    } finally {
+      session.project.release();
+    }
+  }
+}
+
+async function assertCompilers(): Promise<void> {
+  for (const framework of ["webpack", "rspack"] as const)
+    for (const watchMode of [true, false]) {
+      const session = createSession(framework);
+      try {
+        const hooks: Record<string, (stats?: unknown) => void> = {};
+        const tap = (name: string) => ({
+          tap: (_plugin: string, callback: () => void) => {
+            hooks[name] = callback;
+          },
+        });
+        const rules: { use(data: { resource?: unknown }): unknown[] }[] = [];
+        const compiler = {
+          hooks: {
+            done: tap("done"),
+            shutdown: tap("shutdown"),
+            watchClose: tap("watchClose"),
+          },
+          options: { module: { rules } },
+          watching: { watchOptions: { poll: 100 } },
+          watchMode,
+        };
+        run(session.raw[framework], undefined, compiler);
+        for (const [resource, loaders] of [
+          ["/root/a.ts?query", 1],
+          ["/root/a.css", 0],
+          [null, 0],
+        ] as const)
+          assert.equal(rules[0]!.use({ resource }).length, loaders);
+
+        const dependencies: string[] = [];
+        const context = {
+          addWatchFile: () => assert.fail("the loader owns the channel"),
+          getNativeBuildContext: () => ({
+            compiler,
+            framework,
+            loaderContext: {
+              addDependency: (file: string) => void dependencies.push(file),
+            },
+          }),
+        };
+        const only = (...calls: string[]) => (watchMode ? calls : []);
+        await run(session.raw.buildStart, context);
+        assert.deepEqual(
+          session.calls(),
+          only("bridge open polling", "bridge begin 1"),
+        );
+        await session.transform(context, "a.ts");
+        await session.transform(context, "b.ts");
+        assert.equal(session.asked(), 1);
+        assert.deepEqual(dependencies, [session.record, session.record]);
+        assert.deepEqual(
+          session.calls(),
+          only("bridge register 1", "bridge register 1"),
+        );
+        for (const fileDependencies of [
+          [session.record],
+          new Set([session.record]),
+        ])
+          hooks.done!({ compilation: { fileDependencies } });
+        assert.deepEqual(
+          session.calls(),
+          only("bridge compiled true false", "bridge compiled true false"),
+        );
+        hooks.watchClose!();
+        assert.deepEqual(session.calls(), only("bridge close"));
+        hooks.shutdown!();
+        assert.deepEqual(session.calls(), [], "one bridge closes once");
+        assert.equal(session.project.cache.size, 1, "the lease outlives it");
+      } finally {
+        session.project.release();
+      }
+    }
+}
+
+async function assertFarm(): Promise<void> {
+  for (const [compilation, watches] of [
+    [{ mode: "development" }, true],
+    [{ mode: "production", watch: {} }, true],
+    [{ mode: "production", watch: false }, false],
+    [{ mode: "production" }, false],
+  ] as const) {
+    const session = createSession("farm");
+    try {
+      const farm = session.raw.farm as unknown as Record<string, unknown> & {
+        updateModules: { executor(): void };
+      };
+      const config = { compilation, root: session.project.root };
+      assert.equal(
+        run(farm.config, undefined, config),
+        config,
+        "a root that holds records keeps Farm's cache",
+      );
+      run(farm.configResolved, undefined, config);
+      const handed: [string, string][] = [];
+      const context = {
+        addWatchFile: () => assert.fail("Farm relates a file to its module"),
+        getNativeBuildContext: () => ({
+          context: {
+            addWatchFile: (module: string, file: string) =>
+              void handed.push([module, file]),
+          },
+          framework: "farm",
+        }),
+      };
+      const only = (...calls: string[]) => (watches ? calls : []);
+      await run(session.raw.buildStart, context);
+      assert.deepEqual(
+        session.calls(),
+        only("bridge open announcing", "bridge begin 1"),
+        JSON.stringify(compilation),
+      );
+      await session.transform(context, "a.ts");
+      assert.deepEqual(session.calls(), only("bridge register 1"));
+      assert.deepEqual(handed, [[session.project.file("a.ts"), session.record]]);
+
+      session.project.write("b.ts", "export const b = 22;\n");
+      farm.updateModules.executor();
+      await session.transform(context, "b.ts");
+      assert.deepEqual(
+        session.calls(),
+        only("bridge begin 2", "bridge register 2"),
+        "an update opens a pass",
+      );
+      assert.equal(session.asked(), 2);
+    } finally {
+      session.project.release();
+    }
+  }
+}
+
+async function assertVolatile(): Promise<void> {
+  for (const framework of ["rollup", "webpack"] as const) {
+    const session = createSession(framework);
+    try {
+      const { project } = session;
+      project.answer = async () => ({
+        ...project.compiled(),
+        volatile: ["src/a.ts"],
+      });
+      const cacheable: boolean[] = [];
+      const context =
+        framework === "rollup"
+          ? session.context({ ...ROLLUP, watchMode: false })
+          : {
+              getNativeBuildContext: () => ({
+                compiler: {},
+                framework,
+                loaderContext: {
+                  addDependency: () => undefined,
+                  cacheable: (value: boolean) => void cacheable.push(value),
+                },
+              }),
+            };
+      await run(session.raw.buildStart, context);
+      const [refused, kept] = [
+        await session.transform(context, "a.ts"),
+        await session.transform(context, "b.ts"),
+      ];
+      if (framework === "rollup") {
+        assert.equal(refused![session.raw.name], null, "no cache may hold it");
+        assert.ok(kept![session.raw.name], "its neighbor keeps its record");
+      } else assert.deepEqual(cacheable, [false]);
+    } finally {
+      session.project.release();
+    }
+  }
+}

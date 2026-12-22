@@ -1,5 +1,6 @@
 import { SHARED_BUILD_TRANSFORM_CACHES } from "./SHARED_BUILD_TRANSFORM_CACHES";
 import type { TtscSharedBuildTransformCache } from "./TtscSharedBuildTransformCache";
+import type { TtscTransformCache } from "./TtscTransformCache";
 import { createTransformCacheLease } from "./createTransformCacheLease";
 import { createTtscTransformCache } from "./createTtscTransformCache";
 
@@ -38,10 +39,12 @@ import { createTtscTransformCache } from "./createTtscTransformCache";
  */
 export function sharedBuildTransformCache(
   key: string,
+  /** Create the cache of a key that has none. */
+  create: () => TtscTransformCache = createTtscTransformCache,
 ): TtscSharedBuildTransformCache {
   let entry = SHARED_BUILD_TRANSFORM_CACHES.get(key);
   if (entry === undefined) {
-    const cache = createTtscTransformCache();
+    const cache = create();
     const owned: TtscSharedBuildTransformCache = {
       cache,
       lease: createTransformCacheLease(cache, {

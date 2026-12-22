@@ -36,6 +36,8 @@ export function resolveConfiguredHostRoot(
  */
 export function selectBuildHostRoot(
   configuredRoot: string | undefined,
+  /** The current directory at this invocation. */
+  cwd: () => string = process.cwd,
 ): string {
-  return configuredRoot ?? process.cwd();
+  return configuredRoot ?? cwd();
 }
