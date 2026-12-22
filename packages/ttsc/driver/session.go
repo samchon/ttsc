@@ -249,8 +249,12 @@ func (s *Session) update(name string) (built, reused bool) {
   }
   s.prog.Checker, s.prog.checkerRelease = nil, nil
   s.prog.TSProgram = newProg
-  // The previous generation's answer would keep its Program reachable.
+  // The previous generation's answer and transforms would keep its Program
+  // reachable.
   s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
+  for _, projection := range s.prog.sourceProjections {
+    projection.project, projection.bound = nil, nil
+  }
   s.prog.InvalidateLinkedDiagnostics()
   s.prog.Host = newHost
   e2etrace.Program("program-load-outcome", "driver-update", "facade-installed", reused, newProg)

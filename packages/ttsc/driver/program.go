@@ -571,6 +571,7 @@ func (p *Program) CanLend() bool {
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
+  p.ResetSourceProjection()
   hosts := p.hosts
   p.hosts = nil
   return hosts.Close()

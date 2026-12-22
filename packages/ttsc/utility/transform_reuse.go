@@ -5,6 +5,7 @@ import (
   "encoding/json"
   "os"
   "slices"
+  "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
@@ -50,9 +51,10 @@ type transformAnswer struct {
 }
 
 // printedSource is the tree one output was printed from and a digest of its
-// text and source map.
+// text and source map. The tree is only compared, so an idle host does not keep
+// it for that (samchon/ttsc#2789).
 type printedSource struct {
-  file   *shimast.SourceFile
+  file   weak.Pointer[shimast.SourceFile]
   digest [sha256.Size]byte
 }
 
@@ -101,7 +103,7 @@ func (run *transformRun) printSource(prog *driver.Program, key string, file *shi
   var held printedSource
   known := false
   if run != nil && run.base != nil {
-    if held, known = run.base.prints[key]; known && held.file == file {
+    if held, known = run.base.prints[key]; known && held.file == weak.Make(file) {
       run.next.prints[key] = held
       return "", nil, false
     }
@@ -120,7 +122,7 @@ func (run *transformRun) printSource(prog *driver.Program, key string, file *shi
   digest.Write(sourceMap)
   digest.Write([]byte{0})
   digest.Write([]byte(text))
-  printed := printedSource{file: file}
+  printed := printedSource{file: weak.Make(file)}
   digest.Sum(printed.digest[:0])
   run.next.prints[key] = printed
   return text, sourceMap, !known || printed.digest != held.digest

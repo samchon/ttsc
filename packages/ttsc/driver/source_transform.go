@@ -127,6 +127,7 @@ func (p *Program) projectSources() error {
       }
     }
     projection.settled = p.plugins.declarations.lookup(p.sourceTransforms[index].index).coversEveryFile()
+    projection.results = nil
     if projection.settled {
       projection.results = results
     }
