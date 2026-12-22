@@ -38,7 +38,7 @@ func TestTypeScriptFunctionClaimWithoutASelectedHostSkipsItsReferences(t *testin
     {"function-added", "export const value = 1;\nexport function selected(): void {}\n", true},
   } {
     t.Run(scenario.name, func(t *testing.T) {
-      result := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+      result := runIndexRuleInMemory(t, map[string]string{
         "src/claim.ts": scenario.source,
       }, config, rule.SeverityError)
       if result.failed != scenario.active {

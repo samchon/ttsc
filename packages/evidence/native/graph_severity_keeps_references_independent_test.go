@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestGraphSeverityKeepsReferencesIndependent is a Go unit entry in the native test process; runIndexRuleAtSeverity writes the fixtures to a temp directory and calls the graph rule with a captured reporter, with no consumer install or product host.
  */
 func TestGraphSeverityKeepsReferencesIndependent(t *testing.T) {
-  reporter := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  reporter := runIndexRuleInMemory(t, map[string]string{
     "src/contract.ts": "export interface IContract {}\n",
     "docs/spec.md":    "## Requirement {#requirement}\n",
   }, `{"claims":[{"type":"typescript","files":["src/**"],"symbol":"type","severity":"warning","reference":[

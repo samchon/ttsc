@@ -54,7 +54,7 @@ func TestGraphSeverityInheritsAndOverrides(t *testing.T) {
           if err != nil {
             t.Fatal(err)
           }
-          reporter := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+          reporter := runIndexRuleInMemory(t, map[string]string{
             "src/contract.ts": "export interface IContract {}\n",
             "docs/spec.md":    "## Requirement {#requirement}\n",
           }, string(raw), outer)

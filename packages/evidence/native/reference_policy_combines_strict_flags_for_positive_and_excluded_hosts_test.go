@@ -39,7 +39,7 @@ func TestReferencePolicyCombinesStrictFlagsForPositiveAndExcludedHosts(t *testin
       "singleEvidencePerSymbol":true
     }
   }]}`
-  positive := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  positive := runIndexRuleInMemory(t, map[string]string{
     "docs/spec.md": "## Contract {#contract}\n\n## Pricing {#pricing}\n",
     "src/first.ts": `/** @evidence docs/spec.md#contract Implements the contract. */
 export function first(): void {}
@@ -52,7 +52,7 @@ export function second(): void {}
     t.Errorf("one positive owner per unit must pass all strict flags: failed=%t\n%s", positive.failed, strings.Join(positive.messages, "\n"))
   }
 
-  negative := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  negative := runIndexRuleInMemory(t, map[string]string{
     "docs/spec.md": "## Contract {#contract}\n",
     "src/rejected.ts": `/** @evidenceExclude docs/spec.md#contract No implementation. */
 export function rejected(): void {}

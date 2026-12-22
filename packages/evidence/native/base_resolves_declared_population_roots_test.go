@@ -17,24 +17,25 @@ import (
 // runRootedGraph drives the graph rule inside a workspace whose project sits one
 // directory down, so a population can declare a root that ascends out of it.
 //
-// The layout is the whole point. `runIndexRule` makes the temp directory the
-// project root, which leaves nowhere above it a case may write to without
-// littering a directory other tests share — and "above the project" is exactly
-// the location this property exists to reach.
+// The layout is the whole point. `runIndexRule` makes the workspace itself the
+// project root, which leaves nothing above it that belongs to the case — and
+// "above the project" is exactly the location this property exists to reach.
 //
 // Keys are workspace-relative. Files under `project/` become the ttsc program;
-// everything else is a sibling of it.
+// everything else is a sibling of it. All of them exist in memory only.
 func runRootedGraph(
   t *testing.T,
   files map[string]string,
   config string,
 ) []string {
   t.Helper()
-  return runRootedGraphIn(t, t.TempDir(), files, config)
+  reporter := newMemoryProject("project", files).check(config, rule.SeverityError)
+  sort.Strings(reporter.messages)
+  return reporter.messages
 }
 
-// runRootedGraphIn drives the same workspace from a caller-owned directory, for
-// the cases whose configuration has to name that directory.
+// runRootedGraphIn drives the same workspace from a caller-owned folder on the
+// disk, for the cases whose configuration has to name that folder or link it.
 //
 // An absolute declared root cannot be written into a literal config string
 // against a workspace the helper allocates for itself, and it is the one form

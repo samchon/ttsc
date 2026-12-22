@@ -29,7 +29,7 @@ func TestGraphSeverityScopesSourceFailures(t *testing.T) {
       extra = `,{"type":"markdown","root":"missing","files":["**"],"severity":"error"}`
       want = rule.SeverityError
     }
-    reporter := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+    reporter := runIndexRuleInMemory(t, map[string]string{
       "src/contract.ts": "/** @evidence docs/spec.md#requirement Implements the requirement. */\nexport interface IContract {}\n",
       "docs/spec.md":    "## Requirement {#requirement}\n",
     }, `{"claims":[{"type":"typescript","files":["src/**"],"symbol":"type","reference":[

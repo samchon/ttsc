@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestChecklistKeepsLiteralConsumerPositiveAndNegativeContrasts is the sole selectable Go unit entry in this file. Both fixture graphs run in process with the pinned native parser and actual graph rule, no installed consumer or compiler Program; captured rule failure is not a fabricated CLI exit status, and nonfatal checks collect both arms.
  */
 func TestChecklistKeepsLiteralConsumerPositiveAndNegativeContrasts(t *testing.T) {
-  positive := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  positive := runIndexRuleInMemory(t, map[string]string{
     "docs/rules.md": checklistDocument,
     "src/first.ts": `/**
  * @evidence docs/rules.md#no-hardcoding The general logic decides.
@@ -44,7 +44,7 @@ export function second(): void {}
     t.Errorf("complete and mixed checklist hosts must pass: failed=%t\n%s", positive.failed, strings.Join(positive.messages, "\n"))
   }
 
-  negative := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  negative := runIndexRuleInMemory(t, map[string]string{
     "docs/rules.md": checklistDocument,
     "src/partial.ts": `/** @evidence docs/rules.md#no-hardcoding The general logic decides. */
 export function partial(): void {}

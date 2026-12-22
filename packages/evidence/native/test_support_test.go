@@ -62,50 +62,13 @@ func runGraphHints(
   config string,
 ) ([]rule.Hint, []string) {
   t.Helper()
-  root := t.TempDir()
-  paths := make([]string, 0, len(files))
-  for path := range files {
-    paths = append(paths, path)
-  }
-  sort.Strings(paths)
-  sources := []*shimast.SourceFile{}
-  for _, relative := range paths {
-    content := files[relative]
-    absolute := filepath.Join(root, filepath.FromSlash(relative))
-    if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(absolute, []byte(content), 0o644); err != nil {
-      t.Fatal(err)
-    }
-    if !isTypeScriptTestPath(relative) {
-      continue
-    }
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    sources = append(sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
-      content,
-      kind,
-    ))
-  }
-  reporter := &capturedProjectReporter{}
-  context := rule.NewProjectContext(
-    rule.ProjectIdentity{PhysicalProjectRoot: root},
-    sources,
-    nil,
-    rule.SeverityError,
-    json.RawMessage(config),
-    reporter,
-  )
-  graphRule{}.Check(context)
+  project := newMemoryProject("", files)
+  reporter := project.check(config, rule.SeverityError)
   if reporter.failed || reporter.state == nil {
     return nil, reporter.messages
   }
   hints := graphRule{}.Hints(&rule.HintContext{
-    Identity: rule.ProjectIdentity{PhysicalProjectRoot: root},
+    Identity: project.identity(),
     State:    reporter.state,
     Severity: rule.SeverityError,
     Options:  json.RawMessage(config),
@@ -133,17 +96,26 @@ func targetInserts(hints []rule.Hint) []string {
   return inserts
 }
 
+// runIndexRule drives the graph rule over files that exist in memory only.
 func runIndexRule(
   t *testing.T,
   files map[string]string,
   config string,
 ) []string {
   t.Helper()
-  return runIndexRuleAtRoot(t, t.TempDir(), files, config)
+  return runIndexRuleInMemory(t, files, config, rule.SeverityError).messages
+}
+
+// runIndexRuleInMemory is runIndexRule for a case that judges the severities.
+func runIndexRuleInMemory(t *testing.T, files map[string]string, config string, severity rule.Severity) *capturedProjectReporter {
+  t.Helper()
+  reporter := newMemoryProject("", files).check(config, severity)
+  sort.Strings(reporter.messages)
+  return reporter
 }
 
 // runIndexRuleAtRoot drives the same project-rule path from a caller-owned
-// root, for a case that links, caches or edits files before the rule runs.
+// folder, for a case that links, caches or edits files before the rule runs.
 func runIndexRuleAtRoot(
   t *testing.T,
   root string,
