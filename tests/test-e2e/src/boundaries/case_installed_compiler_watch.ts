@@ -16,7 +16,7 @@ import { WatchSession } from "../internal/ttsc/internal/watch";
  * 2. Add an invalid root, repair the assignment and remove the root.
  * 3. Require a clean joined status and no products in the project.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual installed Node launcher and native watcher run under the leaf. Process results record the compiler that watch actually starts. Each authored insertion, edit and removal supplies its expected diagnostics before joined closure.
+ * @evidence contracts/testing.md#behavioral-verification Actual installed Node launcher and native watcher run under the leaf. Process observations record the compiler that watch starts, or the one its resident host is started for. Each authored insertion, edit and removal supplies its expected diagnostics before joined closure.
  * @evidence contracts/testing.md#independent-expectations The leaf's direct native manifest and platform dependency independently supply the version and executable. The added literal string-to-number assignment requires TS2322 on that file. Assigning 42 and removing the root have clean outcomes.
  * @evidence contracts/testing.md#distinguishing-cases An initially absent root, added invalid root, repaired root and final absent root share one actual watch. Version probing and a resolved status distinguish the nightly selection and retirement from a workspace-only watch.
  * @evidence contracts/testing.md#execution-ownership The installed 7.1 runner supplies a verified producer and observes one named receipt. The case owns the authored project and reuses the same launcher for its version check.
@@ -128,14 +128,14 @@ export async function case_installed_compiler_watch(options: {
     .map(({ observation }) => observation)
     .filter(
       (event) =>
-        event.event === "process-result" &&
+        (event.event === "process-result" || event.event === "process-start") &&
         (event.started ?? event.data?.started) === true,
     )
     .flatMap((event) => {
-      const binary =
-        "argv" in event && Array.isArray(event.argv)
-          ? event.argv[0]
-          : undefined;
+      if (!("argv" in event) || !Array.isArray(event.argv)) return [];
+      // The host that stands for the compiler is started with its path.
+      const binary: unknown =
+        event.argv[1] === "__compile-serve" ? event.argv[2] : event.argv[0];
       return typeof binary === "string" &&
         path.basename(binary) === path.basename(executable)
         ? [fs.realpathSync.native(binary)]
@@ -143,7 +143,7 @@ export async function case_installed_compiler_watch(options: {
     });
   assert.ok(
     compilers.length > 0,
-    "Installed watch must start its native compiler",
+    "Installed watch must run its native compiler or the host that holds it",
   );
   assert.deepEqual([...new Set(compilers)], [executable]);
   assert.deepEqual(fs.readdirSync(root).sort(), ["src", "tsconfig.json"]);
