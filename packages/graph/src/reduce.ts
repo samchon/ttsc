@@ -291,14 +291,15 @@ export function reduce(
       nodes: nodes.length,
       links: links.length,
       // Each counter reports what its own filter dropped, and reports zero when
-      // that filter was turned off. The two are disjoint: an external node is
-      // counted as external whether or not it is also ignored.
+      // that filter was turned off. The two are disjoint: a node that is both is
+      // counted as external, unless external nodes are kept.
       droppedExternal: keepExternal
         ? 0
         : raw.nodes.filter((n) => n.external).length,
       droppedIgnored: keepIgnored
         ? 0
-        : raw.nodes.filter((n) => n.ignored && !n.external).length,
+        : raw.nodes.filter((n) => n.ignored && (keepExternal || !n.external))
+            .length,
       droppedByCap,
     },
     nodes,
