@@ -54,6 +54,11 @@ func TestUtilityProgramReportAcknowledgesCompletion(t *testing.T) {
         }
         t.Setenv("TTSC_DIAGNOSTICS_COMPLETION_TOKEN", request)
         root := t.TempDir()
+        // Values that change no result but tell the channels and their order apart.
+        t.Setenv("TTSC_TSGO_ARGS", "[]")
+        t.Setenv("TTSC_TSGO_ARGS_CWD", root)
+        t.Setenv("TTSC_PLUGIN_CONFIG_DIR", root+"/plugins")
+        t.Setenv("TTSC_LINKED_PLUGINS_JSON", " [] ")
         writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","outDir":"dist",`+scenario.options+`},"files":["index.ts"]}`)
         writeProjectFile(t, root, "index.ts", scenario.source)
         var stdout, stderr bytes.Buffer
