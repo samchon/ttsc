@@ -21,10 +21,14 @@ import (
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No provider is narrowed without a checker, and a file outside the graph brings in the provider's closure.
 // @evidence contracts/common.md#meaningful-documentation Native prose defines the inputs and both cases that keep the closure.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Keys are supplied by the caller and compared exactly.
-// @evidence contracts/performance.md#efficient-algorithms One traversal of the edges finds the providers worth a walk, and all walks share one visited set.
-// @evidence contracts/performance.md#reuse-equivalent-work A declaration several providers name is followed once.
+// @evidence contracts/performance.md#efficient-algorithms One traversal of the edges finds the providers worth a walk, all closures share a second one, and all walks share one visited set.
+// @evidence contracts/performance.md#reuse-equivalent-work A declaration or closure several providers lead to is followed once.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The sets grow with the keys reached and only the returned slice leaves the call.
 func Narrow(providers []string, edges map[string][]string, files map[string]*ast.SourceFile, check *checker.Checker) []string {
+  return narrow(providers, func(key string) []string { return edges[key] }, files, check)
+}
+
+func narrow(providers []string, targets func(string) []string, files map[string]*ast.SourceFile, check *checker.Checker) []string {
   included := make(map[string]bool, len(providers))
   add := func(key string) {
     if !included[key] {
@@ -36,20 +40,29 @@ func Narrow(providers []string, edges map[string][]string, files map[string]*ast
   for _, provider := range providers {
     included[provider] = true
   }
+  // The providers of a type package share most of their closures, so a key an
+  // earlier closure passed is not followed again (samchon/ttsc#2798).
   closed := map[string]bool{}
   closure := func(key string) {
-    if closed[key] {
-      return
-    }
-    for _, reached := range Closure([]string{key}, edges) {
-      add(reached)
+    for queue := []string{key}; len(queue) != 0; {
+      reached := queue[len(queue)-1]
+      queue = queue[:len(queue)-1]
+      if closed[reached] {
+        continue
+      }
       closed[reached] = true
+      add(reached)
+      queue = append(queue, targets(reached)...)
     }
+  }
+  var reaching map[string]bool
+  if check != nil {
+    reaching = reachingSource(providers, targets, files)
   }
   var keys map[*ast.SourceFile]string
   walk := Dependencies{Checker: check}
   for _, provider := range providers[:owned] {
-    if check == nil || files[provider] == nil || !reachesSource(provider, edges, files) {
+    if files[provider] == nil || !reaching[provider] {
       closure(provider)
       continue
     }
@@ -78,23 +91,44 @@ func Narrow(providers []string, edges map[string][]string, files map[string]*ast
   return providers
 }
 
-// reachesSource reports whether provider references a file that is not a
-// declaration file, directly or transitively.
-func reachesSource(provider string, edges map[string][]string, files map[string]*ast.SourceFile) bool {
-  seen := map[string]bool{provider: true}
-  for queue := []string{provider}; len(queue) != 0; {
+// reachingSource returns the keys, among providers and the declaration files
+// they reference, that lead to a file that is not a declaration file. It
+// follows each reference once forward and once back.
+func reachingSource(providers []string, targets func(string) []string, files map[string]*ast.SourceFile) map[string]bool {
+  reaching := map[string]bool{}
+  importers := map[string][]string{}
+  seen := make(map[string]bool, len(providers))
+  for _, provider := range providers {
+    seen[provider] = true
+  }
+  var sources []string
+  for queue := slices.Clone(providers); len(queue) != 0; {
     key := queue[len(queue)-1]
     queue = queue[:len(queue)-1]
-    for _, target := range edges[key] {
-      if seen[target] {
+    for _, target := range targets(key) {
+      if file := files[target]; file == nil || !file.IsDeclarationFile {
+        if !reaching[key] {
+          reaching[key] = true
+          sources = append(sources, key)
+        }
         continue
       }
-      if file := files[target]; file == nil || !file.IsDeclarationFile {
-        return true
+      importers[target] = append(importers[target], key)
+      if !seen[target] {
+        seen[target] = true
+        queue = append(queue, target)
       }
-      seen[target] = true
-      queue = append(queue, target)
     }
   }
-  return false
+  for len(sources) != 0 {
+    key := sources[len(sources)-1]
+    sources = sources[:len(sources)-1]
+    for _, importer := range importers[key] {
+      if !reaching[importer] {
+        reaching[importer] = true
+        sources = append(sources, importer)
+      }
+    }
+  }
+  return reaching
 }
