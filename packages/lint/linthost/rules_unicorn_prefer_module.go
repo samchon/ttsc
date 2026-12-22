@@ -40,7 +40,7 @@ func (unicornPreferModule) Check(ctx *Context, node *shimast.Node) {
     }
   }
   // These extensions say that the file is CommonJS.
-  switch strings.ToLower(path.Ext(ctx.File.FileName())) {
+  switch strings.ToLower(path.Ext(string(ctx.File.FileName()))) {
   case ".cjs", ".cts":
     return
   }

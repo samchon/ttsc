@@ -587,7 +587,7 @@ func functionalLacksReadonly(ctx *Context, node *shimast.Node) bool {
       return false
     }
   case shimast.KindPropertyDeclaration:
-    if hasModifier(node, shimast.KindAccessorKeyword) || !isTypeScriptSourceFileName(ctx.File.FileName()) {
+    if hasModifier(node, shimast.KindAccessorKeyword) || !isTypeScriptSourceFileName(string(ctx.File.FileName())) {
       return false
     }
   }
