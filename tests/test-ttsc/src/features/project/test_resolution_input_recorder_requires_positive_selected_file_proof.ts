@@ -130,9 +130,16 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
       descriptorEvaluation(proven),
     );
 
+    // The key hashes the Node runtime at every call, so a small file stands
+    // for it.
+    const runtime = path.join(root, "authored-node");
+    fs.writeFileSync(runtime, "node");
     const capabilityKey = {
       cwd: root,
-      env: { TTSC_CACHE_DIR: path.join(root, "capability-cache") },
+      env: {
+        TTSC_CACHE_DIR: path.join(root, "capability-cache"),
+        TTSC_NODE_BINARY: runtime,
+      },
       tsconfig: "tsconfig.json",
       version: "selected-proof-fixture",
     };

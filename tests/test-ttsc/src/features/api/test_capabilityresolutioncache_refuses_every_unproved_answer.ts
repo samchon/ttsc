@@ -20,12 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A stale answer looks like a correct one: the old binary still exists after
  * its source, build environment or project changed (samchon/ttsc#1492). Every
  * refusal starts from a freshly recorded answer that hits, so it proves its own
- * change. The record store of production proves the Node runtime, which every
- * lookup streamed whole without it (#1725). A variable that names one `ttsx`
- * run must not hide the answer, or every run resolves again (#2296).
+ * change. The key names the Node runtime by its bytes, so a small file stands for
+ * that runtime here. A variable that names one `ttsx` run must not hide the
+ * answer, or every run resolves again (#2296).
  *
  * 1. Record an answer over host inputs; require its declarations back, also under
- *    a per-run variable, and none under any other variable.
+ *    a per-run variable, and none under any other variable or Node runtime.
  * 2. Change each host input, the binary and the entry; require a refusal.
  * 3. Record an answer over a Go module; move its bytes, metadata, recorded digest,
  *    recorded state and build environment apart.
@@ -66,9 +66,16 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     env: process.env,
   });
   assert.ok(identities);
+  // The bytes and stamps of the Node runtime are part of the key.
+  const runtime = path.join(cwd, "authored-node");
+  const authorRuntime = (bytes: string): void => {
+    fs.writeFileSync(runtime, bytes);
+    fs.utimesSync(runtime, 1_700_000_000, 1_700_000_000);
+  };
+  authorRuntime("node");
   const key = {
     cwd,
-    env: { TTSC_CACHE_DIR: cache },
+    env: { TTSC_CACHE_DIR: cache, TTSC_NODE_BINARY: runtime },
     identities,
     readEnvironment: () => "recorded",
     tsconfig: "tsconfig.json",
@@ -153,6 +160,16 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
         shared,
         name,
       );
+  });
+  check("an answer belongs to the bytes of its Node runtime", () => {
+    write({});
+    authorRuntime("edon");
+    assert.equal(read(), null, "another runtime of the same size and time");
+    fs.renameSync(runtime, `${runtime}.moved`);
+    assert.equal(read(), null, "no runtime");
+    fs.renameSync(`${runtime}.moved`, runtime);
+    authorRuntime("node");
+    assert.notEqual(read(), null, "the recorded runtime again");
   });
   const malformed: Record<
     string,
