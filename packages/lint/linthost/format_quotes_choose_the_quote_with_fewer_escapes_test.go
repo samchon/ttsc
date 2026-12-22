@@ -24,6 +24,12 @@ func TestFormatQuotesChooseTheQuoteWithFewerEscapes(t *testing.T) {
     {name: "single needs no escape", src: "const greeting = 'say \"hi\"';\n"},
     {name: "double to single", src: "const s = \"\\\"\";\n", want: "const s = '\"';\n"},
     {name: "tie", src: "const s = \"\\\"'\";\n"},
+    {
+      name: "other escapes stay",
+      src:  "const s = '\\\\\\n\\'\\u{1F600}\\\\';\nconst t = 'a\\\nb';\n",
+      want: "const s = \"\\\\\\n'\\u{1F600}\\\\\";\nconst t = \"a\\\nb\";\n",
+    },
+    {name: "escaped backslash before a quote", src: "const s = \"\\\\\\\"\";\n", want: "const s = '\\\\\"';\n"},
     {name: "needless escape in single", options: `{"prefer":"double"}`, src: "const b = 'a\\\"b';\n"},
 
     {name: "prefer single", options: single, src: "const greeting = \"hello\";\n", want: "const greeting = 'hello';\n"},

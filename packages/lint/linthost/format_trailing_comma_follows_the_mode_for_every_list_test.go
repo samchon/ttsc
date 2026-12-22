@@ -220,7 +220,39 @@ func TestFormatTrailingCommaFollowsTheModeForEveryList(t *testing.T) {
       want:    "class Box {\n  set value(\n    next: number\n  ) {\n    this._value = next;\n  }\n}\n",
     },
 
-    // "none" removes every comma, also in front of a comment.
+    {
+      name:    "es5 signatures with a comma",
+      options: `{"mode":"es5"}`,
+      src:     "function f(a: 1, b: 2,) {}\ninterface I {\n  m(a: 1, b: 2,): void;\n  (a: 1, b: 2,): void;\n  new (a: 1, b: 2,): I;\n}\ntype F = (a: 1, b: 2,) => void;\ntype G = new (a: 1, b: 2,) => I;\nclass C {\n  get v(this: C,) {\n    return 1;\n  }\n}\n",
+      want:    "function f(a: 1, b: 2) {}\ninterface I {\n  m(a: 1, b: 2): void;\n  (a: 1, b: 2): void;\n  new (a: 1, b: 2): I;\n}\ntype F = (a: 1, b: 2) => void;\ntype G = new (a: 1, b: 2) => I;\nclass C {\n  get v(this: C) {\n    return 1;\n  }\n}\n",
+    },
+
+    // "none" removes every comma, also around a comment.
+    {
+      name:    "none of the other lists",
+      options: `{"mode":"none"}`,
+      src:     "import { a, b, } from \"m\";\nexport { a, b, };\nenum E { A, B, }\ntype T = [A, B,];\nfunction f<A, B,>() {}\nconst g = <T,>(x: T) => x;\n",
+      want:    "import { a, b } from \"m\";\nexport { a, b };\nenum E { A, B }\ntype T = [A, B];\nfunction f<A, B>() {}\nconst g = <T>(x: T) => x;\n",
+    },
+    {
+      name:    "none of the type parameters in tsx",
+      ext:     ".tsx",
+      options: `{"mode":"none"}`,
+      src:     "const f = <T,>(x: T) => x;\nconst g = <T extends object,>(x: T) => x;\nconst h = <T, U,>(x: T, y: U) => x;\nfunction i<T,>(x: T) {}\n",
+      want:    "const f = <T,>(x: T) => x;\nconst g = <T extends object>(x: T) => x;\nconst h = <T, U>(x: T, y: U) => x;\nfunction i<T>(x: T) {}\n",
+    },
+    {
+      name:    "none behind comments",
+      options: `{"mode":"none"}`,
+      src:     "f(a /* one */ , b // two\n  , c /* three */ /* four */,);\n",
+      want:    "f(a /* one */ , b // two\n  , c /* three */ /* four */);\n",
+    },
+    {
+      name:    "none behind a line comment",
+      options: `{"mode":"none"}`,
+      src:     "f(\n  a // one\n  ,\n);\n",
+      want:    "f(\n  a // one\n  \n);\n",
+    },
     {
       name:    "none",
       options: `{"mode":"none"}`,
