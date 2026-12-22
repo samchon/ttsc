@@ -86,6 +86,13 @@ export function test_runtimeinputproof_replays_content_absence_and_membership():
     );
     assert.equal(holds(), true);
     assert.deepEqual(RuntimeInputProof.observeHostInput(blocked), [null, null]);
+    // A link to nothing is an absent input, although the link is there.
+    const dangling = path.join(root, "dangling");
+    fs.symlinkSync(path.join(root, "gone"), dangling, "junction");
+    assert.deepEqual(RuntimeInputProof.observeHostInput(dangling), [
+      null,
+      null,
+    ]);
     result.hostInputs = [source, blocked];
     result.hostInputHashes = {
       [blocked]: null,
