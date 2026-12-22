@@ -88,6 +88,9 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
     return { asked, observed, owner };
   };
 
+  // A file that changed after the question is asked for again.
+  while (Date.now() <= fs.statSync(module).ctimeMs);
+
   // 1. A config that declares no reference owns its files.
   const configs: NonNullable<Props["configs"]> = new Map();
   assert.deepEqual(lookup({ configs }), {
@@ -113,8 +116,6 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
     ],
   };
   fs.writeFileSync(nearest, JSON.stringify(solution));
-  // A file that changed after the question is asked for again.
-  while (Date.now() <= fs.statSync(module).ctimeMs);
   const edited = lookup({ configs });
   assert.equal(edited.owner, library, "an edited config is read again");
   const absent = path.join(root, "absent.json");
