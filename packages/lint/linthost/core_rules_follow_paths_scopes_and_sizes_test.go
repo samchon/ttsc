@@ -140,6 +140,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     row{"complexity", names, []string{names}},
     row{"complexity", decorated, []string{decorated}},
     row{"max-depth", "class A { constructor() { " + deep + " } get b() { " + deep + " } set b(c) { " + deep + " } }", []string{"if (b) {}", "if (b) {}", "if (b) {}"}},
+    row{"max-depth", deep + " class A { static { " + deep + " } }", []string{"if (b) {}", "if (b) {}"}},
+    row{"max-depth", "if (a) { if (b) { class A { static { if (c) { if (d) { if (e) {} } } } } } }", nil},
     row{"max-lines-per-function", "class A { constructor() {" + lines + "} get b() {" + lines + "} set b(c) {" + lines + "} }",
       []string{"constructor() {" + lines + "}", "get b() {" + lines + "}", "set b(c) {" + lines + "}"}},
     row{"max-lines-per-function", "class A { constructor() {" + lines[1:] + "} } (function () {" + lines + "})(); (() => {" + lines + "})();", nil},

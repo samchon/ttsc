@@ -2,8 +2,8 @@
 // reader must hold every enclosing condition or loop in mind to reason
 // about the innermost statement. ESLint's default is `{ max: 4 }`, which
 // @ttsc/lint mirrors as the only built-in threshold (option-decoding is
-// deferred). Each function body re-starts the depth counter so nested
-// function-like declarations are measured independently.
+// deferred). The top level of a file counts as well. Each function and
+// class static block re-starts the depth counter.
 // https://eslint.org/docs/latest/rules/max-depth
 package linthost
 
@@ -22,43 +22,24 @@ type maxDepth struct{}
 
 func (maxDepth) Name() string { return "max-depth" }
 func (maxDepth) Visits() []shimast.Kind {
-  return []shimast.Kind{
-    shimast.KindFunctionDeclaration,
-    shimast.KindFunctionExpression,
-    shimast.KindArrowFunction,
-    shimast.KindMethodDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindConstructor,
-  }
+  return []shimast.Kind{shimast.KindSourceFile}
 }
 func (maxDepth) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
-  body := node.Body()
-  if body == nil || body.Kind != shimast.KindBlock {
-    return
-  }
-  walkMaxDepthBody(body, node, 0, ctx)
+  walkMaxDepth(node, 0, ctx)
 }
 
-// walkMaxDepthBody descends through `root` counting nested block-bearing
-// statements without crossing nested function-like scopes. Each nested
-// function is left for its own visit. The depth counter increments on
-// statements whose bodies introduce a new block: `if`, `for`, `for-in`,
-// `for-of`, `while`, `do-while`, `switch`, and `try`. An `if` directly
-// under another one, such as `else if`, stays on its level, and so does
-// a `catch` clause. When the depth exceeds the configured limit, a
-// single finding is reported at the offending statement and the
-// recursive walk continues so independent over-limit branches each get
-// their own diagnostic.
-func walkMaxDepthBody(node *shimast.Node, fn *shimast.Node, depth int, ctx *Context) {
-  if node == nil {
-    return
-  }
-  if node != fn && isFunctionLikeKind(node) {
-    return
+// walkMaxDepth descends through a file counting nested block-bearing
+// statements. A function and a class static block start again at zero.
+// The depth counter increments on statements whose bodies introduce a
+// new block: `if`, `for`, `for-in`, `for-of`, `while`, `do-while`,
+// `switch`, `try`, and `with`. An `if` directly under another one, such
+// as `else if`, stays on its level, and so does a `catch` clause. When
+// the depth exceeds the configured limit, a single finding is reported
+// at the offending statement and the walk continues so independent
+// over-limit branches each get their own diagnostic.
+func walkMaxDepth(node *shimast.Node, depth int, ctx *Context) {
+  if isFunctionLikeKind(node) || node.Kind == shimast.KindClassStaticBlockDeclaration {
+    depth = 0
   }
   switch node.Kind {
   case shimast.KindIfStatement,
@@ -79,7 +60,7 @@ func walkMaxDepthBody(node *shimast.Node, fn *shimast.Node, depth int, ctx *Cont
     }
   }
   node.ForEachChild(func(child *shimast.Node) bool {
-    walkMaxDepthBody(child, fn, depth, ctx)
+    walkMaxDepth(child, depth, ctx)
     return false
   })
 }
