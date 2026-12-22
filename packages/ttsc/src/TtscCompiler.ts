@@ -7,6 +7,7 @@ import { compileProjectInMemory } from "./compiler/internal/compileProjectInMemo
 import { resolveProjectConfig } from "./compiler/internal/project/resolveProjectConfig";
 import { resolveBinary } from "./compiler/internal/resolveBinary";
 import { SidecarEnvironment } from "./compiler/internal/sharedHost/SidecarEnvironment";
+import { inheritedSidecarEnv } from "./compiler/internal/sharedHost/inheritedSidecarEnv";
 import { transformProjectInMemory } from "./compiler/internal/transformProjectInMemory";
 import { transformProjectInWorker } from "./compiler/internal/transformProjectInWorker";
 import { CompilerContextSnapshot } from "./internal/CompilerContextSnapshot";
@@ -122,12 +123,14 @@ export class TtscCompiler {
   public prepare(): string[] {
     const execution = this.resolveProjectExecution();
     const context = this.compilerContext();
+    // The descriptors and the builds see the compiler a compile would give them.
+    const env = inheritedSidecarEnv(this.context.env, this.context.binary);
     const loaded = loadProjectPlugins({
-      binary: resolveBinary({ env: this.resolveEffectiveEnv() }) ?? "",
+      binary: resolveBinary({ env }) ?? "",
       cacheDir: this.resolvePluginCacheDir(),
       cwd: execution.cwd,
       entries: context.plugins,
-      env: this.resolveEffectiveEnv(),
+      env,
       pluginConfigDir: this.context.pluginConfigDir,
       projectRoot: execution.projectRoot,
       tsconfig: execution.tsconfig,

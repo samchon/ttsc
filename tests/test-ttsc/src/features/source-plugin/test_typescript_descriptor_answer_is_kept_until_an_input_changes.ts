@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -11,7 +11,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * Only the CommonJS evaluator kept its answers, so every launch started that
  * evaluator, let it fail, and ran `ttsx` for an unchanged descriptor
- * (samchon/ttsc#2298).
+ * (samchon/ttsc#2298). The project installs no compiler and names one, which
+ * `prepare()` did not pass to the evaluator (samchon/ttsc#2347).
  *
  * 1. Load a descriptor whose import has no extension twice; it runs once.
  * 2. Make the imported module print: every load runs it again, because a kept
@@ -19,9 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Restore the module: the first answer holds. Edit the `tsconfig.json` it is
  *    compiled under: it runs again.
  *
- * @evidence contracts/testing.md#behavioral-verification The production loader starts the real evaluator and the real ttsx; the descriptor's own factory appends one byte to a log per run, and each load ends at the declared source that does not exist.
+ * @evidence contracts/testing.md#behavioral-verification `TtscCompiler.prepare` runs the production loader, which starts the real evaluator and the real ttsx; the descriptor's own factory appends one byte to a log per run, and each load ends at the declared source that does not exist.
  * @evidence contracts/testing.md#independent-expectations The run counts are literals that follow from the edits; the refused source carries the name the imported module exports.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged, a printing, a restored and a reconfigured descriptor; without the kept answer the second load already counts two.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged, a printing, a restored and a reconfigured descriptor; without the kept answer the second load already counts two, and without the named compiler the first one fails.
  * @evidence contracts/testing.md#execution-ownership A unit over private files and a private cache. The loads stop before source admission completes, so no Go tool or plugin build runs. `ttsx` itself is the evaluator under test.
  */
 export function test_typescript_descriptor_answer_is_kept_until_an_input_changes(): void {
@@ -61,13 +62,13 @@ export function test_typescript_descriptor_answer_is_kept_until_an_input_changes
   const runsAfterLoad = (): number => {
     assert.throws(
       () =>
-        loadProjectPlugins({
-          binary: "",
+        new TtscCompiler({
+          binary: TestProject.TSGO_BINARY,
           cacheDir: path.join(root, "cache"),
           cwd: root,
           env,
           tsconfig: path.join(root, "tsconfig.json"),
-        }),
+        }).prepare(),
       /plugin "kept" source does not exist/,
     );
     return fs.readFileSync(log, "utf8").length;
