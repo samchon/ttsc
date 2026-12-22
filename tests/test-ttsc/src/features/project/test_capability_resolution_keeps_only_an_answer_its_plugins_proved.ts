@@ -19,7 +19,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 1. Ask two configured plugins for the capability of either, of both and of
  *    none.
  * 2. Edit the file only a native plugin reads, then a source of the plugin.
- * 3. Withdraw one proof at a time; each load stands but leaves no record.
+ * 3. Withdraw one proof at a time; each load stands but leaves no record, and one
+ *    with every proof back leaves one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production resolver, loader, source build and record store work on a real project; the result's own freshness query is asked after each edit.
  * @evidence contracts/testing.md#independent-expectations What each descriptor declares is authored here, and the number of loads follows from what moved between two resolutions.
@@ -188,12 +189,12 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
   assert.equal(first.current(), false);
   assert.deepEqual([resolve().loads, resolve().loads], [1, 0]);
 
-  // 3. Each row takes one proof away and gives it back.
+  // 3. Each row takes one proof away and gives it back. The last one takes
+  // none, so its record shows that every other row gave its proof back.
   const nothing = () => undefined;
   const failures: Error[] = [];
   for (const [index, [name, withdraw, restore]] of (
     [
-      ["all proofs", nothing, nothing],
       [
         "undeclared reads",
         () => (declared = { hostInputHashes: undefined }),
@@ -232,39 +233,30 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
         () => (delegated = true),
         () => (delegated = false),
       ],
+      ["all proofs", nothing, nothing],
     ] as [string, () => unknown, () => unknown][]
   ).entries()) {
-    // Other descriptor and source bytes leave no earlier record to answer.
-    const renew = (pass: number): void => {
-      fs.writeFileSync(file("one.cjs"), `// one ${index} ${pass}\n`);
-      fs.writeFileSync(
-        file("plugin/main.go"),
-        `package main\n// ${index} ${pass}\n`,
-      );
-      AuthoredGoTool.settle();
-    };
-    const kept = index === 0;
+    const kept = withdraw === nothing;
     try {
-      try {
-        renew(1);
-        withdraw();
-        const loaded = resolve();
-        assert.deepEqual(
-          {
-            loads: loaded.loads,
-            plugins: loaded.result.plugins.length,
-            current: loaded.current(),
-            again: resolve().loads,
-          },
-          { loads: 1, plugins: 1, current: kept, again: kept ? 0 : 1 },
-        );
-      } finally {
-        restore();
-      }
-      renew(2);
-      assert.deepEqual([resolve().loads, resolve().loads], [1, 0], "restored");
+      // Other descriptor and source bytes leave no earlier record to answer.
+      fs.writeFileSync(file("one.cjs"), `// one ${index}\n`);
+      fs.writeFileSync(file("plugin/main.go"), `package main\n// ${index}\n`);
+      AuthoredGoTool.settle();
+      withdraw();
+      const loaded = resolve();
+      assert.deepEqual(
+        {
+          loads: loaded.loads,
+          plugins: loaded.result.plugins.length,
+          current: loaded.current(),
+          again: resolve().loads,
+        },
+        { loads: 1, plugins: 1, current: kept, again: kept ? 0 : 1 },
+      );
     } catch (cause) {
       failures.push(new Error(name, { cause }));
+    } finally {
+      restore();
     }
   }
   if (failures.length !== 0)
