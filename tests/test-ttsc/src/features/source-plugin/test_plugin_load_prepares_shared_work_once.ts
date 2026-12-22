@@ -458,7 +458,9 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     "the edited plugin, then the one whose toolchain moved meanwhile",
   );
 
-  // A source written while Go selects is not the one the build was keyed on.
+  // A source written while Go selects is not the one the build was keyed on. The
+  // moved toolchain is recorded first, so that Go is asked about "two" alone.
+  selected();
   const edit = (): void =>
     fs.appendFileSync(file("two/main.go"), "// edited again\n");
   edit();

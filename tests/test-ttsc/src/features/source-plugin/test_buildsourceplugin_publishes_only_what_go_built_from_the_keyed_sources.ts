@@ -436,7 +436,8 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     fs.rmSync(path.join(root, cache), { force: true, recursive: true });
   }
 
-  // An epoch that ended takes nothing over from the load it began with.
+  // An epoch that ended takes nothing over from the load it began with. The tool
+  // file itself stays, since a reading that names another one is never taken.
   const load = {
     environmentDigests: new Map(),
     environmentWitnesses: new Map(),
@@ -444,7 +445,9 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   };
   build("epochs", load);
   append(path.join(source, "main.go"));
-  once("build", () => append(go.binary));
+  once("build", () =>
+    fs.writeFileSync(path.join(go.sdk, "VERSION"), "go1.28.0\n"),
+  );
   build("epochs", load);
   assert.deepEqual([builds().length, published("epochs").length], [2, 2]);
 
