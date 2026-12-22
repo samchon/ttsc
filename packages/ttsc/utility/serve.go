@@ -6,6 +6,7 @@ import (
   "fmt"
   "io"
   "os"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -190,16 +191,14 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
 // keeps that generation when nothing else it read has changed on disk either.
 func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
   type saved struct {
-    text string
-    had  bool
+    path, text string
+    had        bool
   }
-  previous := map[string]saved{}
+  previous := make([]saved, 0, len(edits))
   for _, edit := range edits {
     path := resolveServePath(s.opts.cwd, edit.File)
-    if _, recorded := previous[path]; !recorded {
-      text, had := s.overlay.Get(path)
-      previous[path] = saved{text, had}
-    }
+    text, had := s.overlay.Get(path)
+    previous = append(previous, saved{path, text, had})
     s.overlay.Set(path, edit.Content)
   }
   loads, prints := s.loads, s.prints
@@ -213,11 +212,14 @@ func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
     }
   }
   if !updated {
-    for path, value := range previous {
-      if value.had {
-        s.overlay.Set(path, value.text)
+    // Two edits may name one file, by one spelling or by two that the overlay
+    // takes for the same, so the earliest text goes back last
+    // (samchon/ttsc#2503).
+    for _, edit := range slices.Backward(previous) {
+      if edit.had {
+        s.overlay.Set(edit.path, edit.text)
       } else {
-        s.overlay.Unset(path)
+        s.overlay.Unset(edit.path)
       }
     }
   }

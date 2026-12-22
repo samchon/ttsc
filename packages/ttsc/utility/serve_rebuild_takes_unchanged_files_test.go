@@ -84,12 +84,16 @@ func TestServeRebuildTakesUnchangedFiles(t *testing.T) {
   }
 }
 
-// newTestServeState builds a serve state over root as RunServe does.
-func newTestServeState(t *testing.T, root string) *serveState {
+// newTestServeState builds a serve state over root as RunServe does, with at
+// most one linked plugin.
+func newTestServeState(t *testing.T, root string, linked ...any) *serveState {
   t.Helper()
   opts, ok := parseHostOptions("serve", []string{"--cwd", root}, &bytes.Buffer{}, &bytes.Buffer{})
   if !ok {
     t.Fatal("serve options rejected")
+  }
+  if len(linked) != 0 {
+    opts.linked, opts.pluginsJSON = linked, `[{"name":"probe","stage":"transform"}]`
   }
   opts.incrementalDiagnostics = true
   overlay := driver.NewOverlayFS(driver.DefaultFS())

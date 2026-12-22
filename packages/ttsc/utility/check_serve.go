@@ -97,9 +97,10 @@ type checkServeState struct {
   // entries is how many linked plugins the resident Program was loaded with.
   entries int
   session *driver.Session
-  // retired is the session apply dropped. The next load takes its unchanged
-  // files, as tsc's watch builds a new Program after files were added or
-  // removed, and then closes it.
+  // retired is the session apply dropped. The next load that succeeds takes its
+  // unchanged files, as tsc's watch builds a new Program after files were added
+  // or removed, and then closes it. A load that fails, on a broken config for
+  // one, leaves it to the load after the repair (samchon/ttsc#2504).
   retired *driver.Session
   loads   int
   updates int
@@ -126,7 +127,7 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read through the compiler's filesystem, which decodes them as a load does; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return serveChecks("check-serve", in, out, args)
 }
@@ -186,12 +187,13 @@ func (s *checkServeState) close() {
 }
 
 // retire drops the resident Program for a fresh load that may still take its
-// unchanged files.
+// unchanged files. Such a load opens its own content mappers.
 func (s *checkServeState) retire() {
   if s.session == nil {
     return
   }
   s.closeRetired()
+  _ = s.session.Program().ReleaseContentMappers()
   s.retired = s.session
   s.session = nil
 }
@@ -315,11 +317,11 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
       opts.lendFrom = s.retired.Program()
     }
     loaded, entries, loadDiags, ok := loadUtilityProgramWithDiagnostics(opts)
-    s.closeRetired()
     if !ok || loaded == nil {
       driver.WritePrettyDiagnostics(&stderr, loadDiags, opts.cwd)
       return checkServeResponse{Status: 2, Stdout: stdout.String(), Stderr: stderr.String()}
     }
+    s.closeRetired()
     s.loads++
     reused = false
     prog = loaded

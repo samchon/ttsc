@@ -3,8 +3,15 @@ package utility
 import (
   "encoding/base64"
   "encoding/json"
+  "math"
+  "os"
+  "path/filepath"
   "strings"
   "testing"
+
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 // TestPreambleOutputGeneratedCoordinates checks the actual final-writer map
@@ -81,10 +88,118 @@ func TestPreambleOutputGeneratedCoordinates(t *testing.T) {
   if output, err := shiftPreambleInlineMap("body\n", preambleInsertion{lines: 7}); err != nil || output != "body\n" {
     t.Fatalf("map-free body changed: %q %v", output, err)
   }
-  if _, err := shiftPreambleColumn("g", 1); err == nil {
-    t.Fatal("unterminated generated column admitted")
+  const marked = "const text = '" + preambleInlineMarker + "AAAA';\n"
+  output, err = shiftPreambleInlineMap(marked+preambleInlineMarker+base64.StdEncoding.EncodeToString([]byte(original))+" \t\r\n", preambleInsertion{lines: 1})
+  if err != nil {
+    t.Fatal(err)
   }
-  if _, err := shiftPreambleColumn("B", 1); err == nil {
-    t.Fatal("negative generated column admitted")
+  trailer, kept := strings.CutPrefix(output, marked+preambleInlineMarker)
+  decoded, err = base64.StdEncoding.DecodeString(strings.TrimSuffix(trailer, "\r\n"))
+  if !kept || err != nil || !strings.Contains(string(decoded), `"mappings":";AAAA;CAAC"`) {
+    t.Fatalf("the last marker is the trailer: %q %v", output, err)
+  }
+  const short = `{"version":3,"mappings":"AAAA"}`
+  if output, err := shiftPreambleMap(short, preambleInsertion{line: 1, lines: 2}); err != nil || !strings.Contains(output, `"mappings":"AAAA"`) {
+    t.Fatalf("a map that ends before the insertion changed: %q %v", output, err)
+  }
+
+  for _, row := range []struct {
+    row    string
+    amount int
+    output string
+    reason string
+  }{
+    {row: "gB", amount: 1, output: "iB"},
+    {row: "A", amount: 16, output: "gB"},
+    {row: "eAAA", amount: 1, output: "gBAAA"},
+    {row: "+B", amount: 1, output: "gC"},
+    {row: "+f", amount: 1, output: "ggB"},
+    {row: "g", amount: 1, reason: "unterminated generated column"},
+    {row: "B", amount: 1, reason: "negative generated column"},
+    {row: "!", amount: 1, reason: "invalid generated column"},
+    {row: strings.Repeat("g", 14) + "B", amount: 1, reason: "invalid generated column"},
+    {row: "C", amount: math.MaxInt, reason: "generated column overflow"},
+  } {
+    output, err := shiftPreambleColumn(row.row, row.amount)
+    reason := ""
+    if err != nil {
+      reason = err.Error()
+    }
+    if output != row.output || reason != row.reason {
+      t.Errorf("column %q moved by %d: %q, %q", row.row, row.amount, output, reason)
+    }
+  }
+
+  for name, carries := range map[string]bool{
+    "a.js": true, "a.jsx": true, "a.mjs": true, "a.cjs": true, "a.d.ts": true, "a.d.mts": true, "a.d.cts": true, "A.D.TS": true, "A.JS": true,
+    "a.ts": false, "a.json": false, "a.js.map": false, "a.d.ts.map": false, "a.tsbuildinfo": false,
+  } {
+    if isSourcePreambleOutputTarget(name) != carries {
+      t.Errorf("%s carries the preamble: %t, want %t", name, !carries, carries)
+    }
+  }
+}
+
+// TestPreambleMapsWaitForTheirCarriers verifies in which order the final writer
+// publishes an output and its external map.
+//
+// The compiler writes a map first and a plugin emit writes it last. A map that
+// is written before its carrier was judged describes a text without the inserted
+// preamble.
+//
+//  1. Write a script's map, and require no file and an unfinished emit.
+//  2. Write the script, and require both with the map moved by one line.
+//  3. Write a declaration and then its map, and require the same.
+//
+// @evidence contracts/testing.md#behavioral-verification The production writer pairs the outputs the compiler names for a loaded project and writes them.
+// @evidence contracts/testing.md#independent-expectations The preamble has one line, so each authored map moves by one generated line.
+// @evidence contracts/testing.md#distinguishing-cases A map before its carrier waits, one after it does not, and one without a carrier fails the emit.
+// @evidence contracts/testing.md#execution-ownership An in-process Go unit over one small temporary project.
+func TestPreambleMapsWaitForTheirCarriers(t *testing.T) {
+  t.Parallel()
+  root := t.TempDir()
+  writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"types":[],"sourceMap":true,"declaration":true,"declarationMap":true,"rootDir":".","outDir":"dist"},"files":["main.ts"]}`)
+  writeCheckServeFile(t, filepath.Join(root, "main.ts"), "export const value = 1;\n")
+  program, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: &[]driver.PluginEntry{}})
+  if err != nil || program == nil {
+    t.Fatalf("load: %v %v", diagnostics, err)
+  }
+  defer program.Close()
+  program.SourcePreamble = "// banner\n"
+  write, finish := makeSourcePreambleWriteFile(program)
+  output := func(name string) string { return filepath.Join(root, "dist", name) }
+  emit := func(name, text string) {
+    t.Helper()
+    if err := write(shimtspath.RootedFilePathFromAbsolute(output(name)), text, nil); err != nil {
+      t.Fatal(err)
+    }
+  }
+  const mapping = `{"version":3,"mappings":"AAAA"}`
+  written := func(carrier string) {
+    t.Helper()
+    text, err := os.ReadFile(output(carrier))
+    if err != nil || string(text) != "// banner\nbody\n" {
+      t.Errorf("%s holds %q, %v", carrier, text, err)
+    }
+    text, err = os.ReadFile(output(carrier + ".map"))
+    if err != nil || !strings.Contains(string(text), `"mappings":";AAAA"`) {
+      t.Errorf("the map of %s holds %q, %v", carrier, text, err)
+    }
+  }
+
+  emit("main.js.map", mapping)
+  if _, err := os.Stat(output("main.js.map")); !os.IsNotExist(err) {
+    t.Errorf("a map was written before its carrier: %v", err)
+  }
+  if err := finish(); err == nil || !strings.Contains(err.Error(), "1 source maps have no emitted carrier") {
+    t.Errorf("an emit without the carrier finished with %v", err)
+  }
+  emit("main.js", "body\n")
+  written("main.js")
+  emit("main.d.ts", "body\n")
+  emit("main.d.ts.map", mapping)
+  written("main.d.ts")
+  if err := finish(); err != nil {
+    t.Errorf("a complete emit finished with %v", err)
   }
 }

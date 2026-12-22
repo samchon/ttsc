@@ -33,7 +33,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each project's generation; status and envelope are compared with a one-shot run, the working directory with os.Getwd, and sharing through the kept Programs' SourceFile pointers.
 // @evidence contracts/testing.md#independent-expectations The one-shot command over each project is the oracle, and the expected directories and shared files are the fixture's own paths.
 // @evidence contracts/testing.md#distinguishing-cases The first two projects share, an edit retains the other Program, a missing directory fails without retiring either Program, and release drops one.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects; the one-shot oracle runs in the test binary re-executed for one test, and t.Chdir restores the working directory the handler changes.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects; the one-shot oracle runs in this process, and t.Chdir restores the working directory the handler changes.
 func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
   root := t.TempDir()
   t.Chdir(root)
