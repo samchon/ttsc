@@ -173,8 +173,9 @@ async function assertRecords(): Promise<void> {
       first = a.evidence;
     });
     const recorded = readSnapshotState(project.root);
-    assert.deepEqual(recorded?.files, [note], "the walk names the others");
-    assert.deepEqual(recorded?.environment, [ABSENT]);
+    assert.deepEqual(recorded?.files, [], "the results prove their inputs");
+    assert.deepEqual(recorded?.environment, []);
+    assert.deepEqual(recorded?.projects, [], "the key walked the project");
     assert.equal(recorded?.tainted, false);
     assert.equal(recorded?.volatile, false);
     assert.equal(run.documents(), 1);
@@ -280,9 +281,10 @@ async function assertFailure(): Promise<void> {
         type: "failure",
       });
       await assert.rejects(deliver("a.ts"), /supplied diagnostic/);
-      assert.ok(
-        readSnapshotState(project.root)?.files.includes(note),
-        "the next run watches the file that failed",
+      assert.deepEqual(
+        readSnapshotState(project.root)?.files,
+        [],
+        "a failure stores no result, so it leaves nothing to prove",
       );
       project.asked();
 

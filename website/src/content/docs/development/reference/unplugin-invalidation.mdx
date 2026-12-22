@@ -197,7 +197,7 @@ Both persisted readers validate a present `environmentInputs` through `validatio
 
 ## Registration
 
-Batched module-input callbacks receive `environmentInputs` as their third argument, after the input paths and failure flag. Metro persists these names with its snapshot and hashes their current values at the next static-key boundary. Its workers compare recorded reads with the immutable main-process baseline, so discovering an unkeyed name or observing a different value taints that run and rotates the next epoch.
+Batched module-input callbacks receive `environmentInputs` as their third argument, after the input paths and failure flag. Metro stores a digest of each value in the module's result evidence, and its cache stores compare that digest with the current value on every read. Its static key and its snapshot hold no environment name.
 
 Every delivery hands the host what it depends on, and a host takes one of two shapes (`watch/TtscTransformHooks.ts`).
 

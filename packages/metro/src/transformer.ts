@@ -160,7 +160,7 @@ export function resolveAbsoluteFilename(
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   The worker owns resolved options, the transform cache and recorder
  *   until process termination. The shared core owns cached generations and
- *   session storage; the recorder owns its cumulative paths. This entry point
+ *   session storage; the recorder owns one path per project. This entry point
  *   exposes no disposal signal from Metro and does not claim a fixed byte bound.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
@@ -241,11 +241,11 @@ export async function transform(
         projectSelection: project.tsconfig,
         // Metro offers no per-file dependency registration, so the derived
         // watch inputs (plugin-reported dependencies unioned with the
-        // reference graph's reach, globals, and configs) feed both the
-        // snapshot bookkeeping and the per-result evidence the worker wrapper
-        // attaches and wrapped cache stores validate on later reads. Fires on
-        // cache hits too, so a worker that never recompiled still records the
-        // inputs backing the outputs it serves.
+        // reference graph's reach, globals, and configs) feed the per-result
+        // evidence the worker wrapper attaches and wrapped cache stores
+        // validate on later reads. The recorder keeps the delivered project
+        // when the static key did not walk it. Fires on cache hits too, so a
+        // worker that never recompiled still states what backs its outputs.
         // The project view is resolved once for this file and handed to every
         // one of its watch inputs. `record` runs per input, and validating the
         // memo means stat-ing the whole `extends` chain, which is an answer
