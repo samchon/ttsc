@@ -42,6 +42,10 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
     }),
   );
   const file = (name: string): string => path.join(root, ...name.split("/"));
+  // A temporary folder inside the project would be refused for the system's.
+  const temporary = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-prepare-temporary-"),
+  );
   fs.mkdirSync(file("node_modules"));
   fs.symlinkSync(
     fs.realpathSync.native(
@@ -89,6 +93,9 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
           TTSC_NODE_BINARY: process.execPath,
           TTSC_TSGO_BINARY: undefined,
           TTSC_TSGO_SOURCE: undefined,
+          TMPDIR: temporary,
+          TEMP: temporary,
+          TMP: temporary,
           ...environment,
         },
         run: (command) => go.run(command),

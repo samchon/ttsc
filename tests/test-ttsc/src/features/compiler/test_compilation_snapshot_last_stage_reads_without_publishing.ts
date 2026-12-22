@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import os from "node:os";
 
 import { CompilationSnapshot } from "../../../../../packages/ttsc/src/compiler/internal/CompilationSnapshot";
+import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies the last native stage of an invocation is told not to publish the
@@ -44,7 +44,8 @@ export function test_compilation_snapshot_last_stage_reads_without_publishing():
       [CompilationSnapshot.ENV]: "/outer/inputs.json",
       [CompilationSnapshot.PUBLISH_ENV]: "0",
     },
-    os.tmpdir(),
+    // The document goes to a temporary folder outside the project.
+    TestProject.tmpdir("ttsc-snapshot-project-"),
     [],
     (env) => ({
       document: env[CompilationSnapshot.ENV],
