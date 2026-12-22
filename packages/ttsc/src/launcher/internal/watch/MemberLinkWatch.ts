@@ -28,7 +28,8 @@ import type { watchDirectory } from "./watchDirectory";
  *
  * So is a package that would stand nearer to a source than the one the Program
  * found: resolution then prefers it, and no member lies there to tell
- * (samchon/ttsc#2418).
+ * (samchon/ttsc#2418). A package's own folder can hold such a one for the
+ * package's sources, as npm nests a version its neighbours do not share.
  *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
@@ -159,8 +160,8 @@ export class MemberLinkWatch {
         if (since === undefined || holder === previous.get(location)) continue;
         if (!changedBeforeRead(holder.changedAt, since)) fresh.push(holder);
         // One a source reaches first may have led to a member through others
-        // when the build read it. Those inside packages stand for themselves.
-        if (!isInsidePackages(directory))
+        // when the build read it.
+        if (receivesPackages(directory))
           for (const link of [location, ...holder.links.keys()])
             addLinks(link, passed, walked);
       }
@@ -238,8 +239,7 @@ export class MemberLinkWatch {
   /**
    * Where a package of a member can stand nearer to a source than the
    * `node_modules` that supplies it. Only directories below such a one count,
-   * and none inside a package: a copy nested there comes with a change of the
-   * package itself.
+   * and of an installed package only its own folder.
    */
   private nearerPlaces(directories: ReadonlySet<string>): {
     absent: string[];
@@ -261,7 +261,7 @@ export class MemberLinkWatch {
       return answer;
     };
     for (const directory of directories) {
-      if (isInsidePackages(directory) || !supplied(directory)) continue;
+      if (!receivesPackages(directory) || !supplied(directory)) continue;
       const holder = path.join(directory, "node_modules");
       if (!this.holders.has(holder)) {
         absent.push(holder);
@@ -389,8 +389,15 @@ function addLinks(
   }
 }
 
-function isInsidePackages(directory: string): boolean {
-  return directory.split(path.sep).includes("node_modules");
+/**
+ * Whether an install puts a `node_modules` into a directory: into any outside
+ * the installed packages, and into a package's own folder.
+ */
+function receivesPackages(directory: string): boolean {
+  return (
+    packageNameOf(directory) !== undefined ||
+    !directory.split(path.sep).includes("node_modules")
+  );
 }
 
 function isLink(location: string): boolean {

@@ -21,14 +21,15 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * (samchon/ttsc#2418).
  *
  * 1. Watch a project whose two packages, one of them scoped, lie in the
- *    `node_modules` of the workspace. The package folders themselves have no
- *    place inside them.
+ *    `node_modules` of the workspace.
  * 2. Create a `node_modules` in the project with a cache and an unrelated package:
  *    nothing starts.
  * 3. Create each package in it: one build starts for each.
- * 4. Create a package in a nearer `node_modules` that exists already while a build
+ * 4. Nest an unrelated package in the first package's own folder, then the other
+ *    member package: only that one starts a build (samchon/ttsc#2447).
+ * 5. Create a package in a nearer `node_modules` that exists already while a build
  *    runs: its report starts one more build.
- * 5. Create the other package there afterwards: one build starts.
+ * 6. Create the other package there afterwards: one build starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Node's resolution order fixes which copy wins.
@@ -127,11 +128,27 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
       [build],
       named("a nearer scoped package"),
     );
+
+    // 4.
+    const nested = path.join(base, "node_modules", "dep", "node_modules");
+    create(path.join(nested, "other", "index.d.ts"));
+    assert.deepEqual(
+      await watch.event(nested),
+      [],
+      named("a package no member belongs to, inside a package"),
+    );
+    create(path.join(nested, "@scope", "scoped", "index.d.ts"));
+    assert.deepEqual(
+      await watch.event(path.join(nested, "@scope")),
+      [build],
+      named("a package nested inside another one"),
+    );
+    fs.rmSync(nested, { recursive: true });
   } finally {
     watch.topology.close();
   }
 
-  // 4.
+  // 5.
   for (const name of ["dep", "@scope"])
     fs.rmSync(path.join(nearer, name), { recursive: true });
   await waitPastFileTimeSlack(base);
@@ -148,7 +165,7 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
       named("a nearer package created during the first build"),
     );
 
-    // 5.
+    // 6.
     create(path.join(nearer, "@scope", "scoped", "index.d.ts"));
     assert.deepEqual(
       await building.event(path.join(nearer, "@scope")),
