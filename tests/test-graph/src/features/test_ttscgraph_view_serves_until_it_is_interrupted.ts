@@ -128,7 +128,13 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       );
       assert.ok(payload.counts.nodes > 0);
 
-      // 2. A taken port and a missing page.
+      // 2. No browser on request, a taken port and a missing page.
+      const quiet = view(platform, undefined, { argv: ["--no-open"] });
+      await ready(quiet);
+      assert.deepEqual(quiet.started, []);
+      held("SIGINT").at(-1)!();
+      while (count().some((length) => length > 1)) await settle(1);
+      assert.deepEqual(quiet.statuses, [130]);
       const taken = view(platform, undefined, {
         argv: ["--no-open", "--port", new URL(url).port],
       });
