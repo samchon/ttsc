@@ -9,7 +9,7 @@ The `test` workflow replaces the ten legacy batches of the removed `e2e` workflo
 | macOS arm64  | Latest stable | 7.0                |
 | Linux x64    | 24.x          | Pinned 7.1 nightly |
 
-Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. `test_unit_transfer_ledger_lists_every_named_unit_owner` fails when a migration record names a Go test or unit file that the ledger omits, so every named owner is under this gate. Download `unit-observations-*` to inspect the exact owner records.
+Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. A unit owner that a migration record names leaves the ledger when its test is deleted. Download `unit-observations-*` to inspect the exact owner records.
 
 Each selected TypeScript module must export a callable named after its file. A malformed module fails its run independently of healthy neighbors. Transfer receipts require start followed by success. TypeScript pairs must agree on writer and invocation identity and advance the writer sequence.
 

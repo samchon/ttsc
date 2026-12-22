@@ -18,7 +18,9 @@ pnpm --filter @ttsc/test-unplugin start --include=x,y
 
 `pnpm test:units` runs the unit programs together. Every unit run executes its files in up to four worker processes, one file at a time per worker. A worker serves one program and keeps its loaded modules between files, while its temporary folder is its own. So a case must not depend on another case's order, state or fixed paths and ports.
 
-A case returns `false` only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run. That file also names the slowest cases, which start first.
+A case returns `false` only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run.
+
+The unit runner fails a case that starts any process, and names the command. Only a case that the same file lists under `helpers`, because its subject is the state of a process, may run `node -e`. Go unit tests run without any program on `PATH`.
 
 Run `pnpm build` before an E2E run. An E2E run selects one compatibility cell:
 

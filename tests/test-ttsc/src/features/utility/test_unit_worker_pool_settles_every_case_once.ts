@@ -92,7 +92,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
         Object.keys(suites[suite]!).map((name) => ({
           file: path.join(root, suite, `${name}.ts`),
           directory: path.join(root, suite),
-          seconds: suite === "meeting" ? 100 : 1,
+          helper: false,
         })),
       ),
       size: 2,

@@ -15,7 +15,7 @@ import { unitPopulation } from "./internal/unitPopulation";
  * @evidence contracts/common.md#meaningful-documentation The headline identifies the suite runner and main documents failure isolation and unfinished-run detection.
  * @evidence contracts/portability.md#os-neutral-implementation Main keeps native paths throughout; the worker converts a file to its module URL.
  * @evidence contracts/performance.md#efficient-algorithms Main visits each directory entry once per supplied location, and a bounded number of files run at the same time.
- * @evidence contracts/performance.md#reuse-equivalent-work A worker shares loaded helpers between its files and all workers share one plugin cache; test outcomes are always recomputed and overlapping supplied locations are not deduplicated.
+ * @evidence contracts/performance.md#reuse-equivalent-work A worker shares loaded helpers between its files; test outcomes are always recomputed and overlapping supplied locations are not deduplicated.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Workers are joined before main returns, their files belong to the run root, and the exit guard is removed on completion. Actual test resources remain with case owners.
  */
 export namespace TestExecutor {
@@ -147,15 +147,15 @@ export namespace TestExecutor {
    *
    * @param props One package's trees, or those of several packages that share
    *   one pool.
-   * @param population Expected skips and slow cases, by test name.
+   * @param population Expected skips and permitted helper processes, by test name.
    * @evidence contracts/common.md#principled-implementation One walk selects the TypeScript file prefix and substring filters before the pool runs a file. Import, registration and invocation failures, early worker ends and unexpected skips are failures while independent files continue, and the verdict also requires every selected file to have settled once.
    * @evidence contracts/common.md#clear-and-simple-design Main discovers, prints and judges; the pool owns processes and the worker owns import and invocation. Package entries still provide only their locations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. A skip is reported without coverage and must be expected; an empty selection or an unfinished run is an error.
    * @evidence contracts/common.md#meaningful-documentation Documents selection before execution, the file-level failure boundary, grouped output and the condition for a skip.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths address directories and files on Windows and POSIX. Directory links are not traversed, matching the former lstat-based discovery.
    * @evidence contracts/performance.md#efficient-algorithms One traversal visits each directory entry. At most four files, and no more than the available cores, run at the same time; retained results grow with the selected files.
-   * @evidence contracts/performance.md#reuse-equivalent-work Workers of a run share the plugin cache that TTSC_TEST_CACHE_DIR names, so equal native hosts are linked once; test results are never reused.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The run root owns the shared cache and every worker folder and is released when this process exits. The exit guard is removed on normal completion.
+   * @evidence contracts/performance.md#reuse-equivalent-work A worker keeps the modules it loaded between its files; test results are never reused.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The run root owns every worker folder and is released when this process exits. The exit guard is removed on normal completion.
    */
   export const main = async (
     props: IProps | readonly IProps[],
@@ -191,11 +191,10 @@ export namespace TestExecutor {
     for (const suite of suites)
       for (const location of [suite.location].flat()) {
         const select = (file: string): void => {
-          const name = path.basename(file, ".ts");
           cases.push({
             file,
             directory: suite.directory ?? process.cwd(),
-            seconds: population.slow[name] ?? ORDINARY_SECONDS,
+            helper: path.basename(file, ".ts") in population.helpers,
           });
         };
         const visit = (directory: string): void => {
@@ -221,9 +220,6 @@ export namespace TestExecutor {
       }
 
     const root = TestRunRoot.bind();
-    const cache =
-      process.env.TTSC_TEST_CACHE_DIR || path.join(root, "plugin-cache");
-    fs.mkdirSync(cache, { recursive: true });
     const size = Math.min(MAXIMUM_WORKERS, os.availableParallelism());
     const settled = new Map<UnitWorkerPool.ICase, number>();
     const results: UnitWorkerPool.IResult[] = [];
@@ -231,7 +227,7 @@ export namespace TestExecutor {
       cases,
       size,
       root,
-      environment: { ...process.env, TTSC_TEST_CACHE_DIR: cache },
+      environment: process.env,
       limit: CASE_LIMIT_MS,
       notice: CASE_NOTICE_MS,
       onSettled: (unit, outcomes, output) => {
@@ -307,8 +303,6 @@ export namespace TestExecutor {
   // A case that hangs must not take the results of all others with it.
   const CASE_LIMIT_MS = 600_000;
   const CASE_NOTICE_MS = 60_000;
-  // Three quarters of the cases take less than this.
-  const ORDINARY_SECONDS = 0.05;
 
   /** Read repeatable comma-separated filters from the current invocation. */
   function getArguments(key: string): string[] {

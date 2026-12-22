@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 
 import { E2eProcessTrace } from "../E2eProcessTrace";
 import type { UnitWorkerPool } from "./UnitWorkerPool";
+import { guardUnitProcesses } from "./guardUnitProcesses";
 
 // Cases may replace functions of the builtin modules. The protocol keeps its own.
 const { readSync, writeSync } = fs;
@@ -25,12 +26,15 @@ const traceRuntime = createRequire(import.meta.url)(
   E2eProcessTrace.runtimePath,
 ) as { unitReceipts: ITrace } & ITrace;
 
+const enterCase = guardUnitProcesses();
+
 let received: Buffer = Buffer.alloc(0);
-for (let file = receive(); file !== undefined; file = receive()) {
+for (let unit = receive(); unit !== undefined; unit = receive()) {
+  const { file } = unit;
   send({ type: "entered" });
   const environment = { ...process.env };
   const directory = process.cwd();
-  const results = await runFile(file);
+  const results = await runFile(unit);
   // A rejection nobody handled ends the process here, inside its own case.
   await new Promise((resolve) => setImmediate(resolve));
   restoreState(environment, directory);
@@ -54,7 +58,10 @@ setTimeout(() => {
 }, LINGER_MS).unref();
 
 /** Import one file and invoke each test it exports, in order. */
-async function runFile(file: string): Promise<UnitWorkerPool.IResult[]> {
+async function runFile({
+  file,
+  helper,
+}: UnitWorkerPool.ICommand): Promise<UnitWorkerPool.IResult[]> {
   const trace = process.env.TTSC_UNIT_TRACE
     ? traceRuntime.unitReceipts
     : traceRuntime;
@@ -72,6 +79,7 @@ async function runFile(file: string): Promise<UnitWorkerPool.IResult[]> {
         ...(error === undefined ? {} : { error: String(error) }),
       },
     });
+  enterCase(expected, helper);
   let exports: Record<string, unknown>;
   recordImport("started");
   try {
@@ -101,9 +109,13 @@ async function runFile(file: string): Promise<UnitWorkerPool.IResult[]> {
         pid: process.pid,
         data: { ...data, outcome, assertionCoverageCertified: false },
       });
+    const refusals = enterCase(name, helper);
     const started = Date.now();
     try {
       const skipped = (await run()) === false;
+      const refused = refusals();
+      if (refused.length)
+        throw new Error(`The case started ${refused.join(", ")}`);
       recordResult(skipped ? "skipped" : "returned");
       results.push({
         name,
@@ -146,7 +158,7 @@ function restoreState(environment: NodeJS.ProcessEnv, directory: string): void {
 }
 
 /** Block until the parent names a file; `undefined` once it closed the pipe. */
-function receive(): string | undefined {
+function receive(): UnitWorkerPool.ICommand | undefined {
   const chunk = Buffer.alloc(4096);
   while (!received.includes(LINE_FEED)) {
     let length: number;
@@ -164,7 +176,7 @@ function receive(): string | undefined {
   const end = received.indexOf(LINE_FEED);
   const line = received.toString("utf8", 0, end);
   received = received.subarray(end + 1);
-  return (JSON.parse(line) as UnitWorkerPool.ICommand).file;
+  return JSON.parse(line) as UnitWorkerPool.ICommand;
 }
 
 function send(report: UnitWorkerPool.Report): void {

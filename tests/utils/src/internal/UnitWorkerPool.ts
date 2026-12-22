@@ -19,18 +19,18 @@ import { fileURLToPath } from "node:url";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No case is retried after it was entered, and a worker that ends early fails its case instead of passing as finished.
  * @evidence contracts/common.md#meaningful-documentation The paragraph states why cases need processes, what a worker owns and why the pipe is not an IPC channel.
  * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both.
- * @evidence contracts/performance.md#efficient-algorithms Work is bounded by the case count and at most `size` cases overlap. Known slow files start first, which bounds the time a worker runs alone at the end.
+ * @evidence contracts/performance.md#efficient-algorithms Work is bounded by the case count and at most `size` cases overlap. The package with the most waiting files per worker gets the next free one, so packages finish together.
  * @evidence contracts/performance.md#reuse-equivalent-work One worker loads the product once for all files it runs. Outcomes are never reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Every worker is retired and joined before the run resolves, and a worker whose case exceeds its limit is ended. Temporary folders and logs belong to the caller's run root.
  */
 export namespace UnitWorkerPool {
   /**
-   * One case file and what its scheduling needs.
+   * One case file and the package it belongs to.
    *
-   * @evidence contracts/common.md#principled-implementation The absolute file, its package folder and its expected duration are exactly the facts scheduling and spawning read.
+   * @evidence contracts/common.md#principled-implementation The absolute file, its package folder and its permission to start a helper are exactly the facts the pool and the worker read.
    * @evidence contracts/common.md#clear-and-simple-design Three fields describe one unit of work without its outcome.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The expected duration orders work only and never replaces a measurement.
-   * @evidence contracts/common.md#meaningful-documentation Each member states its meaning and its unit.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The unit carries no expected outcome.
+   * @evidence contracts/common.md#meaningful-documentation Each member states its meaning.
    * @evidence contracts/portability.md#os-neutral-implementation Both paths keep the native spelling the caller discovered.
    * @evidenceExclude contracts/performance.md#efficient-algorithms The interface holds data and chooses no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface defines no reuse.
@@ -41,8 +41,8 @@ export namespace UnitWorkerPool {
     file: string;
     /** Folder of its test package; the worker's working directory. */
     directory: string;
-    /** Expected seconds, used only to start slow files first. */
-    seconds: number;
+    /** Whether its subject is a process, so that it may run a bare Node helper. */
+    helper: boolean;
   }
 
   /**
@@ -64,10 +64,10 @@ export namespace UnitWorkerPool {
   }
 
   /**
-   * Names the next file to a worker.
+   * Names the next file to a worker, and whether it may start a helper process.
    *
-   * @evidence contracts/common.md#principled-implementation A worker needs only the file; its folder and environment were fixed when it started.
-   * @evidence contracts/common.md#clear-and-simple-design One field forms the whole command, and closing the pipe is the end command.
+   * @evidence contracts/common.md#principled-implementation A worker needs only the file and its permission; its folder and environment were fixed when it started.
+   * @evidence contracts/common.md#clear-and-simple-design Two fields form the whole command, and closing the pipe is the end command.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The command carries no expected outcome.
    * @evidence contracts/common.md#meaningful-documentation The headline states direction and purpose.
    * @evidence contracts/portability.md#os-neutral-implementation The path keeps its native spelling; the worker converts it to a module URL.
@@ -77,6 +77,7 @@ export namespace UnitWorkerPool {
    */
   export interface ICommand {
     file: string;
+    helper: boolean;
   }
 
   /**
@@ -171,7 +172,7 @@ export namespace UnitWorkerPool {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A file returns to the queue only when its worker ended before it entered the file, and the end is reported as a failure of its own.
    * @evidence contracts/common.md#meaningful-documentation The headline states completion: every file ran and no worker is left.
    * @evidence contracts/portability.md#os-neutral-implementation Workers are spawned without a shell and observed through Node's process and stream events on every platform.
-   * @evidence contracts/performance.md#efficient-algorithms Sorting costs O(N log N) and every choice of a package O(P) for P packages; the rest is one round trip per file.
+   * @evidence contracts/performance.md#efficient-algorithms Every choice of a package costs O(P) for P packages; the rest is one round trip per file.
    * @evidence contracts/performance.md#reuse-equivalent-work A lane keeps its worker while the package has files, so the product is loaded once per worker instead of once per file.
    * @evidence contracts/performance.md#bound-retention-and-release-resources All lanes and retirements are awaited, and the exit listener that ends the workers of an interrupted run is removed.
    */
@@ -182,8 +183,6 @@ export namespace UnitWorkerPool {
       if (queue) queue.push(unit);
       else queues.set(unit.directory, [unit]);
     }
-    for (const queue of queues.values())
-      queue.sort((left, right) => right.seconds - left.seconds);
 
     const active = new Map<string, number>();
     /** The package with the most waiting work per worker that would share it. */
@@ -191,8 +190,7 @@ export namespace UnitWorkerPool {
       let chosen: string | undefined;
       let most = 0;
       for (const [directory, queue] of queues) {
-        const waiting = queue.reduce((sum, unit) => sum + unit.seconds, 0);
-        const share = waiting / ((active.get(directory) ?? 0) + 1);
+        const share = queue.length / ((active.get(directory) ?? 0) + 1);
         if (queue.length && (chosen === undefined || share > most)) {
           chosen = directory;
           most = share;
@@ -332,7 +330,10 @@ export namespace UnitWorkerPool {
         this.kill();
       }, props.limit);
       this.channel.write(
-        JSON.stringify({ file: unit.file } satisfies ICommand) + "\n",
+        JSON.stringify({
+          file: unit.file,
+          helper: unit.helper,
+        } satisfies ICommand) + "\n",
       );
       const outcome = await Promise.race([settled, this.closed]);
       clearInterval(notice);

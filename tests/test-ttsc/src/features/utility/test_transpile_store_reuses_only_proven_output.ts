@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,13 +16,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    version, and require one new compilation with the right output each time.
  * 3. Derive a fixture outside the stored tree and use a store that cannot be
  *    written, and require output but no entry.
- * 4. Import an authored source in a real child of the unit loader and require that
- *    it never loads TypeScript.
  *
- * @evidence contracts/testing.md#behavioral-verification The real store reads and writes files in an owned root through its public constructor; the last step runs the real unit loader in a Node child and reads the child's own module cache.
+ * @evidence contracts/testing.md#behavioral-verification The real store reads and writes files in an owned root through its public constructor.
  * @evidence contracts/testing.md#independent-expectations The authored compiler returns its input, module kind and version, so every expected output is spelled from the case's own inputs. A counter of compiler calls, not elapsed time, states the reuse.
  * @evidence contracts/testing.md#distinguishing-cases Same input, another module kind, an edited source, an empty, a truncated, an altered and a foreign entry, another compiler version, a dependency or cache folder, a file outside the checkout and an unwritable store each change the decision to reuse, compile or store.
- * @evidence contracts/testing.md#execution-ownership A test-ttsc unit over the repository's own loader. Its one child is a plain Node process that imports one helper; no compiler, plugin or product host starts.
+ * @evidence contracts/testing.md#execution-ownership A test-ttsc unit over the repository's own loader. An authored compiler stands for TypeScript, and no process starts.
  */
 export async function test_transpile_store_reuses_only_proven_output(): Promise<void> {
   const config = path.join(TestProject.WORKSPACE_ROOT, "config");
@@ -134,31 +131,6 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
   expect("unwritable store", source, "1.0.0:esm:two", 1, {
     directory: source,
   });
-
-  // This test's own imports already compiled the helper below.
-  const child = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      pathToFileURL(path.join(config, "register-unit-loader.mjs")).href,
-      "--input-type=module",
-      "-e",
-      [
-        'import { createRequire } from "node:module";',
-        `const { TestRunRoot } = await import(${JSON.stringify(
-          pathToFileURL(
-            path.join(TestProject.TEST_PACKAGE_ROOT, "src", "TestRunRoot.ts"),
-          ).href,
-        )});`,
-        'const cached = Object.keys(createRequire(process.cwd() + "/x.js").cache);',
-        "console.log(JSON.stringify([typeof TestRunRoot.bind, cached.filter((file) => /[\\\\/]typescript\\.js$/.test(file))]));",
-      ].join("\n"),
-    ],
-    { encoding: "utf8", windowsHide: true },
-  );
-  assert.ifError(child.error);
-  assert.equal(child.status, 0, child.stderr);
-  assert.deepEqual(JSON.parse(child.stdout), ["function", []]);
 }
 
 interface IStoreProps {

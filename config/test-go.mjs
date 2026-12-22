@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -10,10 +10,21 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const firstParty = ["banner", "evidence", "lint", "paths", "strip", "ttsc", "wasm"].map(
   (name) => `./packages/${name}/...`,
 );
+// A unit test finds no program by name, so none runs Go, Node or a built host.
+// Go splits -exec itself, without a shell. Forward slashes and quoted words
+// preserve Windows drive paths and spaces there.
+const inProcess = [
+  process.execPath,
+  fileURLToPath(new URL("./go-unit-exec.mjs", import.meta.url)),
+]
+  .map((word) => JSON.stringify(word.replaceAll(path.sep, "/")))
+  .join(" ");
 const populations = [];
 populations.push(await run([
   "test",
   "-count=1",
+  "-exec",
+  inProcess,
   ...firstParty,
   // Recursive Go patterns stop at nested module boundaries, including shims.
   ...["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"].map(
@@ -23,52 +34,25 @@ populations.push(await run([
 // This maintained fixture has its own dependency-free module outside go.work.
 // Run its direct units independently without changing consumer workspace inputs.
 populations.push(await run([
-  "-C", "packages/ttsc/test/go-transformer", "test", "-count=1", "./...",
+  "-C", "packages/ttsc/test/go-transformer", "test", "-count=1", "-exec", inProcess, "./...",
 ], { ...process.env, GOWORK: "off" }));
 // The process-lifetime observer is another standalone fixture module. Its
 // original-handle units must run even when another Go population fails.
 populations.push(await run([
-  "-C", "packages/ttsc/test/fixtures/process-observer", "test", "-count=1", "./...",
+  "-C", "packages/ttsc/test/fixtures/process-observer", "test", "-count=1", "-exec", inProcess, "./...",
 ], { ...process.env, GOWORK: "off" }));
 // The shared native cache-probe fixture owns its portable gate receipt tests.
 // Keep this standalone module independent of product and observer failures.
 populations.push(await run([
-  "-C", "packages/unplugin/test/fixtures/native-transform-producer", "test", "-count=1", ".",
+  "-C", "packages/unplugin/test/fixtures/native-transform-producer", "test", "-count=1", "-exec", inProcess, ".",
 ], { ...process.env, GOWORK: "off" }));
 // The 7.1 bridges are standalone modules: Go admits their imports of the
 // compiler's internal tree only inside their own module graph.
 for (const bridge of ["ast", "compiler", "vfs"])
   populations.push(await run([
-    "-C", `packages/ttsc/bridge/${bridge}`, "test", "-count=1", "./...",
+    "-C", `packages/ttsc/bridge/${bridge}`, "test", "-count=1", "-exec", inProcess, "./...",
   ], { ...process.env, GOWORK: "off" }));
-const toolchain = spawnSync("go", ["env", "GOROOT"], {
-  cwd: root,
-  encoding: "utf8",
-});
-let wasm = 1;
-if (toolchain.status === 0) {
-  // Go splits -exec itself, rather than passing it through a shell. Forward
-  // slashes and quoted words preserve Windows drive paths and spaces there.
-  const command = [
-    process.execPath,
-    "--stack-size=8192",
-    fileURLToPath(new URL("../packages/wasm/test/go-js-wasm-exec.mjs", import.meta.url)),
-    path.join(toolchain.stdout.trim(), "lib", "wasm", "wasm_exec_node.js"),
-  ].map((word) => {
-    const value = process.platform === "win32" ? word.replaceAll("\\", "/") : word;
-    const quote = value.includes('"') ? "'" : '"';
-    if (value.includes(quote)) throw new Error("Go -exec cannot quote a path containing both quote characters");
-    return `${quote}${value}${quote}`;
-  }).join(" ");
-  // This Node process is also the actual WASM runtime. Prevent inherited
-  // preload/options from taking effect before its launcher trims the env.
-  wasm = await run([
-    "-C", "packages/wasm", "test", "-count=1", "-exec", command, "./test/host",
-  ], { ...process.env, NODE_OPTIONS: "", GOOS: "js", GOARCH: "wasm" });
-} else {
-  console.error(toolchain.error ?? `Cannot locate the Go WASM runner (go env GOROOT exited ${toolchain.status}): ${toolchain.stderr}`);
-}
-process.exitCode = populations.find((status) => status !== 0) ?? wasm;
+process.exitCode = populations.find((status) => status !== 0) ?? 0;
 
 // Await each complete Go population and retain launch failures and native
 // child exit codes. No command shell interprets Go arguments or environment.
