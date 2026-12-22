@@ -44,6 +44,15 @@ func TestTypeScriptRulesAcceptWhatTheirDocumentationAccepts(t *testing.T) {
     {"explicit-member-accessibility", "class A { constructor(readonly b, c) {} } class D { public constructor(override e) {} f; static g() {} set h(i) {} }", []string{"constructor(readonly b, c) {}", "readonly b", "override e", "f;", "static g() {}", "set h(i) {}"}},
     {"explicit-member-accessibility", "class A { public constructor(private readonly b, protected c, d) {} #e; private static f() {} static {} } const g = { h() {}, get i() { return 1; } };", nil},
 
+    {"method-signature-style", "interface A { b(): void; } type C = { d?(): 1 };", []string{"b(): void;", "d?(): 1"}},
+    {"method-signature-style", "interface A { b: () => void; get c(): 1; set c(d); (): void; new (): A } class E { f() {} } const g = { h() {} };", nil},
+    {"prefer-enum-initializers", "enum A { B, C = 1, 'D' }", []string{"B", "'D'"}},
+    {"prefer-enum-initializers", "enum A { B = 1, C = f() } enum D {}", nil},
+    {"prefer-literal-enum-member", "enum A { B = 1, C = B, D = 1 << 2, E = f(), F = `a${b}`, G = -b }", []string{"B", "1 << 2", "f()", "`a${b}`", "-b"}},
+    {"prefer-literal-enum-member", "enum A { B, C = 1, D = 'd', E = `e`, F = -1, G = +1, H = (2) }", nil},
+    {"consistent-type-assertions", "<A>b; b as A; b satisfies A; <const>'c'; b!;", []string{"<A>b", "<const>'c'"}},
+    {"consistent-type-definitions", "type A = { b: 1 }; type C = {} | D; type E = D & { f: 1 }; type G = () => void; type H = { [I in J]: 1 }; interface K {}", []string{"type A = { b: 1 };"}},
+
     {"sort-type-constituents", "type A = 10 | 2; type B = b | A; type C = B & A | D; type E = x10 | x9;", []string{"10 | 2", "b | A", "B & A", "x10 | x9"}},
     {"sort-type-constituents", "type A = 1 | 2 | 10; type B = a | B | c; type C = A & B | D; type E = x9 | x10 | x10a; type F = x1 | X01; type G = a | ab;", nil},
   } {
