@@ -189,39 +189,9 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   }), covered
 }
 
-// sourceHasStatementTerminator reports whether the last non-trivia
-// byte at or before `end` is `;`. TypeScript-Go's parser folds an
-// optional trailing semicolon into the statement's End(), so this
-// check tells the printer whether the user wrote one.
-//
-// Trailing block comments (`import { … } from "x" /* tail */;`) sit
-// between the module specifier and the `;`. The backward walk must
-// step past them; otherwise the helper sees `/` from `*/` and
-// concludes "no terminator".
+// sourceHasStatementTerminator reports whether the author wrote the `;` of the
+// statement that ends at end. The parser folds it into the statement as the last
+// token, and a statement ends where its last token does.
 func sourceHasStatementTerminator(src string, end int) bool {
-  i := end - 1
-  for i >= 0 {
-    c := src[i]
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      i--
-      continue
-    }
-    if c == ';' {
-      return true
-    }
-    // Skip a trailing block comment: walk back past `*/`...`/*`.
-    if c == '/' && i-1 >= 0 && src[i-1] == '*' {
-      j := i - 2
-      for j-1 >= 0 && !(src[j-1] == '/' && src[j] == '*') {
-        j--
-      }
-      if j-1 < 0 {
-        return false
-      }
-      i = j - 2
-      continue
-    }
-    return false
-  }
-  return false
+  return src[end-1] == ';'
 }
