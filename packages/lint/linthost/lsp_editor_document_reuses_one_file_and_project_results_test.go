@@ -10,6 +10,8 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+// editorReuseProjectRule reports the text of notes.txt beside the project's
+// config, and nothing while that file is missing.
 type editorReuseProjectRule struct {
   name   string
   checks *atomic.Int64
@@ -19,8 +21,11 @@ func (r editorReuseProjectRule) Name() string { return r.name }
 
 func (r editorReuseProjectRule) UsesProjectInputReader() bool { return true }
 
-func (r editorReuseProjectRule) Check(_ *publicrule.ProjectContext) {
+func (r editorReuseProjectRule) Check(ctx *publicrule.ProjectContext) {
   r.checks.Add(1)
+  if notes, err := ctx.Inputs.ReadFile(filepath.Join(ctx.Identity.LogicalProjectRoot, "notes.txt")); err == nil {
+    ctx.Report(string(notes))
+  }
 }
 
 func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.ProjectSourceChanges) (any, bool) {
@@ -39,13 +44,16 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 //     on all three files both times.
 //  2. Edit sibling.ts. The project rule runs again and the document finding
 //     stays main.ts's no-var diagnostic.
-//  3. Send main.ts's unsaved text with the var removed. The diagnostic follows
+//  3. Create and rewrite the external file the project rule reads, reported as
+//     an invalidation and as a changed external input. Each report runs the
+//     rule again; the project-only verb repeats that result without a run.
+//  4. Send main.ts's unsaved text with the var removed. The diagnostic follows
 //     the overlay, the file on disk still has var, and a repeat of that
 //     overlay does not run the cache-scoped rule again.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives handleServeLSPLine on a three-file project and counts rule visits, project Checks, and the unsaved overlay against the returned diagnostics.
-// @evidence contracts/testing.md#independent-expectations Visit counters, the authored no-var source, the sibling report string, and the overlay text define the expected counts and diagnostics.
-// @evidence contracts/testing.md#distinguishing-cases Repeats an unchanged request, edits a sibling, disables the project rule, and repeats an unsaved overlay. Each changes a different count.
+// @evidence contracts/testing.md#independent-expectations Visit counters, the authored no-var source, the sibling report string, the external file's text, and the overlay text define the expected counts and diagnostics.
+// @evidence contracts/testing.md#distinguishing-cases Repeats an unchanged request, edits a sibling, moves an external input under both reports, disables the project rule, and repeats an unsaved overlay. Each changes a different count.
 // @evidence contracts/testing.md#execution-ownership Calls the resident request handler in process. No language-server process is started.
 func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -134,6 +142,34 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
   }
   if len(edited.Document) != 1 || edited.Document[0].Code != "no-var" {
     t.Fatalf("edited document = %#v, want no-var", edited.Document)
+  }
+
+  notesFile := filepath.Join(root, "notes.txt")
+  notesURI := lintTestFileURI(t, notesFile)
+  for i, step := range []struct {
+    text string
+    req  serveLSPRequest
+  }{
+    {text: "first note", req: serveLSPRequest{Invalidate: true}},
+    {text: "second note", req: serveLSPRequest{Changed: []string{notesURI}, External: []string{notesURI}}},
+  } {
+    writeFile(t, notesFile, step.text)
+    step.req.Verb, step.req.URI = "lsp-diagnostics", mainURI
+    moved := diag(step.req)
+    if moved.Project == nil || len(moved.Project.Diagnostics) != 2 || !strings.Contains(moved.Project.Diagnostics[0].Message+moved.Project.Diagnostics[1].Message, step.text) {
+      t.Fatalf("project diagnostics = %#v, want %q beside the sibling's", moved.Project, step.text)
+    }
+    if got, want := projectChecks.Load(), int64(3+i); got != want {
+      t.Fatalf("%s: project checks = %d, want %d", step.text, got, want)
+    }
+  }
+  resp := sendEditorRequest(t, base, serveLSPRequest{Verb: "lsp-project-diagnostics"})
+  var alone lspProjectDiagnostics
+  if err := json.Unmarshal(resp.Result, &alone); err != nil || resp.Code != 0 {
+    t.Fatalf("project verb: code=%d error=%v", resp.Code, err)
+  }
+  if len(alone.Diagnostics) != 1 || alone.Diagnostics[0].Message != "second note" || projectChecks.Load() != 4 {
+    t.Fatalf("project verb = %#v after %d checks, want the second note after 4", alone.Diagnostics, projectChecks.Load())
   }
 
   seedLintRules(t, root, map[string]string{

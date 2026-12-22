@@ -390,6 +390,12 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     residentPrograms.invalidate()
   }
   if editorLint != nil {
+    if req.Invalidate || len(req.Changed) > 0 {
+      // A kept project result stands until something it read moved. The editor
+      // reports only the files it watches, so any report asks for the recorded
+      // reads again instead of certifying that nothing else moved.
+      editorLint.followChanges(false, nil)
+    }
     // Drop buffers the editor no longer marks dirty before a disk update, so
     // the update reads the saved text rather than the buffer it replaced.
     editorLint.syncOverlays(req.Overlays)

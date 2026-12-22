@@ -508,13 +508,15 @@ func resolveProjectPathAncestor(target string) (string, bool) {
 // A consumer wanting only project-rule output, such as a hint corpus, should
 // not pay for a file walk whose findings it discards. Calls sharing the current
 // memo use the same evaluation cycle; resident acquire resets it before a new
-// request so that request evaluates its own engine settings.
+// request so that request evaluates its own engine settings. Retained project
+// results, when the program carries them, stand as in runDocumentLintCycle,
+// which evaluates the same population.
 func (p *program) runProjectCycle(engine *Engine) *projectCycle {
   if p == nil || engine == nil {
     return nil
   }
   if p.projectCycle == nil {
-    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.userSourceFiles(), nil))
+    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.userSourceFiles(), p.projectResults))
   }
   return p.projectCycle
 }
@@ -902,19 +904,26 @@ func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
 
 // changedSourcePaths resolves and deduplicates source notifications before any
 // update changes the Program. Unknown paths require a reload unless the caller
-// identified them as external rule inputs.
+// identified them as external rule inputs. A changed file that decides module
+// resolution or options requires one even when an import made it a source.
 func (p *program) changedSourcePaths(paths []string, external map[string]struct{}) ([]string, bool) {
   changed := make([]string, 0, len(paths))
   seen := make(map[string]struct{}, len(paths))
   for _, path := range paths {
     file := p.sourceFileByPath(path)
     if file == nil {
+      if p.decidesResolution(path) {
+        return nil, false
+      }
       if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; declared {
         continue
       }
       return nil, false
     }
     name := string(file.FileName())
+    if p.decidesResolution(name) && !p.readsAsParsed(file) {
+      return nil, false
+    }
     if _, repeated := seen[name]; !repeated {
       seen[name] = struct{}{}
       changed = append(changed, name)
@@ -923,12 +932,47 @@ func (p *program) changedSourcePaths(paths []string, external map[string]struct{
   return changed, true
 }
 
+// decidesResolution reports whether the Program resolved modules or took its
+// options from the content of the file at path: a package.json, the project's
+// config or one it extends. UpdateProgram replaces the one changed file and
+// keeps both, so an import that reads such a file as a JSON module would
+// otherwise hide a changed `type`, `exports` or option from every other file.
+func (p *program) decidesResolution(path string) bool {
+  if !isJSONDocument(path) {
+    return false
+  }
+  if strings.EqualFold(filepath.Base(path), "package.json") {
+    return true
+  }
+  if p.tsProgram == nil || p.parsed == nil || p.parsed.ConfigFile == nil {
+    return false
+  }
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
+  if !ok {
+    return false
+  }
+  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
+  if config := p.parsed.ConfigFile.SourceFile; config != nil && shimcompiler.ProgramPathKey(p.tsProgram, config.FileName()) == key {
+    return true
+  }
+  return slices.ContainsFunc(p.parsed.ExtendedSourceFiles(), func(extended shimtspath.RootedFilePath) bool {
+    return shimcompiler.ProgramPathKey(p.tsProgram, extended) == key
+  })
+}
+
+// readsAsParsed reports whether file still has the text the Program parsed. The
+// read decodes the file as the host that parsed it did.
+func (p *program) readsAsParsed(file *shimast.SourceFile) bool {
+  text, ok := p.readSource(file.FileName())
+  return ok && text == shimast.SourceFileInputText(file)
+}
+
 // applyChangedSources moves the resident Program to the current contents of
 // the changed sources, one update per distinct source. It reports false, having
-// changed nothing, when a path is neither a source nor a declared external
-// input, which requires a reload. A source dropped by an earlier update in the
-// same call is no longer selected and is skipped. The counts separate in-place
-// updates from full reconstructions that tsgo chose.
+// changed nothing, when changedSourcePaths requires a reload. A source dropped
+// by an earlier update in the same call is no longer selected and is skipped.
+// The counts separate in-place updates from full reconstructions that tsgo
+// chose.
 func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
   changed, ok := p.changedSourcePaths(paths, external)
   if !ok {
@@ -1027,12 +1071,9 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
     return false
   }
   // A save that left the text as parsed changes nothing; a new generation
-  // would only re-parse the file and withdraw diagnostic reuse (#2011). The
-  // read decodes the file as the host that parsed it did.
-  if file := p.findSourceFile(absPath); file != nil {
-    if text, ok := p.readSource(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == shimast.SourceFileInputText(file) {
-      return true
-    }
+  // would only re-parse the file and withdraw diagnostic reuse (#2011).
+  if file := p.findSourceFile(absPath); file != nil && p.readsAsParsed(file) {
+    return true
   }
   fs := p.compilerHostFS()
   var lookups *programLookups
@@ -1456,11 +1497,17 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
 // from a Windows-authored path) could still fail to match here even after
 // that conversion. Normalize both sides through tspath instead — the same gap
 // this closes in ttsc's resident serve host (samchon/ttsc#319).
+//
+// The compiler's path index answers the exact spelling without the scan, which
+// a cascade would otherwise repeat over the whole Program for each edited file.
 func (p *program) findSourceFile(target string) *shimast.SourceFile {
   if p == nil || p.tsProgram == nil {
     return nil
   }
   want := shimtspath.NormalizePath(target)
+  if file := p.sourceFileByPath(target); file != nil && shimtspath.NormalizePath(string(file.FileName())) == want {
+    return file
+  }
   for _, file := range p.tsProgram.SourceFiles() {
     if shimtspath.NormalizePath(string(file.FileName())) == want {
       return file
