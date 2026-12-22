@@ -82,7 +82,7 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
   var bare []bareKey
   anyMustStayQuoted := false
 
-  for _, prop := range members {
+  for i, prop := range members {
     if prop == nil {
       continue
     }
@@ -105,7 +105,8 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
       continue
     }
     ident := unquotableIdentifier(src[ks:ke])
-    if ident == "" || unquotedKeyReadsAsKeyword(src, node, ident, ke) {
+    if ident == "" || unquotedKeyReadsAsKeyword(src, node, ident, ke) ||
+      i > 0 && unquotedKeyReadsAsOperator(src, members[i-1], ident, ks) {
       anyMustStayQuoted = true
       continue
     }
@@ -206,6 +207,15 @@ func unquotedKeyReadsAsKeyword(src string, holder *shimast.Node, ident string, e
       (src[next] == '(' || src[next] == '<')
   }
   return isModifierAcrossLines(ident) && !strings.ContainsRune(":?(<;,}", rune(src[next]))
+}
+
+// unquotedKeyReadsAsOperator reports whether the initializer of the class field
+// above would go on with the key at start, since no semicolon ends that field
+// and no modifier stands before the key.
+func unquotedKeyReadsAsOperator(src string, above *shimast.Node, ident string, start int) bool {
+  return (ident == "in" || ident == "instanceof") &&
+    above.Kind == shimast.KindPropertyDeclaration && src[above.End()-1] != ';' &&
+    shimscanner.SkipTrivia(src, above.End()) == start
 }
 
 // unquotableIdentifier returns the bare identifier a quoted string key can

@@ -61,6 +61,12 @@ func TestFormatQuotePropsFollowTheMode(t *testing.T) {
       src:     "class C { static\"a\"() {} get\"b\"() { return 1 } }\nconst d = { async\"e\"() {}, *\"f\"() {} };\ninterface G { get\"h\"(): 1 }\n",
       want:    "class C { static a() {} get b() { return 1 } }\nconst d = { async e() {}, *f() {} };\ninterface G { get h(): 1 }\n",
     },
+    {
+      name:    "as-needed name of an operator behind a field",
+      options: asNeeded,
+      src:     "class C {\n  a = 1\n  \"in\"() {}\n  b = 1\n  \"instanceof\"() {}\n  c = 1;\n  \"in\"() {}\n  \"in\"() {}\n  d = 1\n  static \"in\"() {}\n  e = 1\n  \"run\"() {}\n}\n",
+      want:    "class C {\n  a = 1\n  \"in\"() {}\n  b = 1\n  \"instanceof\"() {}\n  c = 1;\n  in() {}\n  in() {}\n  d = 1\n  static in() {}\n  e = 1\n  run() {}\n}\n",
+    },
     {name: "as-needed number", options: asNeeded, src: "const e = { \"123\": 1 };\n"},
 
     {name: "consistent identifiers", options: consistent, src: "const a = { \"a\": 1, \"b\": 2 };\n", want: "const a = { a: 1, b: 2 };\n"},

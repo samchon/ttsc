@@ -62,6 +62,11 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
       want: "class F {\n  a = 1;\n  in\n  b = 1;\n  instanceof\n  c = 1\n  input\n}\n",
     },
     {
+      name: "field before a quoted member named like an operator",
+      src:  "class F {\n  a = 1;\n  \"in\"() {}\n  b = 1;\n  'instanceof'() {}\n  c = 1;\n  \"input\"() {}\n}\n",
+      want: "class F {\n  a = 1;\n  \"in\"() {}\n  b = 1;\n  'instanceof'() {}\n  c = 1\n  \"input\"() {}\n}\n",
+    },
+    {
       name: "semicolon behind the body of an accessor",
       src:  "class F {\n  get a() { return 1 };\n  set a(b) {} ;\n  c = 1;\n}\n",
       want: "class F {\n  get a() { return 1 }\n  set a(b) {} \n  c = 1\n}\n",

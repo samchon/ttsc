@@ -450,7 +450,11 @@ func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClass
     if c == '[' || c == '*' {
       return false
     }
-    // An initializer goes on with a member that is named like an operator.
+    // An initializer goes on with a member that is named like an operator, also
+    // with quotes, which format/quote-props can drop.
+    if c == '"' || c == '\'' {
+      i++
+    }
     if braceContinuationKeywordAt(src, i, "in") || braceContinuationKeywordAt(src, i, "instanceof") {
       return false
     }
