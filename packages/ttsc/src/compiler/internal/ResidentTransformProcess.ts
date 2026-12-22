@@ -68,6 +68,8 @@ export class ResidentTransformProcess {
       throw new Error("ttsc: resident transform host has no stdio pipes");
     }
     this.reader = createInterface({ input: stdout });
+    // Readline repeats an error of its input, which nobody else would hear.
+    this.reader.on("error", (error) => this.fail(error));
     this.reader.on("line", (line) => this.onLine(line));
     // Drive completion off stdout's end, not the process "exit" event: every
     // buffered "line" is delivered before "close", so a reply that arrived just

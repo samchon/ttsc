@@ -204,6 +204,10 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     line: (_, host) => host.stdin.destroy(new Error("write EPIPE")),
   });
   await assert.rejects(broken.owner.request("x\n"), /EPIPE/);
+  const cut = open({
+    line: (_, host) => host.stdout.destroy(new Error("read ECONNRESET")),
+  });
+  await assert.rejects(cut.owner.request("x\n"), /ECONNRESET/);
   const missing = open({
     line: (_, host) => host.emit("error", new Error("spawn ENOENT")),
   });

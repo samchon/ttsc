@@ -113,6 +113,8 @@ export class ResidentCheckProcessHost {
       this.stderr = (this.stderr + text).slice(-STDERR_TAIL_LIMIT);
     };
     const onError = (error: Error) => this.fail(error);
+    // Readline repeats an error of its input, which nobody else would hear.
+    this.reader.on("error", onError);
     this.reader.on("line", onLine);
     this.reader.on("close", onReaderClose);
     this.child.stderr?.on("data", onStderr);
