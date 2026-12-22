@@ -208,5 +208,10 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     writeGraphFile(t, visible, "import { Generated } from './generated code'; export function Visible(): number { return Generated() + 1; }\n")
     settle()
     verify("rules and source edited", serveModeRebuild, 2, "Visible")
+
+    // Without a clock past them, equal metadata does not exclude a later write.
+    clear(session.disk.references)
+    verify("rules no clock has passed", serveModeUnchanged, 1, "Visible")
+    verify("rules the clock passed again", serveModeUnchanged, 0, "Visible")
   })
 }
