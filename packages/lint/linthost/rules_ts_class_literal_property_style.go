@@ -81,8 +81,9 @@ func classLiteralMemberKey(file *shimast.SourceFile, member *shimast.Node) strin
 // isClassLiteralPropertyValue reports whether the expression is one of
 // the literal shapes the rule accepts: a plain literal, a template
 // literal without substitutions, or a unary-minus prefix on a numeric
-// literal.
+// literal. Parentheses around it do not change the value.
 func isClassLiteralPropertyValue(expr *shimast.Node) bool {
+  expr = stripParens(expr)
   if expr == nil {
     return false
   }
@@ -100,7 +101,7 @@ func isClassLiteralPropertyValue(expr *shimast.Node) bool {
     if prefix == nil || prefix.Operator != shimast.KindMinusToken || prefix.Operand == nil {
       return false
     }
-    return prefix.Operand.Kind == shimast.KindNumericLiteral
+    return stripParens(prefix.Operand).Kind == shimast.KindNumericLiteral
   }
   return false
 }
