@@ -22,6 +22,7 @@ import "testing"
 // @evidence contracts/testing.md#distinguishing-cases Import-moving batches in both orders, bodies only, unchanged saves, a mixed batch, a member the batch drops and edits that are errors alone.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory projects with in-process Sessions that each case closes; no native binary starts.
 func TestSessionApplyAllBuildsEachGenerationOnce(t *testing.T) {
+  t.Parallel()
   body := func(name, value string) string { return "export const " + name + " = " + value + ";\n" }
   for _, c := range []struct {
     name                    string
@@ -42,6 +43,7 @@ func TestSessionApplyAllBuildsEachGenerationOnce(t *testing.T) {
     }, 1, 1, 1},
   } {
     t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
       root := newMemoryProject(t)
       write := residentFixtureWriter(t, root)
       write("tsconfig.json", memoryConfig)
@@ -77,6 +79,7 @@ func TestSessionApplyAllBuildsEachGenerationOnce(t *testing.T) {
   }
 
   t.Run("dropped member", func(t *testing.T) {
+    t.Parallel()
     root := newMemoryProject(t)
     write := residentFixtureWriter(t, root)
     write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/main.ts"]}`)

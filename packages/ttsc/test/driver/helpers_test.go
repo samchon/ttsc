@@ -26,8 +26,10 @@ func readFileForTest(t *testing.T, path string) string {
 // writeProjectFile materializes one project-shaped fixture file. The tests in
 // this package intentionally build real tsconfig projects instead of mocking
 // compiler internals, so each scenario owns its whole temporary project tree.
+// The calling test then runs beside others, as runBesideOthers states.
 func writeProjectFile(t *testing.T, root, name, contents string) {
   t.Helper()
+  runBesideOthers(t)
   file := filepath.Join(root, filepath.FromSlash(name))
   if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
     t.Fatal(err)
@@ -57,10 +59,10 @@ type emittedArtifact struct {
 // the hand-assembled plugin-transform lane (EmitLinkedTransforms, no
 // transforms). The plain lane is the oracle every plugin-lane assertion is
 // compared against. Each call builds its own Program so the two lanes never
-// observe each other's per-node emit state.
+// observe each other's per-node emit state. Without a plugin manifest no
+// registered plugin runs, so the registry needs no reset.
 func emitFixtureArtifacts(t *testing.T, root string, viaPluginLane bool) map[string]emittedArtifact {
   t.Helper()
-  resetLinkedPluginRegistry()
   prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
   if err != nil {
     t.Fatal(err)

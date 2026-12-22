@@ -19,6 +19,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Request a missing tsconfig with phase tracing enabled; require an addressed error response with server status zero; require the five phase prefixes under mode=error and reject the named fixture fragments.
 // @evidence contracts/testing.md#execution-ownership TestServePhaseTraceAccountsForLoadFailure is a Go source-unit entry. It calls the request loop in-process with a missing tsconfig name so session creation fails before any projection or Git acquisition; stderr is captured, and nothing is installed, built or launched.
 func TestServePhaseTraceAccountsForLoadFailure(t *testing.T) {
+  runAlone(t)
   root := graphSessionFixture(t)
   request := "{\"id\":23,\"graphSnapshotVersion\":1}\n"
   oldStderr := stderr

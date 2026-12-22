@@ -25,6 +25,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An unchanged save of the erroneous file, of a clean file and of that file's text behind a byte order mark are separate steps, and a later real edit shows reuse still holds; a new generation or a re-check fails the identity assertions.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project with an in-process Session the test closes; no native binary starts.
 func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
+  t.Parallel()
   root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
   write("tsconfig.json", memoryConfig)

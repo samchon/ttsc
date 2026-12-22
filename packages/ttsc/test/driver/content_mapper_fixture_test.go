@@ -18,9 +18,11 @@ func serveContentMapper(t *testing.T) *contentmapper.Log {
 
 // writeContentMapperProject writes a project whose index.ts reads
 // `query.name` from query.sql, which only the project's content mapper can
-// turn into TypeScript, and returns its root.
+// turn into TypeScript, and returns its root. The mapper hook belongs to the
+// process, so the calling test runs alone.
 func writeContentMapperProject(t *testing.T) string {
   t.Helper()
+  runAlone(t)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },

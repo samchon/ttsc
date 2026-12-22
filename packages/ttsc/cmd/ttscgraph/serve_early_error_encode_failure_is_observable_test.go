@@ -25,6 +25,7 @@ func (rejectedServeWriter) Write([]byte) (int, error) {
 // @evidence contracts/testing.md#distinguishing-cases Reject protocol negotiation before a graph session is constructed; Fail the response writer and require a nonzero server result; Require the stderr cause while forbidding successful phase rows.
 // @evidence contracts/testing.md#execution-ownership TestServeEarlyErrorEncodeFailureIsObservable is a Go source-unit entry. It calls the request loop in-process with an unsupported graphSnapshotVersion, so the protocol rejection is encoded before any compiler session or Git acquisition happens; the writer is a failing stub, so nothing is installed, built or launched.
 func TestServeEarlyErrorEncodeFailureIsObservable(t *testing.T) {
+  runAlone(t)
   root := graphSessionFixture(t)
   oldStderr := stderr
   defer func() { stderr = oldStderr }()

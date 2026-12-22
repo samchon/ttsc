@@ -25,6 +25,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Comment, body and unchanged-signature edits separate from exported, inferred, const enum and augmentation changes, and a batch mixes both.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory projects with in-process Sessions that each case closes; no native binary starts.
 func TestSessionDiagnosticsCheckOnlyWhatAnEditAffects(t *testing.T) {
+  t.Parallel()
   const root = "export function root(): number {\n  return 1;\n}\nexport const enum Level { Low = 1 }\nexport const inferred = () => 1;\n"
   first := "import { inferred, root, Level } from \"./root\";\nexport const first = root() + Level.Low + inferred();\n"
   base := map[string]string{
@@ -56,6 +57,7 @@ func TestSessionDiagnosticsCheckOnlyWhatAnEditAffects(t *testing.T) {
     {"unchanged save", []edit{{"src/root.ts", root}}, 0},
   } {
     t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
       directory := newMemoryProject(t)
       write := residentFixtureWriter(t, directory)
       write("tsconfig.json", memoryConfig)
@@ -79,6 +81,7 @@ func TestSessionDiagnosticsCheckOnlyWhatAnEditAffects(t *testing.T) {
   }
 
   t.Run("every later body edit", func(t *testing.T) {
+    t.Parallel()
     directory := newMemoryProject(t)
     write := residentFixtureWriter(t, directory)
     write("tsconfig.json", memoryConfig)

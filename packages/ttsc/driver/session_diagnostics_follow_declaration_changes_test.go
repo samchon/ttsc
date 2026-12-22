@@ -35,6 +35,7 @@ import "testing"
 // @evidence contracts/testing.md#distinguishing-cases Global scripts and augmentations change, stay, and start or stop being global, also behind a syntax error; a declaration moves without a new signature, returns to one, or is internal; a barrel's target disappears, appears and resolves elsewhere; an import moves; a suggested extension disappears; a file changes only the case of its name.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk with Sessions that each case closes; no native binary starts.
 func TestSessionDiagnosticsFollowDeclarationChanges(t *testing.T) {
+  t.Parallel()
   const (
     whole  = -1
     broken = "export const other: number = ;\n"
@@ -113,6 +114,7 @@ func TestSessionDiagnosticsFollowDeclarationChanges(t *testing.T) {
     }, edits: []edit{{"src/value.ts", "export const value = 1;\n"}}, checked: whole},
   } {
     t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
       root := newMemoryProject(t)
       memoryDisk(root).folds = c.renamed != ""
       write := residentFixtureWriter(t, root)

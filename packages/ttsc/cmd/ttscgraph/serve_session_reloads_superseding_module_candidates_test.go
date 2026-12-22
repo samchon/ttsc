@@ -212,6 +212,7 @@ func TestServeSessionReloadsSupersedingModuleCandidates(t *testing.T) {
   }
   for _, test := range cases {
     t.Run(test.name, func(t *testing.T) {
+      t.Parallel()
       root := t.TempDir()
       want := test.setup(t, root)
       session, err := newGraphSession(root, "tsconfig.json")
@@ -237,6 +238,7 @@ func TestServeSessionReloadsSupersedingModuleCandidates(t *testing.T) {
   }
 
   t.Run("automatic_type_directory_membership", func(t *testing.T) {
+    t.Parallel()
     root := t.TempDir()
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "module": "commonjs", "target": "ES2022", "types": ["*"] },

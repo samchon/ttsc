@@ -35,6 +35,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases No --artifacts requires absent collection claim, producer metadata and section node. An empty JSON set requires the claim and producer metadata but no section or resolved citation edge. A populated set additionally requires literal Pricing, document parent, heading line 7 and a doc_ref edge to that section.
 // @evidence contracts/testing.md#execution-ownership TestRunDumpClaimsArtifactsOnlyWhenItAsked is a Go source-unit entry. runSourceDumpCommand exercises the real prepareDumpCommand grammar and encode operation; it supplies the dispatch word and does not execute the top-level dispatcher. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestRunDumpClaimsArtifactsOnlyWhenItAsked(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },

@@ -58,6 +58,7 @@ func TestServeSessionReloadsExtendedConfigChange(t *testing.T) {
     {name: "unrelated file", file: "project/node_modules/@org/other.json", text: "{}"},
   } {
     t.Run(test.name, func(t *testing.T) {
+      t.Parallel()
       root := t.TempDir()
       project := filepath.Join(root, "project")
       writeGraphFile(t, filepath.Join(project, "tsconfig.json"), `{ "extends": ["./base.json", "@org/base"], "include": ["src"] }`)

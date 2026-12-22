@@ -19,6 +19,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Run the same shard request through the source owner with the trace value empty and 1; capture the server diagnostic stream; require five named phase prefixes and reject the three named fixture fragments.
 // @evidence contracts/testing.md#execution-ownership TestServePhaseTraceIsOptInAndPayloadFree is a Go source-unit entry. serveSnapshotRequests performs actual NDJSON decoding and resident lifecycle through the source publisher; prepared projection consumes explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServePhaseTraceIsOptInAndPayloadFree(t *testing.T) {
+  runAlone(t)
   root := graphSessionFixture(t)
   request := "{\"id\":17,\"graphSnapshotVersion\":1}\n"
   oldStderr := stderr

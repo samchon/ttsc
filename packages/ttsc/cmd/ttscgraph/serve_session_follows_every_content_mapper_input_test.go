@@ -30,6 +30,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A denied load starts no mapper. A source, a configuration and an external schema change each reach the graph, while an unchanged request after each sends the mapper nothing.
 // @evidence contracts/testing.md#execution-ownership The mapper answers its protocol in this process, so nothing is started. Each session is closed and the project is the test's own temporary directory.
 func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   config := `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "strict": true, "noEmit": true, "target": "ES2022", "module": "commonjs" },

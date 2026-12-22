@@ -28,6 +28,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A missing file, a malformed one, an unknown protocol and a changed one contrast with served requests before and after them, and with the two lines that end the stream.
 // @evidence contracts/testing.md#execution-ownership Runs in this process without Git. The swapped streams are restored and the files belong to the test's temporary directory.
 func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
+  runAlone(t)
   root := graphSessionFixture(t)
   malformed := filepath.Join(root, "artifacts.json")
   writeGraphFile(t, malformed, `[{"address":`)

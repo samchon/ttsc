@@ -27,6 +27,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Covers the pooled noEmit+incremental build-info lane that must remain working; forced declaration emit refusal and resident session refusal are owned by sibling tests.
 // @evidence contracts/testing.md#execution-ownership Discoverable Go unit in package driver_test using in-process LoadProgram and EmitAllRaw over a temporary project; no native binary or consumer install runs.
 func TestDriverPooledNoEmitIncrementalWritesBuildInfoThroughEmitAllRaw(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
@@ -109,6 +110,7 @@ func TestDriverPooledNoEmitIncrementalWritesBuildInfoThroughEmitAllRaw(t *testin
 // @evidence contracts/testing.md#distinguishing-cases Compares pinned success against pooled refusal on the same source file; build-info emit under noEmit and resident Session refusal are owned by sibling tests.
 // @evidence contracts/testing.md#execution-ownership Discoverable Go unit in package driver_test using in-process LoadProgram and DeclarationShapeDigest; no native binary or consumer install runs.
 func TestDriverPooledProgramRefusesDeclarationShapeDigest(t *testing.T) {
+  runAlone(t)
   root := writeNoEmitMultiFileProject(t)
   filePath := filepath.Join(root, "src", "a.ts")
 
@@ -171,6 +173,7 @@ func TestDriverPooledProgramRefusesDeclarationShapeDigest(t *testing.T) {
 // @evidence contracts/testing.md#distinguishing-cases Covers pooled refusal and pinned acceptance at the NewSessionFromProgram boundary without relying on the launcher clearing TTSC_BATCH; NewSession itself is covered by the sibling checker-count test.
 // @evidence contracts/testing.md#execution-ownership Discoverable Go unit in package driver_test using in-process LoadProgram, OverlayFS and NewSessionFromProgram; no native binary or consumer install runs.
 func TestDriverNewSessionFromProgramRefusesPooledProgram(t *testing.T) {
+  runAlone(t)
   root := writeNoEmitMultiFileProject(t)
 
   t.Setenv(shimcompiler.BatchEnv, "1")

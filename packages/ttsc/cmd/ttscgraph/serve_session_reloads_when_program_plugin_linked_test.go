@@ -31,6 +31,7 @@ func (serveProgramPluginProbe) ApplyProgram(*driver.Program, driver.PluginContex
 // @evidence contracts/testing.md#distinguishing-cases Register a linked ProgramPlugin and open a graph session; Apply a content-only edit that would otherwise refresh incrementally; Assert the snapshot reports a full reload with the post-edit node.
 // @evidence contracts/testing.md#execution-ownership This Go source-unit entry runs actual resident state/projection with explicit empty ignore membership. The manifest environment is restored by t.Setenv; RegisterPlugin retains its no-op registration for process lifetime, and the one-entry manifest selects registry index zero. No global registry reset is asserted. No consumer is installed or native artifact built or started. Real Git acquisition belongs to the separate worktree E2E.
 func TestServeSessionReloadsWhenProgramPluginLinked(t *testing.T) {
+  runAlone(t)
   t.Setenv(driver.LinkedPluginsEnv, `[{"name":"probe","stage":"transform"}]`)
   driver.RegisterPlugin(serveProgramPluginProbe{})
 

@@ -242,6 +242,7 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
 
   for _, testCase := range cases {
     t.Run(testCase.name, func(t *testing.T) {
+      t.Parallel()
       root := t.TempDir()
       writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {

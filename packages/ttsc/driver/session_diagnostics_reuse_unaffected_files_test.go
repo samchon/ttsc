@@ -29,6 +29,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An independent edit keeps other objects; an exported type change re-checks its importer and drops its error; the option-free Session re-checks the unrelated file, so a lost gate or a stale importer fails a distinct assertion.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with in-process Sessions that the test closes; no native binary starts.
 func TestSessionDiagnosticsReuseUnaffectedFiles(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   write := func(name, text string) string {
     t.Helper()

@@ -45,6 +45,7 @@ func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginConte
 // @evidence contracts/testing.md#distinguishing-cases Programs without plugins share, a Program with a ProgramPlugin parses its own copy, and a later Program takes the clean tree rather than that copy.
 // @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; the plugin registry and manifest variable are reset by the test.
 func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
+  runAlone(t)
   resetLinkedPluginRegistry()
   t.Cleanup(resetLinkedPluginRegistry)
   root := t.TempDir()

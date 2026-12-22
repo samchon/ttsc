@@ -28,6 +28,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Two stale owners differ from clean importers of the same file and from unrelated errors, across repeated edits and a syntax error.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project with one in-process Session the test closes; no native binary starts.
 func TestSessionDiagnosticsRecheckOnlyOwnersOfStaleLocations(t *testing.T) {
+  t.Parallel()
   root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
   write("tsconfig.json", memoryConfig)

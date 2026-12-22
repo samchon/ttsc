@@ -26,6 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Every edited file has an @internal export the stripped declaration omits, so a signature computed without it differs.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project; the Session is closed.
 func TestSessionBodyEditsKeepInternalDeclarationSignatures(t *testing.T) {
+  t.Parallel()
   const count = 64
   root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)

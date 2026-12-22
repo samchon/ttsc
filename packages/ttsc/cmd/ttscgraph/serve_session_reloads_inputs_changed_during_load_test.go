@@ -137,6 +137,7 @@ export function main(): unknown { return [selected, helper, late]; }
         name = test.name + " during an edit"
       }
       t.Run(name, func(t *testing.T) {
+        t.Parallel()
         root := t.TempDir()
         writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config("true"))
         writeGraphFile(t, filepath.Join(root, "src", "index.ts"), entry("BeforeEdit"))

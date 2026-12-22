@@ -33,6 +33,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Circular indexed-access aliases span f1.ts and f4.ts across six independent sibling files so a four-checker pool splits the files while prog.Checker resolves declarations from both files after pooled Diagnostics.
 // @evidence contracts/testing.md#execution-ownership Discoverable Go unit in package driver_test using in-process LoadProgram, Checker and NewTransformGraph over a temporary project; no native binary or consumer install runs.
 func TestDriverPooledBatchPreservesCrossFileCircularAliasAndTransformGraph(t *testing.T) {
+  runAlone(t)
   root := writeCrossFileCircularAliasProject(t)
 
   t.Setenv(shimcompiler.BatchEnv, "")

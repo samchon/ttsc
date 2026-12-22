@@ -20,6 +20,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Explicit distinct and relative argument bases, inherited paired channels, explicit argv suppression of inherited cwd, explicit empty argv, absent payload and ordinary same-cwd loads distinguish transport ownership from Program selection.
 // @evidence contracts/testing.md#execution-ownership This owning Go unit loads and closes in-process Programs with t.TempDir and t.Setenv; it builds or launches no product host, installs no consumer and emits no files.
 func TestLoadProgramPreservesCompilerArgumentCwd(t *testing.T) {
+  runAlone(t)
   resetLinkedPluginRegistry()
   defer resetLinkedPluginRegistry()
   probe := &linkedPluginProbe{}

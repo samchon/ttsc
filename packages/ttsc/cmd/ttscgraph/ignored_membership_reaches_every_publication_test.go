@@ -35,6 +35,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Full, incremental, restored, unchanged, failed and recovered generations are contrasted with rules reworded, an index written and rules that select another source, with and without a source edit in the same request.
 // @evidence contracts/testing.md#execution-ownership The test answers for Git from the fixture's .gitignore, in process, so no Git or built command starts. The subtests close their sessions and restore the swapped output streams.
 func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   config := `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)

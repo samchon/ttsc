@@ -59,6 +59,7 @@ type contractStep struct {
 // @evidence contracts/testing.md#distinguishing-cases Every answer mode, an error and both artifact states occur in one session, so state carried wrongly between them changes a later answer.
 // @evidence contracts/testing.md#execution-ownership The commands run in this process over pipes and a temporary project; no program is started. The test ends the input, joins the server and restores the package streams.
 func TestServeSpeaksTheSharedContract(t *testing.T) {
+  runAlone(t)
   content, err := os.ReadFile(contractFile)
   if err != nil {
     t.Fatal(err)

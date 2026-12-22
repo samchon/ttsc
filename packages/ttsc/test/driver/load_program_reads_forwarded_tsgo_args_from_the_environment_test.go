@@ -33,6 +33,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Environment strict requires literal nullable-identifier diagnostic code 18047; conflicting explicit noImplicitAny, empty environment and malformed JSON retain their separate branches without pinning diagnostic text.
 // @evidence contracts/testing.md#execution-ownership The Go test/driver unit uses t.Setenv and direct Program loads; it exercises native option decoding, not launcher-to-sidecar delivery.
 func TestLoadProgramReadsForwardedTsgoArgsFromTheEnvironment(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {

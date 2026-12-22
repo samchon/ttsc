@@ -34,6 +34,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Covers ForceNoEmit, tsconfig noEmit, explicit Checkers:2, SingleThreaded override, emit enabled, ForceEmit overriding tsconfig noEmit, resident NewSession and missing/non-"1" TTSC_BATCH marker; emit refusal and cross-file circular-alias resolution are owned by sibling tests.
 // @evidence contracts/testing.md#execution-ownership Discoverable Go unit in package driver_test using in-process LoadProgram and NewSession over temporary projects; no native binary or consumer install runs.
 func TestDriverBatchNoEmitUsesCheckerPoolAndPinsAllOtherLoads(t *testing.T) {
+  runAlone(t)
   emitRoot := writeCrossFileCircularAliasProject(t)
   noEmitRoot := writeNoEmitMultiFileProject(t)
 

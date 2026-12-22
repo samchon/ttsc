@@ -27,6 +27,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Dump a program with one valid and one TS2416-invalid implementation; Locate the container and member nodes in the serialized document; Require the valid member edge and its evidence, reject the invalid edge, and ensure the internal native edge kind never reaches JSON.
 // @evidence contracts/testing.md#execution-ownership TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations is a Go source-unit entry. runSourceDumpCommand exercises the real prepareDumpCommand grammar and encode operation; it supplies the dispatch word and does not execute the top-level dispatcher. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
