@@ -665,14 +665,11 @@ function artifactInputsAreStale(
   // report stale forever.
   if (published.file !== null && !fs.existsSync(published.file)) return true;
   let states = FILE_STATES.get(published.inputs);
-  if (states === undefined) {
-    states = new ArtifactFileStates(
-      path.dirname(
-        published.inputs.files[0] ??
-          published.inputs.directories[0]?.path ??
-          "",
-      ),
-    );
+  const first =
+    published.inputs.files[0] ?? published.inputs.directories[0]?.path;
+  // Without an input there is no device to mint a clock reference on.
+  if (states === undefined && first !== undefined) {
+    states = new ArtifactFileStates(path.dirname(first));
     FILE_STATES.set(published.inputs, states);
   }
   return fingerprintInputs(published.inputs, states) !== published.fingerprint;

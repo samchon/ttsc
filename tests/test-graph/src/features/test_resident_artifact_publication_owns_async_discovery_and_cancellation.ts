@@ -18,7 +18,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 1. Suspend cold discovery, cancel it and return a late proof; require release
  *    without publication.
  * 2. Publish through direct fallback and require both ordered phases and original
- *    proof freshness.
+ *    proof freshness. The set has no input, so checking it must write nothing
+ *    beside the process (samchon/ttsc#2844). The unit guard refuses that write
+ *    where the checkout and the temporary directory are on two devices.
  * 3. Publish from publishers that state, omit or imply the sources that can add to
  *    their sets, and require the merged statement. Each publisher is told once
  *    to drop its Program, after all of them answered.

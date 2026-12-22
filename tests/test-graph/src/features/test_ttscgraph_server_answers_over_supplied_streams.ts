@@ -147,7 +147,11 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     }
     assert.deepEqual(
       supplied.started.map(({ args }) => args),
-      [contract.serve],
+      [
+        contract.serve.map((argument) =>
+          argument === "/project" ? path.resolve(argument) : argument,
+        ),
+      ],
     );
 
     // 3. The end of the input ends the session.
