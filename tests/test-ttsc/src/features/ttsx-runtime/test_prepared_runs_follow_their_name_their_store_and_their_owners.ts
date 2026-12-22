@@ -117,8 +117,10 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
   end(next);
 
   // A project of declarations emits nothing, so the entry compiles alone. A
-  // declaration as the entry has nothing to run.
+  // declaration as the entry has nothing to run. The project keeps the config of
+  // such an entry below dependencies of its own.
   write("types/tsconfig.json", "{}");
+  fs.mkdirSync(at("types/node_modules"));
   write("types/kinds.d.ts", "export type Kind = string;\n");
   const declared = prepare("declared", { project: "types/tsconfig.json" });
   assert.equal(path.basename(declared.entryFile), "main.js");

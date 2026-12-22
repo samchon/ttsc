@@ -487,9 +487,14 @@ process.exitCode = 7;
   assert.deepEqual(loaderAnswers(), known);
 
   // A JavaScript entry reaches its TypeScript through the registered runtime.
+  // No compiler checked its own imports, so Node's choice of a twin stands. A
+  // project with dependencies of its own keeps the config of a file outside
+  // `include` below them.
+  fs.mkdirSync(at("common/node_modules"));
+  write("common/src/only.ts", 'export const only = "source";\n');
   write(
     "common/bin.js",
-    `report([require.main === module, process.argv.slice(2), require("./src/value").value]);
+    `report([require.main === module, process.argv.slice(2), require("./src/value").value, require("./src/only").only]);
 try {
   require("./wrong.ts");
 } catch (error) {
@@ -501,7 +506,7 @@ throw new TypeError("the program failed");
   write("common/wrong.ts", wrong);
   const script = await launch(["common/bin.js", "--flag"]);
   assert.deepEqual(script.reports, [
-    [true, ["--flag"], "source"],
+    [true, ["--flag"], "stale", "source"],
     [
       `ttsx: entry check failed for ${at("common/wrong.ts")}`,
       "wrong.ts(1,29): error TS2322: Type 'string' is not assignable to type 'number'.",
