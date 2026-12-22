@@ -880,7 +880,8 @@ func setLinkedPluginManifest(input string) func() {
 // RemoveComments leaves text and generated coordinates unchanged.
 //
 // The compiler emits every statement of a preamble itself, so the writer
-// restores only the comments that lead it.
+// restores only the comments that lead it, and of these only the ones that the
+// output does not hold.
 //
 // The writer is nil only when there is no preamble (nil program or empty
 // preamble); the always-present finish operation then does nothing.
@@ -899,13 +900,6 @@ func shouldRemoveComments(prog *driver.Program) bool {
     return false
   }
   return prog.ParsedConfig.ParsedConfig.CompilerOptions.RemoveComments.IsTrue()
-}
-
-// shouldEnsureSourcePreamble reports whether the preamble still needs to be
-// injected into the output file. The idempotency check (strings.Contains)
-// prevents double-injection on watch-mode rebuilds.
-func shouldEnsureSourcePreamble(fileName, text, sourcePreamble string) bool {
-  return isSourcePreambleOutputTarget(fileName) && !strings.Contains(text, sourcePreamble)
 }
 
 // isSourcePreambleOutputTarget reports whether fileName is a JS or declaration

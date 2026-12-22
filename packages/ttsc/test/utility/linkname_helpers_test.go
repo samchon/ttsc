@@ -44,9 +44,6 @@ func utilityParsePluginEntries(input string) ([]driver.PluginEntry, error)
 //go:linkname utilitySetLinkedPluginManifest github.com/samchon/ttsc/packages/ttsc/utility.setLinkedPluginManifest
 func utilitySetLinkedPluginManifest(input string) func()
 
-//go:linkname utilityShouldEnsureSourcePreamble github.com/samchon/ttsc/packages/ttsc/utility.shouldEnsureSourcePreamble
-func utilityShouldEnsureSourcePreamble(fileName, text, sourcePreamble string) bool
-
 //go:linkname utilityShouldRemoveComments github.com/samchon/ttsc/packages/ttsc/utility.shouldRemoveComments
 func utilityShouldRemoveComments(prog *driver.Program) bool
 
