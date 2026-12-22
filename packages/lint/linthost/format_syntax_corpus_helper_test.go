@@ -56,6 +56,17 @@ debugger
 using resource = a
 async function dispose() { await using resource = a }
 `},
+    // Heads and bodies without braces that are too wide together.
+    {"wide bodies", ".ts", `if (!files.existsSync(entry)) throw new Error(§The preparation entry was not found: ${entry}§)
+if (a) {} else if (!files.existsSync(entry)) throw new Error(§The preparation entry was not found: ${entry}§)
+if (!files.existsSync(entry)) {} else throw new Error(§The preparation entry was not found: ${entry}§)
+while (!files.existsSync(entry)) throw new Error(§The preparation entry was not found: ${entry}§)
+for (; !files.existsSync(entry); ) throw new Error(§The preparation entry was not found: ${entry}§)
+for (const item of files.existsSync(entry)) throw new Error(§The preparation entry was not found: ${entry}§)
+for (const item in files.existsSync(entry)) throw new Error(§The preparation entry was not found: ${entry}§)
+do throw new Error(§The preparation entry was not found: ${entry}§); while (!files.existsSync(entry))
+with (files.existsSync(entry)) throw new Error(§The preparation entry was not found: ${entry}§)
+`},
     {"expressions", ".ts", `a = b ? c : d ? e : f
 a = (b ?? c) ? d : e
 a = b ?? c ? d : e
