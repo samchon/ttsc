@@ -7,6 +7,7 @@ import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/in
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { javascriptRuntimeCapabilities } from "../../../../../packages/ttsc/src/internal/javascriptRuntimeCapabilities";
 import { resolveNodeBinary } from "../../../../../packages/ttsc/src/internal/resolveNodeBinary";
+import { CapabilityResolutionFormat } from "../../../../../packages/ttsc/src/plugin/internal/CapabilityResolutionFormat";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -31,7 +32,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production probe and selector run against real files and a real record store, and the probe's own program is executed.
  * @evidence contracts/testing.md#independent-expectations The request and features are literals. Each number of probes follows from what the row changed.
- * @evidence contracts/testing.md#distinguishing-cases Spawn errors, signals, statuses, malformed, empty and mistyped answers, a relative or foreign executable, a runtime replaced meanwhile, options that load no code, select files or preload a trusted module, a preload graph that differs, a link led to a twin, bare and relative names in two folders, and a candidate that appears later.
+ * @evidence contracts/testing.md#distinguishing-cases Spawn errors, signals, statuses, malformed, empty and mistyped answers, a relative or foreign executable, a runtime replaced meanwhile, options that load no code, select files or preload a trusted module, a preload graph that differs, a preload edited under one name, a link led to a twin, bare and relative names in two folders, and a candidate that appears later.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder; every probe is answered here, so no process starts.
  */
 export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime(): void {
@@ -360,6 +361,27 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       });
     assert.deepEqual(report(graph).proved, true);
     assert.equal(report(undefined).sent.length, 0, "the proven graph is kept");
+
+    // Only the graph's bytes tell the two preloads apart, and a preload can
+    // change what a plugin declares.
+    const recordFile = () =>
+      CapabilityResolutionFormat.resolutionFile({
+        cwd: root,
+        tsconfig: "tsconfig.json",
+        env: SidecarEnvironment.merge(process.env, {
+          ...clean,
+          ...trusted,
+          TTSC_CACHE_DIR: cache,
+        }),
+        identities,
+      });
+    const record = recordFile();
+    assert.notEqual(record, null);
+    assert.equal(recordFile(), record);
+    fs.writeFileSync(helper, "module.exports = 2;\n");
+    const edited = recordFile();
+    assert.notEqual(edited, null);
+    assert.notEqual(edited, record, "a changed preload has its own answers");
   } finally {
     delete loaded.cache[preload];
     delete loaded.cache[helper];
