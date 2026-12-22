@@ -370,7 +370,7 @@ func (sc *residentSidecar) kill() {
 // @evidence contracts/portability.md#os-neutral-implementation Protocol URIs pass to the native daemon unchanged; daemon processing owns native file updates and executable argv remains platform-neutral exec input.
 // @evidence contracts/performance.md#efficient-algorithms The resident table is copied once, then every resident examines the supplied URI list under its pending lock. Hashing depends on URI bytes even for repeated entries; absent dedup maps can also reindex existing queue contents. Full invalidation clears a fixed set of fields per resident and neither branch waits on the rule-execution lock.
 // @evidence contracts/performance.md#reuse-equivalent-work Pending notifications piggyback on a later read; exact URI-string deduplication is not physical alias merging or proof of fresh Program state. Caller notification coverage and daemon update semantics authorize any retained Program reuse.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Lists/sets are detached when a request is prepared, not after an acknowledged update, or cleared by full invalidation. Unique URI bytes/count have no independent cap; repeated entries are still processed without accumulating duplicate keys. Detached requests can retain their strings while waiting. Close requests cancellation and resident cleanup rather than certifying all work has terminated.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Lists/sets are detached when a request is prepared, not after an acknowledged update, or cleared by full invalidation. queuedChangeLimit caps the unique URIs; repeated entries are still processed without accumulating duplicate keys. Detached requests can retain their strings while waiting. Close requests cancellation and resident cleanup rather than certifying all work has terminated.
 func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
   if s == nil {
     return
@@ -386,11 +386,7 @@ func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
       sc.queueChanges(changedURIs, nil)
     } else {
       sc.pendingMu.Lock()
-      sc.invalidate = true
-      sc.changed = nil
-      sc.external = nil
-      sc.changedSet = nil
-      sc.externalSet = nil
+      sc.queueInvalidation()
       sc.pendingMu.Unlock()
     }
   }
@@ -437,7 +433,7 @@ func (s *NativePluginSource) InvalidateResidentProgramsForWatchedChanges(
 // @evidence contracts/portability.md#os-neutral-implementation file URI parsing and native extension APIs classify inputs while the daemon resolves filesystem identity; no blind OS-based path folding is used.
 // @evidence contracts/performance.md#efficient-algorithms Costs include descriptor/context-mode keys, URI/owner string hashing, URI parsing/extension scans, resident-map copies and per-resident ordinary-list copies plus external routing scans. queueChanges reprocesses selected URI bytes even when duplicate keys are already retained; the method uses pending locks rather than the native rule-execution lock.
 // @evidence contracts/performance.md#reuse-equivalent-work Unselected external notifications leave unrelated queues untouched; selected lists are transmitted with a later read. Native freshness still depends on complete caller notifications and daemon processing, not merely on owner-map membership or equal URI strings.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Local owner/routing maps and copied lists grow with descriptors, URI bytes, owner pairs and resident count. Pending unique URI bytes have no independent cap and are detached before an update is acknowledged; in-flight requests can retain them. Source.Close requests cancellation and resident cleanup without an overall join of all callers or descendants.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Local owner/routing maps and copied lists grow with descriptors, URI bytes, owner pairs and resident count. Pending unique URIs are capped by queuedChangeLimit and are detached before an update is acknowledged; in-flight requests can retain them. Source.Close requests cancellation and resident cleanup without an overall join of all callers or descendants.
 func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   changedURIs []string,
   externalURIs []string,
@@ -504,9 +500,14 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   }
 }
 
+// queuedChangeLimit is the most URIs a sidecar keeps for its next request.
+const queuedChangeLimit = 1024
+
 // queueChanges records first-seen URI order without blocking on an executing
 // rule. A queued full invalidation supersedes incremental notifications; actual
 // disk capture and reload success belong to the daemon handling that request.
+// More URIs than queuedChangeLimit become a full invalidation, so an editor that
+// asks nothing for long does not gather them without end (samchon/ttsc#2877).
 func (sc *residentSidecar) queueChanges(changed, external []string) {
   sc.pendingMu.Lock()
   defer sc.pendingMu.Unlock()
@@ -537,6 +538,17 @@ func (sc *residentSidecar) queueChanges(changed, external []string) {
       sc.external = append(sc.external, uri)
     }
   }
+  if len(sc.changed)+len(sc.external) > queuedChangeLimit {
+    sc.queueInvalidation()
+  }
+}
+
+// queueInvalidation makes the next request reload everything, for which no name
+// is needed. The caller holds sc.pendingMu.
+func (sc *residentSidecar) queueInvalidation() {
+  sc.invalidate = true
+  sc.changed, sc.external = nil, nil
+  sc.changedSet, sc.externalSet = nil, nil
 }
 
 // shutdownResidents revokes starts and requests cancellation before attempting

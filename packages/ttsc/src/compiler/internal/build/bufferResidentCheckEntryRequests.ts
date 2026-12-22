@@ -8,6 +8,11 @@ import type { ResidentCheckEntryPlan } from "./ResidentCheckEntryPlan";
  * Existing path sets are merged and invalidation is sticky until consumption.
  * The merged request certifies its changes only if both requests did.
  *
+ * While an earlier check keeps failing, the names of every cycle gather here.
+ * Past {@link LIMIT} of them the request becomes a plain invalidation, which
+ * makes a host read every file (samchon/ttsc#2877). The change of one cycle
+ * alone is delivered as reported, whatever its size.
+ *
  * @evidence contracts/common.md#principled-implementation Entry-indexed buffers preserve delivery to every configured check even when process keys coincide; set union and boolean OR retain all pending changes.
  * @evidence contracts/common.md#clear-and-simple-design The outer loop selects resident entries and one private merger owns canonical request construction; process sharing remains separate from delivery ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Buffering follows configured positions rather than deduplicating plugin executions to hide failures; inputs are not patched or mutated.
@@ -16,7 +21,7 @@ import type { ResidentCheckEntryPlan } from "./ResidentCheckEntryPlan";
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This buffer preserves delivery data rather than coordinating shared computation; each configured effectful check still runs separately when due.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the pending map, with one slot per configured resident entry; consumption or session reset releases it, while unique paths can grow without a bound if an earlier check keeps failing.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the pending map, with one slot per configured resident entry; consumption or session reset releases it, and paths gathered over several cycles are replaced by an invalidation past a fixed count.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation This merger compares supplied path strings as delivery data without interpreting filesystem identity, case policy or native separators; the request adapter and native consumer own those boundaries.
  */
 export function bufferResidentCheckEntryRequests(
@@ -33,6 +38,9 @@ export function bufferResidentCheckEntryRequests(
   }
 }
 
+/** The most names a request gathered over several cycles keeps. */
+const LIMIT = 1024;
+
 function mergeResidentCheckRequests(
   previous: ResidentCheckRequest | undefined,
   current: ResidentCheckRequest,
@@ -43,6 +51,8 @@ function mergeResidentCheckRequests(
   ): string[] => [...new Set([...(left ?? []), ...(right ?? [])])].sort();
   const changed = merge(previous?.changed, current.changed);
   const external = merge(previous?.external, current.external);
+  if (previous !== undefined && changed.length + external.length > LIMIT)
+    return { invalidate: true };
   return {
     ...(changed.length === 0 ? {} : { changed }),
     ...(external.length === 0 ? {} : { external }),

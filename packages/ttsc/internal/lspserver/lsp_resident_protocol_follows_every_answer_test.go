@@ -6,6 +6,7 @@ import (
   "context"
   "encoding/json"
   "errors"
+  "fmt"
   "io"
   "os"
   "os/exec"
@@ -25,7 +26,8 @@ import (
 // both cases the request itself still gets its answer from a one-shot command.
 //
 //  1. Start a host, send each verb and require the literal request lines,
-//     including changes queued between requests, each reported once.
+//     including changes queued between requests, each reported once, and a
+//     reload in place of more than the queue keeps (samchon/ttsc#2877).
 //  2. Start a session and refresh its project inputs, and require that one host
 //     answered every read (samchon/ttsc#2469).
 //  3. Break the first answer in every way and require one retired process with
@@ -72,12 +74,24 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
     source.InvalidateResidentPrograms()
     source.InvalidateResidentPrograms("file:///c.ts")
     diagnose()
+    // Up to 1024 URIs are named, and one more reloads instead.
+    many := make([]string, 1023)
+    for index := range many {
+      many[index] = fmt.Sprintf("file:///%d.ts", index)
+    }
+    source.InvalidateResidentPrograms(many...)
+    source.InvalidateResidentPrograms("file:///last.ts")
+    diagnose()
+    source.InvalidateResidentProgramsForWatchedChanges(append(many, "file:///data.txt"), []string{"file:///data.txt"})
+    diagnose()
     want := []string{
       `{"verb":"lsp-diagnostics","uri":"file:///a.ts"}`,
       `{"verb":"lsp-code-actions","uri":"file:///a.ts","rangeJson":"{\"start\":1}","contextJson":"{\"only\":[]}","overlays":[{"uri":"file:///b.ts","text":"let b;\n"}]}`,
       `{"verb":"lsp-execute-command","command":"ttsc.format","argumentsJson":"null","hasContent":true}`,
       `{"verb":"lsp-diagnostics","uri":"file:///a.ts","changed":["file:///b.ts","file:///c.ts","file:///data.txt"],"external":["file:///data.txt"]}`,
       `{"verb":"lsp-diagnostics","uri":"file:///a.ts"}`,
+      `{"verb":"lsp-diagnostics","uri":"file:///a.ts","invalidate":true}`,
+      `{"verb":"lsp-diagnostics","uri":"file:///a.ts","changed":["` + strings.Join(many, `","`) + `","file:///last.ts"]}`,
       `{"verb":"lsp-diagnostics","uri":"file:///a.ts","invalidate":true}`,
     }
     if !reflect.DeepEqual(hosts.requests, want) {

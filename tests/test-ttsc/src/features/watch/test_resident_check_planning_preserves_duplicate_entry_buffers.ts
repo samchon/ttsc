@@ -16,7 +16,9 @@ import { takeResidentCheckEntryRequest } from "../../../../../packages/ttsc/src/
  *    second entry ran).
  * 3. Buffer the next cycle and require the deferred entry to retain both
  *    transitions while the first entry receives only the new transition.
- * 4. Contrast nonresident and transform entries with empty/singleton plans.
+ * 4. Gather names up to the limit and past it, and require an invalidation only
+ *    for the latter (samchon/ttsc#2877).
+ * 5. Contrast nonresident and transform entries with empty/singleton plans.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls planResidentCheckEntries, bufferResidentCheckEntryRequests and takeResidentCheckEntryRequest to preserve separate entry positions and change delivery despite equal process keys.
  * @evidence contracts/testing.md#independent-expectations Literal initial/next path lists establish exactly what each independently indexed entry receives. Duplicate-path union, sticky invalidation and compiler-argument key differences follow the delivery/process-identity contract rather than mirroring key construction.
@@ -118,6 +120,35 @@ export const test_resident_check_planning_preserves_duplicate_entry_buffers =
       [{ changed: ["/virtual/src/a.ts"] }, { changed: ["/virtual/src/a.ts"] }],
       "one uncertified request leaves the merged request uncertified",
     );
+    // One cycle's own change is never cut, and gathered names are up to 1024.
+    const names = (count: number): string[] =>
+      Array.from(
+        { length: count },
+        (_, index) => `/virtual/src/${String(index).padStart(4, "0")}.ts`,
+      );
+    const gather = (
+      ...requests: Parameters<typeof bufferResidentCheckEntryRequests>[2][]
+    ) => {
+      for (const request of requests)
+        bufferResidentCheckEntryRequests(pending, checks.slice(0, 1), request);
+      return takeResidentCheckEntryRequest(pending, 0);
+    };
+    const checkout = { changed: names(1025), complete: true as const };
+    const external = ["/virtual/spec/a.md"];
+    assert.deepEqual(gather(checkout), checkout);
+    assert.deepEqual(gather({ changed: names(1023) }, { external }), {
+      changed: names(1023),
+      external,
+    });
+    assert.deepEqual(
+      gather({ changed: names(1024), complete: true }, { external }),
+      { invalidate: true },
+      "past the limit the host reads everything",
+    );
+    assert.deepEqual(gather({ changed: names(1024) }, { external }, next), {
+      ...next,
+      invalidate: true,
+    });
     assert.notEqual(
       planResidentCheckEntries([plugin], () => [...args], '["--strict"]')[0]!
         .key,
