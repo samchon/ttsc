@@ -71,6 +71,25 @@ A retained entry leaves the list when units own each decision it makes and a bou
 
 The retired PATH case could not fail in CI: the test runner puts `node_modules/.bin`, which holds a `ttsx`, on PATH. The boundary now removes it.
 
+## Boundaries whose decision a unit also holds
+
+The unit suites must stop every defect as if this package did not exist (#2350). On 2026-12-23 each remaining case was compared with the units by reading. The rows below were in no record before. A boundary here proves only the connection, and its unit fails first when the decision is wrong.
+
+| Boundary | Unit |
+| --- | --- |
+| Executable bit of the compiler and of the graph's program | `test_native_programs_are_made_executable_before_they_start` |
+| Graph program of an installation, and the HTTP view | `test_ttscgraph_binary_resolves_from_the_graph_installation` and `test_ttscgraph_view_serves_until_it_is_interrupted` |
+| Graph child and publisher lifetimes | `test_ttscgraph_line_peer_owns_its_program_to_the_end` and `test_graph_cold_public_actor_owns_completion_and_shutdown` |
+| Permission of content mappers, and graph arguments | `test_graph_entrypoints_forward_explicit_external_code_permission` and `test_ttscgraph_launcher_rejects_malformed_arguments` |
+| Missing Go, and a missing export condition | `test_plugin_load_names_every_source_before_a_build_can_fail` and `test_plugin_export_targets_preserve_selection_and_rejection` |
+| Check host over a sibling source without `rootDir` | `test_plugin_free_build_arguments_preserve_configured_emit_and_final_guards` |
+| Owner of each module a program loads, linked packages and Node's own errors | `test_ttsx_programs_run_only_what_their_projects_compiled` |
+| Process broker at a low descriptor limit | `test_low_descriptor_broker_passes_every_result_through` |
+| Case-only imports | `test_compiler_case_policy_follows_the_swapped_spelling_of_its_cache` |
+| Output paths from a Windows short cwd | None yet: the row belongs to the units of `relativeToCwd` |
+
+`test_testproject_exit_*` check the test helper itself. Real exit listeners, OS events, native signals and shells have no unit form.
+
 ## Timing
 
 Head `731117ee7` ran both populations to success on their first attempts: [build](https://github.com/samchon/ttsc/actions/runs/47618954193), [legacy E2E](https://github.com/samchon/ttsc/actions/runs/47618954205) and [test](https://github.com/samchon/ttsc/actions/runs/47618954170). From the first workflow creation, the legacy verdict took 6,153 seconds and the candidate verdict 2,965 seconds, a 51.8% reduction. Runner time fell from 409 to 216 minutes.
