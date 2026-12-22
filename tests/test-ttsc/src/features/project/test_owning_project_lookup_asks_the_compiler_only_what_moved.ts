@@ -157,7 +157,7 @@ export function test_owning_project_lookup_asks_the_compiler_only_what_moved(): 
     process.platform === "win32" ? "junction" : "dir",
   );
   const spelled = path.join(root, "alias", "module.ts");
-  assert.equal(kept.physical, undefined);
+  assert.equal("physical" in kept, false);
   assert.equal(lookup({ expansions, file: spelled }).owner, library);
   const physical = kept.physical;
   assert.equal(physical?.size, 1);
