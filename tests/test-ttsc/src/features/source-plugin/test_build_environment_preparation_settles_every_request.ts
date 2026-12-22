@@ -7,6 +7,7 @@ import type { Worker } from "node:worker_threads";
 
 import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -23,6 +24,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Change a variable and a witnessed file between a question and its answer.
  * 4. End the worker between two requests.
  * 5. Prove two directories by one check of the file they share.
+ * 6. Answer with an executable, for a scope that is not the working directory of
+ *    the process: assert that the clock probe goes into the scope's
+ *    installation.
  *
  * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run; only the worker is an emitter the case answers for.
  * @evidence contracts/testing.md#independent-expectations Each answer is a literal of the case, and the number of questions and workers follows from what the case ended.
@@ -56,6 +60,10 @@ export async function test_build_environment_preparation_settles_every_request()
         workers.push(new AuthoredWorker());
         return workers.at(-1) as unknown as Worker;
       },
+      // Without a system temporary directory the installation holds the probe.
+      (project) =>
+        PluginContentIdentities.temporaryReference(project, new Map(), [])
+          .references,
     );
   const { cached, cachedAll } = PluginBuildEnvironmentReadings;
   const witness = (): PluginBuildEnvironmentWitness.Record => {
@@ -177,6 +185,17 @@ export async function test_build_environment_preparation_settles_every_request()
     ],
   );
   assert.equal(PluginBuildEnvironmentWitness.observations() - start, 1);
+
+  // 6. The clock is read in the installation of the scope.
+  const clocks = at("node_modules/.cache/ttsc/temp");
+  fs.mkdirSync(at("node_modules"));
+  const clocked = prepare("clocked");
+  await turn();
+  const executable = witness();
+  PluginBuildEnvironmentWitness.executableDigest(tool, executable);
+  workers[4]!.emit("message", { environment: "clocked", witness: executable });
+  assert.equal(await clocked, "clocked");
+  assert.equal(fs.existsSync(clocks), true);
 }
 
 /** The side of a worker its owner sees. */

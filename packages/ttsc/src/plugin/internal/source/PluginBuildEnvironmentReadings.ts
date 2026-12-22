@@ -156,6 +156,9 @@ export namespace PluginBuildEnvironmentReadings {
    * @param directory Plugin source directory whose build environment is read.
    * @param refresh Bypass a cached reading.
    * @param projectRoot Project whose plugin cache root holds the records.
+   * @param scope Variables and working directory of the request.
+   * @param clock Mints the clock references of a reading that names no project,
+   *   for the directory it is given.
    * @evidence contracts/common.md#principled-implementation The same native reader constructs a digest and pre-read witness. The synchronous owner retries a moved observation once with a fresh witness, refuses repeated drift and leaves unproved readings ineligible for reuse.
    * @evidence contracts/common.md#clear-and-simple-design The synchronous boundary shares cached authority and delegates fresh observation to its owning reader.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A requested refresh actually probes the selected native toolchain.
@@ -170,6 +173,7 @@ export namespace PluginBuildEnvironmentReadings {
     refresh = false,
     projectRoot?: string,
     scope: Scope = process,
+    clock = projectClockReferences,
   ): string {
     directory = anchorDirectory(directory, scope);
     const known = refresh ? undefined : cached(directory, scope);
@@ -195,7 +199,7 @@ export namespace PluginBuildEnvironmentReadings {
         undefined,
         projectRoot,
       );
-      promote(witness, directory, projectRoot, env, scope);
+      promote(witness, directory, projectRoot, env, scope, clock);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
       readings.set(key(directory, env), { environment, witness });
       return environment;
@@ -224,6 +228,8 @@ export namespace PluginBuildEnvironmentReadings {
    * @param projectRoot Project whose plugin cache root holds the records.
    * @param scope Variables and working directory of the request.
    * @param start Starts the worker when none is alive.
+   * @param clock Mints the clock references of a reading that names no project,
+   *   for the directory it is given.
    * @evidence contracts/common.md#principled-implementation Worker results publish only under their exact current variable identity and still-current native pre-read witness; changed or unwitnessable transfer windows reject instead of publishing authority or retrying indefinitely.
    * @evidence contracts/common.md#clear-and-simple-design Qualified hits return immediately; equivalent misses share one pending promise and exclusive queued worker request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Go/environment/SDK preparation occurs in the worker rather than blocking the async host or fabricating a digest from compiler output.
@@ -239,6 +245,7 @@ export namespace PluginBuildEnvironmentReadings {
     projectRoot?: string,
     scope: Scope = process,
     start: () => Worker = startWorker,
+    clock = projectClockReferences,
   ): Promise<string> {
     directory = anchorDirectory(directory, scope);
     const known = refresh ? undefined : cached(directory, scope);
@@ -251,7 +258,7 @@ export namespace PluginBuildEnvironmentReadings {
       projectRoot = anchorDirectory(projectRoot, scope);
     const request = (async () => {
       const reading = await observe(directory, env, projectRoot, start);
-      promote(reading.witness, directory, projectRoot, env, scope);
+      promote(reading.witness, directory, projectRoot, env, scope, clock);
       if (
         identity !== key(directory, scope.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness)
@@ -278,6 +285,7 @@ export namespace PluginBuildEnvironmentReadings {
     projectRoot: string | undefined,
     env: NodeJS.ProcessEnv,
     scope: Scope,
+    clock: typeof projectClockReferences,
   ): void {
     PluginBuildEnvironmentWitness.promoteExecutables(witness, () => {
       const store =
@@ -288,7 +296,7 @@ export namespace PluginBuildEnvironmentReadings {
               env,
               sources: [directory],
             });
-      return store?.references ?? projectClockReferences(scope.cwd());
+      return store?.references ?? clock(scope.cwd());
     });
   }
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { pluginSourceState } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceState";
 import { pluginSourceStateHolds } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceStateHolds";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -17,7 +18,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * or `go env -w` writes its file, and an edit made while Go is reading that
  * file must not be recorded as read.
  *
- * 1. Prove an unchanged state twice without asking Go again.
+ * 1. Prove an unchanged state twice without asking Go again, and assert that the
+ *    clock probe went into the installation of the scope.
  * 2. Replace the tool, then create the settings file: each ends the state.
  * 3. Edit the settings file right after Go read it: the state is the later one.
  * 4. Ask for one relative directory from two working directories.
@@ -51,6 +53,10 @@ export function test_pluginsourcestate_holds_only_while_its_go_toolchain_holds()
       refresh,
       undefined,
       scope(root),
+      // Without a system temporary directory the installation holds the probe.
+      (project) =>
+        PluginContentIdentities.temporaryReference(project, new Map(), [])
+          .references,
     );
   const state = () =>
     go.run(() =>
@@ -59,8 +65,14 @@ export function test_pluginsourcestate_holds_only_while_its_go_toolchain_holds()
   const holds = (value: string) =>
     go.run(() => pluginSourceStateHolds(plugin, value, { readEnvironment }));
 
-  // 1. An unchanged state is proven without Go.
+  // 1. An unchanged state is proven without Go. Its clock is read in the
+  // installation of the scope, not of this process.
+  fs.mkdirSync(path.join(root, "node_modules"));
   const first = state();
+  assert.equal(
+    fs.existsSync(path.join(root, "node_modules/.cache/ttsc/temp")),
+    true,
+  );
   const proven = go.record(() => [holds(first), holds(first)]);
   assert.deepEqual(proven, { commands: [], value: [true, true] });
 
