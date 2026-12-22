@@ -187,10 +187,11 @@ export namespace ProcessIdentity {
   /**
    * Whether `file`, a record of another process table, was last written a month
    * ago, the age after which an unused cache entry goes too
-   * (`CachePrunePolicy`). Nothing here can ask about its process.
+   * (`CachePrunePolicy`). Nothing here can ask about its process. A record its
+   * owner renews needs more than one old date (`RenewedClaim`).
    *
    * @evidence contracts/common.md#principled-implementation The last write is the only sign such an owner gives, and the limit is far beyond any clock difference between hosts.
-   * @evidence contracts/common.md#clear-and-simple-design One age rule serves history and renewed claims.
+   * @evidence contracts/common.md#clear-and-simple-design One age rule serves history and unfinished files.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable age keeps the record.
    * @evidence contracts/common.md#meaningful-documentation The prose states the limit, its origin and why nothing better exists.
    * @evidence contracts/portability.md#os-neutral-implementation The modification time is read through Node on every platform.

@@ -19,7 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Inspect separate local, remote and malformed owner records, then repeat with
  *    a throwing observer and preserve both policy and record bytes.
  * 2. Age remote records, and require only a month-old one that promised renewal to
- *    be abandoned (samchon/ttsc#2245), as well as a month-old empty one
+ *    be abandoned (samchon/ttsc#2245), three days after the first scan that saw
+ *    it (samchon/ttsc#2561), as well as a month-old empty one
  *    (samchon/ttsc#2297). Age directories without any record: only a month-old
  *    real one is abandoned and swept.
  * 3. Publish a live owner while the scan probes an exited one, and require the
@@ -95,7 +96,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     });
 
   // A remote owner cannot be asked. Only one that promised to renew its record
-  // and did not for a month has ended.
+  // and did not for a month, nor after a scan suspected it, has ended.
   for (const [name, renewed, days, state] of [
     ["renewed lately", true, 29, "live"],
     ["renewed long ago", true, 31, "abandoned"],
@@ -106,8 +107,14 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       fs.mkdirSync(directory);
       const file = path.join(directory, record);
       fs.writeFileSync(file, JSON.stringify({ ...remote, renewed }), "utf8");
-      const time = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+      const day = 24 * 60 * 60 * 1000;
+      const time = new Date(Date.now() - days * day);
       fs.utimesSync(file, time, time);
+      // The owner may only have slept: the first scan never gives it up.
+      assert.equal(ProcessOwnedDirectory.ownership(directory), "live");
+      // Three days later, by moving the date the scan left.
+      const left = new Date(fs.statSync(file).mtimeMs - 3 * day);
+      if (days !== 29) fs.utimesSync(file, left, left);
       assert.equal(ProcessOwnedDirectory.ownership(directory), state);
     });
 

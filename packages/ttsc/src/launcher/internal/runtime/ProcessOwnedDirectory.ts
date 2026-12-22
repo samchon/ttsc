@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
+import { RenewedClaim } from "../../../internal/RenewedClaim";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -117,7 +118,8 @@ export namespace ProcessOwnedDirectory {
    * the directory's ownership unknown, so cleanup cannot take it as abandoned.
    *
    * The own record also promises renewal: this process touches it once a day
-   * until it relinquishes the claim, ends, or finds the record gone.
+   * until it relinquishes the claim, ends, or finds the record gone
+   * ({@link RenewedClaim}).
    *
    * @param directory A directory this process claimed.
    * @param pid The process that owns it too.
@@ -128,11 +130,11 @@ export namespace ProcessOwnedDirectory {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual identity values record supported ownership transfer without special-casing a launcher or expected cleanup result.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains child ownership, repeated admission, malformed-record conservatism and renewal; parameters distinguish directory and admitted process.
    * @evidence contracts/portability.md#os-neutral-implementation ProcessIdentity names the process on every platform; record basenames use a numeric pid and path.join rather than platform-specific process-file conventions.
-   * @evidence contracts/performance.md#efficient-algorithms Admission obtains the process identity, constructs the pid pathname and serializes/writes one record. Processing/storage follow supplied directory and identity text rather than a fixed byte bound, without listing other owners. The renewal costs one timer and one metadata write a day.
+   * @evidence contracts/performance.md#efficient-algorithms Admission obtains the process identity, constructs the pid pathname and serializes/writes one record. Processing/storage follow supplied directory and identity text rather than a fixed byte bound, without listing other owners. The renewal costs one metadata write a day.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Writing or refreshing ownership is an effect, not a previously computed result that another call can share.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The renewal timer never keeps the process alive. Records can remain after their process exits until relinquishment or an admitted sweep. Distinct pid/run populations have no historical quota; unknown/live classification and native deletion failures can retain directories indefinitely. Repeated admission overwrites one pid record and restarts its one timer.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The renewal timer never keeps the process alive. Records can remain after their process exits until relinquishment or an admitted sweep. Distinct pid/run populations have no historical quota; unknown/live classification and native deletion failures can retain directories indefinitely. Repeated admission overwrites one pid record and keeps its one renewal.
    */
   export function admit(
     directory: string,
@@ -147,7 +149,7 @@ export namespace ProcessOwnedDirectory {
     });
     if (canChange === undefined) {
       fs.writeFileSync(file, contents, "utf8");
-      if (own) renew(file);
+      if (own) RenewedClaim.add(file);
       return;
     }
     const requireRun = () => {
@@ -167,7 +169,7 @@ export namespace ProcessOwnedDirectory {
       requireRun();
       fs.renameSync(temporary, file);
       published = true;
-      if (own) renew(file);
+      if (own) RenewedClaim.add(file);
     } finally {
       if (!published && canChange(directory))
         fs.rmSync(temporary, { force: true });
@@ -252,7 +254,7 @@ export namespace ProcessOwnedDirectory {
    */
   export function relinquish(directory: string, pid = process.pid): void {
     const file = recordPath(directory, pid);
-    if (pid === process.pid) stopRenewal(file);
+    if (pid === process.pid) RenewedClaim.remove(file);
     fs.rmSync(file, { force: true });
   }
 
@@ -260,7 +262,8 @@ export namespace ProcessOwnedDirectory {
    * Whether any recognized owner may still run, all ended, or none is recorded
    * at all. An unreadable directory or owner record has unknown ownership. An
    * owner of another process table counts as running until a record it promised
-   * to renew is a month old. A recognized running owner takes precedence over
+   * to renew is a month old and stays so for two days after the first scan that
+   * sees it, which marks the record ({@link RenewedClaim}). A recognized running owner takes precedence over
    * malformed evidence; otherwise malformed records yield unknown before an
    * all-gone or unowned result. Only a record without contents that is a month
    * old counts as an ended owner's: a machine crash emptied it. A directory
@@ -274,7 +277,7 @@ export namespace ProcessOwnedDirectory {
    *
    * @param legacyProcessRoot Also read the former `owner.json` record in a
    *   manifest-less `process-<pid>-<nonce>` dependency cache directory.
-   * @evidence contracts/common.md#principled-implementation Validated pid-named records must all prove that their owner ended for abandonment; any other owner wins, malformed evidence stays unknown, and absent records remain unowned until a month has passed, because an owner records itself right after it creates the directory. A month without a promised daily renewal is the only proof another process table can give.
+   * @evidence contracts/common.md#principled-implementation Validated pid-named records must all prove that their owner ended for abandonment; any other owner wins, malformed evidence stays unknown, and absent records remain unowned until a month has passed, because an owner records itself right after it creates the directory. A promised daily renewal that also misses its answer to a suspicion is the only proof another process table can give.
    * @evidence contracts/common.md#clear-and-simple-design One scan aggregates live, uncertain and dead evidence, with record syntax and process liveness delegated to private decoding and the shared predicate.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names alone do not establish ownership; the explicitly supported legacy owner record is checked against its pid-bearing directory grammar.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unreadable and remote ownership, plus the optional legacy format rather than suggesting every nonlive-looking entry can be removed.
@@ -282,7 +285,7 @@ export namespace ProcessOwnedDirectory {
    * @evidence contracts/performance.md#efficient-algorithms Each listing examines E names, and each of R owner records is read and probed once with early non-gone exit; one further listing confirms an answer other than live, and only records that joined meanwhile add more. Listing/path text, record-byte read/JSON parsing and native hostname/pid probes contribute cost; names and the current parsed record occupy their actual bytes rather than fixed E/R-only storage.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Owner records and process existence can change; the caller's lock bounds a current decision, not a cached historical result.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The observation opens no retained descriptor and does not acquire or release the directory; its state transfers the decision to cleanup.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The observation opens no retained descriptor and does not acquire or release the directory; it changes at most the date of a silent remote record, and its state transfers the decision to cleanup.
    */
   export function ownership(
     directory: string,
@@ -335,7 +338,7 @@ export namespace ProcessOwnedDirectory {
           !(
             result === "remote" &&
             owner.renewed === true &&
-            ProcessIdentity.outlived(file)
+            RenewedClaim.abandoned(file)
           )
         )
           return "live";
@@ -403,31 +406,6 @@ export namespace ProcessOwnedDirectory {
 
   const RECORD_PREFIX = "owner-";
   const RECORD_SUFFIX = ".json";
-
-  /** A month without renewal, which ends a remote claim, misses 30 of them. */
-  const RENEWAL_MS = 24 * 60 * 60 * 1000;
-
-  /** The timers that renew this process's records, by record path. */
-  const renewals = new Map<string, NodeJS.Timeout>();
-
-  function renew(file: string): void {
-    stopRenewal(file);
-    const timer = setInterval(() => {
-      try {
-        const now = new Date();
-        fs.lutimesSync(file, now, now);
-      } catch {
-        stopRenewal(file);
-      }
-    }, RENEWAL_MS);
-    timer.unref();
-    renewals.set(file, timer);
-  }
-
-  function stopRenewal(file: string): void {
-    clearInterval(renewals.get(file));
-    renewals.delete(file);
-  }
 
   /** Whether a real directory without any record was left a month ago. */
   function leftUnowned(directory: string): boolean {

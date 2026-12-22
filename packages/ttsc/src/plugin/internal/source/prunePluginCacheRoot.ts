@@ -488,7 +488,10 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
  * sees a build that took and released the key since the look before it. The
  * second sees that the key itself was lost. While this process can be proven
  * alive, its lost generation also stands in the history, but the owner of
- * another process table is given up after a month and its history removed.
+ * another process table is given up after a month and its history removed. A
+ * process that stops right between the second check and the rename for longer
+ * than its key lives still moves the build of the next owner aside, which then
+ * has to build once more.
  */
 function removeUnusedLockRoot(
   protocolRoot: string,

@@ -1,4 +1,5 @@
 import { OwnedTempDirectory } from "../../../../../packages/ttsc/src/internal/OwnedTempDirectory";
+import { RenewedClaim } from "../../../../../packages/ttsc/src/internal/RenewedClaim";
 import { createProjectTempDirectory } from "../../../../../packages/ttsc/src/internal/createProjectTempDirectory";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory";
@@ -16,7 +17,8 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 2. Rename the owner to a pid no process has, beside a live owner, one of another
  *    process table, a recent one, one a native build protects, one without an
  *    owner, one with a foreign prefix and a link, all old but one. Date two of
- *    another process table 29 and 31 days back, and the live one 31.
+ *    another process table 29 and 31 days back, and the live one 31. A first
+ *    pass keeps the older one, and three days pass for it.
  * 3. Collect with a limit of one, then without: one abandoned directory goes at a
  *    time, and only the abandoned ones and the older one of the other table go.
  *    Renew the own directories: no other one changes.
@@ -97,6 +99,14 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   const silent = kept.remote.replace("ttsc-spawn-", "ttsc-silent-");
   place(silent);
   abandoned.push(date(silent, month + day));
+  // The first pass only suspects it, as its owner may have slept. Three days
+  // later, by moving the date that pass left, it goes. The time limit may end a
+  // pass before it gets there.
+  for (const _ of abandoned) OwnedTempDirectory.collect(parent);
+  assert.ok(fs.existsSync(path.join(parent, silent)), "it is only suspected");
+  const suspected = fs.statSync(path.join(parent, silent)).mtimeMs;
+  date(silent, Date.now() - suspected + 3 * day);
+  for (const name of abandoned) if (name !== silent) place(name);
   date(kept.remote, month - day);
   date(kept.live, month + day);
 
@@ -110,11 +120,12 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   assert.equal(fs.readFileSync(path.join(target, "stdout"), "utf8"), "target");
 
   // The owner's renewal, which its timer repeats, reaches its own directories.
-  const changed = (name: string): number =>
-    Date.now() - fs.statSync(path.join(parent, name)).mtimeMs;
-  OwnedTempDirectory.renew();
-  assert.ok(changed(kept.live) < day, "the own directory is renewed");
-  assert.ok(changed(kept.remote) > day, "another one is not");
+  const renewed: string[] = [];
+  RenewedClaim.renew(Date.now() + 2 * day, (directory) => {
+    renewed.push(directory);
+  });
+  assert.ok(renewed.includes(path.join(parent, kept.live)));
+  assert.ok(!renewed.includes(path.join(parent, kept.remote)));
 
   place(dead);
   fs.rmdirSync(OwnedTempDirectory.create("ttsc-spawn-", parent));
