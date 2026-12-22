@@ -4,25 +4,26 @@ import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies a watch type check under `explainFiles` asks for no file list and
- * keeps the compiler's explanation whole.
+ * Verifies a watch type check asks the compiler for the Program's files only
+ * where it prints them as a list, and reads each answer for what it is.
  *
  * The compiler prints the `--explainFiles` explanation in place of the
  * `--listFiles` list. The watch read that explanation as a list: only its
  * absolute lines became members, and those lines left the displayed output.
  *
- * 1. Check a project whose config sets `explainFiles` with a compiler that prints
- *    an explanation holding an absolute line: require no `--listFiles`
- *    argument, no reported membership and the explanation displayed whole.
- * 2. Check the project without `explainFiles`: require the list requested,
- *    reported and hidden from the output.
+ * 1. Check projects that explain, list, build incrementally or do none of it:
+ *    require the exact command, the membership and the displayed text.
+ * 2. Answer an ordinary check with diagnostics, with an empty list, with a signal
+ *    and with a failed start: a diagnostic stays displayed and is no member, and
+ *    a killed compiler reports no membership.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runWatchTypeCheck against a recording script compiler; its received arguments and the returned result are the observed behavior.
- * @evidence contracts/testing.md#independent-expectations The script's literal output and the config's option decide the expected arguments, membership and displayed text.
- * @evidence contracts/testing.md#distinguishing-cases The same compiler with and without `explainFiles` separates a requested and parsed list from an explanation left whole; an absolute explanation line would otherwise become a member and vanish from the output.
- * @evidence contracts/testing.md#execution-ownership One source unit runs a temporary script compiler through Node in its own temporary project; no native compiler starts.
+ * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runWatchTypeCheck; the launch owner answers the compiler's command and records it.
+ * @evidence contracts/testing.md#independent-expectations Each config option, printed text, argument list and membership is a literal of its row.
+ * @evidence contracts/testing.md#distinguishing-cases Explained, listed and plain projects separate a list from an explanation; a diagnostic with an absolute name separates a member from a report, and a signal separates a partial list from a complete one.
+ * @evidence contracts/testing.md#execution-ownership One source unit in one temporary project; the compiler is an empty file and nothing starts.
  */
 export function test_watch_type_check_reports_no_program_under_explain_files(): void {
   const root = fs.realpathSync.native(
@@ -31,63 +32,103 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
   const source = path.join(root, "src", "main.ts");
   fs.mkdirSync(path.dirname(source));
   fs.writeFileSync(source, "export const main = 1;\n");
-  const log = path.join(root, "args.log");
-  const compiler = path.join(root, "fake-tsc.mjs");
-  fs.writeFileSync(
-    compiler,
-    [
-      'import fs from "node:fs";',
-      "const args = process.argv.slice(2);",
-      `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");`,
-      `const source = ${JSON.stringify(source)};`,
-      'if (args.includes("--listFiles")) console.log(source);',
-      "else console.log(source + \"\\n  Matched by include pattern 'src'\");",
-      "",
-    ].join("\n"),
-  );
-  const check = (explainFiles: boolean) => {
+  const compiler = path.join(root, "tsc");
+  fs.writeFileSync(compiler, "");
+  const tsconfig = path.join(root, "tsconfig.json");
+  const state = path.join(root, "state.tsbuildinfo");
+  const check = (
+    compilerOptions: object,
+    reply: answerCommands.IReply,
+    buildInfoFile?: string,
+  ) => {
     fs.writeFileSync(
-      path.join(root, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: {
-          noEmit: true,
-          ...(explainFiles ? { explainFiles } : {}),
-        },
-        include: ["src"],
-      }),
+      tsconfig,
+      JSON.stringify({ compilerOptions, include: ["src"] }),
     );
-    fs.rmSync(log, { force: true });
-    const execution = BuildExecution.resolveExecutionContext({
+    const options = {
       binary: compiler,
       cwd: root,
-      plugins: false,
-    });
-    const result = BuildExecution.runWatchTypeCheck(
-      execution,
-      { binary: compiler, cwd: root, plugins: false },
-      undefined,
+      env: { CALLER: "kept" },
+      plugins: false as const,
+      structuredDiagnostics: true,
+    };
+    const execution = BuildExecution.resolveExecutionContext(options);
+    const commands: answerCommands.ICommand[] = [];
+    const result = answerCommands(
+      (command) => {
+        commands.push(command);
+        return reply;
+      },
+      () => BuildExecution.runWatchTypeCheck(execution, options, buildInfoFile),
     );
-    const runs = fs
-      .readFileSync(log, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as string[]);
-    return { result, runs };
+    assert.equal(commands.length, 1, "one compiler run answers the cycle");
+    assert.equal(commands[0]!.binary, compiler);
+    assert.equal(commands[0]!.cwd, root);
+    assert.equal(commands[0]!.env.CALLER, "kept");
+    return { args: commands[0]!.args, result };
   };
+  const base = ["-p", tsconfig, "--pretty", "false", "--noEmit"];
+  const list = ["--listFiles", "true"];
+  const incremental = ["--incremental", "true", "--tsBuildInfoFile", state];
 
-  // 1. The explanation stands in place of the list.
-  const explained = check(true);
-  assert.equal(explained.runs.length, 1);
-  assert.equal(explained.runs[0]!.includes("--listFiles"), false);
-  assert.equal(explained.result.programFiles, undefined);
-  assert.equal(
-    explained.result.stdout.replace(/\r\n/g, "\n"),
-    `${source}\n  Matched by include pattern 'src'\n`,
+  // 1. What is asked for, and what the answer becomes.
+  const explanation = `${source}\n  Matched by include pattern 'src'\n`;
+  for (const [name, compilerOptions, stdout, args, files, displayed] of [
+    ["plain", {}, `${source}\n`, [...base, ...list], [source], ""],
+    [
+      "listed by the user",
+      { listFiles: true },
+      `${source}\n`,
+      [...base, ...list],
+      [source],
+      `${source}\n`,
+    ],
+    [
+      "explained",
+      { explainFiles: true },
+      explanation,
+      base,
+      undefined,
+      explanation,
+    ],
+    [
+      "explained and listed",
+      { explainFiles: true, listFiles: true },
+      explanation,
+      base,
+      undefined,
+      explanation,
+    ],
+  ] as const) {
+    const plain = check(compilerOptions, { stdout });
+    assert.deepEqual(plain.args, args, name);
+    assert.equal(plain.result.status, 0, name);
+    assert.deepEqual(plain.result.programFiles, files, name);
+    assert.equal(plain.result.stdout, displayed, name);
+    const kept = check(compilerOptions, { stdout }, state);
+    assert.deepEqual(kept.args, [...args, ...incremental], name);
+  }
+  // The user's own incremental state is not replaced.
+  assert.deepEqual(check({ incremental: true }, {}, state).args, [
+    ...base,
+    ...list,
+  ]);
+
+  // 2. Every other end.
+  const error = `${source}(1,14): error TS2322: Wrong.\n`;
+  const wrong = check({}, { status: 2, stdout: `${error}${source}\r\n` });
+  assert.equal(wrong.result.status, 2);
+  assert.deepEqual(wrong.result.programFiles, [source]);
+  assert.equal(wrong.result.stdout + wrong.result.stderr, error);
+  assert.deepEqual(
+    wrong.result.diagnostics.map(({ code, file }) => [code, file]),
+    [[2322, source]],
   );
-
-  // 2. Without it, the list is requested, reported and hidden.
-  const listed = check(false);
-  assert.equal(listed.runs[0]!.includes("--listFiles"), true);
-  assert.deepEqual(listed.result.programFiles, [source]);
-  assert.equal(listed.result.stdout.trim(), "");
+  assert.equal(check({}, {}).result.programFiles, undefined);
+  const killed = check({}, { signal: "SIGKILL", stdout: `${source}\n` });
+  assert.equal(killed.result.status, 1);
+  assert.equal(killed.result.programFiles, undefined);
+  assert.throws(() => check({}, { error: new Error("spawnSync tsc ENOENT") }), {
+    message: `ttsc: failed to spawn ${compiler}: spawnSync tsc ENOENT`,
+  });
 }

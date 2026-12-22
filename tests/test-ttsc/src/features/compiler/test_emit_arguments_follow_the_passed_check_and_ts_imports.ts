@@ -45,11 +45,11 @@ export function test_emit_arguments_follow_the_passed_check_and_ts_imports(): vo
       "plain.json": '{"files":["main.ts"]}',
     }),
   );
-  const resolve = (tsconfig: string) =>
+  const resolve = (tsconfig: string, emit = true) =>
     BuildExecution.resolveExecutionContext({
       binary: process.execPath,
       cwd: root,
-      emit: true,
+      emit,
       plugins: false,
       tsconfig,
     });
@@ -128,7 +128,9 @@ export function test_emit_arguments_follow_the_passed_check_and_ts_imports(): vo
     native(rewriting, { emit: true, passthrough: [rewrite, "false"] }),
     rewrite,
   );
-  assert.ok(!native(rewriting, { emit: false }).includes(rewrite));
+  assert.ok(
+    !native(resolve("tsconfig.json", false), { emit: false }).includes(rewrite),
+  );
 
   // 3. The runtime's own arguments.
   assert.ok(runtimeCompilerArgs(rewriting.project).includes(rewrite));
