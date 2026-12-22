@@ -19,7 +19,7 @@ import (
 // without proof is watched for another text than was compiled, and an output
 // listed though it was not written hides a stale one.
 //
-//  1. Record the outputs of a project in which two sources share one output, two
+//  1. Record the outputs of a project in which two sources share one output, some
 //     sources have no valid observation, one write fails and one is skipped.
 //  2. Require every written output with its sorted owners, and none where an
 //     owner is unproven, unknown or unobserved.
@@ -37,8 +37,8 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
   }
   root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"jsx":"react","rootDir":"src","outDir":"dist","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/one.ts","src/shared.tsx","src/shared.ts","src/changed.ts","src/lost.ts","src/failed.ts","src/skipped.ts"]}`)
-  for _, name := range []string{"one.ts", "shared.tsx", "shared.ts", "changed.ts", "lost.ts", "failed.ts", "skipped.ts"} {
+  write("tsconfig.json", `{"compilerOptions":{"strict":true,"jsx":"react","rootDir":"src","outDir":"dist","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/one.ts","src/shared.tsx","src/shared.ts","src/changed.ts","src/lost.ts","src/half.ts","src/half.tsx","src/failed.ts","src/skipped.ts"]}`)
+  for _, name := range []string{"one.ts", "shared.tsx", "shared.ts", "changed.ts", "lost.ts", "half.ts", "half.tsx", "failed.ts", "skipped.ts"} {
     write("src/"+name, "export {};\n")
   }
   program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: residentDisk(root), LinkedPlugins: &[]PluginEntry{}})
@@ -49,6 +49,7 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
   observer := program.inputObserver
   observer.mergeObservation(observer.observationKey(root+"/src/changed.ts"), observedInput{proof: TransformInputObservation{FileExists: boolPointer(false)}})
   delete(observer.observations, observer.observationKey(root+"/src/lost.ts"))
+  delete(observer.observations, observer.observationKey(root+"/src/half.tsx"))
 
   native := func(name string) string { return filepath.FromSlash(root + "/" + name) }
   refused := errors.New("refused")
@@ -63,7 +64,7 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
     if err != nil {
       t.Fatal(err)
     }
-    for _, name := range []string{"one.js", "one.d.ts", "one.js.map", "shared.js", "changed.js", "lost.js", "failed.js", "skipped.js", "stranger.js"} {
+    for _, name := range []string{"one.js", "one.d.ts", "one.js.map", "shared.js", "changed.js", "lost.js", "half.js", "failed.js", "skipped.js", "stranger.js"} {
       data := &shimcompiler.WriteFileData{SkippedDtsWrite: name == "skipped.js"}
       if err := recorded(shimtspath.RootedFilePathFromAbsolute(root+"/dist/"+name), "", data); (err != nil) != (name == "failed.js") {
         t.Errorf("writing %s answered %v", name, err)
@@ -76,6 +77,7 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
     native("dist/shared.js"):   {native("src/shared.ts"), native("src/shared.tsx")},
     native("dist/changed.js"):  {},
     native("dist/lost.js"):     {},
+    native("dist/half.js"):     {},
     native("dist/stranger.js"): {},
   }
   got := record()
