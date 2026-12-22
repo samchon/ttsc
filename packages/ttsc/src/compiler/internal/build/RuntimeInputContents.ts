@@ -107,23 +107,26 @@ export namespace RuntimeInputContents {
      * {@link UnsettledInput} as a file's witness does.
      *
      * - A link must have last moved before the reference (samchon/ttsc#2807).
-     * - A folder whose change time alone reached the reference was renamed into
-     *   place (samchon/ttsc#2818). Adding or removing an entry moves its
-     *   modification time too, and is accepted, since a program may write files
-     *   beside its sources. A renamed folder that also gained an entry is
-     *   therefore not told apart.
+     * - A folder must not have been renamed into place (samchon/ttsc#2818). A
+     *   rename moves the folder's change time and adds an entry to its parent.
+     *   Adding or removing an entry of the folder itself moves both of its
+     *   times and leaves the parent alone. That is accepted, since a program
+     *   may write files beside its sources. A folder is refused when its change
+     *   time moved alone, or when its parent's entries moved as well. The
+     *   second also refuses a folder and a parent that each gained an entry,
+     *   which costs that build its record and nothing else.
      *
      * Call it once, after the last batch: a path that has not moved by then did
      * not move during the compile or between two batches either. A component on
      * a device without a reference, such as macOS's sealed `/var`, is ordered
      * before the earliest reference of the session.
      *
-     * @evidence contracts/common.md#principled-implementation Pointing a link elsewhere replaces its entry and so its stamps, and a rename moves a folder's change time alone; every component of each spelling and of each link's target is ordered.
+     * @evidence contracts/common.md#principled-implementation Pointing a link elsewhere replaces its entry and so its stamps, and a rename moves a folder's change time and its parent's entries; every component of each spelling and of each link's target is ordered.
      * @evidence contracts/common.md#clear-and-simple-design One walk after the last read orders every component; no batch needs its own check.
-     * @evidence contracts/common.md#prohibited-implementation-shortcuts A component that moved is refused even when the bytes below it are unchanged, because what it held earlier is unknown; the one case left open is stated.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A component that moved is refused even when the bytes below it are unchanged, because what it held earlier is unknown, and an ambiguous folder is refused too.
      * @evidence contracts/common.md#meaningful-documentation The prose states what the other checks miss, each rule, its limit, the call order and the device exception.
      * @evidence contracts/portability.md#os-neutral-implementation Native lstat, readlink and realpath cover symbolic links and Windows junctions; stamps are compared per device.
-     * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct path component above the inputs, far fewer than the inputs themselves.
+     * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct path component above the inputs, far fewer than the inputs themselves, and one more for each folder whose entries moved.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check grants no reuse; the recorded witnesses do.
      * @evidence contracts/performance.md#bound-retention-and-release-resources The walked paths live for the call and the linked inputs for the session.
      */
@@ -351,7 +354,9 @@ export namespace RuntimeInputContents {
           if (
             isLink
               ? entry.mtimeNs >= minted || entry.ctimeNs >= minted
-              : entry.mtimeNs < minted && entry.ctimeNs >= minted
+              : entry.ctimeNs >= minted &&
+                (entry.mtimeNs < minted ||
+                  fs.statSync(parent, { bigint: true }).mtimeNs >= minted)
           )
             throw new UnsettledInput(
               `Path moved after the reference: ${location}`,
