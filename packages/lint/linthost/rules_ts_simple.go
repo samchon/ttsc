@@ -18,9 +18,8 @@ import (
 // noArrayForEach reports `arr.forEach(...)` calls and suggests
 // `for ... of` instead. The for-of form supports early termination
 // (`break`/`return`) and `await`, while `forEach` swallows both. The
-// rule does not confirm that the receiver is actually an array — the
-// syntactic shape is the signal, matching the upstream rule's behavior.
-// https://typescript-eslint.io/rules/no-array-for-each/
+// rule does not confirm that the receiver is actually an array: it reads the
+// call as `unicorn/no-array-for-each` does. typescript-eslint has no such rule.
 type noArrayForEach struct{}
 
 func (noArrayForEach) Name() string { return "typescript/no-array-for-each" }
@@ -28,15 +27,9 @@ func (noArrayForEach) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (noArrayForEach) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
+  if iteratesItsReceiver(node) {
+    ctx.Report(node, "Prefer `for ... of` over `Array.forEach()` — `forEach` does not support `await` or `break`.")
   }
-  _, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok || method != "forEach" {
-    return
-  }
-  ctx.Report(node, "Prefer `for ... of` over `Array.forEach()` — `forEach` does not support `await` or `break`.")
 }
 
 // noExtraneousClass reports class declarations that exist purely as a

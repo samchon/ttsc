@@ -23,18 +23,26 @@ func (unicornNoArrayForEach) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornNoArrayForEach) Check(ctx *Context, node *shimast.Node) {
+  if iteratesItsReceiver(node) {
+    ctx.Report(node, "Use `for…of` instead of `.forEach(…)`.")
+  }
+}
+
+// iteratesItsReceiver reports whether node calls `forEach` on the collection
+// itself, not on a library that takes the collection as an argument.
+func iteratesItsReceiver(node *shimast.Node) bool {
   receiver, method, ok := propertyAccessParts(node.Expression())
   if !ok || method != "forEach" {
-    return
+    return false
   }
   receiver = stripParens(receiver)
   if receiver.Kind == shimast.KindIdentifier || receiver.Kind == shimast.KindPropertyAccessExpression {
     switch strings.Join(callChain(receiver), ".") {
     case "Children", "Effect", "R", "React.Children", "pIteration":
-      return
+      return false
     }
   }
-  ctx.Report(node, "Use `for…of` instead of `.forEach(…)`.")
+  return true
 }
 
 func init() {

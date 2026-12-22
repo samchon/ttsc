@@ -222,7 +222,7 @@ export interface ITtscLintTypeScriptRules {
    * supports early termination (`break`/`return`) and `await`, while `forEach`
    * swallows both.
    *
-   * @reference https://typescript-eslint.io/rules/no-array-for-each
+   * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-for-each.md
    */
   "typescript/no-array-for-each"?: TtscLintRuleSetting;
 
