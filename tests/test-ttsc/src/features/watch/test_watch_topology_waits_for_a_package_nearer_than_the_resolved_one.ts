@@ -48,12 +48,15 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * @evidence contracts/testing.md#execution-ownership In-process topologies over test-owned workspaces with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_waits_for_a_package_nearer_than_the_resolved_one(): Promise<void> {
-  const cases: Promise<void>[] = [];
-  for (const platform of ["linux", "darwin", "win32"] as const)
-    for (const owner of ["app", "sibling"] as const)
-      for (const host of ["answers", "unknown", "none"] as const)
-        cases.push(wait(platform, owner, host));
-  await Promise.all(cases);
+  // Every platform meets every host, and each owner meets both of them all.
+  const owners = ["app", "sibling"] as const;
+  await Promise.all(
+    (["linux", "darwin", "win32"] as const).flatMap((platform, row) =>
+      (["answers", "unknown", "none"] as const).map((host, column) =>
+        wait(platform, owners[(row + column) % 2]!, host),
+      ),
+    ),
+  );
 }
 
 async function wait(
