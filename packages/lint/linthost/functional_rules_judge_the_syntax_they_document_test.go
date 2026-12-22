@@ -3,6 +3,8 @@ package linthost
 import (
   "reflect"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // TestFunctionalRulesJudgeTheSyntaxTheyDocument verifies that every functional
@@ -67,6 +69,7 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
 
     {"immutable-data", "", "[3, 1].sort(); [...a].reverse(); a.slice().sort().reverse(); new Map().set(1, 2).set(3, 4); Array.from(a).push(1); Object.keys(a).sort();", nil},
     {"immutable-data", "", "a.filter(b).sort(); 'a'.split('').reverse(); (a.concat(b) as A).sort(); a.union(b).add(1);", nil},
+    {"immutable-data", "", "Array.of(a).push(1); Object.entries(a).sort(); a.map(b).fill(1).sort(); a.splice(1).sort();", []string{"a.splice"}},
     {"immutable-data", "", "a.sort().reverse(); a.get(b).set(1, 2); f().push(1);", []string{"a.sort().reverse", "a.sort", "a.get(b).set", "f().push"}},
     {"immutable-data", "", "function f(Array) { Array.from(a).push(1); }", []string{"Array.from(a).push"}},
     {"immutable-data", "", "Object.assign({}, a); Object.assign(a); Object.freeze(a, b); Object.assign(f(), a);", nil},
@@ -105,5 +108,15 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
     if !reflect.DeepEqual(got, row.want) {
       t.Errorf("%s %s on %q reports %q, want %q", row.rule, row.options, row.source, got, row.want)
     }
+  }
+
+  // A field of a JavaScript file has no place for the modifier.
+  engine, err := newRuleSnapshotEngine("functional/prefer-readonly-type", nil)
+  if err != nil {
+    t.Fatal(err)
+  }
+  script := parseSourceText(t, "/virtual/main.js", "class A { a = 1; }")
+  if findings := engine.Run([]*shimast.SourceFile{script}, nil); len(findings) != 0 {
+    t.Errorf("prefer-readonly-type reports %q in a JavaScript file", findings[0].Message)
   }
 }
