@@ -9,7 +9,20 @@ import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
 const root = fileURLToPath(new URL("../", import.meta.url));
+// Go builds in the order of this list and starts no package's tests before every
+// package listed earlier is built. The rule engine has the longest tests, and
+// the playground compiles that engine a second time, so both compile first and
+// all other tests run beside the engine's. Listed last, the playground compiled
+// alone for a minute after the last test. The two drivers follow by length. A
+// pattern below adds no package twice, and a missing folder fails the command.
+const longest = [
+  "./packages/lint/linthost",
+  "./website/compiler/cmd/playground",
+  "./packages/ttsc/test/driver",
+  "./packages/ttsc/driver",
+];
 const firstParty = [
+  ...longest,
   ...["banner", "evidence", "lint", "paths", "strip", "ttsc", "wasm"].map(
     (name) => `./packages/${name}/...`,
   ),
