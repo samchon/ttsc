@@ -29,6 +29,9 @@ func (maxStatements) Visits() []shimast.Kind {
     shimast.KindFunctionExpression,
     shimast.KindArrowFunction,
     shimast.KindMethodDeclaration,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindConstructor,
   }
 }
 func (maxStatements) Check(ctx *Context, node *shimast.Node) {

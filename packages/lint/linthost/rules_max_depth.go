@@ -27,6 +27,9 @@ func (maxDepth) Visits() []shimast.Kind {
     shimast.KindFunctionExpression,
     shimast.KindArrowFunction,
     shimast.KindMethodDeclaration,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindConstructor,
   }
 }
 func (maxDepth) Check(ctx *Context, node *shimast.Node) {
@@ -43,9 +46,10 @@ func (maxDepth) Check(ctx *Context, node *shimast.Node) {
 // walkMaxDepthBody descends through `root` counting nested block-bearing
 // statements without crossing nested function-like scopes. Each nested
 // function is left for its own visit. The depth counter increments on
-// statements whose bodies introduce a new block: `if`, `else`, `for`,
-// `for-in`, `for-of`, `while`, `do-while`, `switch`, and `try` (plus
-// each `catch` clause). When the depth exceeds the configured limit, a
+// statements whose bodies introduce a new block: `if`, `for`, `for-in`,
+// `for-of`, `while`, `do-while`, `switch`, and `try`. An `if` directly
+// under another one, such as `else if`, stays on its level, and so does
+// a `catch` clause. When the depth exceeds the configured limit, a
 // single finding is reported at the offending statement and the
 // recursive walk continues so independent over-limit branches each get
 // their own diagnostic.
@@ -65,8 +69,10 @@ func walkMaxDepthBody(node *shimast.Node, fn *shimast.Node, depth int, ctx *Cont
     shimast.KindDoStatement,
     shimast.KindSwitchStatement,
     shimast.KindTryStatement,
-    shimast.KindCatchClause,
     shimast.KindWithStatement:
+    if node.Kind == shimast.KindIfStatement && node.Parent.Kind == shimast.KindIfStatement {
+      break
+    }
     depth++
     if depth > maxDepthLimit {
       ctx.Report(node, fmt.Sprintf("Blocks are nested too deeply (%d). Maximum allowed is %d.", depth, maxDepthLimit))

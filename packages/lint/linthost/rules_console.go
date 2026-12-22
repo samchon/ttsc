@@ -14,21 +14,45 @@ func (noConsole) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil {
     return
   }
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
-  }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Expression) != "console" {
-    return
-  }
-  method := identifierText(access.Name())
-  if method == "" {
+  // A console the file imports or declares is another object.
+  member, ok := referenceMemberParts(stripParens(call.Expression))
+  if !ok || identifierText(stripParens(member.object)) != "console" ||
+    codeBindsName(node, "console") {
     return
   }
   ctx.Report(node, "Unexpected console statement.")
+}
+
+// codeBindsName reports whether a scope around node gives the global name
+// another value: a parameter, an import or a declaration with code. An ambient
+// `declare const console` describes the global itself and does not count.
+func codeBindsName(node *shimast.Node, name string) bool {
+  binds := func(statements []*shimast.Node) bool {
+    for _, statement := range statements {
+      if statement.ModifierFlags()&shimast.ModifierFlagsAmbient == 0 &&
+        statementsBindName([]*shimast.Node{statement}, name) {
+        return true
+      }
+    }
+    return false
+  }
+  for scope := node.Parent; scope != nil; scope = scope.Parent {
+    switch {
+    case scope.CanHaveStatements():
+      if binds(scope.Statements()) {
+        return true
+      }
+    case isFunctionLikeKind(scope):
+      for _, parameter := range scope.Parameters() {
+        for _, binding := range bindingIdentifierNodes(parameter.Name()) {
+          if identifierText(binding) == name {
+            return true
+          }
+        }
+      }
+    }
+  }
+  return false
 }
 
 func init() {

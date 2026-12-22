@@ -1,0 +1,158 @@
+package linthost
+
+import (
+  "reflect"
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestCoreRulesFollowPathsScopesAndSizes verifies the core rules that judge a
+// whole function or file: which statements a path reaches, which scope owns a
+// name, how large a function is, and whether the asked rewrite is possible.
+//
+// Each of these rules once had a reduced picture of its own. A `break` nobody
+// reaches, a namespace, an `else if` or a minus sign then changed the result.
+//
+//  1. Run each rule on the forms it must report and on their nearest twins.
+//  2. Require the exact text of every finding, in order.
+//  3. For the limits, build the last accepted and the first reported size.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings.
+// @evidence contracts/testing.md#independent-expectations ECMAScript control flow, scoping and the default limits ESLint documents decide each authored row.
+// @evidence contracts/testing.md#distinguishing-cases Every silent form stands beside the nearest form that must be reported, and every limit is met once and exceeded once.
+// @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program.
+func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
+  type row struct {
+    rule, source string
+    want         []string
+  }
+  rows := []row{
+    // Paths.
+    {"consistent-return", "function f(k) { switch (k) { case 1: return 1; break; default: return 2; } }", nil},
+    {"consistent-return", "function f() { outer: for (;;) { for (;;) { if (a) return 1; continue outer; } } }", nil},
+    {"consistent-return", "function f() { do { return 1; } while (a); }", nil},
+    {"consistent-return", "function f() { while (1) { if (a) return 1; } }", nil},
+    {"consistent-return", "function f() { a: { if (b) break a; return 1; } return 2; }", nil},
+    {"consistent-return", "function f() { try { return 1; } catch { a(); } }", nil},
+    {"consistent-return", "function f() { a: { if (b) break a; return 1; } }", []string{"function f() { a: { if (b) break a; return 1; } }"}},
+    {"consistent-return", "function f() { outer: for (;;) { for (;;) { if (a) return 1; break outer; } } }", []string{"function f() { outer: for (;;) { for (;;) { if (a) return 1; break outer; } } }"}},
+    {"consistent-return", "function f() { try { return b(); } catch { a(); } }", []string{"function f() { try { return b(); } catch { a(); } }"}},
+
+    {"getter-return", "class A { get b() { outer: for (const a of c) { for (;;) { continue outer; } } return 1; } }", nil},
+    {"getter-return", "class A { get b() { a: { if (c) break a; return 1; } return 2; } }", nil},
+    {"getter-return", "class A { get b() { a: do { if (c) continue a; return 1; } while (true); } }", nil},
+    {"getter-return", "class A { get b() { a: for (;;) { d: for (;;) { if (c) return 1; continue a; } } } }", nil},
+    {"getter-return", "class A { get b() { a: { if (c) break a; return 1; } } }", []string{"get b() { a: { if (c) break a; return 1; } }"}},
+    {"getter-return", "class A { get b() { a: do { if (c) continue a; return 1; } while (d); } }", []string{"get b() { a: do { if (c) continue a; return 1; } while (d); }"}},
+
+    {"no-unreachable", "switch (a) { case 1: f(); break; g(); default: break; h(); }", []string{"g();", "h();"}},
+    {"no-unreachable", "function f() { if (a) { return 1; } else { return 2; } g(); }", []string{"g();"}},
+    {"no-unreachable", "for (;;) {} f();", []string{"f();"}},
+    {"no-unreachable", "do { throw a; } while (b); f();", []string{"f();"}},
+    {"no-unreachable", "function f() { try { a(); } finally { return; } g(); }", []string{"g();"}},
+    {"no-unreachable", "function f() { switch (a) { case 1: return; default: throw b; } g(); }", []string{"g();"}},
+    {"no-unreachable", "a: { break a; f(); } g();", []string{"f();"}},
+    {"no-unreachable", "function f() { return; { return; g(); } h(); }", []string{"{ return; g(); } h();"}},
+    {"no-unreachable", "function f() { return; a(() => { return; g(); }); }", []string{"a(() => { return; g(); });", "g();"}},
+    {"no-unreachable", "while (true) { if (a) break; } f(); do { if (b) continue; } while (c); g();", nil},
+    {"no-unreachable", "function f() { if (a) { return; } g(); if (b) return; else h(); i(); }", nil},
+    {"no-unreachable", "function f() { try { return b(); } catch {} h(); }", nil},
+    {"no-unreachable", "function f() { switch (a) { case 1: return; case 2: throw b; } g(); }", nil},
+
+    // Scopes.
+    {"no-shadow", "function f() { if (a) { var x = 1; } else { var x = 2; } }", nil},
+    {"no-shadow", "namespace A { const x = 1; } function f() { const x = 2; }", nil},
+    {"no-shadow", "switch (a) { case 1: const x = 1; } function f() { const x = 2; }", nil},
+    {"no-shadow", "for (let i = 0; ; ) {} for (let i of a) {} class A { static { var b; } static { var b; } }", nil},
+    {"no-shadow", "const a = function a() {}; const b = class b {};", nil},
+    {"no-shadow", "function f() { const a = 1; } const a = 2;", nil},
+    {"no-shadow", "const a = 1; function f(a: string): void; function f(b: any) {} type T = (a: string) => void; declare module 'm' { const a: 1; }", nil},
+    {"no-shadow", "import type { a } from 'm'; import { type b } from 'm'; function f(a, b) {}", nil},
+    {"no-shadow", "const { a, b: [c] } = d; function f(a, { c }) {}", []string{"a", "c"}},
+    {"no-shadow", "import d, { a as b } from 'm'; import * as n from 'm'; () => { let d, b, n, a; };", []string{"d", "b", "n"}},
+    {"no-shadow", "enum E {} function f() { let E; }", []string{"E"}},
+    {"no-shadow", "for (let i = 0; ; ) { for (let i of a) {} }", []string{"i"}},
+    {"no-shadow", "try {} catch (e) { f((e) => 1); }", []string{"e"}},
+    {"no-shadow", "function f() { let g; } function g() {}", []string{"g"}},
+    {"no-shadow", "const a = 1; { function a() {} }", []string{"a"}},
+    {"no-shadow", "f(function g() { let g; });", []string{"g"}},
+    {"no-shadow", "function f(x) { return (x) => x; }", []string{"x"}},
+    {"no-shadow", "let a: number = 1; () => { let a: string = 'b'; };", []string{"a"}},
+
+    {"no-redeclare", "namespace A { export var x = 1; } namespace B { export var x = 2; }", nil},
+    {"no-redeclare", "class A { static { var b; } static { var b; } }", nil},
+    {"no-redeclare", "class A { static { var b; { var b; } } }", []string{"var b;"}},
+    {"no-redeclare", "namespace A { var x; { var x; } }", []string{"var x;"}},
+
+    // Rewrites that the code can take.
+    {"no-magic-numbers", "const a = -5, b = +5, c = 5 as const, d = (-5); enum E { A = -5 } parseInt(a, 10); Number.parseInt(a, 16); a[2]; f(-1);", nil},
+    {"no-magic-numbers", "let a = -5; f(5); parseInt(10, b); g(a, 10); const b = 5 * c;", []string{"-5", "5", "10", "10", "5"}},
+    {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 }", nil},
+    {"typescript/no-magic-numbers", "let a = -5; f(5);", []string{"-5", "5"}},
+    {"prefer-destructuring", "const a = b?.a; const c = b?.d.c; const e = f?.[0]; { using a = b.a; }", nil},
+    {"prefer-destructuring", "const a = b.a; const c = b[0];", []string{"a = b.a", "c = b[0]"}},
+    {"prefer-arrow-callback", "f(function () { return () => this.a; }); f(function () { () => arguments; }); f(function () { new.target; }); f(function (a = this) {}); f(function (this: A) {});", nil},
+    {"prefer-arrow-callback", "f(function g() { return function () { g(); }; });", nil},
+    {"prefer-arrow-callback", "f(function () { return function () { this; arguments; new.target; }; }); f(function g() { a.g; a.arguments; }); f(function () { import.meta; });", []string{"function () { return function () { this; arguments; new.target; }; }", "function g() { a.g; a.arguments; }", "function () { import.meta; }"}},
+    {"no-useless-assignment", "function f() { let x; x = 1; x = g(); function g() { return x; } }", nil},
+    {"no-useless-assignment", "function f() { let x; try { x = 1; x = g(); } catch { return x; } }", nil},
+    {"no-useless-assignment", "let x; function f() { x = 1; x = g(); } { x = 1; x = g(); }", nil},
+    {"no-useless-assignment", "function f() { let x; x = 1; x = g(); return x; } async function h(y) { y = 1; y = await a; } function i() { z = 1; z = 2; }", []string{"x = 1;", "y = 1;", "z = 1;"}},
+    {"no-new-symbol", "import { Symbol } from 'm'; new Symbol();", nil},
+    {"no-new-symbol", "function f(Symbol) { new Symbol(); }", nil},
+    {"no-new-symbol", "declare const Symbol: any; new Symbol(); new (Symbol)('a');", []string{"new Symbol()", "new (Symbol)('a')"}},
+    {"no-console", "import console from 'm'; console.log(a);", nil},
+    {"no-console", "console; f(console.log); a.console.log(b);", nil},
+    {"no-console", "declare const console: any; console['log'](a); console?.log(a); (console).log(a);", []string{"console['log'](a)", "console?.log(a)", "(console).log(a)"}},
+
+    // Sizes.
+    {"max-depth", "function f() { if (a) {} else if (b) {} else if (c) {} else if (d) {} else if (e) {} else if (g) {} }", nil},
+    {"max-depth", "function f() { if (a) { try {} catch { if (b) { if (c) {} } } } }", nil},
+    {"max-depth", "function f() { if (a) { try {} catch { if (b) { if (c) { if (d) {} } } } } }", []string{"if (d) {}"}},
+  }
+
+  repeat := strings.Repeat
+  for _, construct := range []string{
+    "for (;;) {}", "for (a of b) {}", "for (a in b) {}", "while (a) {}", "do {} while (a);",
+    "a ??= b;", "a &&= b;", "a ||= b;", "a ?? b;", "a && b;", "a || b;",
+    "a?.b;", "a?.[b];", "a?.();", "[a = 1] = b;", "({ a = 1 } = b);", "var { a = 1 } = b;",
+    "if (a) {}", "a ? b : c;", "try {} catch {}", "switch (a) { case 1: default: }",
+  } {
+    long := "function f() { " + repeat(construct, 20) + " }"
+    rows = append(rows,
+      row{"complexity", "function f() { " + repeat(construct, 19) + " }", nil},
+      row{"complexity", long, []string{long}})
+  }
+  parameters := "function f(" + repeat("a = 1, ", 20) + ") {}"
+  arrow := "() => a" + repeat(" && a", 20)
+  deep := repeat("if (a) { ", 4) + "if (b) {}" + repeat(" }", 4)
+  lines, statements := repeat("\n", 50), repeat("a;", 11)
+  rows = append(rows,
+    row{"complexity", parameters, []string{parameters}},
+    row{"complexity", "const f = " + arrow + ";", []string{arrow}},
+    row{"complexity", "function f() { " + repeat("() => a && b;", 20) + " class A { static { " + repeat("a && b;", 20) + " } c = a && b; } }", nil},
+    row{"max-depth", "class A { constructor() { " + deep + " } get b() { " + deep + " } set b(c) { " + deep + " } }", []string{"if (b) {}", "if (b) {}", "if (b) {}"}},
+    row{"max-lines-per-function", "class A { constructor() {" + lines + "} get b() {" + lines + "} set b(c) {" + lines + "} }",
+      []string{"constructor() {" + lines + "}", "get b() {" + lines + "}", "set b(c) {" + lines + "}"}},
+    row{"max-lines-per-function", "class A { constructor() {" + lines[1:] + "} } (function () {" + lines + "})(); (() => {" + lines + "})();", nil},
+    row{"max-lines-per-function", "f(() => {" + lines + "});", []string{"() => {" + lines + "}"}},
+    row{"max-statements", "class A { constructor() {" + statements + "} get b() {" + statements + "} set b(c) {" + statements + "} }",
+      []string{"constructor() {" + statements + "}", "get b() {" + statements + "}", "set b(c) {" + statements + "}"}},
+    row{"max-statements", "class A { constructor() {" + statements[2:] + "} }", nil})
+
+  for _, row := range rows {
+    engine, err := newRuleSnapshotEngine(row.rule, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    var got []string
+    for _, finding := range engine.Run([]*shimast.SourceFile{parseTS(t, row.source)}, nil) {
+      got = append(got, row.source[finding.Pos:finding.End])
+    }
+    if !reflect.DeepEqual(got, row.want) {
+      t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+}

@@ -412,7 +412,7 @@ func (getterReturn) Check(ctx *Context, node *shimast.Node) {
   if accessor == nil || accessor.Body == nil {
     return
   }
-  if !statementCannotComplete(accessor.Body, true) {
+  if getterMayReturnUndefined(accessor.Body) {
     ctx.Report(node, "Getter must return a value.")
   }
 }
@@ -434,7 +434,7 @@ func (noNewSymbol) Check(ctx *Context, node *shimast.Node) {
   if ne == nil {
     return
   }
-  if identifierText(ne.Expression) == "Symbol" {
+  if identifierText(stripParens(ne.Expression)) == "Symbol" && !codeBindsName(node, "Symbol") {
     ctx.Report(node, "`Symbol` cannot be called with `new`.")
   }
 }

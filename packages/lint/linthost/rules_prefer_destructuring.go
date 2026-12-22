@@ -45,7 +45,10 @@ func (preferDestructuring) Check(ctx *Context, node *shimast.Node) {
     return
   }
   init := stripParens(decl.Initializer)
-  if init == nil {
+  // An optional chain may yield undefined, which a pattern refuses to read, and
+  // `using` accepts no pattern at all.
+  if init == nil || init.Flags&shimast.NodeFlagsOptionalChain != 0 ||
+    (node.Parent != nil && node.Parent.Flags&shimast.NodeFlagsUsing != 0) {
     return
   }
   switch init.Kind {

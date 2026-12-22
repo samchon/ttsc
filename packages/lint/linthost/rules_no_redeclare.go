@@ -16,9 +16,9 @@ import (
 // `name -> first node` map by walking only the immediate statement
 // list — nested blocks introduce their own scopes and are processed by
 // a separate visit. The exception is `var`: it hoists to the nearest
-// function-like container, so a function-scope visit also descends
-// past inner blocks to pull every nested `var` into the function
-// scope. Function overload signatures share the implementation's name
+// function-like container, namespace or class static block, so the visit
+// of such a scope also descends past inner blocks to pull in every nested
+// `var`. Function overload signatures share the implementation's name
 // by design and are skipped, mirroring ESLint's behavior.
 type noRedeclare struct{}
 
@@ -125,13 +125,15 @@ func scopeStatements(node *shimast.Node) []*shimast.Node {
 
 // isFunctionScopeContainer reports whether node is a scope into which
 // `var` declarations hoist: the source file, a module block, or a
-// block that forms the body of a function-like declaration.
+// block that forms the body of a function-like declaration or a class static
+// block.
 func isFunctionScopeContainer(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindSourceFile, shimast.KindModuleBlock:
     return true
   case shimast.KindBlock:
-    return node.Parent != nil && isFunctionLikeKind(node.Parent)
+    return node.Parent != nil && (isFunctionLikeKind(node.Parent) ||
+      node.Parent.Kind == shimast.KindClassStaticBlockDeclaration)
   }
   return false
 }
@@ -230,15 +232,16 @@ func parameterBindingNames(fn *shimast.Node) []string {
 }
 
 // collectHoistedVarsInto walks every descendant of node up to (but
-// not into) a nested function-like boundary, invoking yield for each
-// `var` binding it discovers. Both `var` statements and `for (var i …)`
+// not into) a nested function-like boundary, namespace or class static
+// block, invoking yield for each `var` binding it discovers. Both `var` statements and `for (var i …)`
 // declaration lists contribute; the former carries a VariableStatement
 // kind so the surrounding statement reports, the latter carries a bare
 // VariableDeclarationList so each individual VariableDeclaration node
 // reports. Plain identifier bindings only — destructuring patterns are
 // skipped to keep the rule reliable.
 func collectHoistedVarsInto(node *shimast.Node, yield func(string, *shimast.Node)) {
-  if node == nil || isFunctionLikeKind(node) {
+  if node == nil || isFunctionLikeKind(node) ||
+    node.Kind == shimast.KindModuleDeclaration || node.Kind == shimast.KindClassStaticBlockDeclaration {
     return
   }
   if node.Kind == shimast.KindVariableStatement {

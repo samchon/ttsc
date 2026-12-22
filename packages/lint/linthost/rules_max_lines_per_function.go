@@ -4,7 +4,8 @@
 // threshold (option-decoding is deferred). The line-span is measured
 // between the opening and closing braces of the function's block body,
 // inclusive, so the count reflects the real footprint a reader sees in
-// the source — including blank lines and comments.
+// the source — including blank lines and comments. A function called where
+// it stands is left out.
 // https://eslint.org/docs/latest/rules/max-lines-per-function
 package linthost
 
@@ -29,6 +30,9 @@ func (maxLinesPerFunction) Visits() []shimast.Kind {
     shimast.KindFunctionExpression,
     shimast.KindArrowFunction,
     shimast.KindMethodDeclaration,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindConstructor,
   }
 }
 func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
@@ -36,7 +40,7 @@ func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
     return
   }
   body := node.Body()
-  if body == nil || body.Kind != shimast.KindBlock {
+  if body == nil || body.Kind != shimast.KindBlock || isCalledWhereItStands(node) {
     return
   }
   startPos := shimscanner.SkipTrivia(ctx.File.Text(), body.Pos())
@@ -50,6 +54,18 @@ func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
   if lines > maxLinesPerFunctionLimit {
     ctx.Report(node, fmt.Sprintf("Function has too many lines (%d). Maximum allowed is %d.", lines, maxLinesPerFunctionLimit))
   }
+}
+
+// isCalledWhereItStands reports whether node is the callee of a call, as in
+// `(function () {})()`. Such a function wraps the code around it, so ESLint
+// leaves it out by default.
+func isCalledWhereItStands(node *shimast.Node) bool {
+  callee := node
+  for callee.Parent != nil && callee.Parent.Kind == shimast.KindParenthesizedExpression {
+    callee = callee.Parent
+  }
+  return callee.Parent != nil && callee.Parent.Kind == shimast.KindCallExpression &&
+    callee.Parent.AsCallExpression().Expression == callee
 }
 
 func init() {

@@ -69,10 +69,10 @@ func callArgumentsList(node *shimast.Node) *shimast.NodeList {
 
 // preferArrowCallbackEligible reports whether `fn` (a FunctionExpression)
 // can be converted to an arrow without changing observable behaviour.
-// The function must not be a generator, must not read `this` or
-// `arguments` outside any nested function-like, and must not reference
-// its own inner name (a self-recursion handle that an arrow cannot
-// reproduce).
+// The function must not be a generator and must not read its own `this`,
+// `arguments` or `new.target`, also not from a nested arrow function, which
+// shares them. No nested function may use its inner name either, a
+// self-recursion handle that an arrow cannot reproduce.
 func preferArrowCallbackEligible(fn *shimast.Node) bool {
   expr := fn.AsFunctionExpression()
   if expr == nil {
@@ -82,41 +82,34 @@ func preferArrowCallbackEligible(fn *shimast.Node) bool {
     return false
   }
   innerName := identifierText(expr.Name())
-  body := expr.Body
-  if body == nil {
-    return true
-  }
-  usesForbidden := false
-  walkFunctionBody(body, func(child *shimast.Node) {
-    if usesForbidden || child == nil {
-      return
-    }
-    switch child.Kind {
+  // uses walks one node. own is false inside a nested function that has its own
+  // `this`, `arguments` and `new.target`; the name stays in scope there.
+  var uses func(node *shimast.Node, own bool) bool
+  uses = func(node *shimast.Node, own bool) bool {
+    switch node.Kind {
     case shimast.KindThisKeyword:
-      usesForbidden = true
+      return own
+    case shimast.KindMetaProperty:
+      return own && node.AsMetaProperty().KeywordToken == shimast.KindNewKeyword
     case shimast.KindIdentifier:
-      text := identifierText(child)
-      if text == "arguments" {
-        // Skip `obj.arguments` — that's an unrelated member access.
-        if parent := child.Parent; parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
-          if access := parent.AsPropertyAccessExpression(); access != nil && access.Name() == child {
-            return
-          }
-        }
-        usesForbidden = true
-        return
+      if parent := node.Parent; parent.Kind == shimast.KindPropertyAccessExpression && parent.Name() == node {
+        return false // `a.arguments` is an unrelated member.
       }
-      if innerName != "" && text == innerName {
-        if parent := child.Parent; parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
-          if access := parent.AsPropertyAccessExpression(); access != nil && access.Name() == child {
-            return
-          }
-        }
-        usesForbidden = true
-      }
+      text := identifierText(node)
+      return own && text == "arguments" || innerName != "" && text == innerName
     }
-  })
-  return !usesForbidden
+    if isFunctionLikeKind(node) && node.Kind != shimast.KindArrowFunction {
+      own = false
+    }
+    return node.ForEachChild(func(child *shimast.Node) bool { return uses(child, own) })
+  }
+  for _, parameter := range fn.Parameters() {
+    // A declared `this` parameter has no counterpart in an arrow.
+    if identifierText(parameter.Name()) == "this" || uses(parameter, true) {
+      return false
+    }
+  }
+  return expr.Body == nil || !uses(expr.Body, true)
 }
 
 func init() {

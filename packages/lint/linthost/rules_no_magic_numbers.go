@@ -21,6 +21,8 @@
 //     binding's value, not a magic number — enums exist precisely to
 //     give numeric values names, so the value position is the point of
 //     the construct.
+//   - The radix of `parseInt(text, 16)` is ignored, because the `radix` rule
+//     demands it. In every position a sign belongs to its number.
 //
 // https://eslint.org/docs/latest/rules/no-magic-numbers
 package linthost
@@ -43,41 +45,18 @@ func (noMagicNumbers) Check(ctx *Context, node *shimast.Node) {
   if isIgnoredMagicLiteralText(text) {
     return
   }
-  parent := node.Parent
-  if parent == nil {
+  surface := signedNumber(node)
+  if numberHasName(surface) {
     return
   }
-  // `-N` is a PrefixUnaryExpression whose Operand is the literal. The
-  // `-1` ignore list lives on the unary expression's combined text;
-  // recognize the negated form here so the rule does not flag the `1`
-  // inside `-1`.
-  if parent.Kind == shimast.KindPrefixUnaryExpression {
-    pre := parent.AsPrefixUnaryExpression()
-    if pre != nil && pre.Operator == shimast.KindMinusToken && text == "1" {
-      return
-    }
+  if surface != node && surface.AsPrefixUnaryExpression().Operator == shimast.KindMinusToken {
+    text = "-" + text
   }
-  // Initializer of a `const x = N` declaration: the named binding the
-  // rule wants users to introduce.
-  if isConstVariableInitializer(parent, node) {
-    return
-  }
-  // Enum member value: `enum E { A = 0, B = 1 }` — the literal is
-  // the binding's value position, so leave it alone.
-  if parent.Kind == shimast.KindEnumMember {
-    return
-  }
-  // `arr[0]` / `tuple[3]`: numeric index position of an element access.
-  if isArrayIndexArgument(parent, node) {
-    return
-  }
-  ctx.Report(node, "No magic number: "+text+".")
+  ctx.Report(surface, "No magic number: "+text+".")
 }
 
 // isIgnoredMagicLiteralText reports whether the literal text falls into
-// the always-ignored set. `-1` is handled by the caller (the leading
-// minus lives on a PrefixUnaryExpression parent), so the table here only
-// needs the two zero / one shapes.
+// the always-ignored set. A sign changes neither, so `-1` needs no entry.
 func isIgnoredMagicLiteralText(text string) bool {
   switch text {
   case "0", "1":
@@ -86,20 +65,56 @@ func isIgnoredMagicLiteralText(text string) bool {
   return false
 }
 
-// isConstVariableInitializer reports whether `literal` sits in the
-// Initializer slot of a `const x = literal` VariableDeclaration. `let`
-// and `var` are deliberately excluded — a `let x = 60` binding can be
+// signedNumber returns the numeric literal together with its sign. TypeScript
+// reads `-5` as an operator over `5`, while a reader sees one number.
+func signedNumber(literal *shimast.Node) *shimast.Node {
+  if parent := literal.Parent; parent != nil && parent.Kind == shimast.KindPrefixUnaryExpression {
+    switch parent.AsPrefixUnaryExpression().Operator {
+    case shimast.KindMinusToken, shimast.KindPlusToken:
+      return parent
+    }
+  }
+  return literal
+}
+
+// numberHasName reports whether the place of a number says what it means: the
+// value of a `const` or an enum member, an array index, or the radix of
+// `parseInt`, which the radix rule demands.
+func numberHasName(number *shimast.Node) bool {
+  parent := number.Parent
+  if parent == nil {
+    return false
+  }
+  if parent.Kind == shimast.KindEnumMember || isArrayIndexArgument(parent, number) {
+    return true
+  }
+  if parent.Kind == shimast.KindCallExpression {
+    call := parent.AsCallExpression()
+    return call.Arguments != nil && len(call.Arguments.Nodes) > 1 && call.Arguments.Nodes[1] == number &&
+      globalFunctionName(call.Expression, "Number") == "parseInt"
+  }
+  return isConstVariableInitializer(number)
+}
+
+// isConstVariableInitializer reports whether `value` is what a `const x = value`
+// declaration binds, also behind parentheses and assertions such as `as const`.
+// `let` and `var` are deliberately excluded — a `let x = 60` binding can be
 // reassigned, so the number is still magic in the position it was
 // written.
-func isConstVariableInitializer(parent, literal *shimast.Node) bool {
-  if parent == nil || parent.Kind != shimast.KindVariableDeclaration {
+func isConstVariableInitializer(value *shimast.Node) bool {
+  for parent := value.Parent; parent != nil; value, parent = parent, parent.Parent {
+    switch parent.Kind {
+    case shimast.KindParenthesizedExpression,
+      shimast.KindAsExpression,
+      shimast.KindSatisfiesExpression,
+      shimast.KindTypeAssertionExpression:
+      continue
+    case shimast.KindVariableDeclaration:
+      return parent.AsVariableDeclaration().Initializer == value && shimast.IsConst(parent)
+    }
     return false
   }
-  decl := parent.AsVariableDeclaration()
-  if decl == nil || decl.Initializer != literal {
-    return false
-  }
-  return shimast.IsConst(parent)
+  return false
 }
 
 // isArrayIndexArgument reports whether `literal` sits in the
