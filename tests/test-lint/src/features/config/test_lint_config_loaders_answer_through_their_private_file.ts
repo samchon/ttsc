@@ -56,7 +56,10 @@ export async function test_lint_config_loaders_answer_through_their_private_file
       stderr: { write: (text: string) => void (stderr += text) },
     };
     await (vm.compileFunction(
-      program.replace(/evaluation\.exports\.runLintConfigLoader\(/, "return $&"),
+      program.replace(
+        /evaluation\.exports\.runLintConfigLoader\(/,
+        "return $&",
+      ),
       ["process", "require"],
       { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
     )(host, createRequire(import.meta.url)) as Promise<void>);
@@ -93,7 +96,10 @@ export async function test_lint_config_loaders_answer_through_their_private_file
   const bad = await plain("bad.cjs");
   assert.equal(bad.code, 1);
   assert.deepEqual(bad.result, { __ttscLoaderError: "authored reason" });
-  assert.match(bad.stderr, /^Error: authored reason\n[\s\S]*bad\.cjs[\s\S]*\n$/);
+  assert.match(
+    bad.stderr,
+    /^Error: authored reason\n[\s\S]*bad\.cjs[\s\S]*\n$/,
+  );
 
   const circular = await plain("circular.cjs");
   assert.equal(circular.code, 1);
@@ -129,8 +135,7 @@ export async function test_lint_config_loaders_answer_through_their_private_file
     ).default;
     const { entries, value } = JSON.parse(fs.readFileSync(output, "utf8"));
     assert.deepEqual(entries, [{ namespace: "demo", source: root }], name);
-    if (name === "good.cjs")
-      assert.deepEqual(value, good.result.value);
+    if (name === "good.cjs") assert.deepEqual(value, good.result.value);
     else assert.equal(value, undefined, "a value JSON cannot hold is left out");
   }
 }

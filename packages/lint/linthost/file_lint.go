@@ -98,13 +98,13 @@ func (f passFinding) before(other passFinding) bool {
 
 // filePass is one walk of one file.
 type filePass struct {
-  visit  int32
-  rule   *boundRule
+  visit int32
+  rule  *boundRule
   // binding holds the tables of the walk while it runs.
   binding *ruleBinding
-  found  []passFinding
-  scopes ruleScopes
-  failed bool
+  found   []passFinding
+  scopes  ruleScopes
+  failed  bool
   // grafted holds while the walk is inside a subtree the parser copied out of a
   // JSDoc comment, or at the assertion it made of one. See isJSDocGraft and
   // isJSDocCast.

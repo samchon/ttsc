@@ -89,12 +89,12 @@ func TestPnpmHelperSendsOneRequestAndClassifiesEveryAnswer(t *testing.T) {
     t.Errorf("the answer is indexed as %+v", membership)
   }
   for location, want := range map[string]string{
-    parent:                                 "entries:0",
-    filepath.Join(first, "package.json"):   "file",
-    filepath.Join(target, "package.yaml"):  "file",
-    filepath.Join(empty, "package.json"):   "missing",
-    filepath.Join(empty, "package.json5"):  "missing",
-    filepath.Join(empty, "package.yaml"):   "missing",
+    parent:                                "entries:0",
+    filepath.Join(first, "package.json"):  "file",
+    filepath.Join(target, "package.yaml"): "file",
+    filepath.Join(empty, "package.json"):  "missing",
+    filepath.Join(empty, "package.json5"): "missing",
+    filepath.Join(empty, "package.yaml"):  "missing",
   } {
     if got := membership.observations[location]; got != want {
       t.Errorf("%s is observed as %q, want %q", location, got, want)

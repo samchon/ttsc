@@ -766,11 +766,7 @@ function evaluateConfigPlugins(
   }
   const nestedDependencies: ConfigDependencyFingerprint[] = [];
   const entries = payload.entries.flatMap((entry): ConfigPluginEntry[] => {
-    if (
-      entry !== null &&
-      typeof entry === "object" &&
-      "configFile" in entry
-    ) {
+    if (entry !== null && typeof entry === "object" && "configFile" in entry) {
       if (
         typeof entry.configFile !== "string" ||
         !path.isAbsolute(entry.configFile) ||
@@ -868,8 +864,7 @@ function evaluateConfigPlugins(
           (previous.entries === undefined ||
             dependency.entries === undefined)) ||
         Object.entries(dependency.entries ?? {}).some(
-          ([name, digest]) =>
-            (previous.entries?.[name] ?? digest) !== digest,
+          ([name, digest]) => (previous.entries?.[name] ?? digest) !== digest,
         ))
     ) {
       throw new Error(

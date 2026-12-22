@@ -217,33 +217,98 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   const malformedBase = /returned a malformed base-config request/;
   for (const [name, value, reason] of [
     ["no entries", { dependencies: proof }, /omitted its plugin-entry array/],
-    ["entries of another shape", { dependencies: proof, entries: {} }, /omitted its plugin-entry array/],
+    [
+      "entries of another shape",
+      { dependencies: proof, entries: {} },
+      /omitted its plugin-entry array/,
+    ],
     ["a null entry", entry(null), /malformed plugin entry/],
-    ["an entry without a name", entry({ source: first }), /malformed plugin entry/],
+    [
+      "an entry without a name",
+      entry({ source: first }),
+      /malformed plugin entry/,
+    ],
     ["an uppercase namespace", plugins("Demo"), /namespace "Demo" must match/],
-    ["an entry without a source", entry({ namespace: "demo" }), /did not expose a "source" string/],
-    ["a relative source", entry({ namespace: "demo", source: "first" }), /"source" must be absolute; got "first"/],
-    ["a missing source", entry({ namespace: "demo", source: path.join(root, "gone") }), /must be an existing directory/],
-    ["a file as source", entry({ namespace: "demo", source: helper }), /must be an existing directory/],
-    ["one Go name twice", plugins("a-b", "a_b"), /"a-b", "a_b" all normalize to "a_b"/],
+    [
+      "an entry without a source",
+      entry({ namespace: "demo" }),
+      /did not expose a "source" string/,
+    ],
+    [
+      "a relative source",
+      entry({ namespace: "demo", source: "first" }),
+      /"source" must be absolute; got "first"/,
+    ],
+    [
+      "a missing source",
+      entry({ namespace: "demo", source: path.join(root, "gone") }),
+      /must be an existing directory/,
+    ],
+    [
+      "a file as source",
+      entry({ namespace: "demo", source: helper }),
+      /must be an existing directory/,
+    ],
+    [
+      "one Go name twice",
+      plugins("a-b", "a_b"),
+      /"a-b", "a_b" all normalize to "a_b"/,
+    ],
     ["a relative base", request([config, "base.ts"], "base.ts"), malformedBase],
     ["a base without a chain", request(undefined), malformedBase],
     ["a chain that does not grow", request([config]), malformedBase],
     ["a chain of another config", request([helper, base]), malformedBase],
     ["a chain that ends elsewhere", request([config, helper]), malformedBase],
-    ["a chain with a cycle", request([config, base, config, base]), malformedBase],
-    ["a chain beyond the limit", request([config, ...Array.from({ length: 31 }, (_, i) => path.join(root, `${i}`)), base]), malformedBase],
+    [
+      "a chain with a cycle",
+      request([config, base, config, base]),
+      malformedBase,
+    ],
+    [
+      "a chain beyond the limit",
+      request([
+        config,
+        ...Array.from({ length: 31 }, (_, i) => path.join(root, `${i}`)),
+        base,
+      ]),
+      malformedBase,
+    ],
     ["no proof", { entries: [] }, malformedProof],
     ["an empty proof", { dependencies: [], entries: [] }, malformedProof],
     ["a relative path", refused({ path: "lint.config.json" }), malformedProof],
-    ["a relative target", refused({ realpath: "lint.config.json" }), malformedProof],
+    [
+      "a relative target",
+      refused({ realpath: "lint.config.json" }),
+      malformedProof,
+    ],
     ["a short digest", refused({ digest: "abc" }), malformedProof],
     ["an unknown kind", refused({ kind: "socket" }), malformedProof],
     ["an unknown scope", refused({ scope: "all" }), malformedProof],
-    ["an unstated identity", refused({ identityStable: undefined }), malformedProof],
+    [
+      "an unstated identity",
+      refused({ identityStable: undefined }),
+      malformedProof,
+    ],
     ["names of a file", refused({ entries: {} }), malformedProof],
-    ["a path as a name", refused({ kind: "directory", entries: { "../up": LintConfigCase.sha256("") } }), malformedProof],
-    ["two digests of one file", { dependencies: [proof[0], { ...proof[0], digest: LintConfigCase.sha256("") }], entries: [] }, malformedProof],
+    [
+      "a path as a name",
+      refused({
+        kind: "directory",
+        entries: { "../up": LintConfigCase.sha256("") },
+      }),
+      malformedProof,
+    ],
+    [
+      "two digests of one file",
+      {
+        dependencies: [
+          proof[0],
+          { ...proof[0], digest: LintConfigCase.sha256("") },
+        ],
+        entries: [],
+      },
+      malformedProof,
+    ],
   ] as [string, unknown, RegExp][])
     assert.throws(
       () => load(() => value, false),

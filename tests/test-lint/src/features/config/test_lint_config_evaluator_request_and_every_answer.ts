@@ -15,8 +15,8 @@ type Request = {
 };
 
 /**
- * Verifies the contract between the descriptor factory and the ttsx process that
- * evaluates a lint config.
+ * Verifies the contract between the descriptor factory and the ttsx process
+ * that evaluates a lint config.
  *
  * The evaluation runs beside the user's project, whose `node_modules` its
  * private directory links. A request that names a path below that link writes
@@ -56,10 +56,7 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
   });
   const project = path.join(root, "project");
   const record = path.join(root, "record");
-  const launcher = path.join(
-    project,
-    "node_modules/ttsc/lib/launcher/ttsx.js",
-  );
+  const launcher = path.join(project, "node_modules/ttsc/lib/launcher/ttsx.js");
   const node = path.join(root, "node");
   const capable = JSON.stringify({
     bun: false,
@@ -219,18 +216,30 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     absent: { ...ended, error: new Error("ENOENT"), pid: 0, status: null },
     bun: {
       ...ended,
-      stdout: JSON.stringify({ bun: true, registerHooks: true, executable: node }),
+      stdout: JSON.stringify({
+        bun: true,
+        registerHooks: true,
+        executable: node,
+      }),
     },
     failed: { ...ended, status: 1, stdout: capable },
     garbled: { ...ended, stdout: "v22.0.0" },
     killed: { ...ended, signal: "SIGKILL", status: null, stdout: capable },
     old: {
       ...ended,
-      stdout: JSON.stringify({ bun: false, registerHooks: false, executable: node }),
+      stdout: JSON.stringify({
+        bun: false,
+        registerHooks: false,
+        executable: node,
+      }),
     },
     relative: {
       ...ended,
-      stdout: JSON.stringify({ bun: false, registerHooks: true, executable: "node" }),
+      stdout: JSON.stringify({
+        bun: false,
+        registerHooks: true,
+        executable: "node",
+      }),
     },
   };
   for (const [name, answer] of Object.entries(incapable)) {

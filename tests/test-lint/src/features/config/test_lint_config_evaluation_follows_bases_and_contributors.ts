@@ -136,7 +136,11 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
   for (const [name, text, value] of [
     ["default.mjs", `export default ${JSON.stringify(format)};`, format],
     ["named.mjs", `export const config = ${JSON.stringify(format)};`, format],
-    ["function.mjs", `export default async () => (${JSON.stringify(format)});`, format],
+    [
+      "function.mjs",
+      `export default async () => (${JSON.stringify(format)});`,
+      format,
+    ],
     ["interop.cjs", `exports.default = ${JSON.stringify(format)};`, format],
     [
       "merged.cjs",
@@ -145,7 +149,7 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
     ],
     [
       "unknown.cjs",
-      'module.exports = { files: [], ignores: [], unknown: 1, env: {} };',
+      "module.exports = { files: [], ignores: [], unknown: 1, env: {} };",
       { files: [], ignores: [] },
     ],
     ["array.cjs", "module.exports = [{ rules: {} }];", undefined],
@@ -159,19 +163,36 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
     assert.deepEqual(result.entries, [], name);
   }
 
-  const contributor = /contributor "demo" must resolve to an object with a non-empty source string/;
+  const contributor =
+    /contributor "demo" must resolve to an object with a non-empty source string/;
   for (const [name, text, reason] of [
-    ["cycle.json", '{"extends":"./cycle.json"}', /extends cycle detected: .*cycle\.json -> .*cycle\.json$/],
+    [
+      "cycle.json",
+      '{"extends":"./cycle.json"}',
+      /extends cycle detected: .*cycle\.json -> .*cycle\.json$/,
+    ],
     ["number.json", '{"extends":1}', /extends must be a non-empty string path/],
-    ["blank.json", '{"extends":" "}', /extends must be a non-empty string path/],
+    [
+      "blank.json",
+      '{"extends":" "}',
+      /extends must be a non-empty string path/,
+    ],
     ["missing.json", '{"extends":"./absent.json"}', /ENOENT/],
     ["malformed.json", '{"rules":', /JSON/],
-    ["thrown.cjs", 'throw new Error("authored reason");', /^Error: authored reason$/],
+    [
+      "thrown.cjs",
+      'throw new Error("authored reason");',
+      /^Error: authored reason$/,
+    ],
     ["plugin-number.json", '{"plugins":{"demo":42}}', contributor],
     ["plugin-object.json", '{"plugins":{"demo":{}}}', contributor],
     ["plugin-source.json", '{"plugins":{"demo":{"source":""}}}', contributor],
     ["plugin-module.json", '{"plugins":{"demo":"./empty.cjs"}}', contributor],
-    ["plugin-missing.json", '{"plugins":{"demo":"./absent.cjs"}}', /Cannot find module '\.\/absent\.cjs'/],
+    [
+      "plugin-missing.json",
+      '{"plugins":{"demo":"./absent.cjs"}}',
+      /Cannot find module '\.\/absent\.cjs'/,
+    ],
   ] as const) {
     const config = at("refusals", name);
     fs.mkdirSync(path.dirname(config), { recursive: true });

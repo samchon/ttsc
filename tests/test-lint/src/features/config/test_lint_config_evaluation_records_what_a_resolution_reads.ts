@@ -14,7 +14,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * (samchon/ttsc#1955, samchon/ttsc#2146). Node resolves a `#` import and a
  * package's own name through the importer's package scope, a legacy `main`
  * outside its package, conditional and wildcard `exports`, and a linked package
- * by its target. Windows PowerShell 5 starts a manifest with a byte order mark.
+ * by its target. Windows PowerShell 5 starts a manifest with a byte order
+ * mark.
  *
  * 1. Evaluate one authored tree per kind of resolution in this process.
  * 2. Supply the result to the factory, which keeps it while its records hold.

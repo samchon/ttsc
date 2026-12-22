@@ -302,8 +302,8 @@ type subcommandOpts struct {
   batch                 bool
   // packages lists the workspace packages; nil asks pnpm's helper once.
   packages *pnpmDiscovery
-  stdout                io.Writer
-  stderr                io.Writer
+  stdout   io.Writer
+  stderr   io.Writer
 }
 
 // parseSubcommandFlags parses the shared flag set used by the `check`,
