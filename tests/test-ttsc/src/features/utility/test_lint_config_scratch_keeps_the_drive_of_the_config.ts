@@ -14,7 +14,9 @@ import { AuthoredVolumes } from "../../internal/AuthoredVolumes";
  *    temp, and the project itself through a junction on the other drive.
  * 2. Allocate with each temp, record root and account, and require the one parent
  *    on the drive of the config's spelling, or an error that names that drive.
- * 3. Refuse the first place with each code of an unusable directory and require
+ * 3. Offer places above and inside the config, its project and the identity store,
+ *    and an installation that is a link. No marker excludes them.
+ * 4. Refuse the first place with each code of an unusable directory and require
  *    the next one, then with a broken disk and require its error.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the allocator over two authored drives and reads the parent of each directory it creates, and that nothing else was created.
@@ -29,6 +31,7 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
   const rows: {
     name: string;
     owner: string;
+    project?: string;
     temp: string;
     record?: string;
     environment?: NodeJS.ProcessEnv;
@@ -102,6 +105,49 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
       environment: { TEMP: "\\\\server\\share\\Temp" },
       parent: "\\\\server\\share\\Temp",
     },
+    // No marker decides below: only the config, its project and the store do.
+    {
+      name: "ambient temp above the config",
+      owner: project,
+      temp: "C:\\work\\temp-alias",
+      environment: { TEMP: "C:\\work" },
+      parent: /no writable temporary directory on C:\\ for config/,
+    },
+    {
+      name: "ambient temp inside the config directory alone",
+      owner: project,
+      project: "D:\\far",
+      temp: "C:\\work\\temp-alias",
+      environment: { TMP: `${project}\\tmp` },
+      parent: /no writable temporary directory on C:\\ for config/,
+    },
+    {
+      name: "ambient temp inside the project alone",
+      owner: `${project}\\app`,
+      project,
+      temp: "C:\\work\\temp-alias",
+      environment: { TMPDIR: `${project}\\tmp` },
+      parent: /no writable temporary directory on C:\\ for config/,
+    },
+    {
+      name: "config inside the identity store",
+      owner: "C:\\work\\identities\\held",
+      temp: "C:\\work\\temp-alias",
+      record: "C:\\work",
+      parent: /no writable temporary directory on C:\\ for config/,
+    },
+    {
+      name: "installation linked to another name",
+      owner: "C:\\linked\\store",
+      temp: "C:\\work\\temp-alias",
+      parent: /no writable temporary directory on C:\\ for config/,
+    },
+    {
+      name: "installation linked to another installation",
+      owner: "C:\\linked\\shared",
+      temp: "C:\\work\\temp-alias",
+      parent: "C:\\shared\\node_modules\\.cache",
+    },
     // A place that cannot be written gives way, a broken disk does not.
     ...["EACCES", "EPERM", "ENOENT", "ENOTDIR", "EROFS"].map((code) => ({
       name: code,
@@ -129,10 +175,22 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
         "D:\\far\\Temp",
         "\\\\server\\share\\Temp",
         share,
+        `${project}\\app`,
+        `${project}\\tmp`,
+        "C:\\work\\identities\\held",
+        "C:\\linked\\store",
+        "C:\\linked\\shared",
+        "C:\\store",
+        "C:\\shared\\node_modules\\.cache",
       ],
       // The nearest installation is blocked, so it cannot hide a wrong choice.
       files: [`${project}\\node_modules\\.cache`],
-      links: { "C:\\work\\temp-alias": "D:\\far\\Temp", [alias]: project },
+      links: {
+        "C:\\work\\temp-alias": "D:\\far\\Temp",
+        [alias]: project,
+        "C:\\linked\\store\\node_modules": "C:\\store",
+        "C:\\linked\\shared\\node_modules": "C:\\shared\\node_modules",
+      },
     });
     if (row.refused !== undefined) volumes.refuse(...row.refused);
     const before = volumes.list();
@@ -141,7 +199,7 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
         `${row.owner}\\lint.config.ts`,
         row.temp,
         row.record ?? "",
-        row.owner,
+        row.project ?? row.owner,
         row.environment ?? {},
         Object.assign(volumes, { outsideProjectTrees: () => true }),
       );
