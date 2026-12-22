@@ -18,6 +18,7 @@ import (
 //  3. Repeat both steps in a project that gained a lint config. Two requests
 //     with equal defaults share one engine.
 //  4. Without a lint config, a request for lint actions alone still fails.
+//  5. Configure a `format` block, then change it. Each block decides alone.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives handleServeLSPLine over one resident daemon and reads the offered format commands of two documents while their language settings change.
 // @evidence contracts/testing.md#independent-expectations The authored indentation of each file and the authored tab size of its language decide every answer.
@@ -84,6 +85,16 @@ func TestLSPEditorFormatActionFollowsItsDocument(t *testing.T) {
     settle("4", "4")
     if !offers(viewURI) || offers(mainURI) {
       t.Fatalf("configured=%t: a new tab size did not reach its own language alone", configured)
+    }
+  }
+  // Two `format` blocks leave the same defaults, which is none.
+  for _, width := range []int{2, 4} {
+    seedLintConfig(t, root, map[string]any{"format": map[string]any{"tabWidth": width}})
+    if got := offers(mainURI); got != (width != 4) {
+      t.Fatalf("a format block of %d columns: main.ts gets the action = %t", width, got)
+    }
+    if got := offers(viewURI); got != (width != 2) {
+      t.Fatalf("a format block of %d columns: view.tsx gets the action = %t", width, got)
     }
   }
 }
