@@ -16,17 +16,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * Consumers keep a plugin's output while this state holds. A selected file that
  * moved neither the digest nor the metadata signature would keep an outdated
- * binary. GOENV can change the effective flags while the variables stay fixed.
+ * binary. A kept environment reading can be behind, so only a new one refutes.
  *
  * 1. Compose states from supplied readings and compare literal digests.
  * 2. Edit each member of a module; compare its digest and metadata signature.
  * 3. Prove a state by an own reading and by a digest the caller vouches for.
- * 4. Write GOFLAGS into the GOENV file and prove the old and the new state.
+ * 4. Prove a literal state under every order of environment readings.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual composer, collector, digest, signature and proof run over an authored module; literal state digests, file lists and true or false proofs are asserted.
+ * @evidence contracts/testing.md#behavioral-verification The actual composer, collector, digest, signature and proof run over an authored module; literal state digests, file lists, true or false proofs and the questions put to the environment reader are asserted.
  * @evidence contracts/testing.md#independent-expectations The SHA-256 values are computed from the stated source=<reading> newline environment=<reading> newline text outside the product. The authored files decide which edit is selected and which is pruned.
- * @evidence contracts/testing.md#distinguishing-cases Each supplied reading moves the state alone and an empty reading is a value. The package's own file, a sibling package, go.mod, a dot directory and a new file move both identities; node_modules moves neither. A supplied old digest keeps the old state and refuses the new one. Fresh and kept environment readings agree after the GOENV edit.
- * @evidence contracts/testing.md#execution-ownership A unit over private files; the composition rows read no file and start no process, and the proofs query the real Go tool without building a plugin. GOENV is restored in finally.
+ * @evidence contracts/testing.md#distinguishing-cases Each supplied reading moves the state alone and an empty reading is a value. The package's own file, a sibling package, go.mod, a dot directory and a new file move both identities; node_modules moves neither. A supplied old digest keeps the old state and refuses the new one. A first reading that holds asks no second; a first that does not asks once more, and a reading that fails is never an answer.
+ * @evidence contracts/testing.md#execution-ownership A unit over private files that starts no process: the environment is supplied. What a build environment consists of is owned by test_pluginsourcestate_holds_only_while_its_go_toolchain_holds.
  */
 export function test_plugin_source_state_follows_sources_and_build_environment(): void {
   const failures: Error[] = [];
@@ -116,39 +116,60 @@ export function test_plugin_source_state_follows_sources_and_build_environment()
       assert.equal(after.signature !== before.signature, selected, "signature");
     });
 
-  const goenv = path.join(root, "go.env");
-  fs.writeFileSync(goenv, "");
-  const previous = process.env.GOENV;
-  process.env.GOENV = goenv;
-  try {
-    check("a supplied digest replaces the proof's own reading", () => {
-      const before = pluginSourceDigest(source);
-      const state = pluginSourceState(source);
-      const holds = (value: string, sourceDigest?: string) =>
-        pluginSourceStateHolds(source, value, { sourceDigest });
-      assert.equal(holds(state), true, "own reading, unchanged");
-      assert.equal(holds(state, before), true, "supplied digest, unchanged");
-      fs.appendFileSync(path.join(source, "main.go"), "// again\n");
-      assert.equal(holds(state), false, "own reading, edited");
-      assert.equal(holds(state, before), true, "the caller's old digest");
-      const moved = pluginSourceState(source);
-      assert.equal(holds(moved, pluginSourceDigest(source)), true, "new");
-      assert.equal(holds(moved, before), false, "new state, old digest");
+  check("a supplied digest replaces the proof's own reading", () => {
+    const environment = "environment-a";
+    const before = pluginSourceDigest(source);
+    const state = pluginSourceState(source, { environment });
+    const holds = (value: string, sourceDigest?: string) =>
+      pluginSourceStateHolds(source, value, {
+        readEnvironment: () => environment,
+        sourceDigest,
+      });
+    assert.equal(holds(state), true, "own reading, unchanged");
+    assert.equal(holds(state, before), true, "supplied digest, unchanged");
+    fs.appendFileSync(path.join(source, "main.go"), "// again\n");
+    assert.equal(holds(state), false, "own reading, edited");
+    assert.equal(holds(state, before), true, "the caller's old digest");
+    const moved = pluginSourceState(source, { environment });
+    assert.equal(holds(moved, pluginSourceDigest(source)), true, "new");
+    assert.equal(holds(moved, before), false, "new state, old digest");
+  });
+  // `null` is a reading that fails, as a Go tool that cannot run does.
+  for (const [readings, expected] of [
+    [["environment-a"], true],
+    [["environment-b", "environment-a"], true],
+    [["environment-b", "environment-b"], false],
+    [["environment-b", ""], false],
+    [[null], "go env failed"],
+    [["environment-b", null], "go env failed"],
+  ] as const)
+    check(`environment readings ${JSON.stringify(readings)}`, () => {
+      const asked: unknown[][] = [];
+      const prove = () =>
+        pluginSourceStateHolds(
+          source,
+          "8e03f87a755ab52fb13f3b01a0af2089b99ec2c6168caeb67d9b919759feb2ff",
+          {
+            projectRoot: root,
+            readEnvironment: (...request) => {
+              const reading = readings[asked.push(request) - 1];
+              if (typeof reading !== "string") throw new Error("go env failed");
+              return reading;
+            },
+            sourceDigest: "source-a",
+          },
+        );
+      if (typeof expected === "string")
+        assert.throws(prove, { message: expected });
+      else assert.equal(prove(), expected);
+      assert.deepEqual(
+        asked,
+        [
+          [source, false, root],
+          [source, true, root],
+        ].slice(0, readings.length),
+      );
     });
-    check("an environment file moves the state without a variable", () => {
-      const before = pluginSourceState(source);
-      assert.equal(pluginSourceStateHolds(source, before), true);
-      fs.writeFileSync(goenv, "GOFLAGS=-tags=ttsc_goenv_probe\n");
-      const fresh = pluginSourceState(source, { env: process.env });
-      assert.notEqual(fresh, before);
-      assert.equal(pluginSourceState(source), fresh, "the kept reading");
-      assert.equal(pluginSourceStateHolds(source, fresh), true);
-      assert.equal(pluginSourceStateHolds(source, before), false);
-    });
-  } finally {
-    if (previous === undefined) delete process.env.GOENV;
-    else process.env.GOENV = previous;
-  }
   if (failures.length !== 0)
     throw new AggregateError(failures, "Plugin source states were misjudged");
 }

@@ -12,6 +12,7 @@ import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
 import { pluginSourceState } from "./source/pluginSourceState";
+import { processPluginBuildEnvironment } from "./source/processPluginBuildEnvironment";
 
 /**
  * Record the answer and the state it was true for.
@@ -77,6 +78,9 @@ export function writeCapabilityResolution(
      * the plugin sources and SDK from metadata instead of their bytes (#1725).
      */
     identities?: PluginContentIdentities.Store;
+
+    /** Reader of the build environment, as `pluginSourceStateHolds` takes it. */
+    readEnvironment?: typeof processPluginBuildEnvironment;
   },
   answer: {
     /**
@@ -217,6 +221,7 @@ export function writeCapabilityResolution(
           evidence,
           path.resolve(options.cwd),
           options.identities,
+          options.readEnvironment,
         ),
       ]),
     ),
@@ -276,6 +281,7 @@ function recordPluginSource(
   evidence: ReturnType<typeof PluginContentIdentities.sourceEvidence>,
   projectRoot: string,
   identities: PluginContentIdentities.Store | undefined,
+  readEnvironment = processPluginBuildEnvironment,
 ): ITtscCapabilityPluginSource {
   try {
     const before = pluginSourceFilesSignature(directory, evidence);
@@ -289,8 +295,10 @@ function recordPluginSource(
       after !== undefined &&
       before.signature === after.signature &&
       after.separable &&
-      pluginSourceState(directory, { projectRoot, sourceDigest: digest }) ===
-        state
+      pluginSourceState(directory, {
+        environment: readEnvironment(directory, false, projectRoot),
+        sourceDigest: digest,
+      }) === state
     ) {
       return { digest, signature: after.signature, state };
     }

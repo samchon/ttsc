@@ -26,6 +26,8 @@ import { provenPluginSourceDigest } from "./provenPluginSourceDigest";
  * @param options.sourceDigest The directory's `pluginSourceDigest`, when the
  *   caller holds one it can vouch for.
  * @param options.projectRoot Project whose plugin cache root holds the records.
+ * @param options.readEnvironment Reader of the build environment, which asks
+ *   the Go tool. This process's by default.
  * @throws When a listed source file cannot be read, as the build itself would.
  * @evidence contracts/common.md#principled-implementation Equality uses shared state composition and one real environment refresh after mismatch. This allows changed observations to be reconsidered without certifying the second comparison must match; supplied digest validity and native witness premises remain with their owners.
  * @evidence contracts/common.md#clear-and-simple-design One source reading is passed through both attempts and only the environment owner performs the refresh.
@@ -40,13 +42,20 @@ import { provenPluginSourceDigest } from "./provenPluginSourceDigest";
 export function pluginSourceStateHolds(
   directory: string,
   state: string,
-  options: { projectRoot?: string; sourceDigest?: string } = {},
+  options: {
+    projectRoot?: string;
+    readEnvironment?: typeof processPluginBuildEnvironment;
+    sourceDigest?: string;
+  } = {},
 ): boolean {
-  const projectRoot = options.projectRoot;
+  const { projectRoot, readEnvironment = processPluginBuildEnvironment } =
+    options;
   const sourceDigest =
     options.sourceDigest ?? provenPluginSourceDigest(directory, projectRoot);
-  if (pluginSourceState(directory, { projectRoot, sourceDigest }) === state)
-    return true;
-  processPluginBuildEnvironment(directory, true, projectRoot);
-  return pluginSourceState(directory, { projectRoot, sourceDigest }) === state;
+  const holds = (refresh: boolean): boolean =>
+    pluginSourceState(directory, {
+      environment: readEnvironment(directory, refresh, projectRoot),
+      sourceDigest,
+    }) === state;
+  return holds(false) || holds(true);
 }

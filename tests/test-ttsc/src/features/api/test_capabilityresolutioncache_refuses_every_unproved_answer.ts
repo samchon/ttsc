@@ -27,12 +27,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Change each host input, the binary and the entry; require a refusal.
  * 3. Record an answer over a Go module; move its bytes, metadata, recorded digest,
  *    recorded state and build environment apart.
- * 4. Require the writer to refuse inputs without a proof.
+ * 4. Require the writer to refuse inputs without a proof, and to record no digest
+ *    under an environment the state was not taken in.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual writer and reader run over real files, a real Go module and real entry files; only their returned entry or null is asserted, plus the stored signature that selects the metadata lane.
- * @evidence contracts/testing.md#independent-expectations Each row changes one authored input. The corrupted digest and the all-zero state differ from the observed ones by assertion, so a hit or a miss shows which reading the reader trusted, not what it computed.
- * @evidence contracts/testing.md#distinguishing-cases Content, absence, appearance and physical path of inputs; binary; syntax, shape, format and product version of entries. Unchanged metadata trusts the wrong digest and refuses, moved metadata reads the same bytes and accepts, edited bytes refuse and restored ones hit again. A pruned file keeps the answer while GOFLAGS refuses it.
- * @evidence contracts/testing.md#execution-ownership A unit over private files; the build-environment owner queries the real Go tool, but no plugin is built and no host runs. GOFLAGS is restored in finally. Which files belong to a source is owned by test_plugin_source_state_follows_sources_and_build_environment.
+ * @evidence contracts/testing.md#behavioral-verification The actual writer and reader run over real files, an authored Go module and real entry files; their returned entry or null, the stored signature that selects the metadata lane, and the questions put to the environment reader are asserted.
+ * @evidence contracts/testing.md#independent-expectations Each row changes one authored input. The corrupted digest and the all-zero state differ from the observed ones by assertion, so a hit or a miss shows which reading the reader trusted, not what it computed. The environment readings are literals.
+ * @evidence contracts/testing.md#distinguishing-cases Content, absence, appearance and physical path of inputs; binary; syntax, shape, format and product version of entries. Unchanged metadata trusts the wrong digest and refuses, moved metadata reads the same bytes and accepts, edited bytes refuse and restored ones hit again. A pruned file keeps the answer. An environment that moved or cannot be read refuses it; one whose kept reading was only behind does not.
+ * @evidence contracts/testing.md#execution-ownership A unit over private files that starts no process: the build environment is supplied. Which files belong to a source is owned by test_plugin_source_state_follows_sources_and_build_environment.
  */
 export function test_capabilityresolutioncache_refuses_every_unproved_answer(): void {
   const cwd = TestProject.physicalPath(
@@ -66,6 +67,7 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     cwd,
     env: { TTSC_CACHE_DIR: cache },
     identities,
+    readEnvironment: () => "recorded",
     tsconfig: "tsconfig.json",
     version: "1.2.3",
   };
@@ -73,17 +75,21 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
   const write = (
     pluginSources: Record<string, string>,
     proof: Partial<Parameters<typeof writeCapabilityResolution>[1]> = {},
+    options: Partial<Parameters<typeof writeCapabilityResolution>[0]> = {},
   ) =>
-    writeCapabilityResolution(key, {
-      hostInputHashes: hashHostInputPaths(hostInputs),
-      hostInputRealpaths: realpathHostInputPaths(hostInputs),
-      hostInputs,
-      manifest: '[{"name":"@ttsc/lint","stage":"check"}]',
-      pluginSources,
-      plugins: [{ binary, capabilities: { graphNodes: true } }],
-      projectContext: '{"physicalProjectRoot":"/fixture"}',
-      ...proof,
-    });
+    writeCapabilityResolution(
+      { ...key, ...options },
+      {
+        hostInputHashes: hashHostInputPaths(hostInputs),
+        hostInputRealpaths: realpathHostInputPaths(hostInputs),
+        hostInputs,
+        manifest: '[{"name":"@ttsc/lint","stage":"check"}]',
+        pluginSources,
+        plugins: [{ binary, capabilities: { graphNodes: true } }],
+        projectContext: '{"physicalProjectRoot":"/fixture"}',
+        ...proof,
+      },
+    );
   const read = () => readCapabilityResolution(key);
   /** The one entry file, whatever its key hashes to. */
   const entryFile = (): string => {
@@ -224,8 +230,8 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
   /** Record the module as it is now and require the stored metadata lane. */
   const recordSource = (): void => {
     settle();
-    const source = write({ [module]: pluginSourceState(module) })
-      ?.pluginSources[module];
+    const state = pluginSourceState(module, { environment: "recorded" });
+    const source = write({ [module]: state })?.pluginSources[module];
     assert.equal(typeof source?.signature, "string");
     assert.notEqual(source?.digest, wrong);
     assert.notEqual(read(), null, "the entry holds before the change");
@@ -253,7 +259,10 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     assert.equal(read(), null);
   });
   check("a state that never held is refused", () => {
-    assert.notEqual(pluginSourceState(module), wrong);
+    assert.notEqual(
+      pluginSourceState(module, { environment: "recorded" }),
+      wrong,
+    );
     write({ [module]: wrong });
     assert.equal(read(), null);
   });
@@ -265,16 +274,43 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     );
     assert.notEqual(read(), null);
   });
-  check("another build environment refuses the answer", () => {
-    recordSource();
-    const previous = process.env.GOFLAGS;
-    try {
-      process.env.GOFLAGS = `${previous ?? ""} -tags=ttsc_capability_probe`;
-      assert.equal(read(), null);
-    } finally {
-      if (previous === undefined) delete process.env.GOFLAGS;
-      else process.env.GOFLAGS = previous;
-    }
+  for (const [name, answers, expected] of [
+    ["the recorded environment", ["recorded"], [false]],
+    ["another environment", ["moved", "moved"], [false, true]],
+    ["a kept reading that is behind", ["moved", "recorded"], [false, true]],
+    ["a reading that fails", [null], [false]],
+    ["a second reading that fails", ["moved", null], [false, true]],
+  ] as const)
+    check(`${name} decides the answer`, () => {
+      recordSource();
+      const asked: boolean[] = [];
+      const answer = readCapabilityResolution({
+        ...key,
+        readEnvironment: (directory, refresh, projectRoot) => {
+          assert.equal(directory, module);
+          assert.equal(projectRoot, cwd);
+          const reading = answers[asked.push(refresh === true) - 1];
+          if (typeof reading !== "string") throw new Error("go env failed");
+          return reading;
+        },
+      });
+      assert.equal(answer !== null, answers.at(-1) === "recorded");
+      assert.deepEqual(asked, expected);
+    });
+  check("a writer records no digest its environment cannot confirm", () => {
+    settle();
+    const state = pluginSourceState(module, { environment: "recorded" });
+    for (const readEnvironment of [
+      () => "moved",
+      () => {
+        throw new Error("go env failed");
+      },
+    ])
+      assert.deepEqual(
+        write({ [module]: state }, {}, { readEnvironment })?.pluginSources,
+        { [module]: { state } },
+      );
+    assert.notEqual(read(), null, "the state alone is proved in full");
   });
   if (failures.length !== 0)
     throw new AggregateError(failures, "Capability answers were misjudged");

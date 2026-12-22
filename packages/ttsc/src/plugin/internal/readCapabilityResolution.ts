@@ -11,6 +11,7 @@ import { realpathHostInputPaths } from "./load/realpathHostInputPaths";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
 import { pluginSourceStateHolds } from "./source/pluginSourceStateHolds";
+import type { processPluginBuildEnvironment } from "./source/processPluginBuildEnvironment";
 import { recordCacheFileUse } from "./source/recordCacheFileUse";
 
 /**
@@ -69,6 +70,9 @@ export function readCapabilityResolution(options: {
    * key computation when the caller already computed it for the same inputs.
    */
   file?: string;
+
+  /** Reader of the build environment, as `pluginSourceStateHolds` takes it. */
+  readEnvironment?: typeof processPluginBuildEnvironment;
 }): ITtscCapabilityResolutionEntry | null {
   const file =
     options.file ?? CapabilityResolutionFormat.resolutionFile(options);
@@ -120,7 +124,15 @@ export function readCapabilityResolution(options: {
     : undefined;
   const projectRoot = path.resolve(options.cwd);
   for (const [directory, source] of sources)
-    if (!pluginSourceProven(directory, source, evidence, projectRoot))
+    if (
+      !pluginSourceProven(
+        directory,
+        source,
+        evidence,
+        projectRoot,
+        options.readEnvironment,
+      )
+    )
       return null;
   for (const plugin of entry.plugins)
     if (!fs.existsSync(plugin.binary)) return null;
@@ -144,6 +156,7 @@ function pluginSourceProven(
     | ReturnType<typeof PluginContentIdentities.sourceEvidence>
     | undefined,
   projectRoot: string,
+  readEnvironment: typeof processPluginBuildEnvironment | undefined,
 ): boolean {
   try {
     const now =
@@ -157,8 +170,8 @@ function pluginSourceProven(
         now.separable &&
         now.signature === source.signature &&
         source.digest !== undefined
-        ? { projectRoot, sourceDigest: source.digest }
-        : { projectRoot },
+        ? { projectRoot, readEnvironment, sourceDigest: source.digest }
+        : { projectRoot, readEnvironment },
     );
   } catch {
     return false;

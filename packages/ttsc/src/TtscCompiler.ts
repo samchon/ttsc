@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { ResidentTransformLineage } from "./compiler/internal/ResidentTransformLineage";
@@ -18,16 +17,8 @@ import {
   runTransformation,
   toCompilerTransformation,
 } from "./internal/CompilerResultAdapter";
-import { type SafeCacheCleanupTarget } from "./internal/SafeCacheCleanupTarget";
-import { cacheEntryExists } from "./internal/cacheEntryExists";
-import { resolveSafeCacheCleanupTargets } from "./internal/resolveSafeCacheCleanupTargets";
-import { SingleRootConfigPlacement } from "./launcher/internal/SingleRootConfigPlacement";
-import { resolveRuntimeCleanTargets } from "./launcher/internal/runtime/resolveRuntimeCleanTargets";
-import { withRuntimeDirectoryLock } from "./launcher/internal/runtime/withRuntimeDirectoryLock";
+import { cleanCompilerCaches } from "./internal/cleanCompilerCaches";
 import { loadProjectPlugins } from "./plugin/internal/load/loadProjectPlugins";
-import { SourceBuildCacheLayout } from "./plugin/internal/source/SourceBuildCacheLayout";
-import { resolveCleanTargets } from "./plugin/internal/source/resolveCleanTargets";
-import { resolveSourceBuildCachePaths } from "./plugin/internal/source/resolveSourceBuildCachePaths";
 import type { ITtscCompilerContext } from "./structures/ITtscCompilerContext";
 import type { ITtscCompilerResult } from "./structures/ITtscCompilerResult";
 import type { ITtscCompilerTransformReuse } from "./structures/ITtscCompilerTransformReuse";
@@ -164,7 +155,7 @@ export class TtscCompiler {
    *
    * @returns Cache directories that were removed.
    * @evidence contracts/common.md#principled-implementation Explicit and default ownership select different cache sets, and every candidate is validated before deletion; physical overlap preserves caller GOCACHE while roots and project-containing candidates fail closed.
-   * @evidence contracts/common.md#clear-and-simple-design This public operation selects the project and optional runtime lock; cleanResolved owns the complete candidate plan and the shared cleanup helper owns deletion safety across API and CLI paths.
+   * @evidence contracts/common.md#clear-and-simple-design This public operation resolves the instance's selectors; cleanCompilerCaches owns the runtime lock and the complete candidate plan, and the shared cleanup helper owns deletion safety across API and CLI paths.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Cache ownership follows declared selectors and observed physical identities, not fixture-specific directories. Default runtime selection preserves live/unknown ownership; an explicit whole-cache selector has its documented separate deletion meaning.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs specify explicit/default ownership, external caller cache preservation, runtime liveness and validation-before-deletion so callers can assess destructive effects.
    * @evidence contracts/portability.md#os-neutral-implementation Native resolution and shared identity handle aliases and volume roots; canonical environment-name lookup reads caller GOCACHE on Windows, and unavailable case measurement does not assert case-variant identity.
@@ -175,102 +166,13 @@ export class TtscCompiler {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The default runtime-plan branch holds its selected root's lock through resolution/deletion and delegates finally release, including the lock owner's unbounded peer-handle retirement limitation. Stable root discovery and namespace identity are required across sequential observations; the explicit whole-cache branch is not runtime-liveness filtered. Partial native rm failures are observable, not rolled back, and no storage ceiling is established.
    */
   public clean(): string[] {
-    const projectRoot = this.resolveCleanProjectRoot();
-    const legacyTargets = [
-      path.join(projectRoot, "node_modules", ".ttsc"),
-      path.join(projectRoot, ".ttsc"),
-      // ttsx keeps single-root configs below the project's config whatever the
-      // cache directory is.
-      ...SingleRootConfigPlacement.cleanTargets(projectRoot),
-    ];
-    const explicitCacheDir = this.resolveCacheDir();
-    if (explicitCacheDir === undefined) {
-      const runtimeRoot = path.join(
-        resolveSourceBuildCachePaths(
-          projectRoot,
-          this.resolvePluginCacheDir(),
-          this.resolveEffectiveEnv(),
-        ).root,
-        SourceBuildCacheLayout.RUNTIME_CACHE_DIRNAME,
-      );
-      if (cacheEntryExists(runtimeRoot)) {
-        return withRuntimeDirectoryLock(runtimeRoot, (sustain) => {
-          sustain();
-          return this.cleanResolved(
-            projectRoot,
-            legacyTargets,
-            explicitCacheDir,
-            true,
-          );
-        });
-      }
-    }
-    return this.cleanResolved(
-      projectRoot,
-      legacyTargets,
-      explicitCacheDir,
-      false,
-    );
-  }
-
-  /** Resolve the deletion set after the runtime directory lock is held. */
-  private cleanResolved(
-    projectRoot: string,
-    legacyTargets: string[],
-    explicitCacheDir: string | undefined,
-    includeRuntime: boolean,
-  ): string[] {
-    let targets: string[];
-    if (explicitCacheDir !== undefined) {
-      // An explicit constructor `cacheDir` names the cache directory for this
-      // instance — exactly like `ttsc clean --cache-dir X` on the CLI — so
-      // select it as a whole plus the legacy project-local caches, subject to
-      // the caller-owned GOCACHE protection applied below. This keeps
-      // the programmatic and CLI clean contracts identical for an explicit
-      // cache dir.
-      targets = [explicitCacheDir, ...legacyTargets];
-    } else {
-      // Default / `context.env.TTSC_CACHE_DIR`: resolve the cache root and the Go
-      // build cache (`TTSC_GO_CACHE_DIR`) from this instance's effective
-      // environment, using the same native-name layer precedence as
-      // prepare()/compile()/transform(), then remove only the
-      // ttsc-owned subdirectories, so a possibly-shared root is never deleted and
-      // a user-provided `GOCACHE` is never touched. Using the effective env (not
-      // ambient `process.env`) makes clean() remove exactly the artifacts this
-      // instance owns, including a `TTSC_GO_CACHE_DIR` supplied only in
-      // `context.env`.
-      const env = this.resolveEffectiveEnv();
-      targets = [
-        ...resolveCleanTargets(projectRoot, this.resolvePluginCacheDir(), env),
-        ...SingleRootConfigPlacement.cleanTargets(projectRoot),
-        // The runtime directories of runs no process still owns.
-        ...(includeRuntime
-          ? resolveRuntimeCleanTargets(
-              resolveSourceBuildCachePaths(
-                projectRoot,
-                this.resolvePluginCacheDir(),
-                env,
-              ).root,
-            ).targets
-          : []),
-      ];
-    }
-    // Validate the complete deletion set before removing the first directory.
-    // This includes an environment-selected TTSC_GO_CACHE_DIR and project-local
-    // legacy locations, not only an explicit constructor cacheDir.
-    const providedGoCache = SidecarEnvironment.read(
-      this.resolveEffectiveEnv(),
-      "GOCACHE",
-    )?.trim();
-    const safeTargets = resolveSafeCacheCleanupTargets(
-      projectRoot,
-      targets,
-      {},
-      providedGoCache && providedGoCache !== "off"
-        ? [path.resolve(projectRoot, providedGoCache)]
-        : [],
-    );
-    return removeExistingDirectories(safeTargets);
+    return cleanCompilerCaches({
+      projectRoot: this.resolveCleanProjectRoot(),
+      cacheDir: this.resolveCacheDir(),
+      // The environment that prepare(), compile() and transform() build with,
+      // so clean removes exactly the artifacts of this instance.
+      env: SidecarEnvironment.merge(process.env, this.context.env),
+    });
   }
 
   /**
@@ -531,35 +433,4 @@ export class TtscCompiler {
       SidecarEnvironment.read(this.context.env, "TTSC_CACHE_DIR")
     );
   }
-
-  /**
-   * The effective environment for this instance's source-plugin builds and
-   * clean targets: `context.env` merged over `process.env`, matching the
-   * documented {@link ITtscCompilerContext.env} contract that child compiler,
-   * native-plugin, native-host, and isolated descriptor processes already
-   * receive. Returned as a fresh object so callers never mutate the shared
-   * `process.env`. Native environment-name identity is applied while inherited
-   * and constructor layers remain distinct, so Windows aliases cannot defeat
-   * constructor authority and POSIX spellings stay independent.
-   */
-  private resolveEffectiveEnv(): NodeJS.ProcessEnv {
-    return SidecarEnvironment.merge(process.env, this.context.env);
-  }
-}
-
-function removeExistingDirectories(
-  directories: readonly SafeCacheCleanupTarget[],
-): string[] {
-  const removed: string[] = [];
-  const visited = new Set<string>();
-  for (const directory of directories) {
-    if (visited.has(directory.path)) continue;
-    visited.add(directory.path);
-    if (!directory.exists || !cacheEntryExists(directory.path)) {
-      continue;
-    }
-    fs.rmSync(directory.path, { recursive: true, force: true });
-    removed.push(directory.requestedPath);
-  }
-  return removed;
 }
