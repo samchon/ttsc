@@ -26,6 +26,7 @@ import {
   resolveCapabilityPluginResolution,
   resolveCapabilityPlugins,
 } from "../../../../packages/ttsc/lib/plugin/resolveCapabilityPlugins";
+import { projectSignals } from "../../../../packages/unplugin/lib/core/bridge/projectSignals.js";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { waitFor } from "../../../utils/src/internal/waitFor";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
@@ -4715,13 +4716,21 @@ async function runResidentLoaderPool(): Promise<void> {
         ].replace(/\r\n/g, "\n"),
         originalDelivered[1]!.replace(/\r\n/g, "\n"),
       );
-      assert.equal(
-        turbopack.dependencies.length,
-        1,
-        "the real loader must hand over only the project's record",
+      const signalFiles: string[] = turbopack.dependencies;
+      const projectRecordFile = projectSignals.recordOf(signalFiles[0]!)!;
+      assert.ok(
+        projectRecordFile,
+        "the first dependency must be the project's signal",
+      );
+      assert.deepEqual(
+        signalFiles,
+        [
+          projectSignals.ofProject(projectRecordFile),
+          projectSignals.ofModule(projectRecordFile, deliveredPaths[1]!),
+        ],
+        "the real loader must hand over only the project's signal and the module's own",
       );
       assert.deepEqual(turbopack.contextDependencies, []);
-      const projectRecordFile = turbopack.dependencies[0]!;
       assert.equal(
         path.dirname(projectRecordFile),
         path.join(
@@ -4971,11 +4980,14 @@ async function runResidentLoaderPool(): Promise<void> {
           ),
           "the actual native reported dependency must retain each independently retargetable lexical alias",
         );
-      const signal = () => fs.readFileSync(projectRecordFile, "utf8");
+      // Turbopack runs the module once either file moves.
+      const signal = () =>
+        signalFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+      const recordText = () => fs.readFileSync(projectRecordFile, "utf8");
       const quiet = async (message: string) => {
-        const before = signal();
+        const before = [signal(), recordText()];
         await new Promise((resolve) => setTimeout(resolve, 1_500));
-        assert.equal(signal(), before, message);
+        assert.deepEqual([signal(), recordText()], before, message);
       };
       const signalBeforeEdit = signal();
       const metadataProgramBaseline = fs.statSync(workspace.programRunLog).size;
@@ -5001,7 +5013,7 @@ async function runResidentLoaderPool(): Promise<void> {
       fs.writeFileSync(bannerPath, metadataBanner);
       await waitFor(
         () => signal() !== signalBeforeEdit,
-        "the resident record to move for the combined native input epoch",
+        "a resident signal to move for the combined native input epoch",
         {
           check: () =>
             assert.equal(
@@ -5014,7 +5026,7 @@ async function runResidentLoaderPool(): Promise<void> {
       const firstSignal = signal();
       await waitFor(
         () => signal() !== firstSignal,
-        "the same resident record to repeat its unacknowledged move",
+        "the same resident signals to repeat their unacknowledged move",
         {
           check: () =>
             assert.equal(
@@ -5059,10 +5071,8 @@ async function runResidentLoaderPool(): Promise<void> {
         1,
         "one native ApplyProgram admission consumes the combined declaration, candidate, membership and descriptor appearance epoch",
       );
-      assert.deepEqual(metadataDelivery[1]!.value.dependencies, [
-        projectRecordFile,
-      ]);
-      const acknowledged = JSON.parse(signal());
+      assert.deepEqual(metadataDelivery[1]!.value.dependencies, signalFiles);
+      const acknowledged = JSON.parse(recordText());
       for (const input of [declaration, candidate, addedRoot])
         assert.ok(
           Object.prototype.hasOwnProperty.call(acknowledged.inputs, input),
@@ -5084,11 +5094,11 @@ async function runResidentLoaderPool(): Promise<void> {
       assert.equal(fs.readFileSync(candidate, "utf8"), candidateSource);
       assert.equal(fs.readFileSync(addedRoot, "utf8"), membershipSource);
       await quiet(
-        "one delivery that consumed the combined epoch settles the actual record",
+        "one delivery that consumed the combined epoch settles the signals and the record",
       );
       fs.writeFileSync(unrelatedPackageFile, "unrelated package bytes\n");
       await quiet(
-        "unrelated package content does not move the acknowledged record",
+        "unrelated package content moves neither a signal nor the acknowledged record",
       );
       for (const dependency of turbopack.dependencies) {
         assert.ok(fs.existsSync(dependency));
@@ -5514,11 +5524,11 @@ async function runResidentLoaderPool(): Promise<void> {
         external[1]!.value.content,
       );
       assert.equal(externalReplay[1]!.value.value, "disk-drifted-marker");
-      assert.deepEqual(external[1]!.value.dependencies, [projectRecordFile]);
+      assert.deepEqual(external[1]!.value.dependencies, signalFiles);
       assert.deepEqual(
         externalReplay[1]!.value.dependencies,
-        [projectRecordFile],
-        "a cache delivery must repeat the real project-record handoff",
+        signalFiles,
+        "a cache delivery must repeat the real signal handoff",
       );
       assert.deepEqual(external[1]!.value.contextDependencies, []);
       assert.deepEqual(externalReplay[1]!.value.contextDependencies, []);
@@ -5600,9 +5610,7 @@ async function runResidentLoaderPool(): Promise<void> {
         external[1]!.value.content,
       );
       assert.equal(repeatedDivergence[1]!.value.value, "disk-drifted-marker");
-      assert.deepEqual(repeatedDivergence[1]!.value.dependencies, [
-        projectRecordFile,
-      ]);
+      assert.deepEqual(repeatedDivergence[1]!.value.dependencies, signalFiles);
       assert.deepEqual(repeatedDivergence[1]!.value.contextDependencies, []);
       assert.deepEqual(repeatedDivergence[1]!.value.cacheability, []);
       assert.deepEqual(

@@ -11,6 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { projectSignals } from "../../../../packages/unplugin/lib/core/bridge/projectSignals.js";
 import { readProjectRecordFile } from "../../../../packages/unplugin/lib/core/bridge/readProjectRecordFile.js";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { waitFor } from "../../../utils/src/internal/waitFor";
@@ -319,12 +320,20 @@ async function runJointNativeSession(
         assert.deepEqual(value.errors, []);
         assert.deepEqual(value.contextDependencies, []);
         assert.deepEqual(value.cacheability, []);
-        assert.equal(value.dependencies.length, 1);
+        const [projectSignal, moduleSignal] = value.dependencies;
         assert.equal(
-          path.dirname(value.dependencies[0]),
+          path.dirname(projectSignal),
           path.join(root, "node_modules/.cache/ttsc/unplugin/records"),
         );
-        const record = readProjectRecordFile(value.dependencies[0]);
+        const recordFile = projectSignals.recordOf(projectSignal);
+        assert.ok(recordFile, "the first dependency is the project's signal");
+        assert.equal(
+          moduleSignal,
+          projectSignals.ofModule(recordFile, source),
+          "the second dependency is the module's own signal",
+        );
+        assert.equal(value.dependencies.length, 2);
+        const record = readProjectRecordFile(recordFile);
         assert.ok(record, "the delivered record must decode");
         assert.equal(record.root, root);
         assert.equal(record.tsconfig, path.join(root, "tsconfig.json"));
@@ -355,9 +364,13 @@ async function runJointNativeSession(
         "the two worker PIDs share one accepted generation",
       );
 
-      const recordPath: string = second.value.dependencies[0];
+      const signals: string[] = second.value.dependencies;
+      const recordPath = projectSignals.recordOf(signals[0]!)!;
       const recordBytes = () => fs.readFileSync(recordPath, "utf8");
+      const signalTexts = () =>
+        signals.map((file) => fs.readFileSync(file, "utf8"));
       const accepted = recordBytes();
+      const acceptedSignals = signalTexts();
       const beforeEdit = readProjectRecordFile(recordPath);
       assert.ok(beforeEdit, recordPath);
       assertFileProof(beforeEdit, declaration, originalDeclaration);
@@ -367,11 +380,16 @@ async function runJointNativeSession(
         assert.equal(warmLoader.error, undefined);
         assert.equal(warmMetro.value.ast.source, ast.source);
         assertLoader(warmLoader.value, "authored-marker");
-        assert.deepEqual(warmLoader.value.dependencies, [recordPath]);
+        assert.deepEqual(warmLoader.value.dependencies, signals);
         assert.equal(
           recordBytes(),
           accepted,
           `${phase} should keep the record`,
+        );
+        assert.deepEqual(
+          signalTexts(),
+          acceptedSignals,
+          `${phase} should move no signal`,
         );
         assert.equal(
           programRuns(runLog),
@@ -386,27 +404,31 @@ async function runJointNativeSession(
       );
       await assertReused("excluded-source-write");
 
-      const waitForMove = async (before: typeof beforeEdit, phase: string) => {
-        let moved: typeof beforeEdit | undefined;
+      // Turbopack runs the module once either of its dependencies moves. The
+      // record keeps the proof of the last delivery until the next one.
+      const waitForMove = async (before: readonly string[], phase: string) => {
+        let record: typeof beforeEdit | undefined;
         await waitFor(
           () => {
-            const record = readProjectRecordFile(recordPath);
-            if (record === undefined || record.signal === before.signal)
+            if (signalTexts().every((text, index) => text === before[index]))
               return false;
-            moved = record;
-            return true;
+            record = readProjectRecordFile(recordPath);
+            return record !== undefined;
           },
-          `the Turbopack record did not signal ${phase}`,
+          `no dependency of the Turbopack module signaled ${phase}`,
           { signal: AbortSignal.timeout(20_000) },
         );
-        assert.ok(moved, phase);
-        return moved;
+        assert.ok(record, phase);
+        return record;
       };
 
       fs.writeFileSync(declaration, updatedDeclaration);
-      const firstSignal = await waitForMove(beforeEdit, "the declaration edit");
+      const firstSignal = await waitForMove(
+        acceptedSignals,
+        "the declaration edit",
+      );
       const retrySignal = await waitForMove(
-        firstSignal,
+        signalTexts(),
         "the declaration retry",
       );
       for (const record of [firstSignal, retrySignal])
@@ -421,15 +443,21 @@ async function runJointNativeSession(
       assert.equal(redeliveredLoader.error, undefined);
       assert.match(redeliveredMetro.value.ast.source, /A:PLUGIN:z/);
       assertLoader(redeliveredLoader.value, "authored-marker");
-      assert.deepEqual(redeliveredLoader.value.dependencies, [recordPath]);
+      assert.deepEqual(redeliveredLoader.value.dependencies, signals);
       assert.equal(fs.readFileSync(source, "utf8"), initial);
       assert.equal(programRuns(runLog), 2);
       const redelivered = recordBytes();
+      const settledSignals = signalTexts();
       const afterEdit = readProjectRecordFile(recordPath);
       assert.ok(afterEdit, recordPath);
       assertFileProof(afterEdit, declaration, updatedDeclaration);
       await delay(5_000);
-      assert.equal(recordBytes(), redelivered, "redelivery settles the signal");
+      assert.deepEqual(
+        signalTexts(),
+        settledSignals,
+        "redelivery settles the signals",
+      );
+      assert.equal(recordBytes(), redelivered, "redelivery settles the record");
 
       const added = path.join(root, "src/pool-routing/added/index.ts");
       const addedSource = 'export const addedRoot = "selected";\n';
@@ -440,7 +468,10 @@ async function runJointNativeSession(
       assert.equal(Object.hasOwn(afterEdit.inputs, added), false);
       fs.mkdirSync(path.dirname(added));
       fs.writeFileSync(added, addedSource);
-      const rootSignal = await waitForMove(afterEdit, "the new project root");
+      const rootSignal = await waitForMove(
+        settledSignals,
+        "the new project root",
+      );
       assert.deepEqual(rootSignal.membership, afterEdit.membership);
       const [addedMetro, addedLoader] = await request("added-project-root");
       assert.equal(addedMetro.error, undefined);
@@ -451,7 +482,8 @@ async function runJointNativeSession(
       );
       assert.equal(addedLoader.value.content, redeliveredLoader.value.content);
       assertLoader(addedLoader.value, "authored-marker");
-      assert.deepEqual(addedLoader.value.dependencies, [recordPath]);
+      assert.deepEqual(addedLoader.value.dependencies, signals);
+      const rootSignals = signalTexts();
       const afterRoot = readProjectRecordFile(recordPath);
       assert.ok(
         afterRoot?.membership,
@@ -464,7 +496,7 @@ async function runJointNativeSession(
 
       fs.writeFileSync(bannerFile, changedBanner);
       const configSignal = await waitForMove(
-        afterRoot,
+        rootSignals,
         "the banner configuration edit",
       );
       assertFileProof(configSignal, bannerFile, bannerConfig);
@@ -479,7 +511,7 @@ async function runJointNativeSession(
         assert.doesNotMatch(emitted, /Metro authored locations/);
       }
       assertLoader(editedLoader.value, "authored-marker", changedBanner);
-      assert.deepEqual(editedLoader.value.dependencies, [recordPath]);
+      assert.deepEqual(editedLoader.value.dependencies, signals);
       const afterConfig = readProjectRecordFile(recordPath);
       assert.ok(afterConfig, recordPath);
       assert.deepEqual(afterConfig.membership, afterRoot.membership);
