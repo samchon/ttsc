@@ -243,9 +243,10 @@ export namespace RuntimeInputContents {
         shared !== undefined && before.physical.startsWith(shared + path.sep);
       const record = isShared ? (common ??= ledger(shared)) : own;
       const name = isShared ? before.physical : file;
+      // A row was written only when the clock had left the file's stamps, so any
+      // later write moved one of them.
       const row = record.known.get(name);
       if (
-        state.separable &&
         row !== undefined &&
         row[0] === before.physical &&
         row[1] === state.signature
@@ -257,16 +258,13 @@ export namespace RuntimeInputContents {
       const hash = codec.digest(fs.readFileSync(file));
       contentReads++;
       const after = stat(file);
-      const settled =
-        after === null ? undefined : signature(after.stats, store);
       if (
         after === null ||
-        settled === undefined ||
         after.physical !== before.physical ||
-        settled.signature !== state.signature
+        signature(after.stats, store).signature !== state.signature
       )
         throw new Error("Compiler input changed during observation.");
-      if (state.separable && settled.separable) {
+      if (state.separable) {
         record.current.set(name, [before.physical, state.signature, hash]);
         record.changed = true;
       }

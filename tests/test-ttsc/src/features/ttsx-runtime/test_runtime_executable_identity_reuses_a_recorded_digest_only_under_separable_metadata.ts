@@ -88,7 +88,16 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
       runtimeExecutableIdentity(file, sameTick),
       runtimeExecutableIdentity(file),
     );
-    assert.equal(digestOf(runtimeExecutableIdentity(file, store)), corrupted);
+    // One use of the record is noted per store, however often it answers.
+    const [name] = fs
+      .readdirSync(path.join(cache, "identities"))
+      .filter((entry) => entry.endsWith(".json"));
+    const record = path.join(cache, "identities", name!);
+    for (const noted of [true, false]) {
+      fs.utimesSync(record, 1, 1);
+      assert.equal(digestOf(runtimeExecutableIdentity(file, store)), corrupted);
+      assert.equal(fs.statSync(record).mtimeMs !== 1_000, noted);
+    }
   });
   for (const [name, bytes] of [
     ["identical bytes rewritten", "first runtime bytes"],

@@ -90,6 +90,15 @@ export function test_runtimeinputcontents_accepts_only_a_file_that_held_still():
     meanwhile = undefined;
   }
   fs.writeFileSync(source, "// source");
+  if (links) {
+    // Another name of the same file moves none of its metadata.
+    fs.linkSync(source, at("hard.ts"));
+    retarget(source);
+    meanwhile = () => retarget(at("hard.ts"));
+    assert.throws(() => row(link), /changed during observation/, "renamed");
+    meanwhile = undefined;
+    fs.rmSync(at("hard.ts"));
+  }
 
   // 2. What a path names.
   const present = (file: string, target: string, text: string): unknown => [
@@ -177,6 +186,7 @@ export function test_runtimeinputcontents_accepts_only_a_file_that_held_still():
       change(JSON.parse(fs.readFileSync(record, "utf8")) as Stored),
     )} `;
     fs.writeFileSync(record, text);
+    fs.utimesSync(record, 1, 1);
     reads = 0;
     assert.deepEqual(row(source), expected, name);
     assert.equal(reads, name === "intact" ? 0 : 1, name);
@@ -185,6 +195,7 @@ export function test_runtimeinputcontents_accepts_only_a_file_that_held_still():
       name === "intact",
       name,
     );
+    assert.notEqual(fs.statSync(record).mtimeMs, 1_000, `${name}: used`);
   }
   fs.writeFileSync(record, "{");
   assert.deepEqual(row(source), expected, "a torn record");

@@ -19,6 +19,7 @@ import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/
  * 1. Write a source and observe its device and stamps.
  * 2. Witness it against a later reference, an earlier one, and none for its
  *    device.
+ * 3. Order the listing of its directory against the same three.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session stats and reads a real file; the returned hash and the thrown refusal and its reason are observed directly.
  * @evidence contracts/testing.md#independent-expectations The references are derived from the file's own device and modification stamp, so each expectation follows from ordering alone.
@@ -72,6 +73,38 @@ export function test_runtimeinputcontents_refuses_inputs_the_clock_cannot_order(
       refusal(new Map()).unreferenced,
       true,
       "a device without a reference can never be ordered",
+    );
+
+    // A listing is ordered by the stamps of its directory.
+    const listed = fs.statSync(root, { bigint: true });
+    const settle = (
+      stamped: false | ReadonlyMap<bigint, bigint>,
+      directory: string = root,
+    ): unknown => {
+      try {
+        RuntimeInputContents.open(
+          path.join(root, "tsconfig.json"),
+          undefined,
+          undefined,
+          stamped,
+        ).settleDirectory(directory);
+      } catch (error) {
+        assert.ok(error instanceof RuntimeInputContents.UnsettledInput);
+        return error.unreferenced;
+      }
+      return "ordered";
+    };
+    const after =
+      (listed.mtimeNs > listed.ctimeNs ? listed.mtimeNs : listed.ctimeNs) + 1n;
+    assert.deepEqual(
+      [
+        settle(new Map([[listed.dev, after]])),
+        settle(new Map([[listed.dev, listed.mtimeNs]])),
+        settle(new Map()),
+        settle(false),
+        settle(new Map(), path.join(root, "absent")),
+      ],
+      ["ordered", false, true, "ordered", "ordered"],
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
