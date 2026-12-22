@@ -3309,9 +3309,13 @@ export class TsPrinter {
         case "AsExpression":
         case "SatisfiesExpression":
         case "NonNullExpression":
+        case "NonNullChain":
         case "PropertyAccessExpression":
+        case "PropertyAccessChain":
         case "ElementAccessExpression":
+        case "ElementAccessChain":
         case "CallExpression":
+        case "CallChain":
           first = first.expression;
           break;
         case "BinaryExpression":
@@ -3331,7 +3335,17 @@ export class TsPrinter {
           break;
         case "FunctionExpression":
         case "ArrowFunction":
+        case "ClassExpression":
           first = first.modifiers?.[0];
+          break;
+        case "TemplateExpression":
+          first = first.head;
+          break;
+        case "JsxElement":
+          first = first.openingElement;
+          break;
+        case "JsxFragment":
+          first = first.openingFragment;
           break;
         default:
           first = undefined;
