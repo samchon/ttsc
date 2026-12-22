@@ -506,18 +506,6 @@ func noUnsafeAssignmentCheckObjectDestructure(
     return false
   }
 
-  properties := make(map[string]*shimchecker.Type)
-  for _, symbol := range shimchecker.Checker_getPropertiesOfType(ctx.Checker, senderType) {
-    if symbol == nil {
-      continue
-    }
-    properties[shimast.SymbolNameOf(symbol)] = shimchecker.Checker_getTypeOfSymbolAtLocation(
-      ctx.Checker,
-      symbol,
-      senderNode,
-    )
-  }
-
   didReport := false
   for _, property := range noUnsafeAssignmentObjectPatternProperties(receiver) {
     keyNode, target, reportingNode, canRecurse := noUnsafeAssignmentObjectPatternTarget(property)
@@ -525,7 +513,11 @@ func noUnsafeAssignmentCheckObjectDestructure(
     if !ok || target == nil {
       continue
     }
-    propertyType := properties[key]
+    symbol := ctx.Checker.GetPropertyOfType(senderType, key)
+    if symbol == nil {
+      continue
+    }
+    propertyType := shimchecker.Checker_getTypeOfSymbolAtLocation(ctx.Checker, symbol, senderNode)
     if propertyType == nil {
       continue
     }
