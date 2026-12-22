@@ -14,7 +14,8 @@ import (
 // built-in is wrong for it, and an edit that follows the advice breaks the code.
 //
 //  1. Run each rule on a source that uses a built-in, and require a finding.
-//  2. Declare the name in front of the same source, and require none.
+//  2. Declare the name in front of the same source, and require none. A type of
+//     that name hides no value, so there the finding stays.
 //  3. Import the name from the Node module that exports the built-in, and
 //     require the finding again.
 //  4. Import the module under another name and the name from another module, and
@@ -61,6 +62,9 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     }
     if count(row.rule, "const "+row.name+" = given; "+row.source) != 0 {
       t.Errorf("%s reports a local %s in %s", row.rule, row.name, row.source)
+    }
+    if count(row.rule, "interface "+row.name+" {} "+row.source) == 0 {
+      t.Errorf("%s takes a type %s for the value in %s", row.rule, row.name, row.source)
     }
     if row.module != "" && count(row.rule, "import { "+row.name+" } from '"+row.module+"'; "+row.source) == 0 {
       t.Errorf("%s reports nothing for the %s of %s", row.rule, row.name, row.module)
