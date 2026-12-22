@@ -84,7 +84,9 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
       }),
     );
     fs.mkdirSync(at("shared"));
-    fs.mkdirSync(at("node_modules"));
+    // The package's folder stands already, so its file adds no entry to the
+    // directory of packages, which the topology hears by itself.
+    fs.mkdirSync(at("node_modules", "absent-package"), { recursive: true });
 
     const unresolved = (start: number): string =>
       unresolvedImportsOf(
@@ -241,6 +243,8 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         return answer;
       },
     );
+    /** What the topology hears outside the project whatever is unresolved. */
+    const packages = at("node_modules");
     /** What is watched outside the project. */
     const outside = (): string[] =>
       watchers
@@ -277,11 +281,11 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
     try {
       topology.refresh(false);
       assert.deepEqual(await settled(), []);
-      assert.deepEqual(outside(), []);
+      assert.deepEqual(outside(), [packages]);
 
       assert.deepEqual(await report(unresolved(0)), []);
       assert.equal(asked, 1);
-      const places = [base, at("node_modules"), at("shared")].sort();
+      const places = [packages, base, packages, at("shared")].sort();
       assert.deepEqual(outside(), places);
       assert.deepEqual(await event(write(at("shared", "other.ts"), "")), []);
 
@@ -307,7 +311,7 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
       assert.deepEqual(await event(at("generated")), []);
       assert.deepEqual(
         outside(),
-        [at("generated"), at("node_modules"), at("shared")].sort(),
+        [packages, at("generated"), packages, at("shared")].sort(),
       );
       fs.mkdirSync(at("generated", "deep"));
       assert.deepEqual(await event(at("generated", "deep")), build());
@@ -372,7 +376,7 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
       write(main, "export {};\n");
       topology.refresh(false, [main], undefined, Date.now() + 5_000);
       assert.deepEqual(await report(""), []);
-      assert.deepEqual(outside(), [], "nothing is left to wait for");
+      assert.deepEqual(outside(), [packages], "nothing is left to wait for");
       assert.equal(asked, 6);
     } finally {
       topology.close();

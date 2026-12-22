@@ -29,7 +29,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 3. Hold the scan, lose names twice more and edit a member with a named event:
  *    the named edit is reported meanwhile, and one more scan follows.
  * 4. On a recursive and a per-directory backend, create a source, a directory with
- *    a source and a source in a deeper directory: one question names the three.
+ *    a source and a source in a deeper directory: one question names the three
+ *    and the manifest the deeper directory may have lost.
  * 5. Edit a manifest above a member in place, then delete it: each rebuilds.
  * 6. Lose names while nothing tells when membership was read, and lose more names
  *    than a question should hold: each lists the Program once instead.
@@ -140,7 +141,8 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
     await watch.lose(
       {
         changes: [{ invalidate: true, kind: "compiler" }],
-        questions: [["added.ts", "deep.ts", "new.ts"]],
+        // Nothing tells whether the moved `a/b` had a manifest before.
+        questions: [["added.ts", "deep.ts", "new.ts", "package.json"]],
       },
       "sources that appeared at three places",
     );

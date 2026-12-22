@@ -402,7 +402,9 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       'lint {"changed":["b.ts"]}',
       'compile {"changed":["a.ts","b.ts"]}',
     ]);
-    emitting.answer("lint", ...Array<Reply>(3).fill(reported));
+    // One for each cycle below: an emit without a report checks by itself, and
+    // its other arguments would select another host.
+    emitting.answer("lint", ...Array<Reply>(4).fill(reported));
     emitting.answer("compile", new Error("pipe closed"));
     const fallen = await emitting.cycle({ changed: [c] }, emit);
     assert.match(fallen.stdout, /compile one-shot/);

@@ -31,7 +31,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    them. Once the build reported the new members, moving
  *    the link back starts one again.
  * 3. Edit the file behind the moved directory link: its new target is watched.
- * 4. Remove every such member: only the links are released.
+ * 4. Remove every such member: the links are released. The directories of packages
+ *    above the last source stay watched, since a declaration may still miss what
+ *    appears there (samchon/ttsc#2542).
  * 5. Move a link between the start of the first build and its report. The members
  *    it reports came through the old target, and one more build starts.
  * 6. Move it again and let a later build report other members before the event
@@ -229,7 +231,15 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     // 4.
     present = [];
     assert.deepEqual(await report(), []);
-    assert.deepEqual(watch.holders(), [], named("no member needs a link"));
+    const packages = [links.dep, links["@scope/scoped"], links.out]
+      .map((location) => path.dirname(location))
+      .filter((directory) => holders.includes(directory))
+      .sort();
+    assert.deepEqual(
+      watch.holders(),
+      packages,
+      named("no member needs a link"),
+    );
   } finally {
     watch.topology.close();
   }
