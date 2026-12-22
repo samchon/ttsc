@@ -116,7 +116,11 @@ export function test_snapshot_records_only_the_projects_its_key_reads(): void {
     ),
   );
   assert.equal(baseline.projects.length, names.length + 1);
-  assert.deepEqual(baseline.inputs, {}, "no worker compares a file state");
+  assert.deepEqual(
+    [baseline.inputs, baseline.staticInputs],
+    [{}, []],
+    "no worker compares a file state",
+  );
 
   // 2. An unchanged start and a branch that comes back keep every result.
   assert.equal(start().key, walked.key);
