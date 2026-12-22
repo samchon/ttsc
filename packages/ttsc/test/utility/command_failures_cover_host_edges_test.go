@@ -26,46 +26,23 @@ func (*utilityApplyError) Error() string { return "utility apply boom" }
 // TestUtilityCommandFailuresCoverHostEdges verifies utility host failure
 // edges stay command-shaped across all error categories.
 //
-// The generic utility sidecar owns all linked transform packages, so parse,
-// config, plugin, and emit failures must consistently return command status
-// codes instead of panicking or leaking partial output to callers.
+// The generic utility sidecar owns all linked transform packages, so config,
+// plugin, and emit failures must consistently return command status codes
+// instead of panicking or leaking partial output to callers. Command lines that
+// end before a project is loaded belong to
+// TestUtilityCommandAnswersWhatItCannotRun.
 //
-// 1. Exercise malformed flags, manifests, cwd, and project config failures.
+// 1. Exercise cwd and project config failures.
 // 2. Exercise linked-plugin application failure through RunCheck and RunBuild.
 // 3. Exercise disk emit failure through a blocked outDir path.
 //
-// @evidence contracts/testing.md#behavioral-verification Malformed flags require status 2; invalid manifest, missing config and invalid module additionally require their authored message fragments. Plugin application fails with status 2 for check/transform and 3 for build, while blocked disk output requires status 2 and its write diagnostic.
-// @evidence contracts/testing.md#independent-expectations Every status code and message fragment ('invalid --plugins-json', 'tsconfig not found') is a literal from the command contract.
-// @evidence contracts/testing.md#distinguishing-cases Authored parse/config/plugin/write branches have separate assertions in one sequential case; a fatal assertion stops later inputs. Deleted-cwd branches are conditional on non-Windows native capability observations, followed by a relative-cwd positive.
+// @evidence contracts/testing.md#behavioral-verification A missing config and an invalid module require status 2 and their authored message fragments. Plugin application fails with status 2 for check/transform and 3 for build, while blocked disk output requires status 2 and its write diagnostic.
+// @evidence contracts/testing.md#independent-expectations Every status code and message fragment ('tsconfig not found', 'emit failed') is a literal from the command contract.
+// @evidence contracts/testing.md#distinguishing-cases Authored config/plugin/write branches have separate assertions in one sequential case; a fatal assertion stops later inputs. Deleted-cwd branches are conditional on non-Windows native capability observations, followed by a relative-cwd positive.
 // @evidence contracts/testing.md#execution-ownership TestUtilityCommandFailuresCoverHostEdges is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
-  code, _, _ := captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{"--cwd"})
-  })
-  if code != 2 {
-    t.Fatalf("RunCheck bad flag status mismatch: %d", code)
-  }
-  code, _, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{"--plugins-json", "{"})
-  })
-  if code != 2 || !strings.Contains(errOut, "invalid --plugins-json") {
-    t.Fatalf("build invalid manifest mismatch: code=%d stderr=%q", code, errOut)
-  }
-  code, _, _ = captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{"--cwd"})
-  })
-  if code != 2 {
-    t.Fatalf("RunTransform bad flag status mismatch: %d", code)
-  }
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{"--plugins-json", "{"})
-  })
-  if code != 2 || !strings.Contains(errOut, "invalid --plugins-json") {
-    t.Fatalf("invalid manifest mismatch: code=%d stderr=%q", code, errOut)
-  }
-
   root := t.TempDir()
-  code, _, errOut = captureUtilityOutput(t, func() int {
+  code, _, errOut := captureUtilityOutput(t, func() int {
     return utility.RunTransform([]string{"--cwd", root, "--tsconfig", "missing.json"})
   })
   if code != 2 || !strings.Contains(errOut, "tsconfig not found") {
