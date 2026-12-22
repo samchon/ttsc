@@ -57,6 +57,9 @@ func TestOverlayAnswersBeforeTheDisk(t *testing.T) {
     expect("a removed buffer", saved, "disk", true)
 
     expect("nothing", created, "", false)
+    overlay.Set(created, "unsaved")
+    expect("a buffer without a file", created, "unsaved", true)
+    overlay.Unset(created)
     overlay.Set(saved, "buffer")
     disk.write(created, "made")
     if overlay.FileExists(created) {

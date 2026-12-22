@@ -115,6 +115,13 @@ func TestTransformGraphReplaysOnlyWhatAnEditCanMove(t *testing.T) {
     t.Errorf("a file the last graph lacks was replayed %d times and gave %v", replayed, again.Candidates)
   }
   everyone := slices.Sorted(maps.Keys(graph.Edges))
+  // An update asks nothing again about the types every file takes, so what the
+  // last graph found out about them stays.
+  refused := *graph
+  refused.universalFailure = true
+  if again, _ := UpdateTransformGraph(program, root, nil, &refused); !slices.Equal(moved(again), everyone) {
+    t.Errorf("a refused type discovery was forgotten for all but %q", moved(again))
+  }
   for _, step := range []struct {
     name, file, text string
     edited           []string
