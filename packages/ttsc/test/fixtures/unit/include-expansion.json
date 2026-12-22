@@ -1,0 +1,66 @@
+{
+  "files": [
+    "src/a.ts",
+    "src/visible/b.ts",
+    "src/visible/deep/c.ts",
+    "src/.hidden/d.ts",
+    "src/visible/.hidden/e.ts",
+    "src/node_modules/pkg/f.ts",
+    "src/bower_components/g.ts",
+    "src/jspm_packages/h.ts",
+    "src/excluded/i.ts",
+    "src/visible/excluded/j.ts"
+  ],
+  "projects": [
+    {
+      "name": "a wildcard alone enters no hidden, package or excluded directory",
+      "config": { "include": ["src/**/*"], "exclude": ["src/excluded"] },
+      "selected": [
+        "src/a.ts",
+        "src/visible/b.ts",
+        "src/visible/deep/c.ts",
+        "src/visible/excluded/j.ts"
+      ],
+      "exact": true
+    },
+    {
+      "name": "literals after a wildcard enter hidden and package directories",
+      "config": {
+        "include": [
+          "src/**/*",
+          "src/**/.hidden/*",
+          "src/**/node_modules/**/*"
+        ],
+        "exclude": ["src/excluded"]
+      },
+      "selected": [
+        "src/.hidden/d.ts",
+        "src/a.ts",
+        "src/node_modules/pkg/f.ts",
+        "src/visible/.hidden/e.ts",
+        "src/visible/b.ts",
+        "src/visible/deep/c.ts",
+        "src/visible/excluded/j.ts"
+      ]
+    },
+    {
+      "name": "null members keep a preset's include and exclude out",
+      "preset": {
+        "include": ["../src/visible/**/*"],
+        "exclude": ["../src/excluded"]
+      },
+      "config": {
+        "extends": "./presets/base.json",
+        "include": null,
+        "exclude": null
+      },
+      "selected": [
+        "src/a.ts",
+        "src/excluded/i.ts",
+        "src/visible/b.ts",
+        "src/visible/deep/c.ts",
+        "src/visible/excluded/j.ts"
+      ]
+    }
+  ]
+}
