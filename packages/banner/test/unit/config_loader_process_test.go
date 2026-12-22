@@ -73,7 +73,9 @@ func TestConfigLoaderProcess(t *testing.T) {
     seen.text = text
     return seen, err
   }
-  // edgeOf builds the outside world of one load around its process.
+  // edgeOf builds the outside world of one load around its process. The prepared
+  // files stay in memory: the disk is the driver's own edge, which comes last.
+  prepared := map[string]string{}
   edgeOf := func(run func(*exec.Cmd) ([]byte, error)) shared.ConfigLoaderEdge {
     return shared.ConfigLoaderEdge{
       CreateDirectory: func(string) (string, error) { return directory, os.Mkdir(directory, 0o755) },
@@ -83,15 +85,15 @@ func TestConfigLoaderProcess(t *testing.T) {
         }
         return nil
       },
-      Run:       run,
-      WriteFile: os.WriteFile,
+      Run: run,
+      WriteFile: func(name string, data []byte, _ os.FileMode) error {
+        prepared[name] = string(data)
+        return nil
+      },
     }
   }
-  // answering is edgeOf for a process that reads none of the prepared files.
   answering := func(output string, ended error) shared.ConfigLoaderEdge {
-    edge := edgeOf(func(*exec.Cmd) ([]byte, error) { return []byte(output), ended })
-    edge.WriteFile = func(string, []byte, os.FileMode) error { return nil }
-    return edge
+    return edgeOf(func(*exec.Cmd) ([]byte, error) { return []byte(output), ended })
   }
   requireNoDirectory := func(label string) {
     t.Helper()
@@ -110,6 +112,7 @@ func TestConfigLoaderProcess(t *testing.T) {
   quote := func(text string) string { return mustJSON(t, text) }
   for _, extension := range []string{".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"} {
     config := filepath.Join(root, "banner.config"+extension)
+    clear(prepared)
     runs := 0
     got, err := load(edgeOf(func(command *exec.Cmd) ([]byte, error) {
       runs++
@@ -140,7 +143,7 @@ func TestConfigLoaderProcess(t *testing.T) {
           "--binary", compiler,
           loader,
         }
-        for file, want := range map[string]string{
+        if want := map[string]string{
           recorder: resolutioninputs.Recorder,
           program:  evaluation,
           tsconfig: shared.BannerTypeScriptConfigLoaderTsconfig(loader, config, directory),
@@ -149,10 +152,8 @@ func TestConfigLoaderProcess(t *testing.T) {
             "createRequire(evaluation)(evaluation).runBannerConfigLoader(\n" +
             "  createRequire(recorder)(recorder),\n  process,\n" +
             "  () => import(\"../banner.config" + extension + "\"),\n);\n",
-        } {
-          if text := readFile(t, file); text != want {
-            t.Errorf("%s holds:\n%s\nwant:\n%s", file, text, want)
-          }
+        }; !reflect.DeepEqual(prepared, want) {
+          t.Errorf("%s: prepared files:\n%q\nwant:\n%q", extension, prepared, want)
         }
       }
       if !reflect.DeepEqual(command.Args, wantArgs) {
@@ -287,26 +288,26 @@ func TestConfigLoaderProcess(t *testing.T) {
       }
     }
     t.Setenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT", store)
-    prepared := ""
+    location := ""
     native.Run = func(command *exec.Cmd) ([]byte, error) {
-      prepared = filepath.Dir(command.Args[len(command.Args)-1])
-      for _, name := range []string{"loader.mts", "tsconfig.json", "node_modules/ttsc/package.json"} {
-        if _, err := os.Stat(filepath.Join(prepared, filepath.FromSlash(name))); err != nil {
+      location = filepath.Dir(command.Args[len(command.Args)-1])
+      for _, name := range []string{"loader.mts", "tsconfig.json", "ttsc-resolution-inputs.cjs", "ttsc-config-evaluation.cjs", "node_modules/ttsc/package.json"} {
+        if _, err := os.Stat(filepath.Join(location, filepath.FromSlash(name))); err != nil {
           t.Errorf("the prepared directory misses %s: %v", name, err)
         }
       }
-      parent, parentErr := os.Stat(filepath.Dir(prepared))
+      parent, parentErr := os.Stat(filepath.Dir(location))
       own, ownErr := os.Stat(identities)
       if stored := parentErr == nil && ownErr == nil && os.SameFile(parent, own); stored != (store != "") {
-        t.Errorf("record store %q: the loader was prepared at %q", store, prepared)
+        t.Errorf("record store %q: the loader was prepared at %q", store, location)
       }
       return []byte(answer), nil
     }
     if got, err := load(native, typed); err != nil || got.text != "evaluated" {
       t.Errorf("the driver's own edge: %+v err=%v", got, err)
     }
-    if _, err := os.Stat(prepared); !strings.HasPrefix(filepath.Base(prepared), "ttsc-banner-config-") || !errors.Is(err, fs.ErrNotExist) {
-      t.Errorf("the driver's own directory %q: %v", prepared, err)
+    if _, err := os.Stat(location); !strings.HasPrefix(filepath.Base(location), "ttsc-banner-config-") || !errors.Is(err, fs.ErrNotExist) {
+      t.Errorf("the driver's own directory %q: %v", location, err)
     }
   }
   absent := exec.Command("ttsc-absent-program")
