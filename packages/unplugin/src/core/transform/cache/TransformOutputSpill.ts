@@ -214,12 +214,12 @@ export namespace TransformOutputSpill {
     // Keep the envelope readable through the public cache. Internal delivery
     // uses the shared reader directly to avoid a second read for the map.
     for (const key of keys) {
-      const code = (): string => readEntry(spill, key).code;
-      readers.set(code, spill);
+      const read = lazyReads(spill, key);
+      readers.set(read.code, spill);
       Object.defineProperty(result.typescript, key, {
         configurable: true,
         enumerable: true,
-        get: code,
+        get: read.code,
       });
       if (
         result.sourceMaps !== undefined &&
@@ -228,9 +228,24 @@ export namespace TransformOutputSpill {
         Object.defineProperty(result.sourceMaps, key, {
           configurable: true,
           enumerable: true,
-          get: () => readEntry(spill, key).map,
+          get: read.map,
         });
     }
+  }
+
+  /**
+   * The lazy reads of one spilled module.
+   *
+   * Joined descriptors outlive their producer (#2192). Functions of one scope
+   * share every variable any of them captures, so these are created in a scope
+   * that holds the file and the key alone. Created inside `retain`, they would
+   * keep the whole earlier result once another callback there names it.
+   */
+  function lazyReads(spill: Spill, key: string) {
+    return {
+      code: (): string => readEntry(spill, key).code,
+      map: () => readEntry(spill, key).map,
+    };
   }
 
   /**
@@ -253,8 +268,6 @@ export namespace TransformOutputSpill {
     return spill === undefined ? undefined : readEntry(spill, key);
   }
 
-  // Joined descriptors outlive their producer. Capture only the file and
-  // key so an inherited read cannot retain a chain of old graphs (#2192).
   function readEntry(spill: Spill, key: string): TtscTransformedOutput {
     const entry = spill.entries.get(key);
     if (entry === undefined)
