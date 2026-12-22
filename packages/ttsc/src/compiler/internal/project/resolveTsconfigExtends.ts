@@ -38,7 +38,8 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  * @param onInput Optional observer of the paths the selection rests on. A kind
  *   comes with those of a package lookup by the compiler's rule: `absent`, a
  *   `scope` manifest of which only `name` and `exports` count, or `read`. When
- *   Node's resolver decides, only the selected paths are observed.
+ *   Node's resolver decides, only the selected paths are observed; when it
+ *   finds nothing, the places an install would put the package.
  * @param onUnproven Optional observer called when Node's resolver decides, so
  *   the observed paths cannot prove the selection.
  * @returns The extended config's path.
@@ -106,12 +107,19 @@ export function resolveTsconfigExtends(
     );
   } catch (error) {
     if (unrepresentable(error)) throw error;
-    selected = resolveNativePackagePath(
-      resolver,
-      tsconfig,
-      `${normalized}.json`,
-      "extended config",
-    );
+    try {
+      selected = resolveNativePackagePath(
+        resolver,
+        tsconfig,
+        `${normalized}.json`,
+        "extended config",
+      );
+    } catch (failure) {
+      const name = /^(?:@[^/]+\/)?[^/]+/.exec(normalized)?.[0] ?? normalized;
+      for (const directory of resolver.resolve.paths(normalized) ?? [])
+        onInput?.(path.join(directory, name, "package.json"));
+      throw failure;
+    }
   }
   onInput?.(selected);
   return resolvePhysicalProjectPath(selected, "extended config");

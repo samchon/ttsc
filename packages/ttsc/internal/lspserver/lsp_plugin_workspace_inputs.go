@@ -43,6 +43,29 @@ type pluginWorkspaceFile struct {
   initial  os.FileInfo
 }
 
+// compilerReplacement describes the compiler installed in place of the one the
+// session runs, or is empty while there is none (samchon/ttsc#2832). A file
+// that stood at the selection and is gone now belongs to an unfinished install,
+// where a new session would find no compiler. The caller compares two
+// descriptions, since a file still being written changes between them.
+func (inputs pluginSelectionInputs) compilerReplacement() string {
+  replacement := ""
+  for _, file := range inputs.compilerFiles {
+    if file.current() {
+      continue
+    }
+    info, err := os.Stat(file.location)
+    if err != nil {
+      if file.Mode != nil {
+        return ""
+      }
+      continue
+    }
+    replacement += fmt.Sprintf("%s\x00%d\x00%d\x00", file.location, info.Size(), info.ModTime().UnixNano())
+  }
+  return replacement
+}
+
 // Decode the exact absolute pathname without cleaning its parent components.
 func newPluginWorkspaceFile(wire NativePluginWorkspaceFile) (pluginWorkspaceFile, error) {
   native, err := base64.StdEncoding.Strict().DecodeString(wire.Path)

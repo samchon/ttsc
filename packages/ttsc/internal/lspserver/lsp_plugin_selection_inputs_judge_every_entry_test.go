@@ -24,6 +24,9 @@ import (
 //  3. Require a missing source directory to end the selection.
 //  4. Change the last of 513 workspace entries and require the second poll to
 //     see it, since one poll checks 512.
+//  5. Install another compiler step by step: the session outlives the time
+//     without one and ends when two polls see the same finished files. A
+//     compiler that appears in a nearer, once absent place ends it as well.
 //
 // @evidence contracts/testing.md#behavioral-verification The real constructor, currentness check and poll decide over wire values and real entries.
 // @evidence contracts/testing.md#independent-expectations Refusals follow from the documented wire shape, verdicts from the build's own rules for the files it reads.
@@ -227,6 +230,68 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
     }
     if current() {
       t.Fatal("the entry after the first 512 is never polled")
+    }
+  })
+
+  t.Run("compiler", func(t *testing.T) {
+    directory := t.TempDir()
+    manifest, binary := filepath.Join(directory, "package.json"), filepath.Join(directory, "tsc")
+    nearer := filepath.Join(directory, "nearer")
+    write(t, manifest)
+    write(t, binary)
+    selection, err := newPluginSelectionInputs(NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{
+      {Path: encode(nearer), Kind: "stat"},
+      observeWorkspaceFile(t, manifest, "stat", ""),
+      observeWorkspaceFile(t, binary, "stat", ""),
+    }})
+    if err != nil {
+      t.Fatal(err)
+    }
+    poll := func() func() bool {
+      return (&NativePluginSource{selection: selection}).polledPluginSelectionCheck()
+    }
+    replace := func(location, text string) {
+      t.Helper()
+      if err := os.WriteFile(location, []byte(text), 0o644); err != nil {
+        t.Fatal(err)
+      }
+    }
+    current := poll()
+    for _, step := range []struct {
+      name    string
+      change  func()
+      current bool
+    }{
+      {"unchanged", func() {}, true},
+      {"still unchanged", func() {}, true},
+      {"manifest replaced, executable removed", func() {
+        replace(manifest, "another version")
+        if err := os.Remove(binary); err != nil {
+          t.Fatal(err)
+        }
+      }, true},
+      {"executable still missing", func() {}, true},
+      {"executable begun", func() { replace(binary, "half") }, true},
+      {"executable grown", func() { replace(binary, "half and half") }, true},
+      {"install finished", func() {}, false},
+    } {
+      step.change()
+      if got := current(); got != step.current {
+        t.Fatalf("%s: the selection is current: %t", step.name, got)
+      }
+    }
+    if !selection.current() {
+      t.Fatal("a replaced compiler refuses the start of a session")
+    }
+
+    selection.compilerFiles = selection.compilerFiles[:1]
+    current = poll()
+    if !current() || !current() {
+      t.Fatal("an absent place ends the session")
+    }
+    write(t, nearer)
+    if !current() || current() {
+      t.Fatal("a nearer compiler does not end the session at the second poll")
     }
   })
 }

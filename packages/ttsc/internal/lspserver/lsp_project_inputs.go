@@ -127,14 +127,22 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
   s.projectInputsMu.RLock()
   selection := s.selection
   s.projectInputsMu.RUnlock()
-  if len(selection.rawFiles) == 0 && len(selection.rawDirectories) == 0 && len(selection.workspaceFiles) == 0 {
+  if len(selection.rawFiles) == 0 && len(selection.rawDirectories) == 0 &&
+    len(selection.workspaceFiles) == 0 && len(selection.compilerFiles) == 0 {
     return nil
   }
   // A mutable SDK can have many witnesses. Check every entry before startup,
   // then rotate through a fixed number per live poll.
   index := 0
+  replacement := ""
   return func() bool {
     if !selection.rawSelectionCurrent() {
+      return false
+    }
+    // Two polls that agree show an install that has finished writing.
+    previous := replacement
+    replacement = selection.compilerReplacement()
+    if replacement != "" && replacement == previous {
       return false
     }
     for range min(len(selection.workspaceFiles), 512) {

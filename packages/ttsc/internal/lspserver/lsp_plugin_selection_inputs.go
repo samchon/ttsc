@@ -65,6 +65,11 @@ type NativePluginSelectionInputs struct {
   // WorkspaceFiles retain external Go toolchain metadata for native polling.
   WorkspaceFiles []NativePluginWorkspaceFile `json:"workspaceFiles,omitempty"`
 
+  // CompilerFiles are the installed files, and the absent places, that decided
+  // which TypeScript compiler the session runs. They are polled alone, because
+  // a package manager removes them before it writes their successors.
+  CompilerFiles []NativePluginWorkspaceFile `json:"compilerFiles,omitempty"`
+
   // SourceFiles maps every plugin source directory to the name of every file
   // directly inside it that the build keys on, with its digest. A directory
   // with no such file is present with an empty map.
@@ -87,6 +92,7 @@ type pluginSelectionInputs struct {
   rawDirectories  []*pluginSelectionDirectory
   rawFiles        map[string]string
   workspaceFiles  []pluginWorkspaceFile
+  compilerFiles   []pluginWorkspaceFile
   omittedNames    []string
   omittedSuffixes []string
   prunedNames     []string
@@ -195,6 +201,13 @@ func newPluginSelectionInputs(
     }
     out.workspaceFiles = append(out.workspaceFiles, file)
   }
+  for _, wire := range inputs.CompilerFiles {
+    file, err := newPluginWorkspaceFile(wire)
+    if err != nil {
+      return pluginSelectionInputs{}, err
+    }
+    out.compilerFiles = append(out.compilerFiles, file)
+  }
   return out, nil
 }
 
@@ -211,7 +224,9 @@ func (inputs pluginSelectionInputs) watchDirectories() []string {
 }
 
 // current reports whether every directory still holds what the selection was
-// loaded from.
+// loaded from. The compiler files are left to compilerReplacement: refusing a
+// session over them at its start would leave the editor without a server in the
+// middle of an install.
 func (inputs pluginSelectionInputs) current() bool {
   for _, directory := range inputs.directories {
     if !inputs.directoryCurrent(directory) {

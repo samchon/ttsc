@@ -17,7 +17,10 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { spawnNative } from "../../../compiler/internal/spawnNative";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
+import { hashHostInputPaths } from "../../../plugin/internal/load/hashHostInputPaths";
 import { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
+import { realpathHostInputPaths } from "../../../plugin/internal/load/realpathHostInputPaths";
+import { PluginBuildEnvironmentWitness } from "../../../plugin/internal/source/PluginBuildEnvironmentWitness";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
@@ -51,7 +54,7 @@ import { witnessLSPReloadInputs } from "./witnessLSPReloadInputs";
  * - Delegate with inherited stdio and convert a reported POSIX signal to an exit
  *   status. Windows termination has no POSIX signal number.
  *
- * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project hands off a selection whose inputs provably stood since before its load, or one that a repeated selection and current reload fingerprints confirm; native metadata dispatch skips preparation and failed implicit config reading leaves discovery without a JS plugin manifest. Native refusal and final status or reported signal propagate, without certifying descendant completion.
+ * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project hands off a selection whose inputs provably stood since before its load, or one that a repeated selection and current reload fingerprints confirm; native metadata dispatch skips preparation, and a failed implicit config reading hands over the files it asked for in place of plugins. Native refusal and final status or reported signal propagate, without certifying descendant completion.
  * @evidence contracts/common.md#clear-and-simple-design A private native query supplies effective launch options to Node-owned package preparation. No JavaScript flag parser competes with the Go parser; selection confirmation, snapshots and manifest transport remain private responsibilities beneath this synchronous launcher.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Bounded confirmation addresses real startup filesystem drift and fails explicitly when unstable; native process and environment APIs carry the selected plugins without foreign patching or test-specific branches.
  * @evidence contracts/common.md#meaningful-documentation The native description names setup responsibilities and platform-specific termination meaning; private context/member documentation records ownership with paragraph and tag separation following the documentation skill.
@@ -231,6 +234,7 @@ function resolveTtscserverEnv(
     // A raw descriptor path always travels beside the input that led to it.
     (Object.keys(context.selectionInputs.descriptorFiles).length !== 0 ||
       context.selectionInputs.workspaceFiles !== undefined ||
+      context.selectionInputs.compilerFiles !== undefined ||
       Object.keys(context.selectionInputs.sourceFiles).length !== 0)
       ? context.selectionInputs
       : undefined;
@@ -320,28 +324,21 @@ function resolveLspExecutionContext(
   const directory =
     tsconfig === undefined ? cwd : path.dirname(path.resolve(cwd, tsconfig));
   const witness = witnessLSPReloadInputs(directory);
-  let initialProject: ReturnType<typeof readProjectConfig> | undefined;
-  try {
-    initialProject = readProjectConfig({ cwd, tsconfig });
-  } catch (error) {
-    if (tsconfig) {
-      throw error;
-    }
-    const tsgo = edges.tsgo({
-      binary: launch.tsgo,
-      cwd,
-      resolveFrom: __filename,
-    });
-    return {
-      initialProjectInputs: new Map(),
-      nativePlugins: [],
-      tsgoBinary: tsgo.binary,
-    };
+  let initialProject = tsconfig
+    ? readProjectConfig({ cwd, tsconfig })
+    : undefined;
+  if (initialProject === undefined) {
+    const read = readImplicitProject(cwd, launch, edges);
+    if ("unreadable" in read) return read.unreadable;
+    initialProject = read.project;
   }
   const stable = selectStableLSPPlugins({
     attempts: LSP_SELECTION_STABILITY_ATTEMPTS,
-    capture: ({ loaded }) =>
-      captureLSPPluginSelectionInputs(loaded, edges.sourceHolds),
+    capture: ({ compilerInputs, loaded }) =>
+      captureLSPPluginSelectionInputs(
+        { ...loaded, compilerInputs },
+        edges.sourceHolds,
+      ),
     confirms: (first, second) =>
       lspSelectionSignature(
         first.loaded.project,
@@ -366,21 +363,22 @@ function resolveLspExecutionContext(
         cwd,
         pluginConfigOrigin,
       );
-      const tsgo = edges.tsgo({
-        binary: launch.tsgo,
-        cwd: loaded.project.root,
-        resolveFrom: __filename,
-      });
+      const { compilerInputs, tsgoBinary } = selectLSPCompiler(
+        edges,
+        launch,
+        loaded.project.root,
+      );
       return {
+        compilerInputs,
         loaded,
         projectInputs: captureInitialLSPProjectInputs(edges, {
           identities: loaded.identities,
           nativePlugins: loaded.nativePlugins,
           pluginConfigOrigin,
           project: loaded.project,
-          tsgoBinary: tsgo.binary,
+          tsgoBinary,
         }),
-        tsgoBinary: tsgo.binary,
+        tsgoBinary,
       };
     },
     witness,
@@ -403,6 +401,109 @@ function resolveLspExecutionContext(
     },
     tsgoBinary,
   };
+}
+
+/**
+ * Read the config nobody named. One that cannot be read starts a session
+ * without plugins, which has to hear when it can (samchon/ttsc#2834): the
+ * session is handed the files the failed reading asked for.
+ *
+ * Their state is recorded after one failed reading and proven after the next.
+ * A config corrected in between is read, instead of being recorded as the
+ * state that was unreadable.
+ */
+function readImplicitProject(
+  cwd: string,
+  launch: LSPLaunchOptions,
+  edges: LSPLaunchEdges,
+): { project: ITtscParsedProjectConfig } | { unreadable: LSPExecutionContext } {
+  let recorded: ReturnType<typeof recordHostInputs> | undefined;
+  for (let reading = 0; reading <= LSP_SELECTION_STABILITY_ATTEMPTS; reading++) {
+    const asked = new Set<string>();
+    try {
+      return {
+        project: readProjectConfig({ cwd }, undefined, undefined, (file) =>
+          asked.add(file),
+        ),
+      };
+    } catch {
+      const files = [...asked];
+      if (
+        recorded !== undefined &&
+        recorded.hostInputs.join("\0") === files.join("\0")
+      ) {
+        const { compilerInputs, tsgoBinary } = selectLSPCompiler(
+          edges,
+          launch,
+          cwd,
+        );
+        const selectionInputs = captureLSPPluginSelectionInputs({
+          ...recorded,
+          compilerInputs,
+        });
+        if (selectionInputs !== undefined)
+          return {
+            unreadable: {
+              initialProjectInputs: new Map(),
+              nativePlugins: [],
+              selectionInputs,
+              tsgoBinary,
+            },
+          };
+      }
+      recorded = recordHostInputs(files);
+    }
+  }
+  throw new Error(
+    `project configuration kept changing across ${LSP_SELECTION_STABILITY_ATTEMPTS} bounded startup attempts`,
+  );
+}
+
+/** The present state of files, as a plugin load records its own inputs. */
+function recordHostInputs(files: readonly string[]) {
+  return {
+    deferredHostInputs: [],
+    hostInputHashes: hashHostInputPaths(files),
+    hostInputRealpaths: realpathHostInputPaths(files),
+    hostInputs: files,
+    pluginSources: {},
+  };
+}
+
+/**
+ * Select the project's compiler with the state of each installed file, and of
+ * each absent place, that decided it (samchon/ttsc#2832).
+ *
+ * The manifests of the project and the folders above it are left out. They only
+ * declare a compiler, and another one is in use once it is installed; an edit
+ * of their scripts must not end the session.
+ */
+function selectLSPCompiler(
+  edges: LSPLaunchEdges,
+  launch: LSPLaunchOptions,
+  cwd: string,
+): {
+  compilerInputs: PluginBuildEnvironmentWitness.Record;
+  tsgoBinary: string;
+} {
+  const compilerInputs: PluginBuildEnvironmentWitness.Record = new Map();
+  const declaring = new Set<string>();
+  for (let directory = path.resolve(cwd); ; ) {
+    declaring.add(path.join(directory, "package.json"));
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  const tsgo = edges.tsgo({
+    binary: launch.tsgo,
+    cwd,
+    onCompilerInput: (file) => {
+      if (!declaring.has(path.resolve(file)))
+        PluginBuildEnvironmentWitness.add(compilerInputs, file);
+    },
+    resolveFrom: __filename,
+  });
+  return { compilerInputs, tsgoBinary: tsgo.binary };
 }
 
 /**

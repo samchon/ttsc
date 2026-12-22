@@ -48,7 +48,8 @@ type Answers = {
  *    whatever that end is.
  * 9. A selection that moves once is confirmed; one that never settles is refused
  *    after three attempts.
- * 10. A project without a config starts plainly, unless the caller named it.
+ * 10. A project without a config starts without plugins, unless the caller named
+ *     it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher runs over a real project; its requests, printed text, exit status and manifest file are observed.
  * @evidence contracts/testing.md#independent-expectations Requests, environments and statuses are written out here from the launch contract and the POSIX signal numbers, not read from the launcher.
@@ -492,7 +493,11 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
   // 10. A project without a config.
   const configless = launch(["--stdio"], { launch: { cwd: bare } });
   assert.deepEqual([configless.code, configless.loads], [0, 0]);
-  assert.deepEqual(configless.starts[1]!.args, ["--stdio"]);
+  assert.deepEqual(configless.starts[1]!.args.slice(2), ["--stdio"]);
+  assert.deepEqual(
+    [configless.manifest?.plugins, configless.manifest?.lspPlugins],
+    [[], []],
+  );
   assert.deepEqual(configless.compilers, [bare]);
   const named = launch(["--stdio"], {
     launch: { cwd: bare, tsconfig: "absent.json", tsconfigExplicit: true },

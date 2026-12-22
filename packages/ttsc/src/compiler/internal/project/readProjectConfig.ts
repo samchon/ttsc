@@ -43,6 +43,8 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * @param overlayTemplateOptions Receives the options an overlay must restate.
  * @param texts The parses a caller that reads the chain more than once shares.
  *   Every read still selects and reads each file.
+ * @param observe Hears each config input as the read asks for it, absent ones
+ *   included, so a caller knows what a read that throws depended on.
  * @returns Resolved options, plugin origins, selected identity and config
  *   inputs.
  * @throws When selection, parsing or inheritance fails, including circular
@@ -60,6 +62,7 @@ export function readProjectConfig(
   opts: ITtscProjectLocatorOptions = {},
   overlayTemplateOptions?: Record<string, unknown>,
   texts?: ParsedTexts,
+  observe?: (file: string) => void,
 ): ITtscParsedProjectConfig {
   const configInputs = new Set<string>();
   const packageInputs = new Map<string, "absent" | "scope" | "read">();
@@ -70,6 +73,7 @@ export function readProjectConfig(
     kind?: "absent" | "scope" | "read",
   ): void => {
     const input = path.resolve(file);
+    observe?.(input);
     if (kind === undefined) configInputs.add(input);
     else if (packageInputs.get(input) !== "read") packageInputs.set(input, kind);
   };
@@ -85,7 +89,9 @@ export function readProjectConfig(
   };
   const selectionInputs = new Set<string>();
   const identity = resolveProjectIdentity(opts, (file) => {
-    selectionInputs.add(path.resolve(file));
+    const input = path.resolve(file);
+    observe?.(input);
+    selectionInputs.add(input);
   });
   const tsconfig = identity.physicalConfigPath;
   const root = identity.physicalProjectRoot;

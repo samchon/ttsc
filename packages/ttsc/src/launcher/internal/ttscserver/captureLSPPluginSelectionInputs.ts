@@ -64,6 +64,8 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  */
 export function captureLSPPluginSelectionInputs(
   loaded: {
+    /** The state each file had just before the compiler's selection read it. */
+    compilerInputs?: PluginBuildEnvironmentWitness.Record;
     deferredHostInputs: readonly string[];
     discoveryManifestProjections?: Readonly<Record<string, string>>;
     hostInputHashes: Readonly<Record<string, string | null>>;
@@ -194,8 +196,16 @@ export function captureLSPPluginSelectionInputs(
   for (const [directory, state] of Object.entries(loaded.pluginSources))
     if (!sourceHolds(directory, state, { projectRoot: loaded.project?.root }))
       return undefined;
-  const workspaceFiles = captureWorkspaceFiles(loaded.workspaceInputs);
+  const workspaceFiles = capturePolledFiles(
+    Object.values(loaded.workspaceInputs ?? {}).flatMap(
+      ({ entries }) => entries,
+    ),
+  );
   if (workspaceFiles === undefined) return undefined;
+  const compilerFiles = capturePolledFiles([...(loaded.compilerInputs ?? [])]);
+  if (compilerFiles === undefined) return undefined;
+  // Another project that links the same store file moves its change time.
+  for (const file of compilerFiles) delete file.changed;
   return {
     omittedNames: GoSourceInputs.OMITTED_SOURCE_FILE_NAMES,
     omittedSuffixes: GoSourceInputs.OMITTED_SOURCE_FILE_SUFFIXES,
@@ -207,21 +217,20 @@ export function captureLSPPluginSelectionInputs(
     }),
     ...(Object.keys(rawDescriptorFiles).length !== 0 && { rawDescriptorFiles }),
     ...(workspaceFiles.length !== 0 && { workspaceFiles }),
+    ...(compilerFiles.length !== 0 && { compilerFiles }),
     sourceFiles,
   };
 }
 
-/** Project held workspace metadata onto the native session's polling lane. */
-function captureWorkspaceFiles(
-  workspace: Parameters<
-    typeof captureLSPPluginSelectionInputs
-  >[0]["workspaceInputs"],
-): NonNullable<ILSPPluginSelectionInputs["workspaceFiles"]> | undefined {
-  type Entry = NonNullable<ILSPPluginSelectionInputs["workspaceFiles"]>[number];
-  const entries = Object.values(workspace ?? {}).flatMap(
-    ({ entries }) => entries,
-  );
-  const snapshots = new Map<string, Entry>();
+type PolledFile = NonNullable<
+  ILSPPluginSelectionInputs["workspaceFiles"]
+>[number];
+
+/** Project held metadata witnesses onto the native session's polling lane. */
+function capturePolledFiles(
+  entries: readonly (readonly [string, string])[],
+): PolledFile[] | undefined {
+  const snapshots = new Map<string, PolledFile>();
   for (const [key] of entries) {
     const entry = PluginBuildEnvironmentWitness.pathOf(key);
     if (entry === undefined) continue;
@@ -232,7 +241,7 @@ function captureWorkspaceFiles(
     const raw = RuntimeFilesystem.rawRealpath(file);
     if (raw === undefined && !path.isAbsolute(file)) continue;
     const native = raw ?? file;
-    const snapshot: Entry = {
+    const snapshot: PolledFile = {
       path: Buffer.from(native).toString("base64"),
       kind,
     };

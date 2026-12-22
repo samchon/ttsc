@@ -16,6 +16,10 @@ type Place = (...segments: string[]) => string;
 type Row = {
   /** What happens while the plugin sources are asked for their state. */
   asked?: (at: Place, ordinal: number) => void;
+  /** What selecting the compiler reads, and what happens meanwhile. */
+  compiler?: (at: Place, load: number, read: (file: string) => void) => void;
+  /** What the manifest holds beside its kinds of selection inputs. */
+  handed?: (at: Place, inputs: Record<string, any>) => void;
   /** The number of loads the launch takes. */
   loads: number;
   /** What a load reports beside its plugins. */
@@ -50,9 +54,14 @@ type Row = {
  *    not. A reload file edited after the second report starts over too.
  * 3. A config the caller named in another folder is judged from that folder, in
  *    the first attempt and in a later one.
- * 4. A config that is missing starts plainly unless the caller named it.
+ * 4. A config nobody named that is missing, or lacks its base, starts without
+ *    plugins and hands over the files that would make it readable. One created
+ *    while its absence is recorded is read after all.
  * 5. Plugin sources alone, external inputs alone and descriptors alone are each
  *    handed to the session of a project without plugins.
+ * 6. So are the installed files of the compiler and the places without one, but
+ *    not the manifests that declare it. A compiler replaced during its selection
+ *    is selected again.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher, witness and capture run over real files; the number of loads, the exit code and the manifest are observed.
  * @evidence contracts/testing.md#independent-expectations The loads of each row follow from the acceptance rule: one when all stood, two when the second repeats the first, four when the second attempt has to confirm too.
@@ -252,8 +261,58 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
     {
       launch: (at) => ({ cwd: at("bare"), tsconfig: "absent.json" }),
       loads: 0,
+      handed: (at, { descriptorFiles }) =>
+        assert.match(
+          descriptorFiles[at("bare")]["tsconfig.json"],
+          /^[0-9a-f]{64}$/,
+        ),
       name: "a missing config nobody named",
-      selected: [],
+      selected: ["descriptorFiles"],
+    },
+    {
+      launch: (at) => {
+        fs.writeFileSync(
+          at("bare", "tsconfig.json"),
+          '{ "extends": "./base.json" }',
+        );
+        return { cwd: at("bare") };
+      },
+      loads: 0,
+      handed: (at, { descriptorFiles }) =>
+        assert.deepEqual(
+          ["base.json", "tsconfig.json"].filter(
+            (name) => descriptorFiles[at("bare")][name] === undefined,
+          ),
+          [],
+        ),
+      name: "a config without its base nobody named",
+      selected: ["descriptorFiles"],
+    },
+    {
+      launch: (at) => {
+        fs.writeFileSync(
+          at("bare", "tsconfig.json"),
+          '{ "extends": "@absent/preset/base.json" }',
+        );
+        return { cwd: at("bare") };
+      },
+      loads: 0,
+      handed: (at, { descriptorFiles }) =>
+        assert.notEqual(
+          descriptorFiles[at("bare", "node_modules", "@absent", "preset")]?.[
+            "package.json"
+          ],
+          undefined,
+        ),
+      name: "a config whose preset is not installed nobody named",
+      selected: ["descriptorFiles"],
+    },
+    {
+      compiler: (at, load) =>
+        load === 0 && fs.writeFileSync(at("bare", "tsconfig.json"), "{}\n"),
+      launch: (at) => ({ cwd: at("bare") }),
+      loads: 1,
+      name: "a config created while its absence was recorded",
     },
     // 5.
     { loads: 1, name: "nothing to hand over", plugins: false, selected: [] },
@@ -287,6 +346,47 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       plugins: false,
       selected: ["workspaceFiles"],
     },
+    // 6.
+    {
+      compiler: (at, _, read) => {
+        read(at("app", "package.json"));
+        read(at("package.json"));
+        read(at("app", "absent", "package.json"));
+        read(at("app", "input.json"));
+      },
+      handed: (at, { compilerFiles }) =>
+        assert.deepEqual(
+          compilerFiles.map((file: Record<string, unknown>) => [
+            Buffer.from(String(file.path), "base64").toString(),
+            file.kind,
+            file.mode === undefined,
+            file.changed,
+          ]),
+          [
+            [at("app", "absent", "package.json"), "stat", true, undefined],
+            [at("app", "input.json"), "stat", false, undefined],
+          ],
+        ),
+      loads: 1,
+      name: "an installed compiler alone",
+      plugins: false,
+      selected: ["compilerFiles"],
+    },
+    {
+      compiler: (at, _, read) => read(at("app", "package.json")),
+      loads: 1,
+      name: "a manifest that only declares the compiler",
+      plugins: false,
+      selected: [],
+    },
+    {
+      compiler: (at, load, read) => {
+        read(at("app", "input.json"));
+        if (load === 1) append(at("app", "input.json"));
+      },
+      loads: 2,
+      name: "a compiler replaced while it was selected",
+    },
   ];
   const places = rows.map((_, index): Place => {
     const at: Place = (...segments) => path.join(root, `${index}`, ...segments);
@@ -313,12 +413,18 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       assert.deepEqual([code, loads, stderr], [0, row.loads, ""]);
       if (row.selected !== undefined)
         assert.deepEqual(
-          ["descriptorFiles", "sourceFiles", "workspaceFiles"].filter(
+          [
+            "compilerFiles",
+            "descriptorFiles",
+            "sourceFiles",
+            "workspaceFiles",
+          ].filter(
             (kind) =>
               Object.keys(manifest?.selectionInputs?.[kind] ?? {}).length !== 0,
           ),
           row.selected,
         );
+      row.handed?.(places[index]!, manifest!.selectionInputs);
       if (row.selected?.length === 0)
         assert.equal(manifest, undefined, "nothing is handed over");
     } catch (error) {
@@ -425,12 +531,15 @@ function launch(
     },
     stderr: { write: (text) => (stderr += String(text)) },
     stdout: { write: () => true },
-    tsgo: () => ({
-      binary: "tsgo",
-      packageJson: "",
-      packageRoot: "",
-      version: "custom",
-    }),
+    tsgo: (request) => {
+      row.compiler?.(at, loads, (file) => request?.onCompilerInput?.(file));
+      return {
+        binary: "tsgo",
+        packageJson: "",
+        packageRoot: "",
+        version: "custom",
+      };
+    },
   };
   const code = runTtscserver(["--stdio"], edges);
   return { code, loads, manifest, stderr };
