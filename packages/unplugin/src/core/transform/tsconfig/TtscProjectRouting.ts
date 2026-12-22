@@ -49,7 +49,18 @@ export interface TtscProjectRouting {
   /** What a config selects and references. */
   readonly readEntry: typeof readProjectSelectionEntry;
 
-  /** The state of each config, one input per given path. */
+  /**
+   * The state of each config, one input per given path.
+   *
+   * @evidence contracts/common.md#principled-implementation Each answer is the state routing consulted, not a later reading of the config.
+   * @evidence contracts/common.md#clear-and-simple-design One question maps the given paths to their inputs in order.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A config that cannot be read keeps an input saying so.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the order and count of the result.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths keep the spelling they were asked with.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Only the signature is declared here; `create` owns the cost.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Only the signature is declared here; `create` keeps the answers.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the routing object owns the answers.
+   */
   readonly observe: (configs: readonly string[]) => TtscWatchInput[];
 }
 

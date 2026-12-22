@@ -78,6 +78,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
   };
   try {
     const state = pluginSourceState(source, undefined, undefined, filesystem);
+    assert.ok(state, "the supplied source must have a state");
     const result = {
       type: "success" as const,
       typescript: {},
