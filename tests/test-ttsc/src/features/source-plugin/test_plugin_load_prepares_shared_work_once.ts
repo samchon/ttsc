@@ -76,6 +76,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
   });
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
+  const node = go.authorNode();
   let builds = 0;
   go.reply = (query) => {
     if (query.binary !== go.binary) return evaluator.answer(query);
@@ -97,7 +98,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     TTSC_CACHE_DIR: undefined,
     TTSC_GO_BINARY: go.binary,
     TTSC_GO_CACHE_DIR: file("go-cache"),
-    TTSC_NODE_BINARY: process.execPath,
+    TTSC_NODE_BINARY: node,
     TTSC_TSGO_BINARY: undefined,
     TTSC_TSGO_SOURCE: undefined,
   });

@@ -84,6 +84,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   const evaluate = () => ({ stdout: "evaluated\n" });
   evaluator.reply = evaluate;
   const go = new AuthoredGoTool(file("sdk"));
+  const node = go.authorNode();
   go.reply = (query) => {
     if (query.binary !== go.binary) return evaluator.answer(query);
     if (query.args[0] !== "build") return undefined;
@@ -101,7 +102,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     GOTOOLCHAIN: undefined,
     TTSC_CACHE_DIR: undefined,
     TTSC_GO_BINARY: go.binary,
-    TTSC_NODE_BINARY: process.execPath,
+    TTSC_NODE_BINARY: node,
     TTSC_TSGO_BINARY: undefined,
     TTSC_TSGO_SOURCE: undefined,
   });

@@ -62,6 +62,7 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
   }));
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
+  const node = go.authorNode();
   AuthoredGoTool.settle();
   let builds = 0;
   let failure: answerCommands.IReply | undefined;
@@ -91,7 +92,7 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
           GOFLAGS: undefined,
           GOTOOLCHAIN: "local",
           TTSC_GO_BINARY: go.binary,
-          TTSC_NODE_BINARY: process.execPath,
+          TTSC_NODE_BINARY: node,
           TTSC_TSGO_BINARY: undefined,
           TTSC_TSGO_SOURCE: undefined,
           TMPDIR: temporary,

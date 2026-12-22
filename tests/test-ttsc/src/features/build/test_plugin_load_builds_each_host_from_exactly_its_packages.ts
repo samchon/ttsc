@@ -84,6 +84,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
   });
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
+  const node = go.authorNode();
   AuthoredGoTool.settle();
 
   // What Go builds: the entry, and the linked packages in the order of the
@@ -136,7 +137,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     GOTOOLCHAIN: "local",
     TTSC_CACHE_DIR: undefined,
     TTSC_GO_BINARY: go.binary,
-    TTSC_NODE_BINARY: process.execPath,
+    TTSC_NODE_BINARY: node,
     TTSC_TSGO_BINARY: undefined,
     TTSC_TSGO_SOURCE: undefined,
   };

@@ -67,6 +67,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
   });
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
+  const node = go.authorNode();
   AuthoredGoTool.settle();
   let ending: { name: string; reply: answerCommands.IReply } | undefined;
   let builds = 0;
@@ -112,7 +113,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
             GOTOOLCHAIN: "local",
             TTSC_CACHE_DIR: undefined,
             TTSC_GO_BINARY: binary,
-            TTSC_NODE_BINARY: process.execPath,
+            TTSC_NODE_BINARY: node,
             TTSC_TSGO_BINARY: undefined,
             TTSC_TSGO_SOURCE: undefined,
           }),

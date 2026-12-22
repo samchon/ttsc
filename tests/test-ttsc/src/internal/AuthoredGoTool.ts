@@ -5,6 +5,7 @@ import path from "node:path";
 import { SidecarEnvironment } from "../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { SourcePluginWorkspace } from "../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
+import { AuthoredDescriptorEvaluator } from "./AuthoredDescriptorEvaluator";
 import { answerCommands } from "./answerCommands";
 
 /**
@@ -39,6 +40,9 @@ export class AuthoredGoTool {
 
   /** The module every build gets in place of ttsc's own overlay, if any. */
   private overlay: string | undefined;
+
+  /** The file that stands for the Node of a load, if any. */
+  private node: string | undefined;
 
   /**
    * Install the tool at `<sdk>/bin/go`.
@@ -91,6 +95,20 @@ export class AuthoredGoTool {
     );
   }
 
+  /**
+   * Write a small file that stands for the Node of a load, and return its path.
+   *
+   * A load with a record store identifies its Node by the bytes of the
+   * executable. The running one is some hundred megabytes, which every case
+   * with a fresh store would read again. This tool answers what the load asks
+   * the file about itself. A case calls this before it settles.
+   */
+  public authorNode(): string {
+    this.node = path.join(path.dirname(this.sdk), "authored-node");
+    fs.writeFileSync(this.node, "authored node", { mode: 0o755 });
+    return this.node;
+  }
+
   /** Run one synchronous task whose Go commands this tool answers. */
   public run<T>(task: () => T): T {
     const { overlay } = this;
@@ -101,6 +119,8 @@ export class AuthoredGoTool {
       });
     try {
       return answerCommands((query) => {
+        if (query.binary === this.node && query.args[0] === "-e")
+          return AuthoredDescriptorEvaluator.runtime(query.binary);
         this.commands.push([...query.args]);
         return this.reply(query) ?? this.answer(query);
       }, task);
