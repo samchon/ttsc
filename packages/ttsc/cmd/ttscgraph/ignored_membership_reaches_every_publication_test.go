@@ -458,6 +458,10 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     if membership.moved(nil) {
       t.Error("an unmoved link was judged differently")
     }
+    successor := ignoredMembership{git: membership.git, read: membership.read}
+    if !successor.confirm(membership.files, membership.folders) {
+      t.Error("another process refused the record of an unmoved link")
+    }
     // The next folder gets the same answer, but the source has another path
     // (samchon/ttsc#2750).
     writeGraphFile(t, filepath.Join(shared+"-next", "deep", "index.ts"), source)
@@ -469,6 +473,9 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     }
     if !membership.moved(nil) {
       t.Error("a source kept its old path because Git answers the same for the new one")
+    }
+    if successor.confirm(membership.files, membership.folders) {
+      t.Error("another process took over the old path of a source")
     }
   })
 }

@@ -161,11 +161,12 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
       createAuxiliaryDirectoryLink(t, filepath.Join(root, "two"), linked)
     }},
     {"a config", func() {
-      writeGraphFile(t, filepath.Join(root, "base.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs"}}`)
-      writeGraphFile(t, config, `{"extends":"./base.json","include":["src"]}`)
+      // The other inputs hold each .json file the compiler read, but not this one.
+      writeGraphFile(t, filepath.Join(root, "base.jsonc"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs"}}`)
+      writeGraphFile(t, config, `{"extends":"./base.jsonc","include":["src"]}`)
     }},
     {"an extended config", func() {
-      writeGraphFile(t, filepath.Join(root, "base.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2021","module":"commonjs"}}`)
+      writeGraphFile(t, filepath.Join(root, "base.jsonc"),`{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2021","module":"commonjs"}}`)
     }},
     {"a module candidate", func() {
       writeGraphFile(t, filepath.Join(root, "node_modules", "late", "index.d.ts"), "export declare const late: 1;\n")
