@@ -24,6 +24,14 @@ func (r incrementalWithholdingRule) Check(ctx *publicrule.ProjectContext) {
   }
 }
 
+// incrementalConfigProof is a rule config with an authored proof of its files.
+type incrementalConfigProof struct {
+  RuleConfig
+  state residentRuleConfigState
+}
+
+func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigState { return p.state }
+
 // TestCheckIncrementalReplaysOnlyFindingsThatStand verifies a later one-shot
 // check reports the findings of files it does not lint, and none that moved.
 //
@@ -38,8 +46,12 @@ func (r incrementalWithholdingRule) Check(ctx *publicrule.ProjectContext) {
 //  3. Move only what the observed rules read: a manifest, and an import target
 //     the Program never holds.
 //  4. Change an exported type while a typed rule panics on its reader, then
-//     check again without the panic.
+//     check again without the panic. A directive of the reader, whose text did
+//     not move, keeps suppressing.
 //  5. Change it back in a check that withholds its state, then check again.
+//  6. Change nothing but an option of a rule.
+//  7. Require that a config without a complete proof of its files gets no key
+//     under which a check could save its findings.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO runs separate invocations that share only the incremental directory, and their printed reports are compared.
 // @evidence contracts/testing.md#independent-expectations The sources, the manifest and the disk of each step decide which rules have something to report.
@@ -75,8 +87,10 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   }
   exported := func(result string) { write("src/api.ts", "export declare function load(): "+result+";\n") }
   write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES5"],"strict":true,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src/*.ts"]}`)
-  write("lint.config.json", `{"rules":{
+  configure := func(emptyCatch string) {
+    write("lint.config.json", `{"rules":{
     "no-var": "warn",
+    "no-empty": ["error", {"allowEmptyCatch": `+emptyCatch+`}],
     "typescript/no-floating-promises": "error",
     "storybook/no-uninstalled-addons": "error",
     "test/incremental-flaky": "error",
@@ -86,10 +100,12 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
       {"type": "private", "pattern": "src/private/**"}
     ]}]
   }}`)
+  }
+  configure("true")
   install("")
   exported("number")
-  write("src/user.ts", "import { load } from \"./api\";\nload();\n")
-  write("src/settled.ts", "// eslint-disable-next-line no-such-rule\nvar settled = 1;\ndeclare const done: Promise<number>;\ndone;\nexport { settled };\n")
+  write("src/user.ts", "import { load } from \"./api\";\nload();\n// eslint-disable-next-line typescript/no-floating-promises\nload();\n")
+  write("src/settled.ts", "// eslint-disable-next-line no-such-rule\nvar settled = 1;\ndeclare const done: Promise<number>;\ndone;\ntry { settled; } catch {}\nexport { settled };\n")
   write("src/story.ts", "export default { addons: [\"@storybook/addon-essentials\"] };\n")
   write("src/edge.ts", "// @ts-ignore\nimport \"./private/script\";\nexport {};\n")
   if err := os.MkdirAll(filepath.Join(root, "src", "private"), 0o755); err != nil {
@@ -132,7 +148,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     t.Fatalf("an unchanged check linted %d files and reports\n%s\nwant\n%s", idle, second, first)
   }
 
-  type report struct{ syntax, typed, addon, edge, failed int }
+  type report struct{ syntax, typed, addon, edge, failed, empty int }
   for _, step := range []struct {
     name   string
     move   func()
@@ -155,6 +171,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     {"a withheld state", func() { exported("number"); withhold = true }, "one", report{syntax: 1, typed: 1}, 2},
     {"the check after it", func() { withhold = false }, "one", report{syntax: 1, typed: 1}, -1},
     {"an unchanged check", func() {}, "one", report{syntax: 1, typed: 1}, 0},
+    {"another option", func() { configure("false") }, "one", report{syntax: 1, typed: 1, empty: 1}, -1},
   } {
     step.move()
     stderr, linted := check(step.name, step.outDir)
@@ -164,12 +181,32 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
       addon:  strings.Count(stderr, "[storybook/no-uninstalled-addons]"),
       edge:   strings.Count(stderr, "[boundaries/element-types]"),
       failed: strings.Count(stderr, "panicked while checking this node: flaky"),
+      empty:  strings.Count(stderr, "[no-empty]"),
     }
     if got != step.want || strings.Count(stderr, `ignoring unknown rule "no-such-rule"`) != 1 {
       t.Fatalf("%s: reported %+v, want %+v and one unknown rule\n%s", step.name, got, step.want, stderr)
     }
     if step.linted >= 0 && linted != idle+step.linted {
       t.Fatalf("%s: linted %d files, want %d beside the %d of every check", step.name, linted, step.linted, idle)
+    }
+  }
+
+  engine := NewEngine(RuleConfig{"no-var": SeverityError})
+  for _, proof := range []struct {
+    name   string
+    state  residentRuleConfigState
+    stable bool
+  }{
+    {"a complete proof", residentRuleConfigState{
+      dependencies: []configDependencyFingerprint{{Path: "lint.config.ts", IdentityStable: true}},
+      files:        map[string]bool{"lint.config.ts": true},
+    }, true},
+    {"a file without a digest", residentRuleConfigState{files: map[string]bool{"lint.config.ts": false}}, false},
+    {"a dependency that moved", residentRuleConfigState{dependencies: []configDependencyFingerprint{{Path: "lint.config.ts"}}}, false},
+  } {
+    rules := incrementalConfigProof{RuleConfig{"no-var": SeverityError}, proof.state}
+    if key, stable := lintIncrementalConfigHash(&subcommandOpts{}, &program{}, rules, engine); stable != proof.stable || stable != (key != "") {
+      t.Errorf("%s: stable=%t with key %q, want %t", proof.name, stable, key, proof.stable)
     }
   }
 }

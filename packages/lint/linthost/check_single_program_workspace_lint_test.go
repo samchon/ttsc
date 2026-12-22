@@ -242,6 +242,14 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     if !foundWitness {
       t.Fatalf("borrowed check missing sibling project diagnostic: %+v", borrowed.Diagnostics)
     }
+
+    // Only the sibling needs a checker, and a borrowed Program builds none.
+    without := LoadedProgramCheckState{discovery: suppliedPackages()}
+    if _, err := without.CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, osvfs.FS(), []string{
+      "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
+    }, LoadedProgramHistory{}); err == nil || !strings.Contains(err.Error(), "the loaded Program has no checker") {
+      t.Fatalf("a sibling that needs a checker ran without one: %v", err)
+    }
   })
 
   t.Run("missing-compiled-contributor-falls-back", func(t *testing.T) {

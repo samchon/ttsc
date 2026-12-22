@@ -42,6 +42,9 @@ func (r claimedSourcesRule) Check(ctx *publicrule.ProjectContext) {
       marks += strings.Count(source.Text(), "mark")
     }
   }
+  if physical, ok := ctx.PhysicalSource("/no/source.ts"); ok {
+    ctx.Report("a name outside the sources has the physical path " + physical)
+  }
   document, err := ctx.Inputs.ReadFile(filepath.Join(ctx.Identity.PhysicalProjectRoot, "claim.txt"))
   if err != nil {
     document = []byte("missing")
@@ -155,6 +158,9 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   }
 
   first := cycle("the first check", serveCheckRequest{}, 2)
+  if strings.Contains(first, "physical path") {
+    t.Fatalf("the rule got a wrong population: %s", first)
+  }
   for _, want := range []string{"app claims 1 sources with 1 marks for v1", "api claims 0 sources with 0 marks for v1"} {
     if !strings.Contains(first, want) {
       t.Fatalf("the first check lacks %q: %s", want, first)

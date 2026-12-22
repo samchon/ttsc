@@ -24,6 +24,9 @@ import (
 //     receives no edit.
 //  5. Enable a rule without a cache scope, whose command needs a temporary copy
 //     of the project. The daemon loads the project's rules once around it.
+//  6. Fix with a rule that reads types, whose checker returns with the borrowed
+//     generation. Save the document while the same command runs again, and
+//     require the saved text.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives lsp-execute-command through the resident handler and counts copies, loads, and parsed files on the command work record, and rule loads on the resident memo.
 // @evidence contracts/testing.md#independent-expectations The authored const cascade and the original source bytes decide the edit and the restored program text.
@@ -152,6 +155,50 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   }
   if work.Copied == 0 || residentRules.loads != loads+1 {
     t.Fatalf("copied=%d rule loads=%d, want a copied project and 1 load", work.Copied, residentRules.loads-loads)
+  }
+
+  held, _, _, err := acquireProgram(base, false)
+  if err != nil || held == nil {
+    t.Fatalf("resident program: %v", err)
+  }
+  generation, checker := held.tsProgram, held.ruleChecker()
+  // Each command gets a rule of its own, so none answers from kept findings.
+  execute := func(name string, during func()) *program {
+    t.Helper()
+    installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+      name:             name,
+      scope:            publicrule.FileCacheTypes,
+      needsTypeChecker: true,
+      check: func(ctx *publicrule.Context) {
+        if ctx.Checker == nil {
+          t.Errorf("%s got no checker", name)
+        }
+        if strings.HasPrefix(ctx.File.Text(), "var legacy") {
+          during()
+          ctx.ReportRangeFix(0, 3, "let", publicrule.TextEdit{Pos: 0, End: 3, Text: "let"})
+        }
+      },
+    })
+    seedLintRules(t, root, map[string]string{name: "error"})
+    resp := sendEditorRequest(t, base, serveLSPRequest{
+      Verb: "lsp-execute-command", Command: commandLintFixAll, ArgumentsJSON: string(args),
+    })
+    if resp.Code != 0 || !strings.Contains(string(resp.Result), "let legacy = 1;") {
+      t.Fatalf("typed fix command: code=%d %s", resp.Code, resp.Result)
+    }
+    after, _, _, err := acquireProgram(base, false)
+    if err != nil || after == nil {
+      t.Fatalf("resident program: %v", err)
+    }
+    return after
+  }
+  if after := execute("editor-command/typed", func() {}); after.tsProgram != generation || after.checker != checker {
+    t.Fatalf("the restored generation has the checker %p, want %p; same generation %t", after.checker, checker, after.tsProgram == generation)
+  }
+  const saved = "let saved = 2;\nexport {};\n"
+  saving := execute("editor-command/saving", func() { writeFile(t, main, saved) })
+  if text := sourceText(saving.findSourceFile(main)); text != saved {
+    t.Fatalf("a save during the command left the resident text %q", text)
   }
 }
 

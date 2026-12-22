@@ -119,4 +119,22 @@ func TestNextjsRulesReadTheRouterAndTheLink(t *testing.T) {
       t.Errorf("%s in %s on %q reports %q, want %q", row.rule, row.file, row.source, got, row.want)
     }
   }
+
+  // The project folder ends with a whole segment and ignores its letter case.
+  for _, row := range []struct {
+    directory, file string
+    want            int
+  }{
+    {"/srv/app/", "/SRV/app/pages/index.tsx", 1},
+    {"/srv/a", "/srv/app/page.tsx", 0},
+  } {
+    engine, err := newRuleSnapshotEngine("nextjs/no-head-element", nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    engine.SetCurrentDirectory(row.directory)
+    if got := len(engine.Run([]*shimast.SourceFile{parseTSXFile(t, row.file, "<head />;")}, nil)); got != row.want {
+      t.Errorf("no-head-element for %s in the project %s reports %d times, want %d", row.file, row.directory, got, row.want)
+    }
+  }
 }

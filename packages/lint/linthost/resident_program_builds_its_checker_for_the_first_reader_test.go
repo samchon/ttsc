@@ -2,6 +2,7 @@ package linthost
 
 import (
   "path/filepath"
+  "slices"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -17,7 +18,10 @@ import (
 //  1. Lint a file with a rule that reads no types, then with one that does.
 //  2. Acquire the Program again, as a later verb would.
 //  3. Edit another file and lint the first one again, whose findings stand.
-//  4. Run a project rule twice over the edited Program.
+//  4. Run a project rule that declines the checker over the edited Program, then
+//     one that reads it twice.
+//  5. Remember a generation with an error, update past it and put it back. Its
+//     checker and its report return with it.
 //
 // @evidence contracts/testing.md#behavioral-verification The resident cache, its update and real lint cycles decide when the Program holds a checker.
 // @evidence contracts/testing.md#independent-expectations Each rule records the checker it was handed, so the number of readers states when one is due.
@@ -82,6 +86,21 @@ func TestResidentProgramBuildsItsCheckerForTheFirstReader(t *testing.T) {
     t.Fatal("findings that stand got a checker built")
   }
 
+  const decliningName = "project-test/declines-types"
+  declined := 0
+  installProjectRuleTestDouble(t, projectRuleTestDouble{name: decliningName, check: func(ctx *publicrule.ProjectContext) {
+    if declined++; ctx.Checker != nil {
+      t.Error("a project rule that declines the checker got one")
+    }
+  }})
+  declining := registeredProjectRules[decliningName]
+  declining.declinesTypeChecker = true
+  registeredProjectRules[decliningName] = declining
+  acquire().runProjectCycle(NewEngine(RuleConfig{decliningName: SeverityError}))
+  if declined != 1 || prog.checker != nil {
+    t.Fatalf("the declining rule ran %d times and the Program holds the checker %p", declined, prog.checker)
+  }
+
   const projectName = "project-test/reads-types"
   var projects []*shimchecker.Checker
   installProjectRuleTestDouble(t, projectRuleTestDouble{name: projectName, check: func(ctx *publicrule.ProjectContext) {
@@ -93,5 +112,19 @@ func TestResidentProgramBuildsItsCheckerForTheFirstReader(t *testing.T) {
   }
   if len(projects) != 2 || projects[0] == nil || projects[0] == read[0] || projects[1] != projects[0] || prog.checker != projects[0] {
     t.Fatalf("the project rule read %v, the Program holds %p, the old generation had %p", projects, prog.checker, read[0])
+  }
+
+  writeFile(t, other, "export const other: string = 1;\n")
+  prog.applyChange(other)
+  generation, checker, diagnostics := prog.tsProgram, prog.ruleChecker(), prog.programDiagnostics()
+  restore := prog.rememberGeneration()
+  writeFile(t, other, "export const other = 1;\n")
+  prog.applyChange(other)
+  if len(diagnostics) != 1 || prog.ruleChecker() == checker || len(prog.programDiagnostics()) != 0 {
+    t.Fatalf("the update kept what belongs to the generation before: %v, then %v", diagnostics, prog.programDiagnostics())
+  }
+  restore()
+  if prog.tsProgram != generation || prog.checker != checker || prog.diagnosticsOf != generation || !slices.Equal(prog.programDiagnostics(), diagnostics) {
+    t.Fatalf("the restored generation answers %v with the checker %p, want %v with %p", prog.programDiagnostics(), prog.checker, diagnostics, checker)
   }
 }

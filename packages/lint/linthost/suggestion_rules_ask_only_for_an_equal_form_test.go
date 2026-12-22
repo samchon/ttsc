@@ -78,6 +78,8 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
     {"no-shadow-restricted-names", "import NaN, { a as Infinity } from 'a'; import * as undefined from 'b'; class eval {}", "", []string{"NaN, { a as Infinity }", "a as Infinity", "* as undefined", "class eval {}"}},
     {"no-shadow-restricted-names", "function f(arguments) {} f((eval) => 1); f(function ({ a: NaN }) {}); for (const undefined of a) {} { let undefined; undefined = 1; } { let undefined = 1; }", "", []string{"arguments", "eval", "a: NaN", "undefined", "undefined", "undefined = 1"}},
     {"no-shadow-restricted-names", "type F = (arguments: string[]) => void; interface I { a(eval: any): void; [NaN: string]: any; } declare function f(eval: any, { a: NaN }: any): void; let undefined; { undefined; }", "", nil},
+    {"no-undefined", "export { undefined };", "", []string{"undefined"}},
+    {"no-shadow-restricted-names", "var undefined = 1; var undefined; for (const undefined in a) {} { let undefined; { let undefined; undefined = 1; } }", "", []string{"undefined = 1", "undefined", "undefined", "undefined"}},
     {"no-shadow-restricted-names", "const { NaN: a, b = undefined } = c; f(NaN); class A { undefined = 1; }", "", nil},
 
     {"no-alert", "alert(); window.confirm(); globalThis['prompt']();", "", []string{"alert()", "window.confirm()", "globalThis['prompt']()"}},
