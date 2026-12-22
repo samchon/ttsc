@@ -2601,7 +2601,17 @@ export class WatchTopology {
       return;
     }
     if (changed === undefined) {
+      this.memberLinks.hear();
       this.recoverLostNames(location);
+      return;
+    }
+    // Where a package link leads decides the build; its name moves nothing else
+    // unless members are named through it.
+    if (
+      this.memberLinks.hear(changed) &&
+      !this.memberAncestors().has(this.pathKey(changed))
+    ) {
+      if (replaced.length === 0) batch.admission = admission ?? {};
       return;
     }
     const plan = planCompilerDirectoryWatchEvent({

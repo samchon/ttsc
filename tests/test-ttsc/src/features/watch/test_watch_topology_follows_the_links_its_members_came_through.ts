@@ -22,9 +22,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * (samchon/ttsc#2403).
  *
  * 1. Watch a project whose members came through a package link inside it, one under
- *    a scope, one beside the project and a linked directory a relative import
- *    named. Each directory of links that the topology does not hear has one
- *    watcher, none is recursive, and another link in it starts nothing.
+ *    a scope, one beside the project, one that leads through a second link, a
+ *    `node_modules` that is a link itself and a linked directory a relative
+ *    import named. Each directory of links that the topology does not hear has
+ *    one watcher, none is recursive, and another link in it starts nothing.
  * 2. Remove each link and create it anew with another target, as an install does:
  *    each step starts one build. Once the build reported the new members, moving
  *    the link back starts one again.
@@ -32,10 +33,12 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 4. Remove every such member: only the links are released.
  * 5. Move a link between the start of the first build and its report. The members
  *    it reports came through the old target, and one more build starts.
+ * 6. Move it again and let a later build report other members before the event
+ *    arrives: the move still starts one build.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology reads real links and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations The authored layout fixes which links lead to members and which directories hold them.
- * @evidence contracts/testing.md#distinguishing-cases Links inside and outside the project, under a scope and above a member's own path; an unrelated link beside them; a removal, a return and a move during a build; recursive and per-directory watches.
+ * @evidence contracts/testing.md#distinguishing-cases Links inside and outside the project, under a scope, behind another link, above a package and above a member's own path; an unrelated link beside them; a removal, a return and a move during a build; recursive and per-directory watches.
  * @evidence contracts/testing.md#execution-ownership One in-process topology per platform over a test-owned workspace with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_follows_the_links_its_members_came_through(): Promise<void> {
@@ -61,9 +64,16 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     "@scope/scoped": path.join(root, "node_modules", "@scope", "scoped"),
     out: at("node_modules", "out"),
     extra: at("extra"),
+    hop: at("hops", "hop"),
+    whole: at("lib", "node_modules"),
   };
   type Name = keyof typeof links;
   const names = Object.keys(links) as Name[];
+  /** What a link leads to: a package, or the directory that holds it. */
+  const target = (name: Name, version: number): string =>
+    name === "whole"
+      ? path.dirname(store(name, version))
+      : store(name, version);
   const link = (target: string, location: string): void => {
     fs.mkdirSync(path.dirname(location), { recursive: true });
     fs.symlinkSync(
@@ -89,14 +99,18 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
         path.join(store(name, version), "index.d.ts"),
         `export declare const version: ${version};\n`,
       );
-    link(store(name, 1), links[name]);
+    link(target(name, 1), links[name]);
   }
+  link(links.hop, path.join(root, "node_modules", "hop"));
+  const library = at("lib", "src", "index.ts");
+  write(library, "export {};\n");
   await waitPastFileTimeSlack(base);
 
   let present: readonly Name[] = names;
   /** A package is named by its physical path, a relative import by its own. */
   const members = (): string[] => [
     main,
+    ...(present.includes("whole") ? [library] : []),
     ...present
       .filter((name) => fs.existsSync(links[name]))
       .map((name) =>
@@ -104,6 +118,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
           name === "extra"
             ? links[name]
             : fs.realpathSync.native(links[name]),
+          name === "whole" ? name : "",
           "index.d.ts",
         ),
       ),
@@ -158,7 +173,9 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
   const build: WatchInputChange = { invalidate: true, kind: "compiler" };
   // The recursive watch of the project hears the links inside it.
   const waited =
-    platform === "win32" ? (["out", "extra"] as const) : (names as Name[]);
+    platform === "win32"
+      ? names.filter((name) => !links[name].startsWith(root))
+      : names;
 
   const watch = open();
   const report = (): Promise<WatchInputChange[]> => {
@@ -179,14 +196,14 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     );
 
     // 2.
-    for (const name of waited) {
+    for (const name of names) {
       unlink(links[name]);
       assert.deepEqual(
         await watch.event(links[name]),
         [build],
         named(`${name} is gone`),
       );
-      link(store(name, 2), links[name]);
+      link(target(name, 2), links[name]);
       const [first, ...rest] = await watch.event(links[name]);
       assert.deepEqual(first, build, named(`${name} is back`));
       if (name !== "extra") assert.deepEqual(rest, []);
@@ -194,7 +211,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
       assert.deepEqual(watch.holders(), holders);
 
       unlink(links[name]);
-      link(store(name, 1), links[name]);
+      link(target(name, 1), links[name]);
       assert.deepEqual((await watch.event(links[name]))[0], build);
       assert.deepEqual(await report(), []);
     }
@@ -219,21 +236,42 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
   present = names;
   await waitPastFileTimeSlack(base);
   const building = open();
+  // Any platform moves any link, so each takes another one.
+  const moving = (
+    { darwin: "extra", linux: "out", win32: "whole" } as const
+  )[platform];
+  const move = (version: number): void => {
+    unlink(links[moving]);
+    link(target(moving, version), links[moving]);
+  };
+  /** The builds no file explains. */
+  const builds = async (): Promise<WatchInputChange[]> =>
+    (await building.settled()).filter((change) => change.path === undefined);
   try {
     building.topology.refresh(false, undefined, "reportFollows");
     assert.deepEqual(await building.settled(), []);
     const startedAt = Date.now();
     const read = members();
-    unlink(links.out);
-    link(store("out", 2), links.out);
+    move(2);
     building.topology.refresh(true, read, undefined, startedAt, startedAt);
     assert.deepEqual(
-      await building.settled(),
+      await builds(),
       [build],
-      named("a link moved during the build"),
+      named(`${moving} moved during the first build`),
     );
     building.topology.refresh(true, members(), undefined, Date.now() + 5_000);
     assert.deepEqual(await building.settled(), []);
+
+    // 6.
+    const reported = [...members(), path.join(root, "src", "more", "late.ts")];
+    write(reported.at(-1)!, "export {};\n");
+    move(1);
+    building.topology.refresh(true, reported, undefined, Date.now() + 5_000);
+    assert.deepEqual(
+      await builds(),
+      [build],
+      named(`${moving} moved before its event arrived`),
+    );
   } finally {
     building.topology.close();
   }

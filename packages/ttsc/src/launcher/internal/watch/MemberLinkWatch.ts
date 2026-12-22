@@ -15,10 +15,13 @@ import type { watchDirectory } from "./watchDirectory";
  * they were, and the link itself often stands where no member does. Two kinds
  * of links lead to a member:
  *
- * - An entry of a `node_modules` directory at or above a member, or of a scope in
- *   it, that leads to a directory at or above a member.
+ * - A `node_modules` directory at or above a member, a scope or an entry of either
+ *   that leads to a directory at or above a member.
  * - A directory at or above a member that is a link by its own name, as one
  *   reached by a relative import is.
+ *
+ * A link may lead through others, as `yarn link` makes them; each of them
+ * counts.
  *
  * A link that disappeared is waited for further, since an install removes it
  * before it creates it anew.
@@ -91,7 +94,13 @@ export class MemberLinkWatch {
     )
       return;
     this.members = members;
+    // One that moved before its event arrived is reported while the target the
+    // build found is still known.
+    this.places.settle();
+    // Where a link leads can change without the directory that holds it.
+    const previous = this.stale ? new Map<string, Holder>() : this.holders;
     this.stale = false;
+    this.holders = new Map();
 
     const directories = new Set<string>();
     for (let directory of members)
@@ -103,13 +112,12 @@ export class MemberLinkWatch {
     const heard = new Set<string>();
     for (const { path: link, target } of this.places.places) {
       heard.add(link);
-      if (target === "" && targetOf(link) === "") links.set(link, target);
+      if (target === "") links.set(link, target);
     }
-    const previous = this.holders;
-    this.holders = new Map();
-    let unread = false;
+    const visited = new Set<string>();
+    const doubtful: string[] = [];
     for (const directory of directories) {
-      if (isLink(directory)) links.set(directory, targetOf(directory));
+      addLinks(directory, links, visited);
       if (path.basename(directory) === "node_modules") continue;
       const holders = [path.join(directory, "node_modules")];
       for (const location of holders) {
@@ -117,24 +125,49 @@ export class MemberLinkWatch {
         if (holder === undefined) continue;
         this.holders.set(location, holder);
         holders.push(...holder.scopes);
+        if (isLink(location) && directories.has(targetOf(location)))
+          addLinks(location, links, visited);
         for (const [link, target] of holder.links)
-          if (directories.has(target)) links.set(link, target);
-        unread ||=
+          if (directories.has(target)) addLinks(link, links, visited);
+        if (
           since !== undefined &&
           holder !== previous.get(location) &&
-          !changedBeforeRead(holder.changedAt, since) &&
-          [...holder.links.keys()].some(
-            (link) =>
-              !heard.has(link) &&
-              !changedBeforeRead(linkChangedAt(link), since),
-          );
+          !changedBeforeRead(holder.changedAt, since)
+        )
+          doubtful.push(...holder.links.keys());
       }
     }
     this.places.expect(
       [...links].map(([link, target]) => ({ path: link, target })),
     );
-    if (unread) this.topology.onMoved([]);
+    if (
+      since !== undefined &&
+      [...links.keys(), ...doubtful].some(
+        (link) =>
+          !heard.has(link) && !changedBeforeRead(linkChangedAt(link), since),
+      )
+    )
+      this.topology.onMoved([]);
     this.places.settle();
+  }
+
+  /**
+   * Take an event of a directory the topology hears itself.
+   *
+   * @param location The entry it names, or none when the names were lost.
+   * @returns Whether the entry is one of the links; where it leads is then
+   *   compared once the present batch of events is decided.
+   * @evidence contracts/common.md#principled-implementation The event only asks; the link's target answers.
+   * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names compare every link.
+   * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation `PlaceWatch` compares the names.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup per event.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A link is asked about its present target.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public hear(location?: string): boolean {
+    return this.places.hear(location);
   }
 
   /**
@@ -201,8 +234,8 @@ function readHolder(
     for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
       const child = path.join(location, entry.name);
       if (entry.isSymbolicLink()) links.set(child, targetOf(child));
-      else if (entry.name.startsWith("@") && entry.isDirectory())
-        scopes.push(child);
+      else if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith("@")) scopes.push(child);
     }
   } catch {
     // One that is no directory, vanished or cannot be read names no package.
@@ -213,6 +246,34 @@ function readHolder(
     links,
     scopes,
   };
+}
+
+/**
+ * Add every link passed on the way to a location, each with the physical path
+ * it leads to: those above it, itself, and those its own target passes.
+ */
+function addLinks(
+  location: string,
+  links: Map<string, string>,
+  visited: Set<string>,
+): void {
+  if (visited.has(location)) return;
+  visited.add(location);
+  const parent = path.dirname(location);
+  if (parent === location) return;
+  addLinks(parent, links, visited);
+  if (!isLink(location)) return;
+  links.set(location, targetOf(location));
+  try {
+    // A relative target starts at the directory that physically holds the link.
+    const target = path.resolve(
+      fs.realpathSync.native(parent),
+      fs.readlinkSync(location),
+    );
+    addLinks(target, links, visited);
+  } catch {
+    // It vanished; its own place tells.
+  }
 }
 
 function isLink(location: string): boolean {

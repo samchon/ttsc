@@ -11,8 +11,8 @@ import type { watchDirectory } from "./watchDirectory";
  * Hear when single places of the filesystem change, wherever they are.
  *
  * Each place is heard through its directory, or the nearest one that exists,
- * without what lies deeper. A directory the topology hears already is left to
- * it. An event counts only when it names the next step to a place, and only the
+ * without what lies deeper. A directory the topology hears already gets no
+ * second watcher; the topology can hand its events over (`hear`). An event counts only when it names the next step to a place, and only the
  * place's own state then decides whether it moved.
  *
  * @evidence contracts/common.md#principled-implementation An event only asks the question; the filesystem's present state answers it, again after a watch opened, since what happened before announced nothing.
@@ -35,6 +35,8 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   >();
   private opening = false;
   private scheduled: NodeJS.Immediate | undefined;
+  /** The next entry due towards each place, folded, and whether it is one. */
+  private readonly steps = new Map<string, boolean>();
   private readonly watchers = new Map<string, DirectoryWatcher>();
 
   /** Nothing is watched before the first `settle`. */
@@ -137,6 +139,27 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   }
 
   /**
+   * Take an event of a directory the topology hears itself.
+   *
+   * @param location The entry it names, or none when the names were lost.
+   * @returns Whether the entry is a place.
+   * @evidence contracts/common.md#principled-implementation The event only asks the question `settle` answers from the filesystem.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup, then the decision the own watchers' events take.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask every place.
+   * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths are compared folded, which can only admit one event more.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup per event.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public hear(location?: string): boolean {
+    if (this.steps.size === 0) return false;
+    const step = location === undefined ? undefined : fold(location);
+    if (step === undefined || this.steps.has(step)) this.schedule();
+    return step !== undefined && this.steps.get(step) === true;
+  }
+
+  /**
    * Close every watcher and decide nothing further.
    *
    * @evidence contracts/common.md#principled-implementation A later event or question finds the owner closed and changes nothing.
@@ -153,6 +176,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
     if (this.scheduled !== undefined) clearImmediate(this.scheduled);
     this.scheduled = undefined;
     this.held = [];
+    this.steps.clear();
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
   }
@@ -165,6 +189,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   private nearestDirectories(): Map<string, string> {
     const directories = new Map<string, string>();
     this.expected = new Map();
+    this.steps.clear();
     if (this.held.length === 0) return directories;
     const hears = this.owner.hears();
     const exists = new Map<string, boolean>();
@@ -186,6 +211,8 @@ export class PlaceWatch<Place extends { readonly path: string }> {
         if (!hears(directory)) directories.set(directory, directory);
       }
       names.add(fold(path.basename(step)));
+      const due = fold(step);
+      this.steps.set(due, step === place.path || this.steps.get(due) === true);
     }
     return directories;
   }
