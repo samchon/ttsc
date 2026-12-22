@@ -16,7 +16,7 @@ import { pluginSourceDirectoryEvidence } from "./pluginSourceDirectoryEvidence";
 import { pluginSourceFilesSignature } from "./pluginSourceFilesSignature";
 import { recordCacheFileUse } from "./recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
-import { ttscPackageVersion } from "./ttscPackageVersion";
+import { ttscBuildLabel } from "./ttscBuildLabel";
 
 /**
  * Content identities a plugin load proves from metadata instead of bytes, kept
@@ -215,12 +215,12 @@ export namespace PluginContentIdentities {
       };
       // WARNING (#1726): resolve no module here. A descriptor evaluator opens a
       // store under its resolution recorder, and any lookup becomes an input of
-      // the descriptor it did not read (`ttscPackageVersion`).
+      // the descriptor it did not read (`ttscBuildLabel`).
       const store: Store = {
         root,
         references,
         listings,
-        version: ttscPackageVersion(),
+        version: ttscBuildLabel(),
       };
       temporaryMinters.set(store, ensureTemporary);
       return store;

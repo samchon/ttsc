@@ -42,6 +42,7 @@ import { pluginModuleReplaceDirectories } from "../source/pluginModuleReplaceDir
 import { pluginSourceState } from "../source/pluginSourceState";
 import { resolvePluginGoModule } from "../source/resolvePluginGoModule";
 import { selectedRecordIdentityTempParent } from "../source/selectedRecordIdentityTempParent";
+import { ttscBuildLabel } from "../source/ttscBuildLabel";
 import { COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { DiscoveryManifestProjection } from "./DiscoveryManifestProjection";
 import { HostInputMetadataSignatures } from "./HostInputMetadataSignatures";
@@ -496,7 +497,7 @@ export namespace loadProjectPlugins {
       cacheDir: options.cacheDir,
       identities,
       projectRoot: project.root,
-      version: pluginBuildVersions(project.root).ttsc,
+      version: ttscBuildLabel(),
       print: options.print,
       additionalProjectRoots,
     };

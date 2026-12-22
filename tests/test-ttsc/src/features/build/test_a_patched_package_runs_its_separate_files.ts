@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { packageBuildLabel } from "../../../../../packages/ttsc/src/plugin/internal/source/packageBuildLabel";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -16,6 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Pack one package per install layout, then edit a separate file of each.
  * 2. Load the entry: only a marked package runs the edit, also in a module that
  *    another module loads.
+ * 3. Take the label that stored records carry around the edit: it moves exactly
+ *    where the edit runs, so no patched ttsc serves the unpatched one's builds.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each tool's mark stands alone, beside names and folders that only resemble one.
  * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran.
@@ -66,8 +69,23 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     write("lib/outer.js", 'exports.value = require("./inner").value;');
     write("lib/inner.js", 'exports.value = "packed";');
     pack(root, ["lib/launcher/entry.js"], []);
-    write("lib/inner.js", 'exports.value = "edited";');
     if (mark !== undefined) fs.writeFileSync(path.join(root, mark), "");
+    fs.writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "ttsc", version: "1.2.3" }),
+    );
+    const before = packageBuildLabel(root);
+    assert.equal(packageBuildLabel(root), before);
+    write("lib/inner.js", 'exports.value = "edited";');
     assert.deepEqual(require(entry), { value: expected }, `${place} ${mark}`);
+    // The code that runs names what it stores (samchon/ttsc#2625).
+    const after = packageBuildLabel(root);
+    if (expected === "packed")
+      assert.deepEqual([before, after], ["1.2.3", "1.2.3"], place);
+    else {
+      assert.match(before, /^1\.2\.3\+patched\.[0-9a-f]{64}$/, place);
+      assert.match(after, /^1\.2\.3\+patched\.[0-9a-f]{64}$/, place);
+      assert.notEqual(after, before, place);
+    }
   }
 }

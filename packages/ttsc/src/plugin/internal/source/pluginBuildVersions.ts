@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { resolveNativeTypeScriptPackage } from "../../../compiler/internal/resolveNativeTypeScriptPackage";
+import { ttscBuildLabel } from "./ttscBuildLabel";
 import { ttscPackageVersion } from "./ttscPackageVersion";
 
 /**
@@ -34,8 +35,15 @@ import { ttscPackageVersion } from "./ttscPackageVersion";
 export function pluginBuildVersions(projectRoot: string): {
   tsgo: string;
   ttsc: string;
+
+  /** Names the running ttsc in a stored record; a patch moves it (#2625). */
+  build: string;
 } {
-  return { tsgo: readTsgoVersion(projectRoot), ttsc: ttscPackageVersion() };
+  return {
+    tsgo: readTsgoVersion(projectRoot),
+    ttsc: ttscPackageVersion(),
+    build: ttscBuildLabel(),
+  };
 }
 
 function readTsgoVersion(projectRoot: string): string {

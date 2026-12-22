@@ -6,7 +6,6 @@ import { projectConsumerRoots } from "../compiler/internal/project/projectConsum
 import { resolveProjectIdentity } from "../compiler/internal/project/resolveProjectIdentity";
 import { resolveBinary } from "../compiler/internal/resolveBinary";
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
-import { ConfigJsonText } from "../internal/ConfigJsonText";
 import { E2ETrace } from "../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../internal/OwnedSynchronousProcess";
 import { TrustedNodeOptions } from "../internal/TrustedNodeOptions";
@@ -21,6 +20,7 @@ import type { ITtscCapabilityResolutionEntry } from "./internal/ITtscCapabilityR
 import { loadProjectPlugins } from "./internal/load/loadProjectPlugins";
 import { readCapabilityResolution } from "./internal/readCapabilityResolution";
 import { PluginContentIdentities } from "./internal/source/PluginContentIdentities";
+import { ttscBuildLabel } from "./internal/source/ttscBuildLabel";
 import { writeCapabilityResolution } from "./internal/writeCapabilityResolution";
 
 /**
@@ -161,6 +161,9 @@ function resolveWithinProject(
   // process. One store of the project's plugin cache serves every proof of
   // this resolution, opened only once the runtime may be cached at all.
   const { env } = scope;
+  // An upgrade or a patch of ttsc can change what discovery finds, so an entry
+  // written by another build is not this build's answer.
+  const version = ttscBuildLabel();
   const identities = capabilityRecordStore(cwd, env);
   const runtimeProved =
     roots !== undefined &&
@@ -463,7 +466,7 @@ function resolved(
             cwd,
             file: authority,
             tsconfig,
-            version,
+            version: ttscBuildLabel(),
             env,
             identities: identities(),
           });
@@ -479,24 +482,3 @@ function resolved(
 }
 
 const DISCOVERED_CONFIG = "\0discovered";
-
-/**
- * This build, as the resolution cache's key material.
- *
- * A ttsc upgrade can change what discovery finds — a new descriptor field, a
- * different resolution order — so an entry written by another build is not this
- * build's answer.
- */
-const version = ((): string => {
-  try {
-    const manifest = ConfigJsonText.parse(
-      fs.readFileSync(
-        path.resolve(__dirname, "..", "..", "package.json"),
-        "utf8",
-      ),
-    ) as { version?: unknown };
-    return typeof manifest.version === "string" ? manifest.version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-})();

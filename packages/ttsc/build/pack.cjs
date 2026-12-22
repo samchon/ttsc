@@ -147,7 +147,8 @@ function strip(file, source) {
  * WARNING (samchon/ttsc#2522): the pack is a copy, so an edit of a separate file
  * did nothing. A patched package therefore gets Node's own `require`. pnpm and
  * Yarn name the folder of a patched package after the patch, and the other tools
- * leave a file in the package, so one listing per start tells.
+ * leave a file in the package, so one listing per start tells. The stores name a
+ * patched package by the same marks (`packageBuildLabel`); change both together.
  */
 function load(native, owner, sources) {
   const Module = native("node:module");
