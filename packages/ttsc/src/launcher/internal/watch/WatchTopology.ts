@@ -33,6 +33,7 @@ import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import type { WatchInputChange } from "./WatchInputChange";
+import { WatchLinkIndex } from "./WatchLinkIndex";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
 import { compilerMayReadName } from "./compilerMayReadName";
@@ -76,6 +77,12 @@ import { watchDirectory } from "./watchDirectory";
  * membership. A second observation rejects response changes across membership
  * resolution. Response files join the config reload set; these observations do
  * not pin files or detect a change restored in between.
+ *
+ * A watcher can go deaf without an error: a recursive Windows one at a link, any
+ * other once a different directory stands at its path. Links therefore keep
+ * watchers of their own, and an event naming a watched directory compares it
+ * with the one its watcher was opened on (samchon/ttsc#2230,
+ * samchon/ttsc#2233).
  *
  * `TTSC_WATCH_DEBUG_INPUTS` reports the named event, observed population
  * deltas, reload decision and every compiler listing it starts. These
@@ -141,6 +148,23 @@ export class WatchTopology {
   private membershipAwaitsReport = false;
   private directories = new Map<string, string>();
   private directoryWatchers = new Map<string, DirectoryWatcher>();
+
+  /**
+   * The directory each compiler and plugin watcher was opened on, to tell when
+   * another one took its place (`retireReplacedWatchers`).
+   */
+  private readonly watchedDirectories = new WeakMap<
+    DirectoryWatcher,
+    { identity: string | undefined; location: string }
+  >();
+
+  /**
+   * The links the recursive Windows watchers stop at, and the tracked files
+   * that are links, by key. Both stay empty on every other platform, where each
+   * directory and file has a watcher of its own.
+   */
+  private readonly links = new WatchLinkIndex();
+  private readonly linkedFiles = new Map<string, string>();
   private extraInputs: readonly string[] = [];
   private workspaceEntries: {
     anchor: string;
@@ -260,8 +284,9 @@ export class WatchTopology {
   private fixedOutputFiles = new Map<string, string>();
   private observedDirectories = new Map<string, string>();
   /**
-   * The directories no other one contains, of the population they were found
-   * in. Containment compares path keys, which the same population fixes.
+   * The directories no other one's watcher hears, of the population they were
+   * found in. Containment compares path keys, which the same population fixes,
+   * and links, whose movement drops this (`settleLinks`).
    */
   private outermost:
     | {
@@ -1412,6 +1437,10 @@ export class WatchTopology {
    */
   private forgetReplacedDirectory(notification: PendingNotification): void {
     const { changed } = notification;
+    if (process.platform === "win32") {
+      if (changed === undefined || notification.gap) this.links.forget();
+      else if (notification.rename) this.links.doubt(changed);
+    }
     if (changed !== undefined) {
       if (
         !notification.rename &&
@@ -1443,6 +1472,147 @@ export class WatchTopology {
   }
 
   /**
+   * Bring what depends on links up to date with the entries events named since
+   * the last call: the tracked files that are links, and the directories that
+   * need a watcher of their own.
+   */
+  private settleLinks(): void {
+    if (process.platform !== "win32") return;
+    const moved = this.links.settle();
+    if (moved?.length === 0) return;
+    this.outermost = undefined;
+    if (moved === undefined) {
+      this.linkedFiles.clear();
+      for (const [key, file] of this.files)
+        if (this.links.has(file)) this.linkedFiles.set(key, file);
+      return;
+    }
+    for (const location of moved) {
+      const key = this.pathKey(location);
+      const file = this.files.get(key);
+      if (file !== undefined && this.links.has(file))
+        this.linkedFiles.set(key, file);
+      else this.linkedFiles.delete(key);
+    }
+  }
+
+  /**
+   * Whether a path is one of `directories` or lies below one. Each ancestor's
+   * answer is kept, so many paths against many directories cost no more than
+   * the paths' distinct ancestors.
+   */
+  private belowAny(
+    directories: readonly string[],
+  ): (location: string) => boolean {
+    const keys = new Set(
+      directories.map((directory) => this.pathKey(directory)),
+    );
+    const answers = new Map<string, boolean>();
+    const below = (location: string): boolean => {
+      const known = answers.get(location);
+      if (known !== undefined) return known;
+      const parent = path.dirname(location);
+      const answer =
+        keys.has(this.pathKey(location)) ||
+        (parent !== location && below(parent));
+      answers.set(location, answer);
+      return answer;
+    };
+    return below;
+  }
+
+  /**
+   * Close the watchers opened on a directory another one has replaced, among
+   * those at or below `named`.
+   *
+   * An inotify watch belongs to the directory it was opened on, and so does a
+   * Windows handle behind a link. Once another directory stands at the same
+   * path, that watch hears nothing about it, while its key still counts as
+   * watched (samchon/ttsc#2233). A path where no directory stands now keeps its
+   * watcher: the directory's return names it again, and its absence moves
+   * membership.
+   *
+   * @returns Whether a watcher was closed. The caller opens its successor.
+   */
+  private retireReplacedWatchers(
+    watchers: Map<string, DirectoryWatcher>,
+    named: readonly string[],
+  ): boolean {
+    if (named.length === 0) return false;
+    const within = this.belowAny(named);
+    let retired = false;
+    for (const [key, watcher] of watchers) {
+      const opened = this.watchedDirectories.get(watcher);
+      if (opened === undefined || !within(opened.location)) continue;
+      const identity = directoryIdentity(opened.location);
+      if (identity === undefined || identity === opened.identity) continue;
+      watcher.close();
+      watchers.delete(key);
+      retired = true;
+    }
+    return retired;
+  }
+
+  /**
+   * Watch the directories that replaced watched ones at or below `named`, and
+   * reconcile what they hold: nothing announced their entries.
+   *
+   * The recursive Windows watcher follows a replaced directory by its path, but
+   * a directory moved into place is announced by its own name alone. Its
+   * members can hold other bytes under the names they had, so they are compared
+   * too, unless the caller already did.
+   */
+  private renewReplacedDirectories(
+    named: readonly string[],
+    compared = false,
+  ): void {
+    if (named.length === 0) return;
+    let covered = new Map<string, string>();
+    let heard: ReadonlyMap<string, unknown> | undefined;
+    if (this.retireReplacedWatchers(this.directoryWatchers, named)) {
+      heard = new Map(this.directoryWatchers);
+      this.syncDirectoryWatchers();
+      covered = this.newlyCoveredDirectories(heard);
+    }
+    const members =
+      process.platform === "win32" && !compared
+        ? named
+            .flatMap((directory) => this.membersWithin(directory))
+            .filter((file) => fs.existsSync(file))
+            .map((file) => this.pathKey(file))
+        : [];
+    if (covered.size === 0 && members.length === 0) return;
+    this.scheduleCompilerPostRegistrationReconciliation(
+      covered,
+      heard,
+      true,
+      false,
+      members,
+    );
+  }
+
+  /**
+   * The watched directories a notification says may have been replaced: the
+   * entry a rename names, and the watched directory itself where that entry
+   * carries its name and does not exist, which is how inotify reports the
+   * watched directory's own removal or move.
+   */
+  private directoriesNamed(notification: PendingNotification): string[] {
+    const { changed, location } = notification;
+    if (changed === undefined || !notification.rename) return [];
+    const named =
+      process.platform !== "win32" &&
+      path.basename(changed) === path.basename(location) &&
+      !fs.existsSync(changed)
+        ? [location]
+        : [changed];
+    return named.filter((directory) => {
+      const key = this.pathKey(directory);
+      return this.directories.has(key) || this.observedDirectories.has(key);
+    });
+  }
+
+  /**
    * The strict project-input identity context shared across one synchronous
    * decision. Its physical paths are resolved afresh per decision, and its case
    * answers are the decision's (samchon/ttsc#1742, #2113).
@@ -1465,10 +1635,17 @@ export class WatchTopology {
   private reviseMemberIndexes(previous: ReadonlyMap<string, string>): void {
     const added: string[] = [];
     const removed: string[] = [];
-    for (const [key, file] of this.files)
-      if (previous.get(key) !== file) added.push(file);
+    const windows = process.platform === "win32";
     for (const [key, file] of previous)
-      if (this.files.get(key) !== file) removed.push(file);
+      if (this.files.get(key) !== file) {
+        removed.push(file);
+        this.linkedFiles.delete(key);
+      }
+    for (const [key, file] of this.files)
+      if (previous.get(key) !== file) {
+        added.push(file);
+        if (windows && this.links.has(file)) this.linkedFiles.set(key, file);
+      }
     if (removed.length !== 0)
       for (const directory of this.heldCases.keys())
         if (!this.holdsMember(directory)) this.heldCases.delete(directory);
@@ -1495,20 +1672,32 @@ export class WatchTopology {
   }
 
   /**
-   * Give every tracked file its own watcher, or only those `rearm` names.
+   * The tracked files that need a watcher of their own. On Windows the
+   * recursive directory watchers hear every other one; a link's target may lie
+   * where none of them reaches (samchon/ttsc#2230).
+   */
+  private watchedFiles(): ReadonlyMap<string, string> {
+    if (process.platform !== "win32") return this.files;
+    this.settleLinks();
+    return this.linkedFiles;
+  }
+
+  /**
+   * Give every tracked file that needs one its own watcher, or only those
+   * `rearm` names.
    *
    * @returns The keys of the files a watcher was opened for.
    */
   private syncFileWatchers(rearm?: ReadonlyMap<string, string>): string[] {
-    if (process.platform === "win32") return [];
     const created: string[] = [];
-    let files: ReadonlyMap<string, string> = this.files;
+    let files = this.watchedFiles();
+    if (files.size === 0 && this.fileWatchers.size === 0) return created;
     if (rearm !== undefined) {
       // A rearm opens the watchers of the files it names and leaves every
       // other live handle, and the file behind it, alone (#2150).
       const kept = new Map(rearm);
       for (const key of this.fileWatchers.keys()) {
-        const file = this.files.get(key);
+        const file = files.get(key);
         if (file !== undefined) kept.set(key, file);
       }
       files = kept;
@@ -1585,6 +1774,7 @@ export class WatchTopology {
   }
 
   private syncDirectoryWatchers(): boolean {
+    this.settleLinks();
     let desired: ReadonlyMap<string, string>;
     if (
       process.platform === "win32" &&
@@ -1622,9 +1812,12 @@ export class WatchTopology {
             source,
           };
         } else {
+          this.links.retain(next.values());
           const outermost = WatchPaths.outermostDirectories(
             next,
             this.lexicalIdentities,
+            process.platform,
+            (location) => this.links.has(location),
           );
           for (const key of [...next.keys()])
             if (!outermost.has(key)) next.delete(key);
@@ -1660,6 +1853,10 @@ export class WatchTopology {
       watchers,
       desired,
       (location, key) => {
+        // Read before the watch opens: a directory replaced in between then
+        // differs from the recorded one, and its watcher is renewed.
+        const identity =
+          lane === "compiler" ? directoryIdentity(location) : undefined;
         const watcher = this.openDirectoryWatch(
           watcherRegistrationPath(location),
           recursive,
@@ -1675,6 +1872,8 @@ export class WatchTopology {
               rename: event === "rename",
             }),
         );
+        if (lane === "compiler")
+          this.watchedDirectories.set(watcher, { identity, location });
         created.push(key);
         return watcher;
       },
@@ -1683,6 +1882,7 @@ export class WatchTopology {
         // A watched directory that was replaced can end its watch instead of
         // naming the replacement.
         this.forgetHeldDirectories();
+        this.links.forget();
         onError(location, error);
       },
       () => !this.closed,
@@ -1850,14 +2050,30 @@ export class WatchTopology {
   }
 
   /**
+   * The directories among `created` below which the backend hears nothing yet.
+   * A recursive backend hears all of them except what lies behind a link, and
+   * that too where the link leads to a place it watches.
+   */
+  private unheardDirectories(created: readonly string[]): readonly string[] {
+    if (process.platform !== "win32") return created;
+    let heard: ((directory: string) => boolean) | undefined;
+    return created.filter((directory) => {
+      if (!isSymbolicLink(directory)) return false;
+      heard ??= this.heardBy(this.directoryWatchers);
+      return !heard(watcherRegistrationPath(directory));
+    });
+  }
+
+  /**
    * Watch directories that appeared without anything the compiler reads, where
    * the backend does not hear below them already. An entry created before the
    * watch opened announced nothing, so each directory is looked at again.
    *
    * @returns Whether one of them now needs the listing.
    */
-  private observeCreatedDirectories(created: readonly string[]): boolean {
-    if (process.platform === "win32") return false;
+  private observeCreatedDirectories(directories: readonly string[]): boolean {
+    const created = this.unheardDirectories(directories);
+    if (created.length === 0) return false;
     const identities = this.projectInputIdentities();
     let observed = created.filter(
       (directory) =>
@@ -1883,7 +2099,7 @@ export class WatchTopology {
           this.resolved?.mapped,
         );
         if (current.holds) return true;
-        observed.push(...current.directories);
+        observed.push(...this.unheardDirectories(current.directories));
       }
     }
     return false;
@@ -1911,8 +2127,10 @@ export class WatchTopology {
   }
 
   /**
-   * `wasWatched` for many directories at once: each ancestor's answer is kept,
-   * so directories sharing a chain walk it once (#2013).
+   * Whether a watcher of `watched` heard a directory: it is one of them, or,
+   * under the recursive Windows backend, lies below one with no link between.
+   * Each ancestor's answer is kept, so directories sharing a chain walk it once
+   * (#2013).
    */
   private heardBy(
     watched: ReadonlyMap<string, unknown>,
@@ -1927,7 +2145,12 @@ export class WatchTopology {
       let answer = watched.has(key);
       if (!answer && process.platform === "win32") {
         const parent = path.dirname(directory);
-        answer = parent !== directory && heard(parent);
+        answer =
+          parent !== directory &&
+          !(this.directories.has(key)
+            ? this.links.has(directory)
+            : isSymbolicLink(directory)) &&
+          heard(parent);
       }
       answers.set(key, answer);
       return answer;
@@ -2004,22 +2227,6 @@ export class WatchTopology {
     return since;
   }
 
-  /**
-   * Whether a watcher of `watched` heard `directory`: it is one of them, or,
-   * under the recursive Windows backend, lies below one.
-   */
-  private wasWatched(
-    directory: string,
-    watched: ReadonlyMap<string, unknown>,
-  ): boolean {
-    for (let current = directory; ; ) {
-      if (watched.has(this.pathKey(current))) return true;
-      const parent = path.dirname(current);
-      if (process.platform !== "win32" || parent === current) return false;
-      current = parent;
-    }
-  }
-
   /** Decide one merged directory notification of the compiler lane. */
   private decideCompilerDirectoryNotification(
     notification: PendingNotification,
@@ -2027,6 +2234,7 @@ export class WatchTopology {
   ): void {
     this.beginLexicalTransaction();
     const { changed, location } = notification;
+    this.renewReplacedDirectories(this.directoriesNamed(notification));
     const pluginInput = changed ?? location;
     if (this.isPluginInput(pluginInput)) {
       this.notePluginNotification(pluginInput);
@@ -2053,7 +2261,13 @@ export class WatchTopology {
       trackedFiles: this.files,
       trackedIndex: this.trackedFilesIndex(),
     });
-    this.rearmFileWatchers(plan.rearm);
+    // The plan names no file to rearm on Windows, where only links have a
+    // watcher of their own. A rename naming one can have retargeted it.
+    this.rearmFileWatchers(
+      process.platform === "win32" && notification.rename
+        ? plan.changes
+        : plan.rearm,
+    );
     for (const file of this.compilerChangesToReport(plan.changes)) {
       this.reportCompilerFileChange(file);
     }
@@ -2146,7 +2360,9 @@ export class WatchTopology {
 
   private async scanLocations(locations: readonly string[]): Promise<void> {
     const since = this.compilerMembershipReadSince();
-    const identities = this.lexicalIdentities;
+    // A backend that lost its queue reports every directory it watched, so
+    // this compares thousands of files with thousands of directories.
+    const below = this.belowAny(locations);
     const suspects: {
       before: WatchFileSnapshot.Stamp | undefined;
       file: string;
@@ -2154,11 +2370,7 @@ export class WatchTopology {
     }[] = [];
     const names: string[] = [];
     await eachOf(
-      [...this.files].filter(([, file]) =>
-        locations.some((location) =>
-          identities.lexicalIsWithin(location, file),
-        ),
-      ),
+      [...this.files].filter(([, file]) => below(path.dirname(file))),
       SCAN_LANES,
       async ([key, file]) => {
         const before = this.compilerFileSnapshots.get(key);
@@ -2195,6 +2407,8 @@ export class WatchTopology {
     }
     if (this.closed) return;
     this.beginLexicalTransaction();
+    // The lost names may include a watched directory's replacement.
+    this.renewReplacedDirectories(locations, true);
     this.rearmFileWatchers(
       moved.filter(({ owner }) => owner).map(({ file }) => file),
       true,
@@ -2489,10 +2703,13 @@ export class WatchTopology {
    * and ask again about what they gained before their watch opened.
    */
   private observeArrivals(arrivals: readonly CreatedDirectory[]): void {
-    if (process.platform === "win32" || arrivals.length === 0) return;
+    const directories = this.unheardDirectories(
+      arrivals.flatMap((arrival) => arrival.directories),
+    );
+    if (directories.length === 0) return;
     const identities = this.projectInputIdentities();
     let added = false;
-    for (const directory of arrivals.flatMap((entry) => entry.directories)) {
+    for (const directory of directories) {
       const key = this.pathKey(directory);
       if (
         this.observedDirectories.has(key) ||
@@ -2834,7 +3051,9 @@ export class WatchTopology {
     files: readonly string[],
     skipMissing = false,
   ): void {
-    if (process.platform === "win32") return;
+    if (files.length === 0) return;
+    const watched = this.watchedFiles();
+    if (watched.size === 0 && this.fileWatchers.size === 0) return;
     const rearm = new Map<string, string>();
     for (const file of files) {
       const key = this.pathKey(file);
@@ -2843,7 +3062,7 @@ export class WatchTopology {
         watcher.close();
         this.fileWatchers.delete(key);
       }
-      const tracked = this.files.get(key);
+      const tracked = watched.get(key);
       if (tracked !== undefined && (!skipMissing || fs.existsSync(tracked)))
         rearm.set(key, tracked);
     }
@@ -2900,7 +3119,7 @@ export class WatchTopology {
       };
       const watchedBefore = this.watchedExtraInputs.has(inputKey);
       let physical = watcherRegistrationPath(input);
-      let identity = pluginWatchRootIdentity(physical);
+      let identity = directoryIdentity(physical);
       let entries = new Set<string>();
       let byteRoot: Buffer | undefined;
       if (physical !== input || identity === undefined) {
@@ -2924,7 +3143,7 @@ export class WatchTopology {
         identity =
           endpoint === undefined
             ? undefined
-            : pluginWatchRootIdentity(byteRoot ?? physical);
+            : directoryIdentity(byteRoot ?? physical);
       }
       let targets =
         identity === undefined
@@ -2933,7 +3152,7 @@ export class WatchTopology {
       if (
         identity !== undefined &&
         (physical !== input || byteRoot !== undefined) &&
-        pluginWatchRootIdentity(input) !== identity
+        directoryIdentity(input) !== identity
       ) {
         // The scanned tree can stay intact while the declaration retargets.
         // Keep the topology subscriptions and give the new target one fresh
@@ -3016,7 +3235,9 @@ export class WatchTopology {
           );
         const registration = registrations.get(key)!;
         const topologyEntry = topologyEntries.get(key);
-        return this.openDirectoryWatch(
+        const identity =
+          topologyEntry === undefined ? directoryIdentity(location) : undefined;
+        const watcher = this.openDirectoryWatch(
           registration,
           false,
           (_event, filename) => {
@@ -3040,6 +3261,9 @@ export class WatchTopology {
             this.notePluginNotification(changed ?? location);
           },
         );
+        if (topologyEntry === undefined)
+          this.watchedDirectories.set(watcher, { identity, location });
+        return watcher;
       },
       (location, error) => this.callbacks.onError(location, error),
       () => this.closed === false,
@@ -4514,7 +4738,8 @@ export class WatchTopology {
    * file lands in it, or on a platform whose watcher reports a directory's
    * direct entries alone that file reaches no watcher. So the watchers are
    * synced first, and what a directory they start watching already holds is
-   * noted into this same decision (`syncExtraWatchers`).
+   * noted into this same decision (`syncExtraWatchers`). A directory that took
+   * the place of a watched one is such a directory too.
    */
   private decidePluginNotifications(retryRacedAlias = true): void {
     if (this.closed) {
@@ -4523,6 +4748,16 @@ export class WatchTopology {
       return;
     }
     this.beginLexicalTransaction();
+    this.retireReplacedWatchers(
+      this.extraWatchers,
+      [
+        ...new Set(
+          [...this.pendingPluginNotifications.values()].flatMap((locations) => [
+            ...locations,
+          ]),
+        ),
+      ].filter(WatchPaths.isDirectory),
+    );
     // Still scheduled while syncing, so what the sync notes joins this decision
     // instead of scheduling another.
     this.syncExtraWatchers(retryRacedAlias);
@@ -5545,7 +5780,7 @@ function collectTopologyDirectories(
 }
 
 /** Distinguish replacement of a directory at the same physical spelling. */
-function pluginWatchRootIdentity(directory: fs.PathLike): string | undefined {
+function directoryIdentity(directory: fs.PathLike): string | undefined {
   try {
     const stat = fs.statSync(directory, { bigint: true });
     if (!stat.isDirectory()) return undefined;

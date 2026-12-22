@@ -20,7 +20,8 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * unnamed event conservatively selects every surviving tracked input below the
  * watch root as a change candidate and for non-Windows rearming. The caller
  * verifies actual content/owner movement before reporting; an event alone does
- * not prove inode replacement. Windows has no per-file watchers here. A named
+ * not prove inode replacement. The plan rearms no file on Windows, where only a
+ * link has a watcher of its own and the topology rearms it itself. A named
  * event for an untracked path refreshes membership only when that path could
  * move it (namedEventMayMoveMembership); a write the compiler never reads costs
  * no listing. Neither does a file the current program emits (`outputFiles`), as

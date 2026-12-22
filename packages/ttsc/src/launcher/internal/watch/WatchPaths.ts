@@ -100,25 +100,32 @@ export namespace WatchPaths {
   }
 
   /**
-   * The keys of the directories no other entry contains, compared lexically as
-   * {@link isPathWithin} compares them. Of entries sharing one lexical key, the
-   * last one keeps it.
+   * The keys of the directories no recursive watcher of another entry hears.
+   * Containment compares lexically as {@link isPathWithin} does. Of entries
+   * sharing one lexical key, the last one keeps it.
    *
-   * A Windows watcher is recursive, so only these directories need one. Each
-   * entry tests its own separator-delimited prefixes against the population's
-   * key set instead of every other entry, so a Program with thousands of
-   * directories no longer pays a quadratic scan per population change
-   * (samchon/ttsc#2013).
+   * A Windows watcher is recursive, so only these directories need one. It
+   * hears nothing behind a junction or a symbolic link, so an entry reached
+   * through a link below its nearest containing entry keeps its own watcher,
+   * which then hears the entries below that link (samchon/ttsc#2230).
+   *
+   * Each entry tests its own separator-delimited prefixes against the
+   * population's key set instead of every other entry, so a Program with
+   * thousands of directories no longer pays a quadratic scan per population
+   * change (samchon/ttsc#2013).
    *
    * @param directories Watch keys to directory spellings.
    * @param identities The decision's lexical identity transaction.
    * @param platform Separator semantics; defaults to the host platform.
-   * @evidence contracts/common.md#principled-implementation A key is contained exactly when one of its separator-delimited prefixes, with or without the separator, is another entry's lexical key, which is the containment rule of isFilesystemPathIdentityWithin; equal lexical keys keep their last entry as pairwise deletion did.
-   * @evidence contracts/common.md#clear-and-simple-design One key-set construction precedes one prefix walk per entry.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A sibling sharing a name prefix, such as a/b-c beside a/b, is tested only at separator boundaries and is not contained.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the selection rule, its duplicate rule and the cost bound with the issue that set it.
+   * @param linked Whether the entry at a path is a link. Asked only about the
+   *   path components between an entry and its nearest containing entry; without
+   *   it every contained entry counts as heard.
+   * @evidence contracts/common.md#principled-implementation A key is contained exactly when one of its separator-delimited prefixes, with or without the separator, is another entry's lexical key, which is the containment rule of isFilesystemPathIdentityWithin; equal lexical keys keep their last entry as pairwise deletion did. A link between the two ends the recursion of the backend, so it ends containment too.
+   * @evidence contracts/common.md#clear-and-simple-design One key-set construction precedes one prefix walk per entry. The nearest container decides, because whatever hears it hears the entry unless a link lies between them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A sibling sharing a name prefix, such as a/b-c beside a/b, is tested only at separator boundaries and is not contained. Similar physical paths prove nothing about a link.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the selection rule, its duplicate rule, the backend limit and the cost bound with the issues that set them.
    * @evidence contracts/portability.md#os-neutral-implementation Lexical keys come from the shared native identity transaction, and the separator follows the supplied platform's grammar including volume roots that end in it.
-   * @evidence contracts/performance.md#efficient-algorithms D delegated key constructions, then per entry one scan of its key text with up to two set lookups per separator: D times key length instead of D squared containment tests and array copies.
+   * @evidence contracts/performance.md#efficient-algorithms D delegated key constructions, then per entry one scan of its key text from the end with up to two set lookups per separator: D times key length instead of D squared containment tests and array copies. The link question covers the components up to the nearest container, usually one.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keys this result by its population and reuses it while that population holds.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Two maps of D entries live for the call; the returned set holds at most D keys and no watcher or handle is acquired.
    */
@@ -126,8 +133,10 @@ export namespace WatchPaths {
     directories: ReadonlyMap<string, string>,
     identities: ProjectInputPathIdentityContext,
     platform: NodeJS.Platform = process.platform,
+    linked: (location: string) => boolean = () => false,
   ): Set<string> {
     const separator = platform === "win32" ? path.win32.sep : path.posix.sep;
+    const { dirname } = platform === "win32" ? path.win32 : path.posix;
     const lexical = new Map<string, string>();
     const owners = new Map<string, string>();
     for (const [key, location] of directories) {
@@ -139,15 +148,23 @@ export namespace WatchPaths {
     for (const [key, identity] of lexical) {
       if (owners.get(identity) !== key) continue;
       let contained = false;
+      let depth = 0;
       for (
-        let index = identity.indexOf(separator);
+        let index = identity.lastIndexOf(separator);
         index !== -1 && !contained;
-        index = identity.indexOf(separator, index + 1)
-      )
+        index = index === 0 ? -1 : identity.lastIndexOf(separator, index - 1)
+      ) {
+        ++depth;
         contained =
           owners.has(identity.slice(0, index)) ||
           (index + 1 < identity.length &&
             owners.has(identity.slice(0, index + 1)));
+      }
+      let component = directories.get(key)!;
+      for (; contained && depth !== 0; --depth) {
+        contained = !linked(component);
+        component = dirname(component);
+      }
       if (!contained) outermost.add(key);
     }
     return outermost;
