@@ -748,27 +748,20 @@ func (noUnsafeDeclarationMerging) Check(ctx *Context, node *shimast.Node) {
     name  string
   }
   classes := map[binding]bool{}
-  var interfaces []*shimast.Node
-  walkDescendants(node, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindClassDeclaration:
-      if name := identifierText(child.Name()); name != "" {
-        classes[binding{child.Parent, name}] = true
-      }
-    case shimast.KindInterfaceDeclaration:
-      interfaces = append(interfaces, child)
+  forEachFileNode(ctx, shimast.KindClassDeclaration, func(child *shimast.Node) {
+    if name := identifierText(child.Name()); name != "" {
+      classes[binding{child.Parent, name}] = true
     }
   })
-  for _, ifaceNode := range interfaces {
-    decl := ifaceNode.AsInterfaceDeclaration()
-    if decl == nil {
-      continue
-    }
-    name := identifierText(decl.Name())
+  if len(classes) == 0 {
+    return
+  }
+  forEachFileNode(ctx, shimast.KindInterfaceDeclaration, func(ifaceNode *shimast.Node) {
+    name := identifierText(ifaceNode.Name())
     if classes[binding{ifaceNode.Parent, name}] {
       ctx.Report(ifaceNode, "Unsafe declaration merging between class and interface '"+name+"'.")
     }
-  }
+  })
 }
 
 func init() {

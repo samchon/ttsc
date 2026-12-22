@@ -52,7 +52,7 @@ type ruleBinding struct {
   contexts []*Context
   // memo is shared by every Context of the walk, so file-invariant tables
   // (security bindings, declared JSX names) are built once per walk. The two
-  // walks of a file can overlap, so they do not share it.
+  // walks of a file can overlap, so they do not share it, only fileLint.nodes.
   memo fileMemo
 }
 
@@ -177,6 +177,7 @@ func (b *ruleBinding) context(bound *boundRule) *Context {
     collect:          b.collect,
     projectResults:   lint.results,
     fileMemo:         &b.memo,
+    sharedNodes:      &b.file.nodes,
     cycleMemo:        lint.cycle,
     astCache:         b.file.entry.astCache,
     external:         &b.pass.external,

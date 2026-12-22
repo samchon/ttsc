@@ -230,7 +230,7 @@ func isNoVarAutoFixSafe(ctx *Context, listNode *shimast.Node) bool {
   // Direct eval can observe a hoisted binding through string source that the
   // identifier census cannot see, including from a nested closure. Do not
   // assume a shadowed eval identifier is harmless: it can hold the intrinsic.
-  if noVarBindingScopeHasDynamicObservation(listNode) {
+  if noVarBindingScopeHasDynamicObservation(ctx, listNode) {
     return false
   }
 
@@ -269,19 +269,13 @@ func isNoVarAutoFixSafe(ctx *Context, listNode *shimast.Node) bool {
       exprStart, exprEnd = stmt.Expression.Pos(), stmt.Expression.End()
     }
   }
-  bindingCount := 0
-  referencedBefore := false
-  escapesScope := false
-  capturedInLoop := false
-  walkDescendants(ctx.File.AsNode(), func(child *shimast.Node) {
-    // Binding count: every position that introduces the name `target` as a
-    // binding (a declaration), not a value reference. Two or more positions
-    // anywhere in the file decline the fix.
-    for _, name := range bindingNamesIntroducedBy(child) {
-      if name == target {
-        bindingCount++
-      }
-    }
+  names := noVarNamesOf(ctx)
+  // Two or more positions anywhere in the file that introduce the name decline
+  // the fix.
+  if names.bindings[target] != 1 {
+    return false
+  }
+  for _, reference := range names.references[target] {
     // TDZ: a value reference to `target` turns into a ReferenceError under
     // `let` when it executes while `target` is still in its temporal dead
     // zone. Three cases decline:
@@ -294,34 +288,82 @@ func isNoVarAutoFixSafe(ctx *Context, listNode *shimast.Node) bool {
     //     initialization. Over-declining never corrupts source;
     //   - a self-reference within a for-in/for-of head expression
     //     (`for (var x of x)`), which evaluates inside the `let` TDZ.
-    if child.Kind == shimast.KindIdentifier && identifierText(child) == target &&
-      isValueReferenceIdentifier(child) {
-      pos := child.Pos()
-      if pos < declPos ||
-        (initStart >= 0 && pos >= initStart && pos < initEnd) ||
-        (exprStart >= 0 && pos >= exprStart && pos < exprEnd) {
-        referencedBefore = true
-      }
-      // Scope escape: a value reference outside the enclosing block-scope
-      // node's span stops resolving (or flips to a TDZ throw across switch
-      // cases) once the binding becomes block-scoped `let`. Nested blocks
-      // WITHIN the span stay fixable: containment, not clause equality.
-      if pos < scopeStart || pos >= scopeEnd {
-        escapesScope = true
-      }
-      // Loop-closure capture: a reference reached only by crossing a
-      // function/arrow boundary between itself and the enclosing loop would
-      // switch from one shared `var` binding to a fresh per-iteration `let`
-      // binding.
-      if enclosingLoop != nil && isCapturedInLoopClosure(child, enclosingLoop) {
-        capturedInLoop = true
-      }
+    pos := reference.Pos()
+    if pos < declPos ||
+      (initStart >= 0 && pos >= initStart && pos < initEnd) ||
+      (exprStart >= 0 && pos >= exprStart && pos < exprEnd) {
+      return false
+    }
+    // Scope escape: a value reference outside the enclosing block-scope
+    // node's span stops resolving (or flips to a TDZ throw across switch
+    // cases) once the binding becomes block-scoped `let`. Nested blocks
+    // WITHIN the span stay fixable: containment, not clause equality.
+    if pos < scopeStart || pos >= scopeEnd {
+      return false
+    }
+    // Loop-closure capture: a reference reached only by crossing a
+    // function/arrow boundary between itself and the enclosing loop would
+    // switch from one shared `var` binding to a fresh per-iteration `let`
+    // binding.
+    if enclosingLoop != nil && isCapturedInLoopClosure(reference, enclosingLoop) {
+      return false
+    }
+  }
+  return true
+}
+
+type noVarNamesKey struct{}
+
+// noVarNames is what the fix of no-var asks about the names of a file. A file
+// was once walked for every `var` in it.
+type noVarNames struct {
+  // bindings counts the positions that introduce each name, not its uses.
+  bindings map[string]int
+  // references holds the identifiers in value position by name.
+  references map[string][]*shimast.Node
+  // evals holds the direct calls of eval.
+  evals []*shimast.Node
+}
+
+// bindingKinds are the nodes bindingNamesIntroducedBy returns names for.
+var bindingKinds = []shimast.Kind{
+  shimast.KindVariableDeclaration,
+  shimast.KindParameter,
+  shimast.KindBindingElement,
+  shimast.KindFunctionDeclaration,
+  shimast.KindClassDeclaration,
+  shimast.KindEnumDeclaration,
+  shimast.KindModuleDeclaration,
+  shimast.KindCatchClause,
+  shimast.KindImportClause,
+  shimast.KindNamespaceImport,
+  shimast.KindImportSpecifier,
+  shimast.KindImportEqualsDeclaration,
+}
+
+func noVarNamesOf(ctx *Context) *noVarNames {
+  if cached, ok := ctx.fileValue(noVarNamesKey{}); ok {
+    return cached.(*noVarNames)
+  }
+  names := &noVarNames{bindings: map[string]int{}, references: map[string][]*shimast.Node{}}
+  forEachFileNodeOf(ctx, bindingKinds, func(node *shimast.Node) {
+    for _, name := range bindingNamesIntroducedBy(node) {
+      names.bindings[name]++
     }
   })
-  if referencedBefore || escapesScope || capturedInLoop {
-    return false
-  }
-  return bindingCount == 1
+  forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
+    if name := identifierText(node); name != "" && isValueReferenceIdentifier(node) {
+      names.references[name] = append(names.references[name], node)
+    }
+  })
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+    call := node.AsCallExpression()
+    if call.QuestionDotToken == nil && identifierText(unwrapReferenceExpression(call.Expression)) == "eval" {
+      names.evals = append(names.evals, node)
+    }
+  })
+  ctx.setFileValue(noVarNamesKey{}, names)
+  return names
 }
 
 // noVarBindingScopeHasDynamicObservation inspects the binding's variable environment,
@@ -329,7 +371,7 @@ func isNoVarAutoFixSafe(ctx *Context, listNode *shimast.Node) bool {
 // Parentheses and erased TypeScript assertions preserve a direct eval callee.
 // Optional, member and comma-expression eval calls are indirect ECMAScript calls.
 // Script-global var also creates a global-object property that let cannot preserve.
-func noVarBindingScopeHasDynamicObservation(listNode *shimast.Node) bool {
+func noVarBindingScopeHasDynamicObservation(ctx *Context, listNode *shimast.Node) bool {
   var scope *shimast.Node
   for parent := listNode.Parent; parent != nil; parent = parent.Parent {
     if isFunctionCaptureBoundary(parent) || parent.Kind == shimast.KindModuleBlock || parent.Kind == shimast.KindSourceFile {
@@ -343,17 +385,12 @@ func noVarBindingScopeHasDynamicObservation(listNode *shimast.Node) bool {
   if scope.Kind == shimast.KindSourceFile && scope.AsSourceFile().ExternalModuleIndicator == nil {
     return true
   }
-  found := false
-  walkDescendants(scope, func(child *shimast.Node) {
-    if child.Kind != shimast.KindCallExpression {
-      return
+  for _, eval := range noVarNamesOf(ctx).evals {
+    if scope.Pos() <= eval.Pos() && eval.End() <= scope.End() {
+      return true
     }
-    call := child.AsCallExpression()
-    if call != nil && call.QuestionDotToken == nil && identifierText(unwrapReferenceExpression(call.Expression)) == "eval" {
-      found = true
-    }
-  })
-  return found
+  }
+  return false
 }
 
 // isBlockScopeContainer reports whether a node kind is a legal parent for a
@@ -696,10 +733,7 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
   candidateNames := make(map[string]struct{})
   groups := make(map[*shimast.Node][]*preferConstCandidate)
 
-  walkDescendants(node, func(child *shimast.Node) {
-    if child.Kind != shimast.KindVariableDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(child *shimast.Node) {
     decl := child.AsVariableDeclaration()
     if decl == nil || child.Parent == nil || child.Parent.Kind != shimast.KindVariableDeclarationList {
       return
@@ -753,7 +787,7 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
   }
 
   writeTargets := make(map[*shimast.Node]struct{})
-  walkDescendants(node, func(child *shimast.Node) {
+  forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindBinaryExpression:
       expr := child.AsBinaryExpression()
@@ -817,10 +851,7 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
     }
   }
   if needsReadHistory {
-    walkDescendants(node, func(child *shimast.Node) {
-      if child.Kind != shimast.KindIdentifier {
-        return
-      }
+    forEachFileNode(ctx, shimast.KindIdentifier, func(child *shimast.Node) {
       if _, ok := declarationNames[child]; ok {
         return
       }

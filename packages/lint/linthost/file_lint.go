@@ -155,7 +155,9 @@ type fileLint struct {
   pending atomic.Int32
 
   syntax, typed filePass
-  findings      []*Finding
+  // nodes lasts until the last pass ends.
+  nodes    sharedFileNodes
+  findings []*Finding
 }
 
 // prepare decides which rules the file still needs. It reuses cached findings,
@@ -312,6 +314,7 @@ func (f *fileLint) complete(ended int32) {
   if f.pending.Add(-ended) != 0 || (ended == 0 && f.passes != 0) {
     return
   }
+  f.nodes.nodes = nil
   found := mergePassFindings(f.syntax.found, f.typed.found)
   failed := f.syntax.failed || f.typed.failed
   cache, directives := f.lint.cache, f.entry.directives

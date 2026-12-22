@@ -364,12 +364,11 @@ func runPlaywrightNoConditionalExpect(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightNoConditionalInTest(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindSwitchStatement:
-    default:
-      return
-    }
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindIfStatement,
+    shimast.KindConditionalExpression,
+    shimast.KindSwitchStatement,
+  }, func(node *shimast.Node) {
     if nearestTestLikeCall(node) != nil {
       ctx.Report(node, "Avoid conditional logic in Playwright tests.")
     }

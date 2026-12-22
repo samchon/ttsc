@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The emptied value separates a rule that reads the shared one from a rule that walks again and would report the same finding.
 // @evidence contracts/testing.md#execution-ownership Virtual files and direct rule calls need no Program, checker or process.
 func TestRuleFamiliesReadOneWalkOfAFile(t *testing.T) {
-  noNodes := &fileNodes{byKind: make([][]*shimast.Node, int(shimast.KindCount))}
+  noNodes := &fileNodes{}
   for _, scenario := range []struct {
     source      string
     first, next string

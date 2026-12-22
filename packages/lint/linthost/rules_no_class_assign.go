@@ -13,16 +13,20 @@ func (noClassAssign) Name() string           { return "no-class-assign" }
 func (noClassAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noClassAssign) NeedsTypeChecker() bool { return true }
 func (noClassAssign) Check(ctx *Context, node *shimast.Node) {
-  checkImmutableBindingAssign(ctx, node, noClassAssignDeclarationName, "class")
+  checkImmutableBindingAssign(ctx, node, []shimast.Kind{
+    shimast.KindClassDeclaration,
+    shimast.KindClassExpression,
+  }, noClassAssignDeclarationName, "class")
 }
 
 // checkImmutableBindingAssign rejects writes to bindings introduced by
-// declarations whose name is extracted by declarationName (used by both
+// declarations of kinds whose name is extracted by declarationName (used by both
 // no-class-assign and no-func-assign). Tracking declared names lets the write
 // pass skip checker symbol lookups on identifiers that cannot match any target.
 func checkImmutableBindingAssign(
   ctx *Context,
   node *shimast.Node,
+  kinds []shimast.Kind,
   declarationName func(*shimast.Node) *shimast.Node,
   kindLabel string,
 ) {
@@ -32,7 +36,7 @@ func checkImmutableBindingAssign(
 
   symbols := make(map[*shimast.Symbol]struct{})
   names := make(map[string]struct{})
-  walkDescendants(node, func(child *shimast.Node) {
+  forEachFileNodeOf(ctx, kinds, func(child *shimast.Node) {
     name := declarationName(child)
     if name == nil {
       return
@@ -50,7 +54,7 @@ func checkImmutableBindingAssign(
   }
 
   reported := make(map[*shimast.Node]struct{})
-  walkDescendants(node, func(child *shimast.Node) {
+  forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     for _, target := range writeTargetIdentifiers(child) {
       if _, duplicate := reported[target]; duplicate {
         continue

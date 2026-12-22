@@ -35,7 +35,6 @@ type noLoopFuncBinding struct {
 
 type noLoopFuncAnalysis struct {
   ctx                    *Context
-  hasLoop                bool
   declarationIdentifiers map[*shimast.Node]struct{}
   writeIdentifiers       map[*shimast.Node]struct{}
   functionReferences     map[*shimast.Node][]noLoopFuncReference
@@ -48,7 +47,13 @@ func (noLoopFunc) Name() string           { return "no-loop-func" }
 func (noLoopFunc) NeedsTypeChecker() bool { return true }
 func (noLoopFunc) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil || node == nil {
+  if ctx.Checker == nil || node == nil || !fileHasNodeOf(ctx,
+    shimast.KindForStatement,
+    shimast.KindForInStatement,
+    shimast.KindForOfStatement,
+    shimast.KindWhileStatement,
+    shimast.KindDoStatement,
+  ) {
     return
   }
 
@@ -62,23 +67,12 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
     skippedIIFEs:           make(map[*shimast.Node]struct{}),
   }
   analysis.collectSyntax(node)
-  if !analysis.hasLoop {
-    return
-  }
-  analysis.collectReferences(node)
-  analysis.checkFunctions(node)
+  analysis.collectReferences()
+  analysis.checkFunctions()
 }
 
 func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
   walkDescendants(source, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindForStatement,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
-      shimast.KindWhileStatement,
-      shimast.KindDoStatement:
-      a.hasLoop = true
-    }
     if node.Kind != shimast.KindShorthandPropertyAssignment {
       for _, identifier := range noLoopFuncNamedIdentifiers(node.Name()) {
         a.declarationIdentifiers[identifier] = struct{}{}
@@ -129,12 +123,8 @@ func noLoopFuncNamedIdentifiers(name *shimast.Node) []*shimast.Node {
   return nil
 }
 
-func (a *noLoopFuncAnalysis) collectReferences(source *shimast.Node) {
-  walkDescendants(source, func(node *shimast.Node) {
-    if node.Kind != shimast.KindIdentifier {
-      return
-    }
-
+func (a *noLoopFuncAnalysis) collectReferences() {
+  forEachFileNode(a.ctx, shimast.KindIdentifier, func(node *shimast.Node) {
     if _, written := a.writeIdentifiers[node]; written {
       if symbol := canonicalValueSymbol(a.ctx, node); symbol != nil {
         a.writesBySymbol[symbol] = append(a.writesBySymbol[symbol], noLoopFuncReference{
@@ -185,11 +175,8 @@ func (a *noLoopFuncAnalysis) isRuntimeReference(node *shimast.Node) bool {
   return true
 }
 
-func (a *noLoopFuncAnalysis) checkFunctions(source *shimast.Node) {
-  walkDescendants(source, func(function *shimast.Node) {
-    if !noLoopFuncIsCheckedFunction(function) {
-      return
-    }
+func (a *noLoopFuncAnalysis) checkFunctions() {
+  forEachFileNodeOf(a.ctx, functionLikeKinds, func(function *shimast.Node) {
     loop := noLoopFuncContainingLoop(function, a.skippedIIFEs)
     if loop == nil {
       return

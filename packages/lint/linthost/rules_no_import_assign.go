@@ -16,6 +16,13 @@ import (
 
 type noImportAssign struct{}
 
+// noImportAssignMutationKinds are the nodes that can change an import or a
+// member of one.
+var noImportAssignMutationKinds = append(
+  []shimast.Kind{shimast.KindDeleteExpression, shimast.KindCallExpression},
+  writeKinds...,
+)
+
 func (noImportAssign) Name() string           { return "no-import-assign" }
 func (noImportAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noImportAssign) NeedsTypeChecker() bool { return true }
@@ -24,12 +31,12 @@ func (noImportAssign) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.Checker == nil || node == nil {
     return
   }
-  imported, namespaces := collectNoImportAssignBindings(ctx, node)
+  imported, namespaces := collectNoImportAssignBindings(ctx)
   if len(imported) == 0 {
     return
   }
 
-  walkDescendants(node, func(candidate *shimast.Node) {
+  forEachFileNodeOf(ctx, noImportAssignMutationKinds, func(candidate *shimast.Node) {
     switch candidate.Kind {
     case shimast.KindBinaryExpression:
       expression := candidate.AsBinaryExpression()
@@ -83,7 +90,6 @@ func (noImportAssign) Check(ctx *Context, node *shimast.Node) {
 // are compared against these symbols rather than their text.
 func collectNoImportAssignBindings(
   ctx *Context,
-  file *shimast.Node,
 ) (map[*shimast.Symbol]string, map[*shimast.Symbol]string) {
   imported := map[*shimast.Symbol]string{}
   namespaces := map[*shimast.Symbol]string{}
@@ -99,7 +105,10 @@ func collectNoImportAssignBindings(
     }
   }
 
-  walkDescendants(file, func(node *shimast.Node) {
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindImportDeclaration,
+    shimast.KindImportEqualsDeclaration,
+  }, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindImportDeclaration:
       declaration := node.AsImportDeclaration()

@@ -387,11 +387,20 @@ func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
 }
 
 func runJestNoExport(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindExportDeclaration,
+    shimast.KindExportAssignment,
+    shimast.KindVariableStatement,
+    shimast.KindFunctionDeclaration,
+    shimast.KindClassDeclaration,
+    shimast.KindInterfaceDeclaration,
+    shimast.KindTypeAliasDeclaration,
+    shimast.KindEnumDeclaration,
+  }, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindExportDeclaration, shimast.KindExportAssignment:
       ctx.Report(node, "Unexpected export from Jest test file.")
-    case shimast.KindVariableStatement, shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindEnumDeclaration:
+    default:
       if hasModifier(node, shimast.KindExportKeyword) {
         ctx.Report(node, "Unexpected export from Jest test file.")
       }

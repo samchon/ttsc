@@ -35,14 +35,11 @@ func (maxClassesPerFile) Check(ctx *Context, node *shimast.Node) {
     return
   }
   var classes []*shimast.Node
-  walkDescendants(node, func(n *shimast.Node) {
-    if n == nil {
-      return
-    }
-    switch n.Kind {
-    case shimast.KindClassDeclaration, shimast.KindClassExpression:
-      classes = append(classes, n)
-    }
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindClassDeclaration,
+    shimast.KindClassExpression,
+  }, func(n *shimast.Node) {
+    classes = append(classes, n)
   })
   if len(classes) <= maxClassesPerFileLimit {
     return

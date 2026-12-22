@@ -28,7 +28,7 @@ type nextjsImports struct {
 }
 
 func nextjsGoogleFontDisplay(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) != "link" {
       return
     }
@@ -49,7 +49,7 @@ func nextjsGoogleFontDisplay(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsGoogleFontPreconnect(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) != "link" || !strings.HasPrefix(nextjsJSXAttrString(opening, "href"), "https://fonts.gstatic.com") {
       return
     }
@@ -64,10 +64,7 @@ func nextjsInlineScriptID(ctx *Context, file *shimast.Node) {
   if len(imports.scriptFromNextScript) == 0 {
     return
   }
-  walkDescendants(file, func(node *shimast.Node) {
-    if node.Kind != shimast.KindJsxElement {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindJsxElement, func(node *shimast.Node) {
     opening := node.AsJsxElement().OpeningElement
     if !imports.scriptFromNextScript[nextjsJSXName(opening)] || nextjsJSXHasAttr(opening, "id") {
       return
@@ -79,7 +76,7 @@ func nextjsInlineScriptID(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNextScriptForGA(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) != "script" {
       return
     }
@@ -195,10 +192,7 @@ func nextjsStaticPropertyName(node *shimast.Node) (string, bool) {
 }
 
 func nextjsNoAssignModuleVariable(ctx *Context, file *shimast.Node) {
-  walkDescendants(file, func(node *shimast.Node) {
-    if node.Kind != shimast.KindVariableDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
     if identifierText(node.AsVariableDeclaration().Name()) == "module" {
       ctx.Report(node.AsVariableDeclaration().Name(), "Do not assign the reserved `module` variable name.")
     }
@@ -266,7 +260,7 @@ func nextjsNoBeforeInteractiveScriptOutsideDocument(ctx *Context, file *shimast.
   if len(imports.scriptFromNextScript) == 0 {
     return
   }
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if imports.scriptFromNextScript[nextjsJSXName(opening)] && nextjsJSXAttrString(opening, "strategy") == "beforeInteractive" {
       ctx.Report(opening, "`beforeInteractive` scripts belong in pages/_document.")
     }
@@ -274,7 +268,7 @@ func nextjsNoBeforeInteractiveScriptOutsideDocument(ctx *Context, file *shimast.
 }
 
 func nextjsNoCSSTags(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "link" && strings.ToLower(nextjsJSXAttrString(opening, "rel")) == "stylesheet" && nextjsJSXAttrString(opening, "href") != "" {
       ctx.Report(opening, "Import stylesheets through Next.js-supported CSS imports instead of raw `<link>` tags.")
     }
@@ -296,7 +290,7 @@ func nextjsNoDuplicateHead(ctx *Context, file *shimast.Node) {
   }
   imports := nextjsCollectImports(file)
   var seen bool
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if !imports.headFromNextDocument[nextjsJSXName(opening)] {
       return
     }
@@ -312,7 +306,7 @@ func nextjsNoHeadElement(ctx *Context, file *shimast.Node) {
   if nextjsIsAppDirFile(ctx.File) {
     return
   }
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "head" {
       ctx.Report(opening, "Use Next.js head management instead of a raw `<head>` element.")
     }
@@ -329,7 +323,7 @@ func nextjsNoHeadImportInDocument(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoHTMLLinkForPages(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     href := nextjsJSXAttrString(opening, "href")
     if nextjsJSXName(opening) == "a" && nextjsIsInternalPageHref(href) {
       ctx.Report(opening, "Use `next/link` for internal page navigation.")
@@ -338,7 +332,7 @@ func nextjsNoHTMLLinkForPages(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoImgElement(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "img" && !nextjsIsInsideJSXElement(opening, "picture") {
       ctx.Report(opening, "Use `next/image` instead of a raw `<img>` element.")
     }
@@ -349,7 +343,7 @@ func nextjsNoPageCustomFont(ctx *Context, file *shimast.Node) {
   if !nextjsIsPagesFile(ctx.File) || nextjsIsDocumentFile(ctx.File) {
     return
   }
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "link" && strings.HasPrefix(nextjsJSXAttrString(opening, "href"), "https://fonts.googleapis.com/css") {
       ctx.Report(opening, "Place custom Google font links in pages/_document so they load on every page.")
     }
@@ -361,10 +355,7 @@ func nextjsNoScriptComponentInHead(ctx *Context, file *shimast.Node) {
   if len(imports.headFromNextHead) == 0 || len(imports.scriptFromNextScript) == 0 {
     return
   }
-  walkDescendants(file, func(node *shimast.Node) {
-    if node.Kind != shimast.KindJsxElement {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindJsxElement, func(node *shimast.Node) {
     opening := node.AsJsxElement().OpeningElement
     if !imports.headFromNextHead[nextjsJSXName(opening)] {
       return
@@ -385,7 +376,7 @@ func nextjsNoStyledJSXInDocument(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx.File) {
     return
   }
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "style" && nextjsJSXHasAttr(opening, "jsx") {
       ctx.Report(opening, "Do not use styled-jsx inside pages/_document.")
     }
@@ -393,7 +384,7 @@ func nextjsNoStyledJSXInDocument(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoSyncScripts(ctx *Context, file *shimast.Node) {
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "script" && nextjsJSXAttrString(opening, "src") != "" && !nextjsJSXHasAttr(opening, "async") && !nextjsJSXHasAttr(opening, "defer") {
       ctx.Report(opening, "Add `async` or `defer` to external `<script>` tags.")
     }
@@ -405,10 +396,7 @@ func nextjsNoTitleInDocumentHead(ctx *Context, file *shimast.Node) {
     return
   }
   imports := nextjsCollectImports(file)
-  walkDescendants(file, func(node *shimast.Node) {
-    if node.Kind != shimast.KindJsxElement {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindJsxElement, func(node *shimast.Node) {
     opening := node.AsJsxElement().OpeningElement
     if !imports.headFromNextDocument[nextjsJSXName(opening)] {
       return
@@ -445,7 +433,7 @@ func nextjsNoTypos(ctx *Context, file *shimast.Node) {
 
 func nextjsNoUnwantedPolyfillIO(ctx *Context, file *shimast.Node) {
   imports := nextjsCollectImports(file)
-  nextjsWalkOpeningLike(file, func(opening *shimast.Node) {
+  nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     name := nextjsJSXName(opening)
     if name != "script" && !imports.scriptFromNextScript[name] {
       return
@@ -520,13 +508,11 @@ func nextjsCollectNamedImportName(decl *shimast.ImportDeclaration, imported stri
   }
 }
 
-func nextjsWalkOpeningLike(file *shimast.Node, visit func(*shimast.Node)) {
-  walkDescendants(file, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement:
-      visit(node)
-    }
-  })
+func nextjsWalkOpeningLike(ctx *Context, visit func(*shimast.Node)) {
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindJsxOpeningElement,
+    shimast.KindJsxSelfClosingElement,
+  }, visit)
 }
 
 func nextjsOpeningLike(node *shimast.Node) *shimast.Node {

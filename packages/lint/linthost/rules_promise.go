@@ -2991,12 +2991,15 @@ func (promiseNoNative) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (promiseNoNative) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil || fileDeclaresPromise(node) {
+  if ctx.File == nil || fileDeclaresPromise(ctx) {
     return
   }
   reported := false
-  walkDescendants(node, func(child *shimast.Node) {
-    if reported || child == nil {
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindNewExpression,
+    shimast.KindPropertyAccessExpression,
+  }, func(child *shimast.Node) {
+    if reported {
       return
     }
     switch child.Kind {
@@ -3629,24 +3632,25 @@ func isDirectReturnValue(node *shimast.Node) bool {
   return false
 }
 
-func fileDeclaresPromise(file *shimast.Node) bool {
-  declared := false
-  walkDescendants(file, func(node *shimast.Node) {
-    if declared || node == nil {
-      return
-    }
-    switch node.Kind {
-    case shimast.KindImportClause, shimast.KindImportSpecifier, shimast.KindNamespaceImport:
-      if node.Name() != nil && identifierText(node.Name()) == "Promise" {
-        declared = true
+func fileDeclaresPromise(ctx *Context) bool {
+  nodes := fileNodesOf(ctx)
+  for _, kind := range []shimast.Kind{
+    shimast.KindImportClause,
+    shimast.KindImportSpecifier,
+    shimast.KindNamespaceImport,
+    shimast.KindVariableDeclaration,
+    shimast.KindFunctionDeclaration,
+    shimast.KindClassDeclaration,
+    shimast.KindInterfaceDeclaration,
+    shimast.KindTypeAliasDeclaration,
+  } {
+    for _, node := range nodes.ofKind(kind) {
+      if identifierText(node.Name()) == "Promise" {
+        return true
       }
-    case shimast.KindVariableDeclaration, shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration:
-      if node.Name() != nil && identifierText(node.Name()) == "Promise" {
-        declared = true
-      }
     }
-  })
-  return declared
+  }
+  return false
 }
 
 func init() {

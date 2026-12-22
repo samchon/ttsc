@@ -157,11 +157,11 @@ func collectTestingLibraryState(ctx *Context) *testingLibraryState {
     return state
   }
   nodes := fileNodesOf(ctx)
-  state.calls = nodes.byKind[shimast.KindCallExpression]
-  state.propertyAccesses = nodes.byKind[shimast.KindPropertyAccessExpression]
-  state.variables = nodes.byKind[shimast.KindVariableDeclaration]
-  state.bindingElements = nodes.byKind[shimast.KindBindingElement]
-  state.jsxAttributes = nodes.byKind[shimast.KindJsxAttribute]
+  state.calls = nodes.ofKind(shimast.KindCallExpression)
+  state.propertyAccesses = nodes.ofKind(shimast.KindPropertyAccessExpression)
+  state.variables = nodes.ofKind(shimast.KindVariableDeclaration)
+  state.bindingElements = nodes.ofKind(shimast.KindBindingElement)
+  state.jsxAttributes = nodes.ofKind(shimast.KindJsxAttribute)
   for _, variable := range state.variables {
     state.collectVariable(variable)
   }

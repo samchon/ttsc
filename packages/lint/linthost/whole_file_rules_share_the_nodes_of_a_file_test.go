@@ -1,0 +1,121 @@
+package linthost
+
+import (
+  "slices"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
+)
+
+// TestWholeFileRulesShareTheNodesOfAFile verifies one pass over a file serves
+// every rule that searches it, in both of its walks, and ends with the file.
+//
+// The rules about bindings each walked the whole file up to three times while
+// they held its checker, and no-var walked it once more for every `var`
+// (#2507, #2509).
+//
+//  1. Run the two walks of a file. Require one list in both, the source order
+//     over several kinds, and no list after the last walk.
+//  2. Give each binding rule an empty list and a checker that cannot answer.
+//     Require silence, because a rule that walks for itself asks the checker.
+//  3. Check two `var` declarations of one file. Require both fixes, then none
+//     once the names the first one left are emptied.
+//
+// @evidence contracts/testing.md#behavioral-verification Registered rules and the engine's own passes run over parsed files, and the lists, reports and fixes they leave are read.
+// @evidence contracts/testing.md#independent-expectations The authored order of the statements fixes the merged order, and each source breaks its rule by ESLint's documentation.
+// @evidence contracts/testing.md#distinguishing-cases Interleaved kinds expose a merge by kind, the second walk a list of its own, and the emptied tables a rule that still walks.
+// @evidence contracts/testing.md#execution-ownership Virtual files and direct calls need no Program or process.
+func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
+  seen := map[string]*fileNodes{}
+  var order []shimast.Kind
+  record := func(name string, typed bool) *passRule {
+    return &passRule{name: name, typed: typed, check: func(ctx *Context, _ *shimast.Node) {
+      seen[name] = fileNodesOf(ctx)
+      order = nil
+      forEachFileNodeOf(ctx, []shimast.Kind{
+        shimast.KindIfStatement,
+        shimast.KindDebuggerStatement,
+        shimast.KindWithStatement,
+        shimast.KindReturnStatement,
+      }, func(node *shimast.Node) { order = append(order, node.Kind) })
+    }}
+  }
+  engine := newPassRuleEngine(t, record("test/nodes-syntax", false), record("test/nodes-typed", true))
+  file := passFiles(t, "nodes", 1, "debugger;\nif (a) {\n  debugger;\n  if (b) return;\n}\ndebugger;\n")[0]
+  f := &fileLint{lint: &packageLint{engine: engine, affected: allFilesAffected(), cycle: &cycleMemo{}}, file: file}
+  f.prepare()
+  f.pending.Store(2)
+  f.run(syntaxPass)
+  if f.nodes.nodes == nil {
+    t.Fatal("the list ended before the second walk")
+  }
+  f.run(typedPass)
+  if seen["test/nodes-syntax"] == nil || seen["test/nodes-syntax"] != seen["test/nodes-typed"] {
+    t.Error("the two walks of a file built two lists")
+  }
+  if f.nodes.nodes != nil {
+    t.Error("the list outlives the file's last walk")
+  }
+  want := []shimast.Kind{
+    shimast.KindDebuggerStatement,
+    shimast.KindIfStatement,
+    shimast.KindDebuggerStatement,
+    shimast.KindIfStatement,
+    shimast.KindReturnStatement,
+    shimast.KindDebuggerStatement,
+  }
+  if !slices.Equal(order, want) {
+    t.Errorf("visited %v, want %v", order, want)
+  }
+
+  check := func(name string, file *shimast.SourceFile, memo *fileMemo, node *shimast.Node) []*Finding {
+    var findings []*Finding
+    rule := LookupRule(name)
+    if rule == nil {
+      t.Fatalf("no rule %s", name)
+    }
+    rule.Check(&Context{
+      File:     file,
+      Checker:  new(shimchecker.Checker),
+      Severity: SeverityError,
+      rule:     rule,
+      collect:  func(finding *Finding) { findings = append(findings, finding) },
+      fileMemo: memo,
+    }, node)
+    return findings
+  }
+  for name, source := range map[string]string{
+    "prefer-const":      "let value = 1;\nuse(value);\n",
+    "no-class-assign":   "class A {}\nA = 1;\n",
+    "no-func-assign":    "function f() {}\nf = 1;\n",
+    "no-import-assign":  "import a from 'a';\na = 1;\n",
+    "no-param-reassign": "function f(a) { a = 1; }\n",
+    "no-loop-func":      "let i = 0;\nwhile (i < 3) {\n  i++;\n  fns.push(() => i);\n}\n",
+  } {
+    file := parseTSFile(t, "/virtual/binding.ts", source)
+    memo := &fileMemo{values: map[any]any{fileNodesKey{}: &fileNodes{}}}
+    if findings := check(name, file, memo, file.AsNode()); len(findings) != 0 {
+      t.Errorf("%s walked the file for itself", name)
+    }
+  }
+
+  file = parseTSFile(t, "/virtual/var.ts", "var a = 1;\nvar b = 2;\nuse(a, b);\nexport {};\n")
+  memo := &fileMemo{}
+  fixes := func() int {
+    count := 0
+    forEachFileNode(&Context{File: file}, shimast.KindVariableDeclarationList, func(node *shimast.Node) {
+      for _, finding := range check("no-var", file, memo, node) {
+        count += len(finding.Fix)
+      }
+    })
+    return count
+  }
+  if got := fixes(); got != 2 {
+    t.Errorf("no-var offers %d fixes, want 2", got)
+  }
+  memo.values[noVarNamesKey{}] = &noVarNames{}
+  if got := fixes(); got != 0 {
+    t.Errorf("no-var read the file again and offers %d fixes", got)
+  }
+}

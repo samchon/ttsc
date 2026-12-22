@@ -64,10 +64,8 @@ func (unicornPreferSimpleConditionFirst) Check(ctx *Context, root *shimast.Node)
     }
     return comments
   }
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind == shimast.KindBinaryExpression {
-      unicornPreferSimpleConditionFirstCheckLogical(ctx, node, getComments)
-    }
+  forEachFileNode(ctx, shimast.KindBinaryExpression, func(node *shimast.Node) {
+    unicornPreferSimpleConditionFirstCheckLogical(ctx, node, getComments)
   })
 }
 
