@@ -26,8 +26,9 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * root. Preparing them for each plugin again changes no result, so only the
  * number of preparations shows the regression (samchon/ttsc#2482).
  *
- * 1. Build three check plugins into the default cache, then load one and all of
- *    them unchanged, each time as a process that holds no binary yet.
+ * 1. Build three check plugins into the default cache, one after another over one
+ *    Go cache, then load one and all of them unchanged, each time as a process
+ *    that holds no binary yet.
  * 2. Compare V8's call counts of the shared preparations, the use times a
  *    repeated load writes, and what one edited source costs (samchon/ttsc#2770,
  *    #2772, #2776, #2779, #2787).
@@ -85,10 +86,20 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
   go.authorOverlay();
   const node = go.authorNode();
   let builds = 0;
+  /** The Go cache of each build and the binaries published before it began. */
+  const begun: [cache: string | undefined, published: number][] = [];
+  const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
   go.reply = (query) => {
     if (query.binary !== go.binary) return evaluator.answer(query);
     if (query.args[0] !== "build") return undefined;
     ++builds;
+    begun.push([
+      query.env.GOCACHE,
+      fs
+        .readdirSync(binaries)
+        .filter((entry) => fs.existsSync(path.join(binaries, entry, binaryName)))
+        .length,
+    ]);
     fs.writeFileSync(
       path.join(query.cwd, query.args[query.args.indexOf("-o") + 1]!),
       "binary",
@@ -158,6 +169,12 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     // 1. Everything is stored after the first load.
     load(plugins);
     assert.equal(builds, plugins.length);
+    // Each build finds what the ones before it compiled, such as the packages of
+    // ttsc that every plugin takes in.
+    assert.deepEqual(
+      begun,
+      plugins.map((_, index) => [begun[0]![0], index]),
+    );
     AuthoredGoTool.settle();
     load(plugins);
     const commands = go.commands.length;

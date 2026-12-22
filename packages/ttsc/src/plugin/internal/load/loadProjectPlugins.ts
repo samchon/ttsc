@@ -1150,6 +1150,11 @@ export namespace loadProjectPlugins {
       source: record.source,
       stage: record.stage,
     });
+    // The plugins are built one after another. Their locks would let them run at
+    // the same time, as two processes do, but the plugins of a load compile the
+    // same ttsc and compiler packages. Go takes a package from its cache only
+    // once an earlier command stored it, so simultaneous builds would each
+    // compile them. One build already uses every processor.
     const nativePlugins: ITtscLoadedNativePlugin[] = (() => {
       if (options.workspaceOwner) return [];
       const builtTransformHosts = new Map<object, string>();
