@@ -28,7 +28,13 @@ var errPreparationHeld = errors.New("artifact preparation is held by another pro
 // Closing the returned file frees it.
 func holdPreparation(store *artifactStore, name string) (*os.File, error) {
   guard := filepath.ToSlash(filepath.Join("base", "staging", name+preparationGuardSuffix))
-  file, err := store.root.OpenFile(guard, os.O_CREATE|os.O_RDWR, 0600)
+  // Opening and creating are two steps, because macOS can answer one call for
+  // both with "no such file" when another process creates the file meanwhile. A
+  // guard is never removed, so one that exists can be opened.
+  file, err := store.root.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+  if errors.Is(err, os.ErrExist) {
+    file, err = store.root.OpenFile(guard, os.O_RDWR, 0600)
+  }
   if err != nil {
     if artifactEntryDeletePending(store.root, guard, err) {
       return nil, errPreparationHeld
