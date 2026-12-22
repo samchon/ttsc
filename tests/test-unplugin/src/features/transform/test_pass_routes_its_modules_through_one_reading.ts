@@ -41,7 +41,8 @@ const digest = (text: string): string =>
  *    then edit the config during a compile and require the older state.
  * 3. Prepare record storage once per pass, and again after a failure.
  * 4. Hand one generation over in successive passes with an edited, an unconsulted
- *    and an unchanged routing config.
+ *    and an unchanged routing config. Then hand over the next generations: assert
+ *    that they take over the configs that still hold, and no others.
  *
  * @evidence contracts/testing.md#behavioral-verification The real routing owner, coordinator, storage preparation and record writer run over temporary files while the supplied filesystem and readers count each question.
  * @evidence contracts/testing.md#independent-expectations Zero and positive counts, authored config names and SHA-256 of the authored bytes are literal; no production selection supplies an expected value.
@@ -304,10 +305,9 @@ function recordsTheStateEachPassObserved(passes: boolean): void {
   });
   const solution = path.join(root, "solution.json");
   const searched = path.join(root, "searched.json");
-  const cached = observeValidationUnitGeneration(root, {
-    type: "success",
-    typescript: {},
-  });
+  const compile = () =>
+    observeValidationUnitGeneration(root, { type: "success", typescript: {} });
+  let cached = compile();
   const handed: { inputs: readonly TtscWatchInput[]; record: string }[] = [];
   const deliver = (epoch: number, files: readonly string[]) => {
     if (passes) cached.deliveryEpoch = epoch;
@@ -368,6 +368,21 @@ function recordsTheStateEachPassObserved(passes: boolean): void {
   assert.equal(second.hash(searched), digest("first\n"));
   assert.equal(deliver(2, [solution]).inputs, second.inputs);
   assert.equal(deliver(3, [solution]).inputs, second.inputs);
+
+  // The next generation takes over the configs that still hold, so delivering
+  // a module they route adds nothing. One that changed goes.
+  cached = compile();
+  const taken = deliver(3, []);
+  assert.equal(taken.hash(solution), digest("second\n"));
+  assert.equal(taken.hash(searched), digest("first\n"));
+  assert.equal(deliver(3, [searched, solution]).inputs, taken.inputs);
+  fs.writeFileSync(searched, "changed\n");
+  cached = compile();
+  const names = deliver(3, [solution]).inputs.map((input) => input.file);
+  assert.equal(names.includes(solution), true);
+  assert.equal(names.includes(searched), false);
+  fs.writeFileSync(searched, "first\n");
+  deliver(3, [searched]);
   if (!passes) return;
 
   // A config no module of the next pass consults is read by the pass.

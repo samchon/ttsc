@@ -136,9 +136,6 @@ function difference(
   if (previous === undefined || scope(previous) !== scope(next))
     return undefined;
   const { files } = differingWatchInputs(inputsOf(previous), inputsOf(next));
-  // No module delivered before was routed by a config the older record lacks.
-  for (const file of next.routed ?? [])
-    if (previous.inputs[file] === undefined) files.delete(path.resolve(file));
   if (files.size === 0) return files;
   // No module names an import for a global, so the newer graph cannot say whom
   // a file reached that declares none any more.
@@ -177,9 +174,11 @@ function scope(record: TtscProjectRecord): string {
 function inputsOf(
   record: TtscProjectRecord,
 ): Parameters<typeof differingWatchInputs>[0] {
+  const routed = new Set(record.routed);
   return Object.entries(record.inputs).map(([file, evidence]) => ({
     evidence,
     file,
+    ...(routed.has(file) ? { routes: true as const } : {}),
   }));
 }
 

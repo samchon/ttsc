@@ -16,6 +16,7 @@ import { pathIdentityKey } from "../../../../../packages/unplugin/src/core/trans
 import { hostInputStateHash } from "../../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import { MISSING_INPUT_STATE } from "../../../../../packages/unplugin/src/core/transform/validation/MISSING_INPUT_STATE";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -55,6 +56,9 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    which signals move in its place. Deliver a module for the first time after
  *    the change it reads, then delete both: assert that it owes a run, and that
  *    nothing is due afterwards.
+ * 8. Let the routing config of another folder join between two deliveries of one
+ *    build: assert that no delivered module runs again, and that all do once a
+ *    generation lacks it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge, registration and signal files run over a temporary project. Every assertion reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations Each expected list is written from the import relations above, and each moment from when a host takes its baseline.
@@ -70,6 +74,7 @@ export async function test_watch_bridge_runs_only_the_modules_a_change_reaches()
   await assertProjectWideChange();
   await assertUnopenedSignals();
   await assertUnreadChange();
+  await assertRoutingConfig();
   assertRefusedSignals();
   assertDifferingInputs();
 }
@@ -706,6 +711,46 @@ async function assertUnreadChange(): Promise<void> {
   }
 }
 
+/** A folder's routing config joins with the first module of that folder. */
+async function assertRoutingConfig(): Promise<void> {
+  const project = createProject();
+  const host = openHost(project, { modules: true, passes: true });
+  const nearer = path.join(project.root, "src", "tsconfig.json");
+  const config: TtscWatchInput = {
+    evidence: {
+      identity: pathIdentityKey(nearer, createHostPathIdentityContext()),
+      missing: true,
+      state: { codec: "host", hash: MISSING_INPUT_STATE },
+      unavailable: "missing",
+    },
+    file: nearer,
+    routes: true,
+  };
+  try {
+    host.begin();
+    const { affected, inputs } = host.compile();
+    const routed = {
+      affected: (file: string, changed: ReadonlySet<string>): boolean =>
+        changed.has(nearer) || affected(file, changed),
+      inputs: [...inputs, config],
+    };
+    host.deliver("a.ts");
+    project.moved();
+    host.compile(routed);
+    for (const name of ["b.ts", "c.ts"] as const) host.deliver(name);
+    host.bridge.compiled(() => true);
+    assert.deepEqual(project.moved(), [], "it routed no earlier module");
+    assert.deepEqual(host.advance(LONG), [], "so no second build is due");
+
+    // A generation that lost it no longer watches it for the others.
+    host.begin();
+    host.deliver("a.ts");
+    assert.deepEqual(project.moved(), ["b.ts", "c.ts"]);
+  } finally {
+    await host.bridge.close();
+  }
+}
+
 /** The inputs of a generation name its modules' signals. */
 async function assertUnopenedSignals(): Promise<void> {
   const project = createProject();
@@ -797,6 +842,19 @@ function assertDifferingInputs(): void {
   );
   const same = { files: new Set(), membership: false };
   assert.deepEqual(differingWatchInputs(before, [...before]), same);
+  // A routing config differs from its older state, and not by joining.
+  const routing = (hash: string): TtscWatchInput => ({
+    ...input("routing", hash),
+    routes: true,
+  });
+  const routed = { ...same, files: new Set([path.resolve("routing")]) };
+  for (const [previous, next, expected] of [
+    [[], [routing("1")], same],
+    [[routing("1")], [routing("1")], same],
+    [[routing("1")], [routing("2")], routed],
+    [[routing("1")], [], routed],
+  ] as const)
+    assert.deepEqual(differingWatchInputs(previous, next), expected);
   assert.deepEqual(
     differingWatchInputs([membership("1")], [membership("1")]),
     same,

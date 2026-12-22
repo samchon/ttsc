@@ -8,6 +8,9 @@ import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
  * A module delivered from the older generation is stale when a differing input
  * reaches it, whether or not a watcher has reported the change yet.
  *
+ * A routing config that only the newer generation has does not differ. It
+ * joined with the first module it routed, so it routed none delivered before.
+ *
  * @returns `files`, the resolved native paths of the inputs whose state differs
  *   or that only one generation has, and `membership`, whether the project's
  *   root files differ. A root file that appeared or vanished is one of `files`
@@ -15,7 +18,7 @@ import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
  *   what a file reaches.
  * @evidence contracts/common.md#principled-implementation The two generations' own recorded states decide, not the order in which native events arrive.
  * @evidence contracts/common.md#clear-and-simple-design One comparison per input; which modules an input reaches is the generation's matcher's answer.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Inputs present on one side only count as differing instead of being skipped.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An input present on one side only counts as differing, except where its kind proves that no delivered module depended on it.
  * @evidence contracts/common.md#meaningful-documentation The prose states what a difference means for a delivered module and who needs the membership flag.
  * @evidence contracts/portability.md#os-neutral-implementation Paths resolve through the native path module and compare in their registered spelling.
  * @evidence contracts/performance.md#efficient-algorithms One map for each generation and one pass over the newer. States shared by reference compare at once, others by their few members.
@@ -29,8 +32,15 @@ export function differingWatchInputs(
   const { digest, states: before } = recorded(previous);
   const current = recorded(next);
   const files = new Set<string>();
+  const routing = new Set(
+    next.filter((input) => input.routes === true).map((input) => input.file),
+  );
   for (const [file, evidence] of current.states) {
-    if (!before.has(file) || !equal(before.get(file), evidence))
+    if (
+      before.has(file)
+        ? !equal(before.get(file), evidence)
+        : !routing.has(file)
+    )
       files.add(path.resolve(file));
     before.delete(file);
   }

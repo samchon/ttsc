@@ -77,6 +77,12 @@ const HANDED = new WeakMap<
  * (`observeRouting`). Only such a change replaces the watching snapshot and
  * requires another write at each host.
  *
+ * A new generation takes over the routing configs of the record it replaces,
+ * as far as they still hold (`restoredModules.inherit`). The modules they routed
+ * may stay in the host's cache, so the record and the watching snapshot both
+ * keep them. A snapshot without them would count as a change of each, and the
+ * bridge would run every module again after every compile.
+ *
  * A fresh-only result with unavailable host observations has no complete
  * dependency closure to put in a record. It returns false without writing or
  * handing over an older record; its delivery marks the host cache volatile.
@@ -162,28 +168,23 @@ export function notifyProjectRecord(
     );
     // Stable snapshots let the bridge skip repeat registrations. A new routing
     // input below replaces the snapshot so its watcher index is refreshed.
-    const membership = projectMembershipInput(cached);
+    const routed = new Map<string, TtscWatchInput>();
     handed = {
       epoch: cached.deliveryEpoch,
       evidenced,
-      inputs: membership === undefined ? evidenced : [...evidenced, membership],
+      inputs: watchingSnapshot(cached, evidenced, routed),
       revision: 0,
-      routed: new Map(),
+      routed,
       spellings: new Set(evidenced.map((input) => input.file)),
       written: new Map(),
     };
     HANDED.set(cached, handed);
   }
+  const { evidenced, routed } = handed;
   if (observeRouting(handed, cached.deliveryEpoch, additionalInputs)) {
-    const membership = projectMembershipInput(cached);
-    handed.inputs = [
-      ...handed.evidenced,
-      ...handed.routed.values(),
-      ...(membership === undefined ? [] : [membership]),
-    ];
+    handed.inputs = watchingSnapshot(cached, evidenced, routed);
     ++handed.revision;
   }
-  const { routed } = handed;
   // The compiler never read a config that only routed modules, so its graph
   // names no module for one, while its edit can route any of them elsewhere.
   const affected: TtscProjectRegistration["affected"] =
@@ -225,10 +226,16 @@ export function notifyProjectRecord(
     try {
       const previous = readProjectRecordFile(file);
       const next = restoredModules.inherit(previous, {
-        ...recordOf(cached, [...handed.evidenced, ...routed.values()]),
+        ...recordOf(cached, [...evidenced, ...routed.values()]),
         ...(privateStorage ? { privateStorage: true as const } : {}),
         ...(routed.size === 0 ? {} : { routed: [...routed.keys()].sort() }),
       });
+      const inherited = (next.routed ?? []).filter((file) => !routed.has(file));
+      if (inherited.length !== 0) {
+        for (const file of inherited)
+          routed.set(file, { evidence: next.inputs[file]!, file, routes: true });
+        handed.inputs = watchingSnapshot(cached, evidenced, routed);
+      }
       if (project.signalsModules !== true)
         restoredModules.tell(file, previous, next, affected);
       handed.written.set(file, {
@@ -272,6 +279,20 @@ export function notifyProjectRecord(
   return true;
 }
 
+/** All that a watching host observes for a generation, as one new array. */
+function watchingSnapshot(
+  cached: TtscCachedProjectTransform,
+  evidenced: readonly TtscWatchInput[],
+  routed: ReadonlyMap<string, TtscWatchInput>,
+): readonly TtscWatchInput[] {
+  const membership = projectMembershipInput(cached);
+  return [
+    ...evidenced,
+    ...routed.values(),
+    ...(membership === undefined ? [] : [membership]),
+  ];
+}
+
 /**
  * Take the configs that routed a delivery into what the record holds, and tell
  * whether that changed it (samchon/ttsc#2430).
@@ -307,7 +328,7 @@ function observeRouting(
   let moved = false;
   for (const input of current) {
     const held = handed.routed.get(input.file);
-    if (held === input) continue;
+    if (held !== undefined && held.evidence === input.evidence) continue;
     if (held !== undefined && !opened && epoch !== undefined) continue;
     const observed = readUnrecordedState(input, identities);
     if (
@@ -315,7 +336,7 @@ function observeRouting(
       JSON.stringify(held.evidence) === JSON.stringify(observed.evidence)
     )
       continue;
-    handed.routed.set(input.file, observed);
+    handed.routed.set(input.file, { ...observed, routes: true });
     moved = true;
   }
   return moved;
