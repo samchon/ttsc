@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification loadSwaggerInventories reports could-not-run-normalizer after rewriting cached rejected content.
  * @evidence contracts/testing.md#independent-expectations Repaired bytes change identity while unavailable executable fixes fallback failure.
  * @evidence contracts/testing.md#distinguishing-cases Old unsupported-version rejection cannot survive content repair.
- * @evidence contracts/testing.md#execution-ownership TestSwaggerForgetsARejectedDocumentOnceItIsFixed calls the native loader directly in the shared Go unit process over authored files and cache state. TTSC_NODE_BINARY deliberately names an absent executable, so no Node child, installed decoder, compiler host or native build is created; actual failed lookup keeps the fallback diagnostic observable.
+ * @evidence contracts/testing.md#execution-ownership TestSwaggerForgetsARejectedDocumentOnceItIsFixed calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the configuration has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
  */
 func TestSwaggerForgetsARejectedDocumentOnceItIsFixed(t *testing.T) {
   isolateSwaggerCache(t)
@@ -36,7 +36,6 @@ func TestSwaggerForgetsARejectedDocumentOnceItIsFixed(t *testing.T) {
   if err := os.WriteFile(filepath.Join(root, "swagger.json"), []byte(repaired), 0o644); err != nil {
     t.Fatal(err)
   }
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(t.TempDir(), "node-that-does-not-exist"))
   _, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "swagger.json"))
   joined := strings.Join(problemMessages(problems), "\n")
   if strings.Contains(joined, "unsupported OpenAPI version") {

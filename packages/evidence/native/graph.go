@@ -8,7 +8,10 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-type graphRule struct{}
+type graphRule struct {
+  // bridge asks the JavaScript loaders of a check.
+  bridge evidenceBridgeEdge
+}
 
 func (graphRule) Name() string { return graphRuleName }
 
@@ -31,7 +34,7 @@ func (graphRule) NeedsTypeChecker() bool { return false }
 // separate stages so selectors never invent declarations or decide identity.
 // Successful publication reuses those inventories for editor hints; diagnostics
 // and Program-cycle coordination remain owned by the host's project-rule API.
-func (graphRule) Check(ctx *rule.ProjectContext) {
+func (graph graphRule) Check(ctx *rule.ProjectContext) {
   if ctx == nil {
     return
   }
@@ -49,6 +52,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   }
   inputs := newGraphInputs(ctx.Inputs)
   config.inputs = evidenceInputReader{host: inputs}
+  config.bridge = graph.bridge
   resolveGraphSeverities(&config, ctx.Severity)
   config = enabledGraphConfig(config)
   if len(config.Claims) == 0 {
@@ -192,7 +196,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
 }
 
 func init() {
-  rule.RegisterProject(graphRule{})
+  rule.RegisterProject(graphRule{bridge: nativeEvidenceBridgeEdge()})
 }
 
 func evidenceProjectRoot(identity rule.ProjectIdentity) string {

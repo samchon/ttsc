@@ -19,15 +19,15 @@ import (
  *  3. Require a contract failure for zero sets, two sets and a foreign identity.
  *  4. Require the reason of an answer that is not JSON.
  *
- * @evidence contracts/testing.md#behavioral-verification decodePrismaAnswer and prismaOutcomeOf turn a literal answer into one outcome. A parsed set keeps the model's and the field's documentation, symbol and digest, and a rejection its located message and digest. Five foreign answers name the reinstallation, and truncated output reports invalid JSON.
+ * @evidence contracts/testing.md#behavioral-verification normalizePrismaSet and prismaOutcomeOf turn a literal answer into one outcome. A parsed set keeps the model's and the field's documentation, symbol and digest, and a rejection its located message and digest. Five foreign answers name the reinstallation, and truncated output reports invalid JSON.
  * @evidence contracts/testing.md#independent-expectations The JSON text and the expected Go literal are both written by hand from the loader's documented shape, so a renamed member on this side breaks the comparison.
  * @evidence contracts/testing.md#distinguishing-cases A documentation with a line break and an empty one, a parsed and a rejected set, and each foreign answer differ in one member from an accepted one.
- * @evidence contracts/testing.md#execution-ownership The answer is supplied as text and decoded in the Go test process. No Node process starts; test-evidence owns what the loader answers, and the evidence boundary of test-e2e joins the two.
+ * @evidence contracts/testing.md#execution-ownership The answer is supplied as text and decoded in the Go test process. No Node process starts; test-evidence owns what the loader answers, and TestEvidenceBridge what the process is asked.
  */
 func TestPrismaLoaderAnswersBecomeOneSchemaOutcome(t *testing.T) {
   outcomeOf := func(answer string) (prismaSetOutcome, string) {
     t.Helper()
-    result, err := decodePrismaAnswer([]byte(answer))
+    result, err := normalizePrismaSet(answering(answer), "", nil, nil)
     if err != nil {
       t.Fatalf("%s: %v", answer, err)
     }
@@ -69,7 +69,7 @@ func TestPrismaLoaderAnswersBecomeOneSchemaOutcome(t *testing.T) {
     }
   }
 
-  if _, err := decodePrismaAnswer([]byte(`{"documents":[`)); err == nil ||
+  if _, err := normalizePrismaSet(answering(`{"documents":[`), "", nil, nil); err == nil ||
     !strings.Contains(err.Error(), "Prisma schema loader returned invalid JSON: ") {
     t.Errorf("truncated output: %v", err)
   }

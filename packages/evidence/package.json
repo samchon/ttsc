@@ -23,6 +23,7 @@
     "README.md",
     "lib",
     "native/*.go",
+    "native/bridge.cjs",
     "!**/*_test.go"
   ],
   "scripts": {

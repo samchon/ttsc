@@ -2,7 +2,6 @@ package evidence
 
 import (
   "encoding/json"
-  "path/filepath"
   "strings"
   "testing"
 
@@ -24,10 +23,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over a temporary document and the process cache, with no normalizer process.
 // @evidence contracts/testing.md#independent-expectations The cache is seeded with the file's bytes; a remote address is a URL.
 // @evidence contracts/testing.md#distinguishing-cases A missing document and a local cache hit stand, the document's appearance ends the first, and a remote cache hit never stands.
-// @evidence contracts/testing.md#execution-ownership In-process rule over t.TempDir. The normalizer is not started: TTSC_NODE_BINARY names no executable.
+// @evidence contracts/testing.md#execution-ownership In-process rule over t.TempDir. No normalizer is supplied, so asking for one would end the case.
 func TestGraphStandsForACachedLocalDocument(t *testing.T) {
   isolateSwaggerCache(t)
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(t.TempDir(), "node-that-does-not-exist"))
   g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"function","reference":{"type":"swagger","file":"api.json"}}]}`)
   g.source("src/run.ts", "/** @evidence POST:/members Calls it. */\nexport function run(): void {}\n")

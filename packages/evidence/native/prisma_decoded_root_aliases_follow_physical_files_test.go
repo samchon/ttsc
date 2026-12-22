@@ -11,9 +11,9 @@ import (
  * Verifies decoded rooted inventories merge physical aliases but not neighbors.
  *
  * @evidence contracts/testing.md#behavioral-verification Preserves the original directory-link, actual-volume case-alias and distinct sale/refund inputs. Actual configured walk/distinctPrismaSources must produce literal one-source or two-source tables. prismaUnitsFromOutcome files literal decoded models into both inventories, with complete model/id tables; shared aliases retain unit identity and citation while distinct files retain their own model.
- * @evidence contracts/testing.md#independent-expectations Literal source/path/unit tables follow the physical fixtures: linked and case-equivalent names denote one file, two separately written schemas denote two. The volume is queried instead of assumed case-insensitive. Pointer equality is required only for shared physical declarations. Authored decoded records establish native input and do not prove parser admission.
+ * @evidence contracts/testing.md#independent-expectations Literal source/path/unit tables follow the physical fixtures: linked and case-equivalent names denote one file, two separately written schemas denote two. A volume that tells case apart gets the second name as a directory link, so both names denote one file on every system. Pointer equality is required only for shared physical declarations. Authored decoded records establish native input and do not prove parser admission.
  * @evidence contracts/testing.md#distinguishing-cases Three named original cases contrast directory alias, case-only alias and same-relative-name distinct files. Each requires two healthy inventories and full members. The directory-link case retains its scanned citation; the case-only original requires shared model identity. Distinct files must not collapse to the same unit. Hard-linked directory entries remain in their separate decoded fan-out test.
- * @evidence contracts/testing.md#execution-ownership TestPrismaDecodedRootAliasesFollowPhysicalFiles registers synchronous native subtests. t.TempDir owns filesystem inputs; linkDirectory uses os.Symlink on POSIX and a directory junction on Windows, solely to create a directory link. Actual link/case capability refusal preserves the original skip boundary. Native walk/scan/materialization starts no Node parser, built artifact, consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaDecodedRootAliasesFollowPhysicalFiles registers synchronous native subtests. t.TempDir owns filesystem inputs; linkDirectory uses os.Symlink on POSIX and a directory junction on Windows, solely to create a directory link. A refused link fails the case. Native walk/scan/materialization starts no Node parser, built artifact, consumer or product host.
  */
 func TestPrismaDecodedRootAliasesFollowPhysicalFiles(t *testing.T) {
   for _, name := range []string{"linked-directory", "case-only-volume", "distinct-files"} {
@@ -35,13 +35,16 @@ func TestPrismaDecodedRootAliasesFollowPhysicalFiles(t *testing.T) {
       switch name {
       case "linked-directory":
         if err := linkDirectory(t, filepath.Join(root, "store"), filepath.Join(root, "mirror")); err != nil {
-          t.Skipf("this environment cannot create a directory link: %v", err)
+          t.Fatal(err)
         }
       case "case-only-volume":
         second = "STORE"
         wantSources = []string{"STORE/main.prisma"}
-        if _, err := os.Stat(filepath.Join(root, "STORE", "main.prisma")); err != nil {
-          t.Skipf("this volume distinguishes case, so the roots are two directories: %v", err)
+        // A volume that tells the names apart gets the second name as a link.
+        if _, err := os.Stat(filepath.Join(root, "STORE")); err != nil {
+          if err := linkDirectory(t, filepath.Join(root, "store"), filepath.Join(root, "STORE")); err != nil {
+            t.Fatal(err)
+          }
         }
       case "distinct-files":
         if err := os.MkdirAll(filepath.Join(root, "mirror"), 0o755); err != nil {

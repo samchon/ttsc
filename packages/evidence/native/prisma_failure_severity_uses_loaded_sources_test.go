@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification loadPrismaInventories reports one warning when selected warning schema encounters missing Node while error reference matches nothing.
  * @evidence contracts/testing.md#independent-expectations The warning/error declarations and one existing source fix which input owns the failure.
  * @evidence contracts/testing.md#distinguishing-cases An unmatched error reference cannot promote a selected warning-source process failure.
- * @evidence contracts/testing.md#execution-ownership TestPrismaFailureSeverityUsesLoadedSources calls the native loader directly in the shared Go unit process over authored files and cache state. TTSC_NODE_BINARY deliberately names an absent executable, so no Node child, installed decoder, compiler host or native build is created; actual failed lookup keeps the fallback diagnostic observable.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaFailureSeverityUsesLoadedSources calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the configuration has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
  */
 func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
   previous := prismaSchemas
@@ -37,8 +37,8 @@ func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
   ]}]}`))
   assertNoProblems(t, problems)
   resolveGraphSeverities(&config, rule.SeverityError)
+  config.bridge = noProcess
   resolveGraphBases(root, &config)
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(root, "missing-node"))
   _, findings := loadPrismaInventories(root, config)
   if len(findings) != 1 || findings[0].Severity != rule.SeverityWarn {
     t.Fatalf("unmatched reference promoted loader failure: %#v", findings)

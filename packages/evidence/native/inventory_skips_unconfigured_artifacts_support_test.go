@@ -2,7 +2,9 @@ package evidence
 
 import (
   "encoding/json"
+  "io"
   "os"
+  "os/exec"
   "path/filepath"
   "testing"
 )
@@ -18,8 +20,16 @@ func decodeInventoryConfig(t *testing.T, root string, raw string) graphConfig {
   if len(problems) != 0 {
     t.Fatalf("configuration must decode cleanly, got: %v", problems)
   }
+  config.bridge = noProcess
   resolveGraphBases(root, &config)
   return config
+}
+
+// noProcess is the bridge of a case that supplies no answer: whatever asks a
+// loader hears that its program does not exist.
+var noProcess = evidenceBridgeEdge{
+  lookPath: func(name string) (string, error) { return name, nil },
+  run:      func(*exec.Cmd) error { return exec.ErrNotFound },
 }
 
 func writeInventoryFixture(t *testing.T, relative string, content string) string {
@@ -33,4 +43,15 @@ func writeInventoryFixture(t *testing.T, relative string, content string) string
     t.Fatal(err)
   }
   return root
+}
+
+// answering is the bridge whose process writes one answer and ends well.
+func answering(answer string) evidenceBridgeEdge {
+  return evidenceBridgeEdge{
+    lookPath: noProcess.lookPath,
+    run: func(command *exec.Cmd) error {
+      _, err := io.WriteString(command.Stdout, answer)
+      return err
+    },
+  }
 }

@@ -16,7 +16,7 @@ import (
  *
  *  1. Remember a document's operations, then replace the file with nothing, a
  *     directory, bytes over the limit and bytes that are not UTF-8.
- *  2. Load each with `TTSC_NODE_BINARY` naming no executable.
+ *  2. Load each through a bridge without a program.
  *  3. Assert the source is refused and the remembered operations stay unused.
  *  4. Restore the document and assert its operations are answered again.
  *
@@ -29,7 +29,6 @@ func TestSwaggerRefusesAnUnreadableDocumentWithoutSpawning(t *testing.T) {
   isolateSwaggerCache(t)
   root := writeInventoryFixture(t, "swagger.json", swaggerCacheDocument)
   warmSwaggerCache(t, root, "swagger.json")
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(t.TempDir(), "node-that-does-not-exist"))
   document := filepath.Join(root, "swagger.json")
   load := func() (*artifactInventory, []string) {
     inventories, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "swagger.json"))

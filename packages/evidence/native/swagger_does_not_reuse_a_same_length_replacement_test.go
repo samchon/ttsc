@@ -16,13 +16,13 @@ import (
  * changing neither its size nor, on a coarse clock, its modification time.
  *
  *  1. Remember a document, then rewrite it with different bytes of equal length.
- *  2. Point `TTSC_NODE_BINARY` at a nonexistent executable and load again.
+ *  2. Leave the bridge without a program and load again.
  *  3. Assert the normalizer was attempted.
  *
  * @evidence contracts/testing.md#behavioral-verification loadSwaggerInventories reports problems for equal-length changed bytes with unavailable Node.
  * @evidence contracts/testing.md#independent-expectations Fixture length equality is explicitly checked before fallback.
  * @evidence contracts/testing.md#distinguishing-cases Content rather than size controls reuse; no successful normalizer is claimed.
- * @evidence contracts/testing.md#execution-ownership TestSwaggerDoesNotReuseASameLengthReplacement calls the native loader directly in the shared Go unit process over authored files and cache state. TTSC_NODE_BINARY deliberately names an absent executable, so no Node child, installed decoder, compiler host or native build is created; actual failed lookup keeps the fallback diagnostic observable.
+ * @evidence contracts/testing.md#execution-ownership TestSwaggerDoesNotReuseASameLengthReplacement calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the configuration has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
  */
 func TestSwaggerDoesNotReuseASameLengthReplacement(t *testing.T) {
   isolateSwaggerCache(t)
@@ -36,7 +36,6 @@ func TestSwaggerDoesNotReuseASameLengthReplacement(t *testing.T) {
   if err := os.WriteFile(filepath.Join(root, "swagger.json"), []byte(replacement), 0o644); err != nil {
     t.Fatal(err)
   }
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(t.TempDir(), "node-that-does-not-exist"))
   _, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "swagger.json"))
   if len(problems) == 0 {
     t.Fatal("a same-length replacement must be re-normalized")

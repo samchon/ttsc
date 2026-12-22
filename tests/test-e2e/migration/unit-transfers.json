@@ -44,7 +44,6 @@
       "TestPrismaReportsDiscardedCommentAndFileLevelEvidence",
       "TestReferencePolicyCombinesStrictFlagsForPositiveAndExcludedHosts",
       "TestSwaggerConfigurationRejectsClaimAndLocatorViolations",
-      "TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes",
       "TestTypeScriptMaterializesClassContracts",
       "TestTypeScriptMaterializesParameterProperties",
       "TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive"

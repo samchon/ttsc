@@ -15,13 +15,13 @@ import (
  * still reports as satisfied.
  *
  *  1. Remember a document, then rewrite the file with different bytes.
- *  2. Point `TTSC_NODE_BINARY` at a nonexistent executable and load again.
+ *  2. Leave the bridge without a program and load again.
  *  3. Assert the normalizer was attempted, proving the entry was not used.
  *
  * @evidence contracts/testing.md#behavioral-verification loadSwaggerInventories reports problems after editing a warmed source with Node unavailable.
  * @evidence contracts/testing.md#independent-expectations Changed bytes invalidate the seeded key while missing executable independently fails fallback.
  * @evidence contracts/testing.md#distinguishing-cases Edited content cannot serve stale units; the count assertion does not pin exact failure text.
- * @evidence contracts/testing.md#execution-ownership TestSwaggerDoesNotReuseAnEditedDocument calls the native loader directly in the shared Go unit process over authored files and cache state. TTSC_NODE_BINARY deliberately names an absent executable, so no Node child, installed decoder, compiler host or native build is created; actual failed lookup keeps the fallback diagnostic observable.
+ * @evidence contracts/testing.md#execution-ownership TestSwaggerDoesNotReuseAnEditedDocument calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the configuration has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
  */
 func TestSwaggerDoesNotReuseAnEditedDocument(t *testing.T) {
   isolateSwaggerCache(t)
@@ -32,7 +32,6 @@ func TestSwaggerDoesNotReuseAnEditedDocument(t *testing.T) {
   if err := os.WriteFile(filepath.Join(root, "swagger.json"), []byte(rewritten), 0o644); err != nil {
     t.Fatal(err)
   }
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(t.TempDir(), "node-that-does-not-exist"))
   _, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "swagger.json"))
   if len(problems) == 0 {
     t.Fatal("an edited document must be re-normalized, not answered from memory")

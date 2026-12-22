@@ -55,6 +55,7 @@ const (
 )
 
 type graphConfig struct {
+  bridge evidenceBridgeEdge
   inputs evidenceInputReader
   Claims []claimSpec
 }

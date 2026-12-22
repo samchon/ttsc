@@ -1,14 +1,8 @@
 package evidence
 
 import (
-  "bytes"
-  "context"
-  "encoding/json"
-  "errors"
-  "fmt"
   "io/fs"
   "os"
-  "os/exec"
   "path/filepath"
   "sort"
   "strings"
@@ -17,9 +11,15 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-const prismaBridgeTimeout = 60 * time.Second
-const prismaBridgeOutputLimit = 64 * 1024 * 1024
-const prismaBridgeErrorLimit = 64 * 1024
+// prismaBridge parses a schema set with Prisma's own parser.
+var prismaBridge = evidenceBridge{
+  kind:        "prisma",
+  label:       "Prisma schema loader",
+  loader:      "loadPrismaModels",
+  timeout:     60 * time.Second,
+  outputLimit: 64 * 1024 * 1024,
+  errorLimit:  64 * 1024,
+}
 
 // prismaSetID names the one schema set this graph parses.
 //
@@ -31,32 +31,6 @@ const prismaBridgeErrorLimit = 64 * 1024
 // identity round-trips through the bridge so a contract drift is caught rather
 // than silently reassigned.
 const prismaSetID = "schema"
-
-const prismaBridgeScript = `
-const path = require("node:path");
-const { createRequire } = require("node:module");
-
-const root = process.argv[1];
-const projectRequire = createRequire(path.join(root, "package.json"));
-const manifest = projectRequire.resolve("@ttsc/evidence/package.json");
-const pluginRequire = createRequire(manifest);
-const loader = pluginRequire(
-  path.join(path.dirname(manifest), "lib", "internal", "loadPrismaModels.js"),
-);
-
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { input += chunk; });
-process.stdin.on("end", async () => {
-  try {
-    const result = await loader.loadPrismaModels(JSON.parse(input));
-    process.stdout.write(JSON.stringify(result));
-  } catch (error) {
-    process.stderr.write(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
-});
-`
 
 type prismaNormalizationRequest struct {
   Root string             `json:"root"`
@@ -199,7 +173,7 @@ func loadPrismaInventories(
   if trace != nil {
     trace.record("bridge-cache-miss", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
   }
-  result, err := normalizePrismaSet(root, set.Sources, trace)
+  result, err := normalizePrismaSet(config.bridge, root, set.Sources, trace)
   if err != nil {
     config.inputs.unrepeatable()
     message := "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
@@ -580,98 +554,35 @@ func couldContainConfiguredPrisma(
   return false
 }
 
-// normalizePrismaSet retains the real Node request/Run/unmarshal boundary.
-// Optional private trace context pairs a caller's already used lookup digest;
-// direct calls allocate an explicitly unpaired observation. Neither context nor
-// observer outcome is added to the request, result or cache identity.
+// normalizePrismaSet asks the Prisma bridge for the models of one schema set.
 func normalizePrismaSet(
+  edge evidenceBridgeEdge,
   root string,
   sources []string,
-  traces ...*evidenceBridgeTrace,
+  trace *evidenceBridgeTrace,
 ) (prismaNormalizationResult, error) {
-  var trace *evidenceBridgeTrace
-  if len(traces) != 0 {
-    trace = traces[0]
-  } else {
-    trace = newEvidenceBridgeTrace("prisma")
-  }
-  request, err := json.Marshal(prismaNormalizationRequest{
-    Root: root,
-    Sets: []prismaSetRequest{{ID: prismaSetID, Files: sources}},
-  })
-  if err != nil {
-    trace.preparationFailure(err)
-    return prismaNormalizationResult{}, err
-  }
-  if trace != nil {
-    trace.record("bridge-request", os.Getpid(), map[string]any{
-      "bridge": "prisma", "root": root, "requestId": prismaSetID,
-      "sources": sources, "nativeLookup": trace.nativeLookup,
-    })
-  }
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node, err = exec.LookPath("node")
-    if err != nil {
-      failure := errors.New("Node.js executable was not found")
-      trace.preparationFailure(failure)
-      return prismaNormalizationResult{}, failure
-    }
-  }
-  ctx, cancel := context.WithTimeout(context.Background(), prismaBridgeTimeout)
-  defer cancel()
-  command := exec.CommandContext(ctx, node, "-e", prismaBridgeScript, root)
-  command.Dir = root
-  command.Stdin = bytes.NewReader(request)
-  stdout := &limitedBuffer{Limit: prismaBridgeOutputLimit}
-  stderr := &limitedBuffer{Limit: prismaBridgeErrorLimit}
-  command.Stdout = stdout
-  command.Stderr = stderr
-  start := trace.attempt(command)
-  runErr := command.Run()
-  deadlineExceeded := false
-  if runErr != nil {
-    deadlineExceeded = ctx.Err() == context.DeadlineExceeded
-  }
-  end := time.Time{}
-  if trace != nil {
-    end = time.Now().UTC()
-  }
-  if runErr != nil {
-    trace.result(command, stdout, stderr, start, end, runErr, "not-attempted", nil, nil, nil)
-    if deadlineExceeded {
-      return prismaNormalizationResult{}, errors.New("Prisma schema loader exceeded its 60 second timeout")
-    }
-    detail := strings.TrimSpace(stderr.String())
-    if detail == "" {
-      detail = runErr.Error()
-    }
-    return prismaNormalizationResult{}, errors.New(detail)
-  }
-  result, err := decodePrismaAnswer(stdout.Bytes())
-  if err != nil {
-    trace.result(command, stdout, stderr, start, end, nil, "failed", errors.Unwrap(err), nil, nil)
-    return prismaNormalizationResult{}, err
-  }
-  if trace != nil {
-    documents := make([]string, 0, len(result.Documents))
-    problems := make([]string, 0, len(result.Problems))
-    for _, document := range result.Documents {
-      documents = append(documents, document.ID)
-    }
-    for _, problem := range result.Problems {
-      problems = append(problems, problem.ID)
-    }
-    trace.result(command, stdout, stderr, start, end, nil, "succeeded", nil, documents, problems)
-  }
-  return result, nil
-}
-
-// decodePrismaAnswer reads what the schema loader wrote to its standard output.
-func decodePrismaAnswer(output []byte) (prismaNormalizationResult, error) {
   var result prismaNormalizationResult
-  if err := json.Unmarshal(output, &result); err != nil {
-    return prismaNormalizationResult{}, fmt.Errorf("Prisma schema loader returned invalid JSON: %w", err)
+  err := prismaBridge.ask(
+    edge, root,
+    prismaNormalizationRequest{
+      Root: root,
+      Sets: []prismaSetRequest{{ID: prismaSetID, Files: sources}},
+    },
+    &result, trace,
+    map[string]any{"requestId": prismaSetID, "sources": sources},
+    func() (documents []string, problems []string) {
+      documents, problems = []string{}, []string{}
+      for _, document := range result.Documents {
+        documents = append(documents, document.ID)
+      }
+      for _, problem := range result.Problems {
+        problems = append(problems, problem.ID)
+      }
+      return documents, problems
+    },
+  )
+  if err != nil {
+    return prismaNormalizationResult{}, err
   }
   return result, nil
 }

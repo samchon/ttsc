@@ -47,6 +47,19 @@ func runRootedGraphIn(
   config string,
 ) []string {
   t.Helper()
+  return runRootedGraphThrough(t, workspace, files, config, nil)
+}
+
+// runRootedGraphThrough is runRootedGraphIn with the rule's reads answered by
+// inputs, or by the native filesystem when it is nil.
+func runRootedGraphThrough(
+  t *testing.T,
+  workspace string,
+  files map[string]string,
+  config string,
+  inputs rule.ProjectInputReader,
+) []string {
+  t.Helper()
   root := filepath.Join(workspace, "project")
   if err := os.MkdirAll(root, 0o755); err != nil {
     t.Fatal(err)
@@ -81,14 +94,18 @@ func runRootedGraphIn(
     ))
   }
   reporter := &capturedProjectReporter{}
-  graphRule{}.Check(rule.NewProjectContext(
+  context := rule.NewProjectContext(
     rule.ProjectIdentity{PhysicalProjectRoot: root},
     sources,
     nil,
     rule.SeverityError,
     json.RawMessage(config),
     reporter,
-  ))
+  )
+  if inputs != nil {
+    context.Inputs = inputs
+  }
+  graphRule{}.Check(context)
   sort.Strings(reporter.messages)
   return reporter.messages
 }

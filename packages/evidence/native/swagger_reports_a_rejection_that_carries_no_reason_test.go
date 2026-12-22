@@ -1,7 +1,6 @@
 package evidence
 
 import (
-  "path/filepath"
   "strings"
   "testing"
 )
@@ -23,7 +22,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification loadSwaggerInventories replays a cache-seeded Rejected outcome with an empty Problem; the assertions require at least one problem, a message naming swagger.json, and zero units for that source.
  * @evidence contracts/testing.md#independent-expectations The seed is an authored Rejected flag with an empty reason; the expectation that it still fails follows from the contract that rejection is a flag, not inferred from message emptiness. The exact fallback sentence is not asserted. A cache miss would yield a normalizer-unavailable message that does not name swagger.json, so the source-name assertion separates replay from fallback.
  * @evidence contracts/testing.md#distinguishing-cases A reason-less rejection is distinguished from an empty successful document by requiring a problem while materializing no units. Replay of a rejection that does carry a reason is covered by TestSwaggerReusesARejectedDocumentWithoutSpawning.
- * @evidence contracts/testing.md#execution-ownership TestSwaggerReportsARejectionThatCarriesNoReason is a selectable native Go unit entry. It seeds the swaggerDocuments cache and calls loadSwaggerInventories over a one-file temp fixture; TTSC_NODE_BINARY names an absent executable so an accidental cache miss cannot spawn Node; the test runs in-process and starts no consumer, Node process, native build or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSwaggerReportsARejectionThatCarriesNoReason is a selectable native Go unit entry. It seeds the swaggerDocuments cache and calls loadSwaggerInventories over a one-file temp fixture; the bridge has no program, so an accidental cache miss starts nothing; the test runs in-process and starts no consumer, Node process, native build or product host.
  */
 func TestSwaggerReportsARejectionThatCarriesNoReason(t *testing.T) {
   isolateSwaggerCache(t)
@@ -33,7 +32,6 @@ func TestSwaggerReportsARejectionThatCarriesNoReason(t *testing.T) {
     swaggerDocumentOutcome{Rejected: true},
   )
 
-  t.Setenv("TTSC_NODE_BINARY", filepath.Join(t.TempDir(), "node-that-does-not-exist"))
   inventories, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "swagger.json"))
   if len(problems) == 0 {
     t.Fatal("a reason-less rejection must still fail the build")
