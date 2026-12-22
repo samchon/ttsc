@@ -14,7 +14,8 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  * same bytes back out (samchon/ttsc#1852).
  *
  * 1. Archive outputs with an owner annex and inspect the document.
- * 2. Restore it by copy and read through the run bundle; extract it as files.
+ * 2. Restore it by copy and read through the run bundle, whose index is read
+ *    again only for another file; extract it as files.
  * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
  *    occupied destination, and a map reference needing file lookup.
  * 4. Replace a verified document before restoration and reject both forms.
@@ -73,6 +74,25 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
       () => RuntimeEmitBundle.restore(document, bundled, inspected.names),
       "an existing run artifact is never replaced",
     );
+    // A restore opens its link with the index it inspected and reads no other
+    // one (samchon/ttsc#2837). A shorter index shows which of the two serves.
+    const shorter = {
+      ...inspected.index,
+      rows: inspected.index.rows.filter(([name]) => name === "data.bin"),
+    };
+    const own = ["lib/main.js"];
+    for (const [label, index, expected] of [
+      ["the same file", shorter, []],
+      ["another file", { ...shorter, ino: shorter.ino + 1n }, own],
+      ["another device", { ...shorter, dev: shorter.dev + 1n }, own],
+      ["another size", { ...shorter, size: shorter.size + 1n }, own],
+      ["another record", { ...shorter, annex: "another record" }, own],
+    ] as const)
+      assert.deepEqual(
+        RuntimeEmitBundle.open(bundled, annex, index)!.outputs(),
+        expected,
+        label,
+      );
     // A descriptor serves the reads; releasing it frees the directory.
     RuntimeEmitBundle.release();
     fs.rmSync(bundled, { recursive: true });
@@ -149,7 +169,7 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
       true,
     );
     assert.throws(
-      () => RuntimeEmitBundle.open(swapped, inspected.annex),
+      () => RuntimeEmitBundle.open(swapped, inspected.annex, inspected.index),
       /another record/,
     );
     const rejected: string[] = [];

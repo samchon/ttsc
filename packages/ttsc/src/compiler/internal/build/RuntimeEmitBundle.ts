@@ -135,22 +135,31 @@ export class RuntimeEmitBundle {
 
     /** Every stored relative output coordinate. */
     names: string[];
+
+    /** The validated index, which {@link open} can use for the same file. */
+    index: InspectedIndex;
   } {
-    const stat = fs.lstatSync(file);
+    const stat = fs.lstatSync(file, { bigint: true });
     if (
       !stat.isFile() ||
       stat.isSymbolicLink() ||
-      stat.size < 12 ||
-      stat.size > this.maxBytes
+      stat.size < 12n ||
+      stat.size > BigInt(this.maxBytes)
     )
       throw new Error("invalid runtime output bundle file");
     const fd = fs.openSync(file, "r");
     try {
-      const index = this.readIndex(fd, stat.size);
+      const { annex, bundleable, rows, start } = this.readIndex(
+        fd,
+        Number(stat.size),
+      );
+      // Read from the descriptor, which a concurrent publication cannot move.
+      const { dev, ino, size } = fs.fstatSync(fd, { bigint: true });
       return {
-        annex: index.annex,
-        bundleable: index.bundleable,
-        names: index.rows.map(([name]) => name),
+        annex,
+        bundleable,
+        names: rows.map(([name]) => name),
+        index: { annex, dev, ino, rows, size, start },
       };
     } finally {
       fs.closeSync(fd);
@@ -356,20 +365,26 @@ export class RuntimeEmitBundle {
    * Validate complete run storage, returning undefined only for absence. A
    * restored document must still carry the expected record digest.
    *
+   * A restore has just inspected the document it linked here. While the
+   * artifact is that same file, its `inspected` index stands and only the
+   * bodies are read (samchon/ttsc#2837). A copy or another run's newer document
+   * has its own index read.
+   *
    * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, metadata checksums, contained native coordinates and ranges covering the whole body are validated before all output hashes are streamed and compared.
    * @evidence contracts/common.md#clear-and-simple-design One opener returns the index only after the complete artifact is admitted; no partial population escapes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, inaccessible or nonordinary storage throws; only ENOENT denotes an ordinary physical generation.
    * @evidence contracts/common.md#meaningful-documentation The prose distinguishes absence from validation failure and promises complete storage validation.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat rejects links and path grammar rejects absolute, parent, dot and drive-relative coordinates.
    * @evidence contracts/performance.md#efficient-algorithms Opening reads all B body bytes through one reusable 64 KiB buffer and parses N index entries; it retains no decoded body population.
-   * @evidence contracts/performance.md#reuse-equivalent-work The returned index serves the same immutable run-owned artifact across module requests without retaining their text.
+   * @evidence contracts/performance.md#reuse-equivalent-work An inspected index serves only the same native file, size and record, and each body it names is still hashed. The returned index serves the immutable run-owned artifact across module requests without retaining their text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts descriptor closure; a close failure propagates without certifying release. Bounded metadata and validation buffers are temporary, while only the range index belongs to the returned owner.
    */
   public static open(
     root: string,
     expectedAnnex?: string,
+    inspected?: InspectedIndex,
   ): RuntimeEmitBundle | undefined {
-    return this.opened(root, true, false, expectedAnnex);
+    return this.opened(root, true, false, expectedAnnex, inspected);
   }
 
   /**
@@ -382,6 +397,7 @@ export class RuntimeEmitBundle {
     whole: boolean,
     reuse: boolean,
     expectedAnnex?: string,
+    inspected?: InspectedIndex,
   ): RuntimeEmitBundle | undefined {
     let file: string;
     let stat: fs.BigIntStats;
@@ -411,7 +427,14 @@ export class RuntimeEmitBundle {
     const size = Number(stat.size);
     const fd = fs.openSync(file, "r");
     try {
-      const { rows, start } = this.readIndex(fd, size, expectedAnnex);
+      const { rows, start } =
+        inspected !== undefined &&
+        inspected.annex === expectedAnnex &&
+        inspected.dev === stat.dev &&
+        inspected.ino === stat.ino &&
+        inspected.size === stat.size
+          ? inspected
+          : this.readIndex(fd, size, expectedAnnex);
       if (whole && rows.length !== 0) {
         const buffer = Buffer.alloc(64 * 1024);
         for (const [, offset, size, expected] of rows) {
@@ -661,3 +684,13 @@ export class RuntimeEmitBundle {
 
 /** An output's name, the offset and size of its body, and its hash. */
 type OutputRange = [name: string, offset: number, size: number, hash: string];
+
+/** A document's validated index, and the native file it was read from. */
+interface InspectedIndex {
+  annex: string;
+  dev: bigint;
+  ino: bigint;
+  rows: OutputRange[];
+  size: bigint;
+  start: number;
+}

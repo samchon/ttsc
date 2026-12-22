@@ -569,7 +569,13 @@ export namespace RuntimeBuildCache {
           // document is a miss here rather than an error in whoever reads the
           // artifact next.
           restored.push(bundleFile);
-          if (RuntimeEmitBundle.open(props.emitDir, record.hash) === undefined)
+          if (
+            RuntimeEmitBundle.open(
+              props.emitDir,
+              record.hash,
+              document.index,
+            ) === undefined
+          )
             throw new Error("restored runtime bundle is missing");
         } else
           RuntimeEmitBundle.extract(
