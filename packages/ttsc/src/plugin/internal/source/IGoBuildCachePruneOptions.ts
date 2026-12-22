@@ -34,4 +34,7 @@ export interface IGoBuildCachePruneOptions {
 
   /** Recent-age threshold for cohort selection, with the mtime allowance added. */
   protectedAgeMs?: number;
+
+  /** Removes one object; throws when the system refuses, `fs.rmSync` by default. */
+  remove?: (file: string) => void;
 }

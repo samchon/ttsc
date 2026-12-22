@@ -83,6 +83,7 @@ export function pruneGoBuildCacheRoot(
       maxBytes: options.maxBytes ?? GO_BUILD_CACHE_MAX_BYTES,
       now,
       protectedAgeMs: options.protectedAgeMs ?? GO_BUILD_CACHE_PROTECTED_AGE_MS,
+      remove: options.remove ?? ((file) => fs.rmSync(file, { force: true })),
       targetBytes: options.targetBytes ?? GO_BUILD_CACHE_TARGET_BYTES,
     });
     // If recent protection or a transient delete failure left the cache above
@@ -145,6 +146,7 @@ function pruneGoBuildCacheEntries(
     maxBytes: number;
     now: number;
     protectedAgeMs: number;
+    remove: (file: string) => void;
     targetBytes: number;
   },
 ): number {
@@ -184,7 +186,7 @@ function pruneGoBuildCacheEntries(
       continue;
     }
     try {
-      fs.rmSync(entry.file, { force: true });
+      options.remove(entry.file);
       total -= entry.size;
     } catch {
       // A concurrent antivirus/indexer can transiently hold a file on Windows.

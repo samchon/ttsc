@@ -15,9 +15,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Seed ordered object populations and prune to literal byte budgets.
  * 2. Contrast an expired prepared lease with a real admitted and closed lease.
- * 3. Prune a cache that links to objects outside it, and require those kept.
- * 4. Prune after a future marker and verify the external hard-link target.
- * 5. Resolve caller-owned caches and verify the entries remain untouched.
+ * 3. Refuse one removal, and require the recent cohort kept and an earlier next
+ *    pass; stay between target and limit, and require nothing removed.
+ * 4. Prune a cache that links to objects outside it, and require those kept.
+ * 5. Prune after a future marker and verify the external hard-link target.
+ * 6. Resolve caller-owned caches and verify the entries remain untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual cache collectors and the public root resolution used by preparation. It checks precise retained populations, external marker bytes, object content and maintenance-file absence.
  * @evidence contracts/testing.md#independent-expectations Authored byte counts and timestamps prescribe the budget and recency order. A 31-day-old artifact generation and a two-hour-old build lease exhaust their published lifetimes without using any output of the collectors as an oracle.
@@ -136,6 +138,70 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     targetBytes: 8,
   });
   assert.deepEqual(uneven.map(fs.existsSync), [false, false, true]);
+
+  // The oldest object cannot be removed. The recent cohort then keeps the pass
+  // from taking its place: Go dates a hit up to an hour late, so an object an
+  // hour and a half old counts as recent and one of three hours does not.
+  const heldCache = path.join(root, "held-objects");
+  const minute = 60 * 1_000;
+  const refused = writeObject(
+    heldCache,
+    "30",
+    now - 240 * minute,
+    "12345678",
+  );
+  const stale = writeObject(heldCache, "31", now - 180 * minute);
+  const late = writeObject(heldCache, "32", now - 90 * minute);
+  const recent = writeObject(heldCache, "33", now - minute);
+  const day = 24 * 60 * minute;
+  pruneGoBuildCacheRoot(heldCache, {
+    force: true,
+    maxBytes: 14,
+    now,
+    protectedAgeMs: 60 * minute,
+    remove: (file) => {
+      if (file === refused) throw new Error("held by another process");
+      fs.rmSync(file);
+    },
+    targetBytes: 12,
+  });
+  assert.deepEqual(
+    [refused, stale, late, recent].map(fs.existsSync),
+    [true, false, true, true],
+  );
+  assert.equal(
+    fs.readFileSync(path.join(heldCache, ".ttsc-gc"), "utf8"),
+    `${now - day + 60 * minute}\n`,
+    "a cache still over its limit is due again after the recent hour",
+  );
+
+  // Between the target and the limit nothing goes, and the next pass is a day
+  // away. Only Go's own two-digit directories hold objects.
+  const calmCache = path.join(root, "calm-objects");
+  const calm = [
+    writeObject(calmCache, "40", now - 240 * minute),
+    writeObject(calmCache, "41", now - 180 * minute, "123456"),
+  ];
+  const others = ["4", "420", "zz", "trim"].map((name) =>
+    writeObject(calmCache, name, now - 240 * minute, "123456789012"),
+  );
+  const pruneCalm = (maxBytes: number, targetBytes: number): void =>
+    pruneGoBuildCacheRoot(calmCache, {
+      force: true,
+      maxBytes,
+      now,
+      protectedAgeMs: 0,
+      targetBytes,
+    });
+  pruneCalm(12, 8);
+  assert.deepEqual(calm.map(fs.existsSync), [true, true]);
+  assert.equal(
+    fs.readFileSync(path.join(calmCache, ".ttsc-gc"), "utf8"),
+    `${now}\n`,
+  );
+  pruneCalm(0, 0);
+  assert.deepEqual(calm.map(fs.existsSync), [false, false]);
+  assert.deepEqual(others.map(fs.existsSync), [true, true, true, true]);
 
   // A link in the cache leads to objects that are not the cache's to delete.
   const linkedCache = path.join(root, "linked-objects");

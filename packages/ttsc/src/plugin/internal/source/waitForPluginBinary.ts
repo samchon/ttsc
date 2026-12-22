@@ -27,6 +27,7 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
  * @param opts The binary, its lock and the idle budget.
  * @param time The monotonic clock and the sleep between two polls. A test
  *   supplies its own to pass a budget without waiting for it.
+ * @param report Receives each status line of a wait that is not quiet.
  * @evidence contracts/common.md#principled-implementation Polling first refuses unknown/malformed native guards, suppresses publication while pending and rechecks after observed release; actual abandoned-owner observations retain their exact generation, while budget expiry fails without revoking a possibly active payload task.
  * @evidence contracts/common.md#clear-and-simple-design The loop separates publication, release, retirement and periodic status reporting; the inspector pairs observed diagnostics with their generation and the caller shares the idle budget across admission loops.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Budget expiry throws instead of retiring a live-looking generation and compensating for concurrent callbacks; status output never substitutes for ownership evidence.
@@ -57,6 +58,9 @@ export function waitForPluginBinary(
     now: () => number;
     sleep: (milliseconds: number) => void;
   } = MONOTONIC_TIME,
+  report: (line: string) => void = (line) => {
+    process.stderr.write(line);
+  },
 ): PluginBinaryWaitResult {
   const startedAt = time.now();
   const idle = opts.idle ?? { lastProgressAt: startedAt };
@@ -114,13 +118,15 @@ export function waitForPluginBinary(
       );
     }
     if (!opts.lockInfo.quiet && clock >= nextStatusAt) {
-      reportPluginLockWait({
-        binaryPath: opts.binaryPath,
-        elapsedMs: clock - startedAt,
-        lockDir: opts.lockDir,
-        lockInfo: opts.lockInfo,
-        owner: lock.owner,
-      });
+      report(
+        describePluginLockWait({
+          binaryPath: opts.binaryPath,
+          elapsedMs: clock - startedAt,
+          lockDir: opts.lockDir,
+          lockInfo: opts.lockInfo,
+          owner: lock.owner,
+        }),
+      );
       nextStatusAt = clock + PLUGIN_BUILD_LOCK_STATUS_MS;
     }
     time.sleep(
@@ -139,7 +145,7 @@ const MONOTONIC_TIME = {
 
 const PLUGIN_BUILD_LOCK_STATUS_MS = 30_000;
 
-function reportPluginLockWait(opts: {
+function describePluginLockWait(opts: {
   binaryPath: string;
   elapsedMs: number;
   lockDir: string;
@@ -149,10 +155,10 @@ function reportPluginLockWait(opts: {
     quiet: boolean;
   };
   owner: string;
-}): void {
-  process.stderr.write(
+}): string {
+  return (
     `ttsc: waiting for ${opts.lockInfo.label} "${opts.lockInfo.pluginName}" ` +
-      `cache lock after ${formatDuration(opts.elapsedMs)}; ` +
-      `lock=${opts.lockDir}; binary=${opts.binaryPath}; owner=${opts.owner}\n`,
+    `cache lock after ${formatDuration(opts.elapsedMs)}; ` +
+    `lock=${opts.lockDir}; binary=${opts.binaryPath}; owner=${opts.owner}\n`
   );
 }
