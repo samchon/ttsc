@@ -31,12 +31,15 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   const open = (
     program: AuthoredHostProcess.IProgram,
     platform: NodeJS.Platform = "linux",
+    // Only a host that must be ended by force meets its grace period. Any other
+    // host ends by itself, however late a loaded machine lets it.
+    grace = 60_000,
   ) => {
     const starter = AuthoredHostProcess.starter(program);
     const owner = new ResidentCheckProcessHost(
       { args: ["check-serve"], binary: "/host", cwd: "/x", env: { A: "1" } },
       starter.start,
-      5,
+      grace,
       platform,
     );
     return { owner, host: starter.hosts[0]! };
@@ -183,7 +186,8 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     await Promise.all([closing, owed]);
   };
   const forced = async (busy: boolean): Promise<NodeJS.Signals[]> => {
-    const { owner, host } = open({ deaf: true });
+    // The same period also bounds the close that follows the kill.
+    const { owner, host } = open({ deaf: true }, "linux", 100);
     const owed = busy
       ? assert.rejects(owner.request("x\n"), /disposed/)
       : undefined;
@@ -238,7 +242,7 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   await assert.rejects(missing.owner.request("x\n"), /ENOENT/);
 
   // 4. A host that nothing ends is never reported as closed.
-  const immortal = open({ deaf: true, ignores: ["SIGKILL"] });
+  const immortal = open({ deaf: true, ignores: ["SIGKILL"] }, "linux", 5);
   const unclosed = /did not close after termination/;
   await Promise.all([
     assert.rejects(immortal.owner.close(), unclosed),
