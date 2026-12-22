@@ -244,6 +244,12 @@ type graphSession struct {
   // otherwise unchanged request retries the recorded invalidation instead of
   // falsely confirming the older client graph.
   pending *graphChange
+
+  // unrecorded reports that the resident Program holds an edit the states
+  // above do not describe, because recording it failed. Comparing the disk or
+  // a declaration shape with such a Program compares the edit with itself, so
+  // the next request reloads.
+  unrecorded bool
 }
 
 func newGraphSession(cwd, tsconfig string) (*graphSession, error) {
@@ -422,6 +428,13 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return &graphChange{mode: serveModeInitial, full: true}, nil
   }
 
+  if s.unrecorded {
+    if err := s.reload(); err != nil {
+      return nil, err
+    }
+    return &graphChange{mode: serveModeReload, full: true}, nil
+  }
+
   s.disk.begin()
   configChanged, err := hashesChanged(s.disk, s.configHashes)
   if err != nil {
@@ -517,7 +530,9 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     }
   }
   // An update may change the import graph and drop a later member, which
-  // ApplyAll skips; the check below reloads.
+  // ApplyAll skips; the check below reloads. Until a capture or a reload
+  // records the edit, every failure leaves it unrecorded.
+  s.unrecorded = true
   edits := make([]driver.SessionEdit, 0, len(paths))
   for _, path := range paths {
     edits = append(edits, driver.SessionEdit{Path: path, Content: changed[path].text})
@@ -555,13 +570,9 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     err = s.captureState()
   }
   if err != nil {
-    // The compiler already accepted the edit. Preserve a full retry marker so
-    // a transient hashing/input failure cannot make the next request compare
-    // public shape against the uncommitted compiler generation and publish an
-    // incomplete closure.
-    s.pending = &graphChange{mode: serveModeRebuild, full: true}
     return nil, err
   }
+  s.unrecorded = false
   settleDiagnostics(s.compiler.Program())
   publicFiles := []string{}
   if trackPublicShape && !full {
@@ -630,6 +641,7 @@ func (s *graphSession) reload() error {
     s.compiler = previous
     return err
   }
+  s.unrecorded = false
   if previous != nil {
     _ = previous.Close()
   }
