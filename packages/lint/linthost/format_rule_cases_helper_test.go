@@ -23,7 +23,8 @@ type formatRuleCase struct {
 
 // assertFormatRuleCases runs one syntax-only format rule over each source alone
 // and applies its edits once, in memory. An edit that changes nothing, an edit
-// reported twice and a finding on the settled text each fail the case. Use
+// reported twice and a finding on the settled text each fail the case. A case
+// that passes with an edit is the rule's witness for the package's audit. Use
 // assertFormatCases when the layout takes several rules or passes.
 func assertFormatRuleCases(t *testing.T, rule string, cases []formatRuleCase) {
   t.Helper()
@@ -81,6 +82,11 @@ func assertFormatRuleCases(t *testing.T, rule string, cases []formatRuleCase) {
       if again := run(c.want); len(again) != 0 {
         t.Fatalf("%s: the settled text is reported again: %+v", rule, again)
       }
+      kind := behavioralWitnessEngine
+      if options != nil {
+        kind = behavioralWitnessOptions
+      }
+      recordFindingBehavioralWitnesses(t, findings, kind)
     })
   }
 }
