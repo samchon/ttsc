@@ -233,6 +233,14 @@ export type RunBuildOptions = TtscBuildOptions & {
   reportProgramFiles?: boolean;
 
   /**
+   * The last file of the list this watch's previous compiler run printed, kept
+   * by the watch's owner for one project. A failing run's list counts only when
+   * it is known to be whole (`CompilerProgramFiles.known`); without this memory
+   * every failing run leaves the watch to list the project.
+   */
+  lastProgramFile?: { file?: string };
+
+  /**
    * Allow the native driver used by an emitting watch transform host to leave
    * byte-identical regular outputs in place. Only the watch coordinator sets
    * this for a one-shot emit cycle; other builds and check commands clear the

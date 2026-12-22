@@ -20,7 +20,8 @@ import { runOnListingThread } from "../../../../../packages/ttsc/src/launcher/in
  * 1. Ask with every option: the argument order, directory, roots and environment
  *    are the build's, and what the question adds comes last.
  * 2. Answer with a list in both line endings, a list beside errors, no list, a
- *    refused start and a stop part way.
+ *    refused start, a stop part way, and an end part way that leaves the status
+ *    of errors: only the compiler's own count tells it from them (#2461).
  * 3. Ask where unresolved imports were sought: the trace is asked for in English,
  *    and a failure is not an empty answer.
  * 4. Let the thread answer, fail, break, end early and answer twice: the caller
@@ -91,17 +92,27 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
     ["--locale", "en"],
     answering({ stdout: list }),
   );
-  const listing = ["-p", project.path, "--listFilesOnly", "--pretty", "false"];
+  const plain = ["-p", project.path, "--pretty", "false"];
+  // The user's options are not to replace the list or its count.
+  const listed = [
+    "--listFilesOnly",
+    "true",
+    "--explainFiles",
+    "false",
+    "--diagnostics",
+    "true",
+  ];
   assert.deepEqual(asked.splice(0), [
     ["resolve", "chosen", root],
     [
       "tsc",
       [
-        ...listing,
+        ...plain,
         "--strict",
         "@args.txt",
         "-p",
         project.path,
+        ...listed,
         "--locale",
         "en",
       ],
@@ -111,17 +122,24 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
     ],
   ]);
   runCompilerListing(project, {}, [], answering({ stdout: list }));
-  assert.deepEqual(asked.splice(0)[1]!.slice(1, 3), [listing, root]);
+  assert.deepEqual(asked.splice(0)[1]!.slice(1, 3), [
+    [...plain, ...listed],
+    root,
+  ]);
 
   // 2. The answers.
   const error = "error TS18003: No inputs were found in config file.";
+  const counted = "Files:             2\r\nLines:         41202\r\n";
   const read = (answer: Partial<SpawnSyncReturns<string | Buffer>>) =>
     runCompilerListing(project, {}, [], answering(answer)).files;
   for (const [name, answer] of [
     ["lines", { stdout: list }],
     ["Windows lines", { stdout: `${a}\r\n${b}\r\n` }],
     ["bytes", { stdout: Buffer.from(list) }],
-    ["errors beside the list", { status: 1, stdout: `${error}\n${list}` }],
+    [
+      "errors beside the list",
+      { status: 1, stdout: `${error}\n${list}${counted}` },
+    ],
     ["a path to normalize", { stdout: `${root}/x/../a.ts\n${b}\n` }],
   ] as const)
     assert.deepEqual(read(answer), [a, b], name);
@@ -138,6 +156,14 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
       "a stop part way",
       { signal: "SIGKILL", status: null, stdout: `${a}\n` },
       /stopped by SIGKILL/,
+    ],
+    // Windows gives an ended process the status of a run with errors.
+    ["an end part way", { status: 1, stdout: `${a}\n` }, /was whole/],
+    ["an end after the list", { status: 1, stdout: list }, /was whole/],
+    [
+      "a count of more files",
+      { status: 1, stdout: `${a}\n${counted}` },
+      /was whole/,
     ],
   ] as const)
     assert.throws(() => read(answer), message, name);

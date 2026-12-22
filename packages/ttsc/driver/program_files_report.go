@@ -40,12 +40,17 @@ func programFilesReport(fs vfs.FS, directory tspath.RootedDirectoryPath, tsconfi
 }
 
 // writeProgramFiles writes each file of program on a line of its own, the
-// shape `--listFiles` prints. A failed write leaves the coordinator to list.
+// shape `--listFiles` prints. The report takes its name only once it is whole,
+// so a host that is ended or runs out of space leaves none, and the coordinator
+// lists.
 func writeProgramFiles(destination string, program *shimcompiler.Program) {
   var text strings.Builder
   for _, file := range program.GetSourceFiles() {
     text.WriteString(string(file.FileName()))
     text.WriteByte('\n')
   }
-  _ = os.WriteFile(destination, []byte(text.String()), 0o600)
+  part := destination + ".part"
+  if os.WriteFile(part, []byte(text.String()), 0o600) != nil || os.Rename(part, destination) != nil {
+    _ = os.Remove(part)
+  }
 }

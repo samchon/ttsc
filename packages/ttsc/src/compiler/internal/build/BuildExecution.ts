@@ -1201,9 +1201,7 @@ export namespace BuildExecution {
     return yield* WorkspaceTransformPlan.emit(options, execution, compilers, {
       build,
       files,
-      sources: () =>
-        runTsgo(execution, ["--listFilesOnly"], options, "hidden")
-          .programFiles ?? [],
+      sources: () => listProgramFiles(execution, options),
       load: (tsconfig, onWatchInputs) => {
         if (!loader) {
           const env = inheritedSidecarEnv(options.env, options.binary);
@@ -1525,9 +1523,13 @@ export namespace BuildExecution {
         : CompilerProgramFiles.split(stdout);
     return normalizeBuildOutput(
       {
-        ...(listed === undefined || listed.files.length === 0
-          ? {}
-          : { programFiles: listed.files }),
+        ...(listed !== undefined &&
+        CompilerProgramFiles.known(
+          { files: listed.files, status: res.status, stdout },
+          options.lastProgramFile,
+        )
+          ? { programFiles: listed.files }
+          : {}),
         status: res.status ?? 1,
         stdout:
           listed !== undefined && programFiles === "hidden"
@@ -1537,6 +1539,43 @@ export namespace BuildExecution {
       },
       execution.projectRoot,
     );
+  }
+
+  /**
+   * List the Program's files before an emit that shares them out by project.
+   *
+   * @returns No file when the compiler found none, which the build then reports
+   *   with its reason. A list that may be a part throws: every source missing
+   *   from it would be emitted without the transforms of its project.
+   * @evidence contracts/common.md#principled-implementation The compiler's own list is taken only when it is known to be whole.
+   * @evidence contracts/common.md#clear-and-simple-design runTsgo owns the process, and this operation only the question and the refusal.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A cut list neither stands for the Program nor for an empty one.
+   * @evidence contracts/common.md#meaningful-documentation The result states what no file means and when the call throws.
+   * @evidence contracts/portability.md#os-neutral-implementation An ended compiler is refused alike with and without an exit status.
+   * @evidence contracts/performance.md#efficient-algorithms One compiler run and one pass over its lines.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The plan decides when an earlier list still stands.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller and the process has exited.
+   */
+  export function listProgramFiles(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    options: RunBuildOptions,
+  ): readonly string[] {
+    const { diagnostics, programFiles, status, stderr, stdout } = runTsgo(
+      execution,
+      CompilerProgramFiles.LISTING_ARGS,
+      { ...options, lastProgramFile: undefined },
+      "displayed",
+    );
+    if (programFiles !== undefined) return programFiles;
+    if (
+      status !== 0 &&
+      (diagnostics.length === 0 ||
+        CompilerProgramFiles.split(stdout || stderr).files.length !== 0)
+    )
+      throw new Error(
+        `ttsc.build: the compiler ended with status ${status} before its list of files was whole`,
+      );
+    return [];
   }
 
   /**
@@ -1869,9 +1908,13 @@ export namespace BuildExecution {
           ? CompilerProgramFiles.split(output)
           : undefined;
       const captured = {
-        ...(listed === undefined || listed.files.length === 0
-          ? {}
-          : { programFiles: listed.files }),
+        ...(listed !== undefined &&
+        CompilerProgramFiles.known(
+          { files: listed.files, status: res.status, stdout: output },
+          options.lastProgramFile,
+        )
+          ? { programFiles: listed.files }
+          : {}),
         status: res.status ?? 1,
         stdout:
           traced !== undefined
@@ -1947,6 +1990,19 @@ export namespace BuildExecution {
         run,
       });
     }
+    if (
+      options.forceEmitProvenance === true &&
+      result.programFiles !== undefined &&
+      !CompilerProgramFiles.known(
+        {
+          files: result.programFiles,
+          status: result.status,
+          stdout: result.stdout,
+        },
+        options.lastProgramFile,
+      )
+    )
+      result = { ...result, programFiles: undefined };
     const displayed = applyEmittedFileListing(result, userListedEmitted);
     const privateBuildInfoFile =
       options.watchBuildInfoFile ?? runtimeBuildInfoFile;

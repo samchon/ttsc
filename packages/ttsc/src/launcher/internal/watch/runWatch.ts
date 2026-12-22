@@ -52,7 +52,10 @@ export function runWatch(
     options: Options &
       Pick<
         TtscSingleFileEmitOptions,
-        "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+        | "lastProgramFile"
+        | "onProgramFiles"
+        | "onProjectInputs"
+        | "onWatchInputs"
       >,
   ) => Promise<number>,
   edges: WatchEdges = NATIVE_EDGES,
@@ -138,6 +141,9 @@ export function runWatch(
   // non-zero when its latest rebuild failed, instead of always reporting 0.
   let lastStatus = 0;
   let completedBuild = false;
+  // What a watch of one file remembers of its last list; a session keeps its
+  // own (#2461).
+  const lastProgramFile = {};
 
   const runOnce = async () => {
     const watch = topology!;
@@ -173,6 +179,7 @@ export function runWatch(
       const status = await (resident === undefined
         ? buildFile({
             ...invocation,
+            lastProgramFile,
             // The project build's Program answers the watch's membership,
             // as it does in project mode.
             onProgramFiles: (files, reported) => {

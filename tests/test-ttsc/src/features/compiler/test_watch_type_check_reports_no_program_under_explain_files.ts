@@ -19,6 +19,9 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Answer an ordinary check with diagnostics, with an empty list, with a signal
  *    and with a failed start: a diagnostic stays displayed and is no member, and
  *    a killed compiler reports no membership.
+ * 3. List for a workspace emit under the same option: the plain list is asked for,
+ *    and a list that may be a part is an error, with a status or without
+ *    (#2461, #2468).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runWatchTypeCheck; the launch owner answers the compiler's command and records it.
  * @evidence contracts/testing.md#independent-expectations Each config option, printed text, argument list and membership is a literal of its row.
@@ -116,10 +119,14 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
 
   // 2. Every other end.
   const error = `${source}(1,14): error TS2322: Wrong.\n`;
-  const wrong = check({}, { status: 2, stdout: `${error}${source}\r\n` });
+  const count = "Files:   1\n";
+  const wrong = check(
+    {},
+    { status: 2, stdout: `${error}${source}\r\n${count}` },
+  );
   assert.equal(wrong.result.status, 2);
   assert.deepEqual(wrong.result.programFiles, [source]);
-  assert.equal(wrong.result.stdout + wrong.result.stderr, error);
+  assert.equal(wrong.result.stdout + wrong.result.stderr, error + count);
   assert.deepEqual(
     wrong.result.diagnostics.map(({ code, file }) => [code, file]),
     [[2322, source]],
@@ -131,4 +138,50 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
   assert.throws(() => check({}, { error: new Error("spawnSync tsc ENOENT") }), {
     message: `ttsc: failed to spawn ${compiler}: spawnSync tsc ENOENT`,
   });
+
+  // 3. The listing of an emit that shares the sources out by project.
+  const share = (reply: answerCommands.IReply): readonly string[] => {
+    const options = {
+      binary: compiler,
+      cwd: root,
+      passthrough: ["--explainFiles", "true"],
+      plugins: false as const,
+    };
+    const execution = BuildExecution.resolveExecutionContext(options);
+    return answerCommands(
+      ({ args }) => {
+        assert.deepEqual(args, [
+          "-p",
+          tsconfig,
+          "--explainFiles",
+          "true",
+          "--listFilesOnly",
+          "true",
+          "--explainFiles",
+          "false",
+          "--diagnostics",
+          "true",
+        ]);
+        return reply;
+      },
+      () => BuildExecution.listProgramFiles(execution, options),
+    );
+  };
+  const listed = `${source}\n`;
+  assert.deepEqual(share({ stdout: listed }), [source]);
+  assert.deepEqual(share({ status: 2, stdout: error + listed + count }), [
+    source,
+  ]);
+  assert.deepEqual(
+    share({ status: 1, stdout: "error TS18003: No inputs were found.\n" }),
+    [],
+    "the build reports why there is none",
+  );
+  for (const cut of [
+    { status: 1, stdout: listed },
+    { status: 1, stdout: error + listed },
+    { status: 1, stdout: "" },
+    { signal: "SIGKILL", stdout: listed },
+  ] as const)
+    assert.throws(() => share(cut), /before its list of files was whole/);
 }

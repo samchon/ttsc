@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { CompilerProgramFiles } from "../../../compiler/internal/build/CompilerProgramFiles";
 import { outputText } from "../../../compiler/internal/outputText";
 import { resolveTsgo } from "../../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -16,7 +17,7 @@ import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOpt
  * @param extra Arguments that follow every other one and so win over them.
  * @param compiler Answers in place of the installed compiler.
  * @returns The lines printed and the absolute paths among them. A run that was
- *   stopped, or failed without listing any file, throws.
+ *   stopped, or failed without a list that is known to be whole, throws.
  * @evidence contracts/common.md#principled-implementation The compiler's own `--listFilesOnly` report is the authority for membership, and a stopped or failed report without the whole list throws.
  * @evidence contracts/common.md#clear-and-simple-design One native invocation and one line parser serve every question a watch asks the compiler.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs are never subtracted from the compiler's answer.
@@ -43,11 +44,11 @@ export function runCompilerListing(
     [
       "-p",
       project.path,
-      "--listFilesOnly",
       "--pretty",
       "false",
       ...(options.passthrough ?? []),
       ...(options.pinCompilerProject === true ? ["-p", project.path] : []),
+      ...CompilerProgramFiles.LISTING_ARGS,
       ...extra,
     ],
     {
@@ -68,9 +69,8 @@ export function runCompilerListing(
       `ttsc: failed to list compiler inputs: the compiler was stopped by ${result.signal}`,
     );
   }
-  const lines = outputText(result.stdout)
-    .split(/\r?\n/)
-    .map((line) => line.trim());
+  const stdout = outputText(result.stdout);
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim());
   // `--listFilesOnly` is the authority for compiler inputs. A path may also be
   // a predicted product of another input, but that collision does not revoke
   // its Program membership—especially while the compiler is reporting an
@@ -81,7 +81,15 @@ export function runCompilerListing(
     .map((line) => path.resolve(line));
   if (result.status !== 0 && files.length === 0) {
     throw new Error(
-      `ttsc: failed to list compiler inputs:\n${outputText(result.stderr) || outputText(result.stdout)}`,
+      `ttsc: failed to list compiler inputs:\n${outputText(result.stderr) || stdout}`,
+    );
+  }
+  if (
+    result.status !== 0 &&
+    !CompilerProgramFiles.known({ files, status: result.status, stdout })
+  ) {
+    throw new Error(
+      `ttsc: failed to list compiler inputs: the compiler ended with status ${result.status} before its list was whole`,
     );
   }
   return { files, lines };

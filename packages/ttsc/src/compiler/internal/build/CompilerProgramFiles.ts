@@ -58,6 +58,70 @@ export namespace CompilerProgramFiles {
   }
 
   /**
+   * What a run adds, after every argument of the user, to answer with nothing
+   * but its Program's files and their number.
+   *
+   * The compiler prints the explanation of `explainFiles` in place of the list,
+   * and `--diagnostics` prints the number after the list, which proves that the
+   * list is whole ({@link known}). A build is not asked for the number, because
+   * the compiler collects its garbage twice to print it.
+   *
+   * @evidence contracts/common.md#principled-implementation The compiler's own options select the plain list and its count.
+   * @evidence contracts/common.md#clear-and-simple-design One constant serves every listing that ttsc starts for itself.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No text of the compiler is rewritten and no count is guessed.
+   * @evidence contracts/common.md#meaningful-documentation The prose says why each option is needed and why a build omits the last.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Option names are the same on every system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A constant processes nothing.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant computes nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A constant holds no resource.
+   */
+  export const LISTING_ARGS: readonly string[] = [
+    "--listFilesOnly",
+    "true",
+    "--explainFiles",
+    "false",
+    "--diagnostics",
+    "true",
+  ];
+
+  /**
+   * Whether a run's list is known to be the whole Program (samchon/ttsc#2461).
+   *
+   * A compiler that is ended from outside leaves the first part of its list. On
+   * Windows it then has an exit status like a run that found errors, so a
+   * status other than zero proves nothing. The list is whole when the run
+   * succeeded, when the compiler printed as many `Files:` after it, or when it
+   * ends with the same file as the list of an earlier run: two runs are not cut
+   * after the same file, and the last file of a Program seldom changes.
+   *
+   * @param run The files of one run, its exit status and its standard output.
+   * @param last The end of the earlier list, which this run's replaces.
+   * @returns False when the list may be a part. Its reader lists the project.
+   * @evidence contracts/common.md#principled-implementation Success, the compiler's own count and an equal end of two independent runs are the only proofs.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate serves listings and builds; only a repeated build supplies the memory.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproved list is refused instead of taken for a smaller Program.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the outcome that looks alike on Windows and each proof.
+   * @evidence contracts/portability.md#os-neutral-implementation The rule never reads the platform, so a cut list is refused alike everywhere.
+   * @evidence contracts/performance.md#efficient-algorithms One search of the text, only for a run that failed.
+   * @evidence contracts/performance.md#reuse-equivalent-work A build that keeps failing over one Program needs no listing after its first.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The memory is one path of the caller's.
+   */
+  export function known(
+    run: { files: readonly string[]; status: number | null; stdout: string },
+    last?: { file?: string },
+  ): boolean {
+    const end = run.files.at(-1);
+    if (run.status === null || end === undefined) return false;
+    const repeated = last?.file === end;
+    if (last !== undefined) last.file = end;
+    return (
+      run.status === 0 ||
+      repeated ||
+      Number(/^Files:\s+(\d+)\s*$/m.exec(run.stdout)?.[1]) === run.files.length
+    );
+  }
+
+  /**
    * Spell a native host's Program files as the selected compiler lists them.
    *
    * A Go host reads the default libraries from its embedded bundle and names

@@ -122,6 +122,9 @@ export class ResidentCheckWatchSession {
   /** The upstream incremental state of this session's checks and emits. */
   private readonly buildInfo = new WatchBuildInfo();
 
+  /** The end of the last compiler run's file list; see `RunBuildOptions`. */
+  private readonly lastProgramFile: { file?: string } = {};
+
   /**
    * The root project's own result of the last cycle, before its delegated
    * workspace checks, with the check report those checks follow and whether the
@@ -196,6 +199,7 @@ export class ResidentCheckWatchSession {
     const publish = options.onWatchInputs;
     options = {
       ...options,
+      lastProgramFile: this.lastProgramFile,
       ...(this.edges === undefined ? {} : { edges: this.edges }),
       ...(publish === undefined
         ? {}

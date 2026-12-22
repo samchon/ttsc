@@ -19,7 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Emit first, edit, break, mend: one identical request each, the private state
  *    of the first run still there, and the Program's files reported whether or
- *    not the compiler found errors.
+ *    not the compiler found errors. A list beside a failing status counts with a
+ *    count, or once another run ended with the same file.
  * 2. Change a delegated project only: nothing runs after a current emit, and the
  *    emit runs again after a failed one.
  * 3. Reload: the changed configuration is read and the private state stays.
@@ -154,6 +155,36 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     );
     assert.equal(failed.stderr, broken, "the errors without the listing");
     assert.deepEqual(only(), { args: emitting, cwd: root, kept: true });
+
+    // On Windows an ended compiler leaves the status of errors (#2461). Its
+    // list is refused; so is a new end, until a second run ends there.
+    const ended = (files: readonly string[]) =>
+      cycle(
+        { changed: [a] },
+        { status: 1, stdout: files.map((file) => `${file}\n`).join("") },
+      );
+    const c = at("src", "c.ts");
+    for (const [files, members] of [
+      [[library, a], undefined],
+      [program, undefined],
+      [program, program],
+      [
+        [library, b],
+        [library, b],
+      ],
+      [[...program, c], undefined],
+      [
+        [...program, c],
+        [...program, c],
+      ],
+      [program, undefined],
+    ] as const)
+      assert.deepEqual((await ended(files)).programFiles, members);
+    const counting = await cycle(
+      { changed: [a] },
+      { status: 1, stdout: `${broken}${library}\n${a}\nFiles:   2\nLines:  9\n` },
+    );
+    assert.deepEqual(counting.programFiles, [library, a]);
 
     // 2. The outputs of the failed emit are not current; those of a passed one
     // are.
