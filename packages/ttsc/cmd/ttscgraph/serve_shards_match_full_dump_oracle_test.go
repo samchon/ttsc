@@ -309,7 +309,7 @@ func assertServeShardFactsMatchDump(t *testing.T, session *graphSession, complet
       owned[file] = slices.Sorted(slices.Values(ids))
     }
     return map[string]any{
-      "manifest": store.manifest, "source keys": store.sourceKeys, "source files": store.sourceFiles,
+      "manifest": store.manifest(nil), "shard set": store.combined, "reported shards": store.reported, "source keys": store.sourceKeys, "source files": store.sourceFiles,
       "node owners": store.nodeOwners, "references": store.references, "external nodes": store.externalNodes,
       "nodes": slices.Sorted(maps.Keys(store.nodes)), "file nodes": owned, "external wire ids": store.externalWireIDs,
       "implementation sources": store.implementationSources, "reverse dependencies": store.reverseDependencies,

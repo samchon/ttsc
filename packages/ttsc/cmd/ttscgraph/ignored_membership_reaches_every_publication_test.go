@@ -202,7 +202,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     verify := func(stage, expectedMode string, expectedQuestions, expectedListings int, ignored ...string) {
       t.Helper()
       questions, listings, reads = 0, 0, 0
-      snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming()
+      snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming(false)
       if err != nil {
         t.Fatalf("%s: %v", stage, err)
       }
@@ -236,7 +236,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     writeGraphFile(t, generated, source)
     verify("restored", serveModeIncremental, 1, 0, "Generated")
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), "{")
-    if snapshot, _, changed, _, _, err := session.snapshotShardsWithTiming(); err == nil || snapshot != nil || changed {
+    if snapshot, _, changed, _, _, err := session.snapshotShardsWithTiming(false); err == nil || snapshot != nil || changed {
       t.Error("an invalid config did not fail closed")
     }
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)

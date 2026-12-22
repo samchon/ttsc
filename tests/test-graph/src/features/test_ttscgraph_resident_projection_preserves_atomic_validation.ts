@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
 import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
+import { compactTransaction } from "./internal/compactTransaction";
 import type { CompleteTransaction } from "./internal/sessionTransactions";
 
 /**
@@ -16,19 +17,21 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  * 1. Start from one valid committed population of a configuration, a metadata and
  *    a source shard, break each rule a delta must keep, and compare the
  *    reason.
- * 2. Contradict a shard the delta does not touch: own its node, or drop a node its
- *    edge still names (samchon/ttsc#2217).
+ * 2. Contradict a shard the delta does not touch: own its node, source or config, or
+ *    drop a node its edge still names (samchon/ttsc#2217).
  * 3. Throw an original cancellation or projection error after validation.
  * 4. Apply a valid successor of the same base after each refusal and require the
  *    old model and base coordinates to remain intact.
  * 5. Leave out the manifest and the universe, and require the generation to refuse a
  *    missing shard and a universe the store does not hold (samchon/ttsc#2667).
+ *    Follow compact and complete transactions with each other, and refuse the
+ *    name of one form on the other (samchon/ttsc#2694).
  * 6. Refuse a first transaction that is not complete, and read the order of the
  *    rows and the bytes of a digest from written-out answers.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual store rejects digest, manifest, base, source/edge/config/duplicate ownership failures and callback refusals, then accepts the valid successor without partial state.
  * @evidence contracts/testing.md#independent-expectations Authored malformed fields and original thrown object identities define rejection; literal old/new signatures and successful unchanged-base successor prove atomicity.
- * @evidence contracts/testing.md#distinguishing-cases Each refusal breaks one rule while every rule checked before it holds, and its literal message tells it from its neighbours. Contents are broken under agreeing digests, so only the content rule can refuse them. An owner or a remaining edge in an untouched shard and callback cancellation/refusal are rows of their own.
+ * @evidence contracts/testing.md#distinguishing-cases Each refusal breaks one rule while every rule checked before it holds, and its literal message tells it from its neighbours. Contents are broken under agreeing digests, so only the content rule can refuse them. An owner, an input or a remaining edge in an untouched shard and callback cancellation/refusal are rows of their own.
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual shard validation and model projection with explicitly authored protocol inputs in-process; no worker, compiler, native host, install or build runs. Computed fixture hashes qualify inputs; one digest is compared with the hash of written-out Go text.
  */
 
@@ -140,21 +143,30 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
       /native generation f{64} does not match [0-9a-f]{64}$/u,
       ({ tx }) => (tx.generation = "f".repeat(64)),
     ],
-    // Without a sent manifest the generation alone proves what the store holds.
+    // Without a sent manifest the generation alone proves what the store holds:
+    // a shard that did not arrive, and a universe it was not told of.
     [
       /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
       ({ tx }) => {
+        Object.assign(tx, compactTransaction(tx, true));
         tx.upserts.pop();
-        Object.assign(tx, { manifest: undefined, universe: undefined });
       },
     ],
     [
       /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
       ({ tx }) => {
         tx.universe.roots.push({ config: "tsconfig.json", file: "a.ts" });
-        tx.generation = generation(tx);
-        Object.assign(tx, { manifest: undefined, universe: undefined });
+        Object.assign(tx, compactTransaction(tx, true));
       },
+    ],
+    // Each form has its own name.
+    [
+      /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
+      ({ tx }) => Object.assign(tx, { manifest: undefined }),
+    ],
+    [
+      /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
+      ({ tx }) => (tx.generation = compactTransaction(tx).generation),
     ],
   ] satisfies Refusal[])
     refuse(message, corrupt, false);
@@ -276,9 +288,33 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
         "@ttsc/graph: initial native transaction carries no build universe",
     },
   );
-  assert.ok(
-    project(rootless, { ...initial, manifest: undefined }).node(leftId),
+  // A compact first transaction, one with a manifest that moves the universe,
+  // and two compact ones that leave the moved universe out.
+  const spared = compactTransaction(initial);
+  assert.ok(project(rootless, spared).node(leftId));
+  const rooted = configured(
+    transaction([config(), metadata(), changed], 2, spared, [changed]),
   );
+  const { universe } = rooted;
+  universe.roots.push({ config: "tsconfig.json", file: "src/left.ts" });
+  rooted.generation = generation(rooted);
+  assert.ok(project(rootless, rooted).node(leftId));
+  const emptied = compactTransaction(
+    {
+      ...transaction([config(), metadata()], 3, rooted, [], ["src/left.ts"]),
+      universe,
+    },
+    true,
+  );
+  assert.equal(project(rootless, emptied).node(leftId), undefined);
+  const refilled = compactTransaction(
+    {
+      ...transaction([config(), metadata(), left], 4, emptied, [left]),
+      universe,
+    },
+    true,
+  );
+  assert.equal(project(rootless, refilled).node(leftId)!.signature, "(): void");
   ordersEveryRow();
 
   // A contradiction between a touched shard and one the delta leaves alone.
@@ -286,7 +322,10 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
     callee = shard("src/callee.ts", "Callee"),
     moved = structuredClone(callee),
     broken = structuredClone(caller),
-    added = shard("src/added.ts", "Added");
+    added = shard("src/added.ts", "Added"),
+    settings = config(),
+    again = { ...config(), key: "0:again" },
+    twin = { ...shard(callee.key, "Twin"), key: "src/twin.ts" };
   caller.edges.push({
     from: caller.nodes[0]!.id,
     to: callee.nodes[0]!.id,
@@ -328,17 +367,39 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
       [callee.key],
       /target is absent from the generation: src\/callee\.ts#Callee/u,
     ],
+    [
+      "source of a retained shard",
+      [caller, callee, twin],
+      [twin],
+      [],
+      /native source src\/callee\.ts has more than one shard$/u,
+    ],
+    [
+      "config of a retained shard",
+      [again, caller, callee],
+      [again],
+      [],
+      /native config tsconfig\.json has more than one shard$/u,
+    ],
   ];
   for (const [name, population, changed, deletes, message] of contradictions) {
     try {
       const store = new TtscGraphShardStore(),
-        initial = transaction([caller, callee], 1),
+        initial = configured(transaction([settings, caller, callee], 1)),
         first = project(store, initial);
       assert.throws(
         () =>
           project(
             store,
-            transaction(population, 2, initial, changed, deletes),
+            configured(
+              transaction(
+                [settings, ...population],
+                2,
+                initial,
+                changed,
+                deletes,
+              ),
+            ),
             first,
           ),
         { message },
@@ -347,27 +408,50 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
       // once its caller lets go of it, and its node id may move elsewhere.
       const released = structuredClone(caller);
       released.edges = [];
-      const valid = transaction(
-        [released, added],
-        2,
-        initial,
-        [released, added],
-        [callee.key],
+      const valid = configured(
+        transaction(
+          [settings, released, added],
+          2,
+          initial,
+          [released, added],
+          [callee.key],
+        ),
       );
       const second = project(store, valid, first);
       assert.equal(second.node(added.nodes[0]!.id)!.name, "Added");
       assert.equal(second.incoming(added.nodes[0]!.id).length, 1);
+      // Its source, and the config of a shard that goes, are free again too.
+      const third = project(
+        store,
+        configured(
+          transaction(
+            [again, released, added, twin],
+            3,
+            valid,
+            [again, twin],
+            [settings.key],
+          ),
+        ),
+        second,
+      );
+      assert.equal(third.node(twin.nodes[0]!.id)!.name, "Twin");
     } catch (error) {
       failures.push(new Error(name, { cause: error }));
     }
   }
   for (const name of ["projection refusal", "cancellation"]) {
     try {
-      const source = shard("src/left.ts", "Left"),
-        store = new TtscGraphShardStore(),
-        initial = transaction([source], 1),
+      // Every index moves with this delta, so one that moved before the
+      // callback refuses the second attempt.
+      const store = new TtscGraphShardStore(),
+        initial = compactTransaction(transaction([caller, callee], 1)),
         first = project(store, initial),
-        valid = transaction([source], 2, initial, []);
+        released = structuredClone(caller);
+      released.edges = [];
+      const valid = compactTransaction(
+        transaction([released], 2, initial, [released], [callee.key]),
+        true,
+      );
       const error =
         name === "cancellation"
           ? new DOMException("authored cancellation", "AbortError")
@@ -379,10 +463,10 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
           }),
         (actual) => actual === error,
       );
-      assert.equal(
-        project(store, valid, first).node(source.nodes[0]!.id),
-        first.node(source.nodes[0]!.id),
-      );
+      assert.ok(first.node(callee.nodes[0]!.id));
+      const second = project(store, valid, first);
+      assert.equal(second.node(callee.nodes[0]!.id), undefined);
+      assert.equal(second.outgoing(caller.nodes[0]!.id).length, 0);
     } catch (error) {
       failures.push(new Error(name, { cause: error }));
     }

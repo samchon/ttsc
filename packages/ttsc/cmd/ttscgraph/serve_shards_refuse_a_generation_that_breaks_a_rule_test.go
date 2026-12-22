@@ -104,19 +104,19 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   } {
     all := generation()
     broken.edit(all)
-    _, _, err := commitServeGraphSnapshot(identity, provenance, nil, all, nil)
+    _, _, err := commitServeGraphSnapshot(identity, provenance, nil, all, nil, false)
     refuse(broken.name, err, broken.want)
   }
 
-  commit := func(prior *serveGraphStore, all shards) (*serveGraphSnapshot, *serveGraphStore) {
+  commit := func(prior *serveGraphStore, all shards, compact bool) (*serveGraphSnapshot, *serveGraphStore) {
     t.Helper()
-    snapshot, store, err := commitServeGraphSnapshot(identity, provenance, prior, all, countServeGraphReferences(nil, all))
+    snapshot, store, err := commitServeGraphSnapshot(identity, provenance, prior, all, countServeGraphReferences(nil, all), compact)
     if err != nil {
       t.Fatal(err)
     }
     return snapshot, store
   }
-  first, prior := commit(nil, generation())
+  first, prior := commit(nil, generation(), false)
   if first.Sequence != 1 || first.BaseSequence != 0 || first.BaseGeneration != "" || len(first.Upserts) != 4 || len(first.Manifest) != 4 || len(first.Deletes) != 0 {
     t.Fatalf("first generation: %+v", first)
   }
@@ -125,7 +125,11 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
       t.Errorf("place %d of the first generation has %s and %s, want %s", index, first.Manifest[index].Key, first.Upserts[index].Shard.Key, key)
     }
   }
-  _, twin := commit(nil, generation())
+  _, twin := commit(nil, generation(), false)
+  spared, _ := commit(nil, generation(), true)
+  if spared.Manifest != nil || spared.Universe == nil || len(spared.Upserts) != 4 || spared.Generation == first.Generation {
+    t.Fatalf("first compact generation: %+v", spared)
+  }
 
   // 2 and 3. The replacements of an edit, which reach the unchanged shards only
   // through the indexes of the store.
@@ -170,34 +174,39 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
     for _, key := range step.replaced {
       replacements[key] = all[key]
     }
-    snapshot, advance, err := advanceServeGraphSnapshot(prior, replacements, countServeGraphReferences(prior, replacements))
-    // Validation alone changes nothing, so a refused edit leaves its base whole.
-    if !reflect.DeepEqual(prior, twin) {
-      t.Fatalf("delta: %s changed the store before it was applied", step.name)
-    }
-    if step.want != "" {
-      refuse("delta: "+step.name, err, step.want)
-      continue
-    }
-    if err != nil {
-      t.Errorf("delta: %s: %v", step.name, err)
-      continue
-    }
-    if snapshot.Sequence != 2 || snapshot.BaseSequence != 1 || snapshot.BaseGeneration != first.Generation ||
-      !slices.Equal(upsertedShardKeys(snapshot), step.upserts) || len(snapshot.Deletes) != 0 || !snapshot.universeHeld ||
-      (snapshot.Generation == first.Generation) != (step.name == "the same shards") {
-      t.Errorf("delta: %s: %+v", step.name, snapshot)
-    }
-    // Applied, it leaves what a complete projection of the same shards makes,
-    // and that projection sends the same shards.
-    complete, whole := commit(prior, all)
-    if !slices.Equal(upsertedShardKeys(complete), step.upserts) || len(complete.Deletes) != 0 {
-      t.Errorf("complete: %s: upserts %v, deletes %v", step.name, upsertedShardKeys(complete), complete.Deletes)
-    }
-    _, edited := commit(nil, generation())
-    edited.advance(snapshot, advance)
-    if !reflect.DeepEqual(edited, whole) {
-      t.Errorf("delta: %s left %+v, want %+v", step.name, edited, whole)
+    // A compact transaction is judged and applied as a complete one is, and
+    // only names its generation otherwise.
+    for name, compact := range map[string]bool{first.Generation: false, spared.Generation: true} {
+      snapshot, advance, err := advanceServeGraphSnapshot(prior, replacements, countServeGraphReferences(prior, replacements), compact)
+      // Validation alone changes nothing, so a refused edit leaves its base whole.
+      if !reflect.DeepEqual(prior, twin) {
+        t.Fatalf("delta: %s changed the store before it was applied", step.name)
+      }
+      if step.want != "" {
+        refuse("delta: "+step.name, err, step.want)
+        continue
+      }
+      if err != nil {
+        t.Errorf("delta: %s: %v", step.name, err)
+        continue
+      }
+      if snapshot.Sequence != 2 || snapshot.BaseSequence != 1 || snapshot.BaseGeneration != first.Generation ||
+        !slices.Equal(upsertedShardKeys(snapshot), step.upserts) || len(snapshot.Deletes) != 0 ||
+        (snapshot.Universe == nil) != compact || (snapshot.Manifest == nil) != compact ||
+        (snapshot.Generation == name) != (step.name == "the same shards") {
+        t.Errorf("delta: %s: compact %v: %+v", step.name, compact, snapshot)
+      }
+      // Applied, it leaves what a complete projection of the same shards makes,
+      // and that projection sends the same shards.
+      complete, whole := commit(prior, all, compact)
+      if !slices.Equal(upsertedShardKeys(complete), step.upserts) || len(complete.Deletes) != 0 || !reflect.DeepEqual(complete.Manifest, snapshot.Manifest) {
+        t.Errorf("complete: %s: upserts %v, deletes %v, manifest %v", step.name, upsertedShardKeys(complete), complete.Deletes, complete.Manifest)
+      }
+      _, edited := commit(nil, generation(), false)
+      edited.advance(snapshot, advance)
+      if !reflect.DeepEqual(edited, whole) {
+        t.Errorf("delta: %s: compact %v left %+v, want %+v", step.name, compact, edited, whole)
+      }
     }
   }
 
@@ -206,7 +215,7 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   for _, key := range []string{"a", "b", "meta"} {
     delete(withdrawn, key)
   }
-  if snapshot, _ := commit(prior, withdrawn); !slices.Equal(snapshot.Deletes, []string{"a", "b", "meta"}) || len(snapshot.Upserts) != 0 {
+  if snapshot, _ := commit(prior, withdrawn, false); !slices.Equal(snapshot.Deletes, []string{"a", "b", "meta"}) || len(snapshot.Upserts) != 0 {
     t.Errorf("withdrawn shards: deletes %v, upserts %v", snapshot.Deletes, upsertedShardKeys(snapshot))
   }
 
@@ -281,7 +290,9 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
 
   // A finding goes to its owner, whatever it carried before, and takes the wire
   // path the owner already holds: no file here exists on disk. A committed shard
-  // joins the replaced ones only when its findings moved.
+  // joins the replaced ones only when its findings moved. One that neither had
+  // findings nor has one now is not visited: "e" is held as such a shard, and a
+  // visit would clear the finding it wrongly carries (samchon/ttsc#2694).
   config, standing := identity.project+"/config/tsconfig.json", identity.project+"/d.ts"
   finding := func(file string, code int) serveGraphShard {
     return serveGraphShard{Source: &graph.SourceDigest{File: file}, Diagnostics: []graph.Diagnostic{{File: file, Code: code}}}
@@ -291,11 +302,13 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
     "b":                        {shard: finding("b.ts", 1)},
     "c":                        {shard: serveGraphShard{Config: &graph.FileDigest{File: "held.json"}}},
     "d":                        {shard: finding("d.ts", 4)},
+    "e":                        {shard: finding("e.ts", 5)},
     metadataServeGraphShardKey: {},
   }
+  carrying := map[string]bool{"a": true, "b": true, "d": true}
   replaced := shards{"a": {Source: &graph.SourceDigest{File: "a.ts"}}}
   reported := []graph.Diagnostic{{File: file, Code: 1}, {File: config, Code: 3}, {File: standing, Code: 4}, {Code: 2, Message: "y"}, {Code: 2, Message: "x"}}
-  if err := assignServeGraphDiagnostics(base, replaced, reported, map[string]string{file: "a", config: "c", standing: "d"}); err != nil {
+  if err := assignServeGraphDiagnostics(base, carrying, replaced, reported, map[string]string{file: "a", config: "c", standing: "d"}); err != nil {
     t.Fatal(err)
   }
   assigned := map[string][]graph.Diagnostic{}
@@ -310,5 +323,5 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   }) {
     t.Errorf("assigned findings: %+v", assigned)
   }
-  refuse("a finding without a source", assignServeGraphDiagnostics(base, replaced, reported, nil), "diagnostic source is absent from shard manifest: "+file)
+  refuse("a finding without a source", assignServeGraphDiagnostics(base, carrying, replaced, reported, nil), "diagnostic source is absent from shard manifest: "+file)
 }

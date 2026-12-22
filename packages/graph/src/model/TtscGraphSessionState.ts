@@ -50,8 +50,11 @@ export class TtscGraphSessionState {
     | undefined;
   private current: TtscGraphMemory | undefined;
   private shardStore = new TtscGraphShardStore();
-  /** The sources of the last accepted generation, whose peer may be gone. */
-  private sources: readonly { readonly file: string }[] = [];
+  /**
+   * What names the sources of the last accepted generation, whose peer may be
+   * gone. It is kept unread, because reading writes the whole list out.
+   */
+  private provenance: SourceList = { sources: [] };
   /** Changes that arrived and that the host has not been told about. */
   private changes: TtscGraphSessionState.IChange[] = [];
   private closed = false;
@@ -241,9 +244,9 @@ export class TtscGraphSessionState {
                 delta,
               );
               if (delta === undefined)
-                this.replaceSources(project, dump.provenance.sources);
+                this.replaceSources(project, dump.provenance);
               else {
-                this.sources = dump.provenance.sources;
+                this.provenance = dump.provenance;
                 this.changes.push({
                   project,
                   complete: false,
@@ -266,7 +269,7 @@ export class TtscGraphSessionState {
         // the optional request field and retains the complete-dump response.
         const dump = response.dump!;
         this.current = TtscGraphMemory.from(dump);
-        this.replaceSources(dump.project, dump.provenance.sources);
+        this.replaceSources(dump.project, dump.provenance);
       }
     }
     return this.current!;
@@ -277,21 +280,20 @@ export class TtscGraphSessionState {
    * it lost: it names no deleted source, and the peer that would have reported
    * the deletion may be gone.
    */
-  private replaceSources(
-    project: string,
-    sources: readonly { readonly file: string }[],
-  ): void {
-    const files = sources.map((source) => source.file);
+  private replaceSources(project: string, provenance: SourceList): void {
+    const files = provenance.sources.map((source) => source.file);
     this.changes.push({ project, complete: true, sources: files });
     const kept = new Set(files);
-    const lost = this.sources.filter((source) => !kept.has(source.file));
+    const lost = this.provenance.sources.filter(
+      (source) => !kept.has(source.file),
+    );
     if (lost.length !== 0)
       this.changes.push({
         project,
         complete: false,
         sources: lost.map((source) => source.file),
       });
-    this.sources = sources;
+    this.provenance = provenance;
   }
 
   private assertResponseSemantics(response: ITtscGraphSnapshot): void {
@@ -648,6 +650,11 @@ export namespace TtscGraphSessionState {
      */
     close(): void | Promise<void>;
   }
+}
+
+/** The part of a generation's provenance that names its sources. */
+interface SourceList {
+  readonly sources: readonly { readonly file: string }[];
 }
 
 /** The peer ended or can no longer be written to; nothing it said is wrong. */

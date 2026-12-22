@@ -26,12 +26,15 @@ const digest = (value: string | Buffer): string =>
  *    and raw-byte mismatches are rejected and cached.
  * 3. Model preamble, virtual, capability, and I/O failures, asserting none can be
  *    presented as checker text or retried.
- * 4. Build the minimal synthetic memory used by internal resolver tests and assert
+ * 4. Advance a reader by an edited, a deleted and a new source, and require each
+ *    generation to answer from its own witnesses and its own reading. A producer
+ *    whose capabilities changed gets no advanced reader.
+ * 5. Build the minimal synthetic memory used by internal resolver tests and assert
  *    an absent provenance manifest fails closed without crashing.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphSourceReader asserts immutable reused lines, single physical reads and stable absence after digest, capability or I/O failures; synthetic memory also fails closed.
  * @evidence contracts/testing.md#independent-expectations Independent SHA-256 witnesses describe fixture bytes captured before mutation; raw-byte and decoded checker text must both match that generation.
- * @evidence contracts/testing.md#distinguishing-cases Stable and sibling sources contrast post-capture edits, BOM re-encoding, injected preambles, missing capabilities, virtual sources, I/O failure and absent provenance.
+ * @evidence contracts/testing.md#distinguishing-cases Stable and sibling sources contrast post-capture edits, BOM re-encoding, injected preambles, missing capabilities, virtual sources, I/O failure, absent provenance and two generations that differ by an edited, a deleted and a new source.
  * @evidence contracts/testing.md#execution-ownership The named exported src/features entry executes authored operations through the unit loader; no installed consumer, native build or product host is used.
  */
 export async function test_ttscgraph_source_reader_enforces_snapshot_identity_once(): Promise<void> {
@@ -271,6 +274,63 @@ export async function test_ttscgraph_source_reader_enforces_snapshot_identity_on
     absentReads,
     0,
     "synthetic graph memories without provenance fail closed before disk I/O",
+  );
+
+  // The reader of the next generation: one source edited, one deleted, one new.
+  const both = ["sourceDigests", "diskDigests"];
+  const witness = (file: string, text: string) => ({
+    file,
+    checkerDigest: digest(text),
+    diskDigest: digest(text),
+  });
+  const texts = new Map([
+    ["kept.ts", "kept"],
+    ["edited.ts", "before"],
+    ["gone.ts", "gone"],
+  ]);
+  const opened: string[] = [];
+  const earlier = new Reader(
+    "/project",
+    {
+      capabilities: both,
+      sources: [...texts].map(([file, text]) => witness(file, text)),
+    },
+    (file) => {
+      opened.push(path.basename(file));
+      return Buffer.from(texts.get(path.basename(file))!, "utf8");
+    },
+  );
+  assert.deepEqual(earlier.lines("edited.ts"), ["before"]);
+  texts.set("edited.ts", "after").set("new.ts", "new");
+  const later = earlier.advance(
+    both,
+    [witness("edited.ts", "before"), witness("gone.ts", "gone")],
+    [witness("edited.ts", "after"), witness("new.ts", "new")],
+  )!;
+  assert.deepEqual(
+    ["kept.ts", "edited.ts", "gone.ts", "new.ts"].map((file) => [
+      later.lines(file),
+      earlier.lines(file),
+    ]),
+    [
+      [["kept"], ["kept"]],
+      [["after"], ["before"]],
+      [undefined, ["gone"]],
+      [["new"], undefined],
+    ],
+    "each generation answers from its own witnesses",
+  );
+  assert.deepEqual(
+    opened,
+    ["edited.ts", "kept.ts", "kept.ts", "edited.ts", "gone.ts", "new.ts"],
+    "what one generation read is not another's answer",
+  );
+  assert.equal(earlier.advance(["sourceDigests"], [], []), undefined);
+  assert.equal(absentReader.advance(both, [], []), undefined);
+  assert.equal(
+    absentReader.advance([], [], [witness("new.ts", "new")])!.lines("new.ts"),
+    undefined,
+    "a producer without witnesses gives none for a new source either",
   );
 
   const synthetic = TtscGraphMemory.from({

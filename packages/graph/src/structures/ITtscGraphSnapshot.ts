@@ -68,7 +68,7 @@ export namespace ITtscGraphSnapshot {
    * The generation is a digest over the resulting shard set and its build
    * universe; upserts and deletes specify the change needed to reach it.
    *
-   * @evidence contracts/common.md#principled-implementation Base coordinates and a generation digest over the complete manifest permit atomic validation of a delta against its preceding generation, whether or not the manifest itself is sent.
+   * @evidence contracts/common.md#principled-implementation Base coordinates and a generation digest over the complete shard set permit atomic validation of a delta against its preceding generation, whether or not the manifest itself is sent.
    * @evidence contracts/common.md#clear-and-simple-design Transaction metadata and three shard-change collections separate generation authority from fact storage.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A delta cannot silently substitute an unrelated generation; its claimed base is explicit.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains base and manifest semantics, and member comments distinguish versions, generation coordinates and payload populations.
@@ -105,7 +105,16 @@ export namespace ITtscGraphSnapshot {
     /** Positive consecutive transaction number within the resident session. */
     sequence: number;
 
-    /** Content-derived identity of the resulting generation. */
+    /**
+     * Content-derived identity of the resulting generation.
+     *
+     * It is a hex SHA-256 over the Go JSON of `tsconfig`, `producer`,
+     * `capabilities` and two more fields. With a `manifest` these are the
+     * `universe` and the `manifest` themselves. Without one they are digests,
+     * so that naming an edit does not read the whole project: `universe` is the
+     * hex SHA-256 of its Go JSON, and `shards` the hex exclusive or, over every
+     * shard, of the SHA-256 of its key, a NUL and its digest.
+     */
     generation: string;
 
     /** Preceding transaction number, absent on the initial complete frame. */
@@ -122,8 +131,8 @@ export namespace ITtscGraphSnapshot {
 
     /**
      * Complete key/digest set after applying this transaction. An answer to a
-     * `compact` request leaves it out: `generation` is a digest over it, so the
-     * receiver proves its own.
+     * `compact` request leaves it out: `generation` covers every key and digest,
+     * so the receiver proves its own set.
      */
     manifest?: IShardReference[];
   }

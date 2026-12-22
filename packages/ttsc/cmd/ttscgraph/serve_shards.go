@@ -43,22 +43,26 @@ type serveGraphSnapshot struct {
 
   // Upserts are the shards whose digest differs from the base generation's, in
   // key order. Without a base they are all shards.
-  Upserts  []serveGraphShardUpsert    `json:"upserts"`
-  Deletes  []string                   `json:"deletes"`
-  Manifest []serveGraphShardReference `json:"manifest,omitempty"`
+  Upserts []serveGraphShardUpsert `json:"upserts"`
+  Deletes []string                `json:"deletes"`
 
-  // universeHeld reports that the base generation has the same universe.
-  universeHeld bool
+  // Manifest is absent from a compact transaction, and so is a universe the
+  // base has too: a receiver holding the base has both, and Generation covers
+  // them, so comparing it proves the receiver's own (samchon/ttsc#2667).
+  Manifest []serveGraphShardReference `json:"manifest,omitempty"`
 }
 
-// compact leaves out what a receiver holding the base derives itself: the
-// manifest, whose entries are its shards, and a universe that did not move.
-// Generation covers both, so comparing it proves the derived values
-// (samchon/ttsc#2667).
-func (s *serveGraphSnapshot) compact() {
-  s.Manifest = nil
-  if s.universeHeld {
-    s.Universe = nil
+// serveGraphShardSet identifies a set of shards by the exclusive or of one hash
+// for each key and digest. Replacing a shard replaces its term, so an edit does
+// not hash the shards it leaves alone (samchon/ttsc#2694). A key is in a set
+// once, so equal terms cannot cancel each other.
+type serveGraphShardSet [sha256.Size]byte
+
+// toggle adds a shard the set lacks, or removes one it has.
+func (s *serveGraphShardSet) toggle(key, digest string) {
+  term := sha256.Sum256([]byte(key + "\x00" + digest))
+  for index := range s {
+    s[index] ^= term[index]
   }
 }
 
@@ -105,8 +109,12 @@ type serveGraphStore struct {
   // origin is the wire provenance without its sources, which the shards carry.
   origin graph.Provenance
 
+  // keys are the keys of shards in order. An incremental generation has the
+  // shards of its base, so they do not move. reported holds those with findings.
   shards   map[string]committedServeGraphShard
-  manifest []serveGraphShardReference
+  keys     []string
+  combined serveGraphShardSet
+  reported map[string]bool
 
   // sourceKeys and sourceFiles lead from a compiler path to its shard and back.
   // An incremental generation has the files of its base, so neither moves.
@@ -144,14 +152,14 @@ type serveGraphIdentity struct {
   universe string
 }
 
-func (s *graphSession) snapshotShardsWithTiming() (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
+func (s *graphSession) snapshotShardsWithTiming(compact bool) (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
   s.invalidateIgnored()
   prepared, mode, changed, semanticDuration, preparationDuration, err := s.prepareShardSnapshot()
   if err != nil || prepared == nil {
     return nil, mode, changed, semanticDuration, preparationDuration, err
   }
   started := time.Now()
-  snapshot, _, err := prepared.publish(s.ignored.answer(prepared.built, prepared.change.full))
+  snapshot, _, err := prepared.publish(s.ignored.answer(prepared.built, prepared.change.full), compact)
   if err != nil {
     return nil, "", false, semanticDuration, preparationDuration + time.Since(started), err
   }
@@ -182,8 +190,8 @@ func (s *graphSession) prepareShardSnapshot() (*preparedShardProjection, string,
     return nil, "", false, duration, time.Since(exportStarted), err
   }
   publish := prepared.publish
-  return &preparedShardProjection{built: prepared.built, change: change, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error) {
-    snapshot, store, err := publish(ignored)
+  return &preparedShardProjection{built: prepared.built, change: change, publish: func(ignored map[string]bool, compact bool) (*serveGraphSnapshot, *serveGraphStore, error) {
+    snapshot, store, err := publish(ignored, compact)
     if err != nil {
       s.pending = change
       return nil, nil, err
@@ -205,7 +213,7 @@ func (s *graphSession) prepareFullShardProjection() (*preparedShardProjection, e
   if err != nil {
     return nil, err
   }
-  return &preparedShardProjection{built: built, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error) {
+  return &preparedShardProjection{built: built, publish: func(ignored map[string]bool, compact bool) (*serveGraphSnapshot, *serveGraphStore, error) {
     facts, err := graph.NewDumpFacts(built, paths, ignored, texts)
     if err != nil {
       return nil, nil, err
@@ -220,7 +228,7 @@ func (s *graphSession) prepareFullShardProjection() (*preparedShardProjection, e
     if err != nil {
       return nil, nil, err
     }
-    if err := assignServeGraphDiagnostics(nil, shards, graph.NewDiagnostics(program), sourceKeys); err != nil {
+    if err := assignServeGraphDiagnostics(nil, nil, shards, graph.NewDiagnostics(program), sourceKeys); err != nil {
       return nil, nil, err
     }
     references := countServeGraphReferences(nil, shards)
@@ -230,7 +238,7 @@ func (s *graphSession) prepareFullShardProjection() (*preparedShardProjection, e
     if err != nil {
       return nil, nil, err
     }
-    snapshot, store, err := commitServeGraphSnapshot(identity, origin, s.graphStore, shards, references)
+    snapshot, store, err := commitServeGraphSnapshot(identity, origin, s.graphStore, shards, references, compact)
     if err != nil {
       return nil, nil, err
     }
@@ -315,7 +323,7 @@ func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*
   }
   texts := graph.SourceTextsForFiles(program, sortedSelectedFiles(projectionFiles))
   paths := graph.NewWirePaths(s.cwd, program.TSProgram.UseCaseSensitiveFileNames())
-  return &preparedShardProjection{built: partial, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error) {
+  return &preparedShardProjection{built: partial, publish: func(ignored map[string]bool, compact bool) (*serveGraphSnapshot, *serveGraphStore, error) {
     facts, err := graph.NewDumpFacts(partial, paths, ignored, texts)
     if err != nil {
       return nil, nil, err
@@ -332,7 +340,7 @@ func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*
     }
     // An edit can move the findings of a file it does not re-extract: a syntax
     // error withholds the type errors of the whole Program while it stands.
-    if err := assignServeGraphDiagnostics(prior.shards, shards, graph.NewDiagnostics(program), prior.sourceKeys); err != nil {
+    if err := assignServeGraphDiagnostics(prior.shards, prior.reported, shards, graph.NewDiagnostics(program), prior.sourceKeys); err != nil {
       return nil, nil, err
     }
     references := countServeGraphReferences(prior, shards)
@@ -355,7 +363,7 @@ func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*
     if err != nil {
       return nil, nil, err
     }
-    snapshot, step, err := advanceServeGraphSnapshot(prior, shards, references)
+    snapshot, step, err := advanceServeGraphSnapshot(prior, shards, references, compact)
     if err != nil {
       return nil, nil, err
     }
@@ -418,17 +426,19 @@ func commitServeGraphSnapshot(
   prior *serveGraphStore,
   shards map[string]serveGraphShard,
   references map[string]int,
+  compact bool,
 ) (*serveGraphSnapshot, *serveGraphStore, error) {
+  keys := slices.Sorted(maps.Keys(shards))
   store := &serveGraphStore{
     identity:   identity,
     origin:     origin,
     shards:     make(map[string]committedServeGraphShard, len(shards)),
-    manifest:   make([]serveGraphShardReference, 0, len(shards)),
+    keys:       keys,
+    reported:   map[string]bool{},
     nodeOwners: map[string]string{},
     references: references,
   }
   upserts := []serveGraphShardUpsert{}
-  keys := slices.Sorted(maps.Keys(shards))
   for _, key := range keys {
     shard := shards[key]
     digest, encoded, err := encodeServeGraphShard(&shard)
@@ -436,7 +446,8 @@ func commitServeGraphSnapshot(
       return nil, nil, err
     }
     store.shards[key] = committedServeGraphShard{digest: digest, shard: shard}
-    store.manifest = append(store.manifest, serveGraphShardReference{Key: key, Digest: digest})
+    store.combined.toggle(key, digest)
+    store.report(key, shard)
     if prior == nil || prior.shards[key].digest != digest {
       upserts = append(upserts, serveGraphShardUpsert{Digest: digest, Shard: shard, encoded: encoded})
     }
@@ -463,13 +474,17 @@ func commitServeGraphSnapshot(
   }
   deletes := []string{}
   if prior != nil {
-    for _, reference := range prior.manifest {
-      if _, exists := store.shards[reference.Key]; !exists {
-        deletes = append(deletes, reference.Key)
+    for _, key := range prior.keys {
+      if _, exists := store.shards[key]; !exists {
+        deletes = append(deletes, key)
       }
     }
   }
-  snapshot, err := newServeGraphSnapshot(identity, origin, prior, store.manifest, upserts, deletes)
+  var manifest []serveGraphShardReference
+  if !compact {
+    manifest = store.manifest(nil)
+  }
+  snapshot, err := newServeGraphSnapshot(identity, origin, prior, store.combined, manifest, upserts, deletes)
   if err != nil {
     return nil, nil, err
   }
@@ -483,9 +498,34 @@ func commitServeGraphSnapshot(
 // reference count is the change to the committed one.
 type serveGraphStep struct {
   shards     map[string]committedServeGraphShard
-  manifest   []serveGraphShardReference
+  combined   serveGraphShardSet
   owners     map[string]string
   references map[string]int
+}
+
+// manifest lists the digest of every shard after step, which may be nil. It
+// grows with the project, so only an answer that carries it asks for it.
+func (s *serveGraphStore) manifest(step *serveGraphStep) []serveGraphShardReference {
+  references := make([]serveGraphShardReference, 0, len(s.keys))
+  for _, key := range s.keys {
+    committed := s.shards[key]
+    if step != nil {
+      if replaced, exists := step.shards[key]; exists {
+        committed = replaced
+      }
+    }
+    references = append(references, serveGraphShardReference{Key: key, Digest: committed.digest})
+  }
+  return references
+}
+
+// report records whether a committed shard has findings.
+func (s *serveGraphStore) report(key string, shard serveGraphShard) {
+  if len(shard.Diagnostics) == 0 {
+    delete(s.reported, key)
+  } else {
+    s.reported[key] = true
+  }
 }
 
 // advanceServeGraphSnapshot validates replacements of the prior generation's
@@ -496,10 +536,11 @@ func advanceServeGraphSnapshot(
   prior *serveGraphStore,
   shards map[string]serveGraphShard,
   references map[string]int,
+  compact bool,
 ) (*serveGraphSnapshot, *serveGraphStep, error) {
   step := &serveGraphStep{
     shards:     make(map[string]committedServeGraphShard, len(shards)),
-    manifest:   slices.Clone(prior.manifest),
+    combined:   prior.combined,
     owners:     map[string]string{},
     references: references,
   }
@@ -528,10 +569,8 @@ func advanceServeGraphSnapshot(
     if digest == held.digest {
       continue
     }
-    index, _ := slices.BinarySearchFunc(step.manifest, key, func(reference serveGraphShardReference, key string) int {
-      return strings.Compare(reference.Key, key)
-    })
-    step.manifest[index].Digest = digest
+    step.combined.toggle(key, held.digest)
+    step.combined.toggle(key, digest)
     upserts = append(upserts, serveGraphShardUpsert{Digest: digest, Shard: shard, encoded: encoded})
   }
   ownerOf := func(id string) string {
@@ -558,7 +597,11 @@ func advanceServeGraphSnapshot(
       return nil, nil, fmt.Errorf("ttscgraph: removed node %s is still referenced by an unchanged shard", id)
     }
   }
-  snapshot, err := newServeGraphSnapshot(prior.identity, prior.origin, prior, step.manifest, upserts, []string{})
+  var manifest []serveGraphShardReference
+  if !compact {
+    manifest = prior.manifest(step)
+  }
+  snapshot, err := newServeGraphSnapshot(prior.identity, prior.origin, prior, step.combined, manifest, upserts, []string{})
   if err != nil {
     return nil, nil, err
   }
@@ -569,8 +612,11 @@ func advanceServeGraphSnapshot(
 func (s *serveGraphStore) advance(snapshot *serveGraphSnapshot, step *serveGraphStep) {
   s.sequence = snapshot.Sequence
   s.generation = snapshot.Generation
-  s.manifest = step.manifest
-  maps.Copy(s.shards, step.shards)
+  s.combined = step.combined
+  for key, committed := range step.shards {
+    s.shards[key] = committed
+    s.report(key, committed.shard)
+  }
   for id, owner := range step.owners {
     if owner == "" {
       delete(s.nodeOwners, id)
@@ -588,27 +634,53 @@ func (s *serveGraphStore) advance(snapshot *serveGraphSnapshot, step *serveGraph
 }
 
 // newServeGraphSnapshot names a validated generation and what leads to it.
+//
+// A transaction with a manifest is named as shard protocol v1 defines it, by a
+// digest over the manifest and the universe. A compact one has none, and is
+// named by the digests of its shard set and its universe, which prove the same
+// and do not grow with the project (samchon/ttsc#2694). Either name covers
+// every shard, so a receiver that derives it holds the same generation.
 func newServeGraphSnapshot(
   identity serveGraphIdentity,
   origin graph.Provenance,
   prior *serveGraphStore,
+  combined serveGraphShardSet,
   manifest []serveGraphShardReference,
   upserts []serveGraphShardUpsert,
   deletes []string,
 ) (*serveGraphSnapshot, error) {
-  generation, err := digestJSON(struct {
-    Tsconfig     string                     `json:"tsconfig"`
-    Producer     graph.Producer             `json:"producer"`
-    Capabilities []string                   `json:"capabilities"`
-    Universe     graph.Universe             `json:"universe"`
-    Manifest     []serveGraphShardReference `json:"manifest"`
-  }{
-    Tsconfig:     identity.target,
-    Producer:     origin.Producer,
-    Capabilities: origin.Capabilities,
-    Universe:     origin.Universe,
-    Manifest:     manifest,
-  })
+  compact := manifest == nil
+  var generation string
+  var err error
+  if compact {
+    generation, err = digestJSON(struct {
+      Tsconfig     string         `json:"tsconfig"`
+      Producer     graph.Producer `json:"producer"`
+      Capabilities []string       `json:"capabilities"`
+      Universe     string         `json:"universe"`
+      Shards       string         `json:"shards"`
+    }{
+      Tsconfig:     identity.target,
+      Producer:     origin.Producer,
+      Capabilities: origin.Capabilities,
+      Universe:     identity.universe,
+      Shards:       hex.EncodeToString(combined[:]),
+    })
+  } else {
+    generation, err = digestJSON(struct {
+      Tsconfig     string                     `json:"tsconfig"`
+      Producer     graph.Producer             `json:"producer"`
+      Capabilities []string                   `json:"capabilities"`
+      Universe     graph.Universe             `json:"universe"`
+      Manifest     []serveGraphShardReference `json:"manifest"`
+    }{
+      Tsconfig:     identity.target,
+      Producer:     origin.Producer,
+      Capabilities: origin.Capabilities,
+      Universe:     origin.Universe,
+      Manifest:     manifest,
+    })
+  }
   if err != nil {
     return nil, err
   }
@@ -630,7 +702,9 @@ func newServeGraphSnapshot(
     snapshot.Sequence = prior.sequence + 1
     snapshot.BaseSequence = prior.sequence
     snapshot.BaseGeneration = prior.generation
-    snapshot.universeHeld = prior.identity.universe == identity.universe
+    if compact && prior.identity.universe == identity.universe {
+      snapshot.Universe = nil
+    }
   }
   return snapshot, nil
 }
@@ -902,10 +976,12 @@ func fillServeGraphShards(shards map[string]serveGraphShard, facts graph.DumpFac
 // assignServeGraphDiagnostics gives every shard the findings of its own file,
 // and the metadata shard those without a file. diagnostics is the answer for
 // the whole Program, so a shard it does not mention has none. base are the
-// shards of the prior generation that shards replaces; one whose findings
-// differ from those it carries joins shards.
+// shards of the prior generation that shards replaces, and reported those of
+// them with findings; one whose findings differ from those it carries joins
+// shards. A shard without findings then and now is not visited.
 func assignServeGraphDiagnostics(
   base map[string]committedServeGraphShard,
+  reported map[string]bool,
   shards map[string]serveGraphShard,
   diagnostics []graph.Diagnostic,
   sourceKeys map[string]string,
@@ -943,9 +1019,14 @@ func assignServeGraphDiagnostics(
   for key, shard := range shards {
     assign(key, shard)
   }
-  for key, committed := range base {
+  for key := range owned {
     if _, replaced := shards[key]; !replaced {
-      assign(key, committed.shard)
+      assign(key, base[key].shard)
+    }
+  }
+  for key := range reported {
+    if _, replaced := shards[key]; !replaced && owned[key] == nil {
+      assign(key, base[key].shard)
     }
   }
   return nil

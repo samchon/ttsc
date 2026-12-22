@@ -43,8 +43,7 @@ func TestServeAnswersCarryTheDigestedBytes(t *testing.T) {
     }
   }
   compact := snapshot(upsert("a"))
-  compact.universeHeld = true
-  compact.compact()
+  compact.Universe, compact.Manifest = nil, nil
   answered := newServeResponse(7)
   for _, step := range []struct {
     name     string

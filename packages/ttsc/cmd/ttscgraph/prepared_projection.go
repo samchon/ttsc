@@ -16,11 +16,12 @@ type preparedDumpProjection struct {
 
 // preparedShardProjection separates graph preparation from Git acquisition.
 // The decision between a partial and a complete graph is made before either is
-// built, so one membership answer completes it.
+// built, so one membership answer completes it. publish also takes whether the
+// receiver asked for a compact transaction.
 type preparedShardProjection struct {
   built   *graph.Graph
   change  *graphChange
-  publish func(map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error)
+  publish func(ignored map[string]bool, compact bool) (*serveGraphSnapshot, *serveGraphStore, error)
 }
 
 // serveHost is what a resident server takes from outside its process: the Git

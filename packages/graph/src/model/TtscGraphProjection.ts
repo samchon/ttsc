@@ -4,8 +4,11 @@ import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode } from "../structures/ITtscGraphNode";
 import { ITtscGraphSpan } from "../structures/ITtscGraphSpan";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
+import { TtscGraphLayeredMap } from "./TtscGraphLayeredMap";
 import { ttscGraphNodeIdPath } from "./TtscGraphNodeId";
+import { TtscGraphOrder } from "./TtscGraphOrder";
 import { TtscGraphReadonly } from "./TtscGraphReadonly";
+import { TtscGraphRows } from "./TtscGraphRows";
 import type { TtscGraphShardStore } from "./TtscGraphShardStore";
 import { copyGraphSnapshot } from "./copyGraphSnapshot";
 
@@ -16,15 +19,15 @@ import { copyGraphSnapshot } from "./copyGraphSnapshot";
  * export reanchoring depends on the source node's module declaration. Grouping
  * both raw nodes and source-owned edges by that file captures these
  * dependencies, including metadata/artifact nodes sharing it. A delta names the
- * files it touches; without one, create compares every file, and changed global
- * metadata invalidates all components. Generation order is reconstructed
- * independently.
+ * files it touches, and a projected fact knows its place in the generation, so
+ * advancing by one costs those files. Without one, create compares every file,
+ * and changed global metadata invalidates all components.
  *
  * @evidence contracts/common.md#principled-implementation Frozen raw reference sequences prove unchanged component inputs; all same-file declarations and source edges participate, so lexical collisions, module folding and artifact parents cannot borrow stale derived facts.
  * @evidence contracts/common.md#clear-and-simple-design Full synthesis remains one implementation used by cold construction and invalidated components; create owns dependency partitioning and immutable component reuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The store still validates the complete generation first. No content witness, owner or raw edge is skipped to obtain reuse, and public DTOs are never frozen by borrowing.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains actual synthesis dependencies, metadata invalidation and generation ordering rather than claiming universally delta-only work.
- * @evidence contracts/performance.md#efficient-algorithms Generation ordering passes over all raw references; create also groups and compares them, which advance replaces by the delta's own files. Only changed file components synthesize outer records and detach/freeze nested facts once. Reference arrays/maps remain linear in generation size.
+ * @evidence contracts/performance.md#efficient-algorithms create groups, compares and orders all raw references; advance works on the delta's own files. Only changed file components synthesize outer records and detach/freeze nested facts once. Reference arrays/maps remain linear in generation size.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal frozen node/edge sequences and equal project/config/producer/capability/universe metadata retain the component. Cross-file edge changes invalidate their owning component; target absence remains a store validation error.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Returned state retains only current file components and generation arrays; deleted components are omitted and no previous State reference is stored.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation In-memory fact coordinates and reference identity select reuse; no native filesystem or process operation runs here.
@@ -33,7 +36,7 @@ export namespace TtscGraphProjection {
   /**
    * Current projection and the inputs qualifying each immutable component.
    *
-   * @evidence contracts/common.md#principled-implementation The metadata witness and complete raw reference sequences distinguish reusable components from invalidated ones; the raw arrays name the projected generation and the output arrays preserve global order.
+   * @evidence contracts/common.md#principled-implementation The metadata witness and complete raw reference sequences distinguish reusable components from invalidated ones; the dump names the projected generation and the output rows preserve global order.
    * @evidence contracts/common.md#clear-and-simple-design One current state groups dependency witnesses and projected output; it contains no previous-state link.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Component validity is established by create after store validation rather than assumed from a file name.
    * @evidence contracts/common.md#meaningful-documentation The headline describes the dependency witness; member comments distinguish its coordinates and ordered outputs.
@@ -46,20 +49,17 @@ export namespace TtscGraphProjection {
     /** Project, build-universe and producer authority for these components. */
     readonly metadata: Metadata;
 
-    /** The generation's raw nodes, by which advance recognizes its base. */
-    readonly rawNodes: readonly RawNode[];
-
-    /** The generation's raw edges, in the order the projected ones follow. */
-    readonly rawEdges: readonly RawEdge[];
+    /** The projected generation, by which advance recognizes its base. */
+    readonly dump: TtscGraphReadonly<ITtscGraphDump>;
 
     /** Complete same-file synthesis inputs and their projected immutable facts. */
-    readonly components: ReadonlyMap<string, Component>;
+    readonly components: TtscGraphLayeredMap<string, Component>;
 
     /** Non-module declarations followed by file containers in full-model order. */
-    readonly nodes: readonly TtscGraphReadonly<ITtscGraphNode>[];
+    readonly nodes: TtscGraphRows<TtscGraphReadonly<ITtscGraphNode>>;
 
     /** Original relation order followed by synthesized ownership relations. */
-    readonly edges: readonly TtscGraphReadonly<ITtscGraphEdge>[];
+    readonly edges: TtscGraphRows<TtscGraphReadonly<ITtscGraphEdge>>;
   }
 
   /**
@@ -82,6 +82,60 @@ export namespace TtscGraphProjection {
     dump: TtscGraphReadonly<Pick<ITtscGraphDump, "nodes" | "edges">>,
   ) {
     return copyGraphSnapshot(synthesize(dump));
+  }
+
+  /**
+   * Compare two projected nodes by their places in a generation.
+   *
+   * Declarations come first, by id. File containers follow in the order their
+   * first declarations have, and after them those of files declaring nothing.
+   *
+   * @evidence contracts/common.md#principled-implementation full emits declarations in raw order and then one container for each file as it meets that file, so the raw id that introduced a container is its place.
+   * @evidence contracts/common.md#clear-and-simple-design The place of a container is recorded where it is synthesized; a declaration's is its own id.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The comparison reproduces the full model's order instead of defining another one for edited models.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the three groups and the order within each.
+   * @evidence contracts/performance.md#efficient-algorithms Two lookups and one text comparison decide.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A comparison has no result another one could share.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The recorded place lives as long as its container, because a WeakMap holds it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation compares strings in memory.
+   */
+  export function compareNodes(left: Node, right: Node): number {
+    const first = containers.get(left);
+    const second = containers.get(right);
+    if (first === undefined && second === undefined)
+      return TtscGraphOrder.text(left.id, right.id);
+    if (first !== undefined && second !== undefined)
+      return TtscGraphOrder.text(first, second);
+    return first === undefined ? -1 : 1;
+  }
+
+  /**
+   * Compare two projected edges by their places in a generation.
+   *
+   * Raw relations come first, by the source the producer gave them, target and
+   * kind. The ownership relations follow in the order of what they contain.
+   *
+   * @evidence contracts/common.md#principled-implementation full keeps raw edges in raw order and appends one contains edge for each contained node in raw order. The dump has no edge of that kind, so the kind tells the groups apart.
+   * @evidence contracts/common.md#clear-and-simple-design Only an edge moved from a module to its file differs from its raw source, which is recorded where it is synthesized.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The comparison reproduces the full model's order instead of defining another one for edited models.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states both groups and the order within each.
+   * @evidence contracts/performance.md#efficient-algorithms Two lookups and at most three text comparisons decide.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A comparison has no result another one could share.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The recorded source lives as long as its edge, because a WeakMap holds it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation compares strings in memory.
+   */
+  export function compareEdges(left: Edge, right: Edge): number {
+    const owned = left.kind === "contains";
+    if (owned !== (right.kind === "contains")) return owned ? 1 : -1;
+    if (owned) return TtscGraphOrder.text(left.to, right.to);
+    return (
+      TtscGraphOrder.text(
+        anchors.get(left) ?? left.from,
+        anchors.get(right) ?? right.from,
+      ) ||
+      TtscGraphOrder.text(left.to, right.to) ||
+      TtscGraphOrder.text(left.kind, right.kind)
+    );
   }
 
   /**
@@ -136,14 +190,43 @@ export namespace TtscGraphProjection {
       }
       components.set(file, component(input));
     }
-    return state(
-      dump,
+
+    // A component keeps its file's facts in generation order, so one cursor for
+    // each finds the fact every raw row became.
+    const cursors = new Map<string, Cursor>();
+    for (const [file, component] of components)
+      cursors.set(file, { component, node: 0, edge: 0, owned: 0 });
+    const nodes: Node[] = [];
+    const structural: Edge[] = [];
+    for (const node of dump.nodes) {
+      if (node.kind === "module") continue;
+      const cursor = cursors.get(node.file)!;
+      nodes.push(cursor.component.nodes[cursor.node++]!);
+      const edge = cursor.component.structural[cursor.owned];
+      if (edge?.to !== node.id) continue;
+      structural.push(edge);
+      cursor.owned++;
+    }
+    const edges = dump.edges.map((edge) => {
+      const cursor = cursors.get(files.get(edge.from)!)!;
+      return cursor.component.edges[cursor.edge++]!;
+    });
+    const fileNodes = [...components.values()]
+      .flatMap(({ file }) => (file === undefined ? [] : [file]))
+      .sort(compareNodes);
+    return Object.freeze({
       metadata,
-      components,
-      dump.edges.map(
-        (edge) => components.get(files.get(edge.from)!)!.edges.get(edge)!,
+      dump,
+      components: TtscGraphLayeredMap.of(components),
+      nodes: TtscGraphRows.of(
+        Object.freeze(nodes.concat(fileNodes)),
+        compareNodes,
       ),
-    );
+      edges: TtscGraphRows.of(
+        Object.freeze(edges.concat(structural)),
+        compareEdges,
+      ),
+    });
   }
 
   /**
@@ -154,11 +237,11 @@ export namespace TtscGraphProjection {
    * it: the store has proven every row of the new generation. The result is
    * undefined when previous does not project the delta's base.
    *
-   * @evidence contracts/common.md#principled-implementation The base's row arrays prove which generation previous projects. A file's nodes come from every shard naming it and its edges from its one source shard, so the files of the touched shards' nodes are every changed synthesis input.
-   * @evidence contracts/common.md#clear-and-simple-design Selecting components, synthesizing them and ordering the generation are the stages create has; both share the last two.
+   * @evidence contracts/common.md#principled-implementation The base's identity proves which generation previous projects. A file's nodes come from every shard naming it and its edges from its one source shard, so the files of the touched shards' nodes are every changed synthesis input.
+   * @evidence contracts/common.md#clear-and-simple-design Collecting a touched file's rows, synthesizing it and replacing its facts follow each other; synthesis and order are the ones create uses.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Another base refuses instead of guessing, and a retained component is the one its unchanged rows produced.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the premise, the dependency of a component and the refusal.
-   * @evidence contracts/performance.md#efficient-algorithms Synthesis and copying cost the touched files. Ordering the generation passes over its rows once without comparing or copying a retained fact.
+   * @evidence contracts/performance.md#efficient-algorithms Every step costs the touched files; the rows of the others are neither visited nor copied here.
    * @evidence contracts/performance.md#reuse-equivalent-work Every untouched file keeps its component, and the returned difference lets the model keep the index entries of the rest.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The new state holds the current components and rows only and no link to previous.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Fact coordinates select in-memory groups; no filesystem or process operation interprets them.
@@ -168,66 +251,70 @@ export namespace TtscGraphProjection {
     previous: State,
     delta: TtscGraphShardStore.IDelta,
   ): Advance | undefined {
-    if (
-      previous.rawNodes !== delta.base.nodes ||
-      previous.rawEdges !== delta.base.edges
-    )
-      return undefined;
-    const inputs = new Map<string, { nodes: RawNode[]; edges: RawEdge[] }>();
-    const sources = new Set<string>();
-    for (const shard of [...delta.removed, ...delta.added]) {
-      if (shard.source !== undefined) sources.add(shard.source.file);
-      for (const node of shard.nodes)
-        if (!inputs.has(node.file))
-          inputs.set(node.file, { nodes: [], edges: [] });
+    if (previous.dump !== delta.base) return undefined;
+    // What each touched file loses and gains. Its edges are given only when its
+    // own source shard moved, and are then all of that shard's.
+    const touched = new Map<
+      string,
+      { lost: RawNode[]; gained: RawNode[]; edges?: RawEdge[] }
+    >();
+    const at = (file: string) => {
+      let change = touched.get(file);
+      if (change === undefined) {
+        change = { lost: [], gained: [] };
+        touched.set(file, change);
+      }
+      return change;
+    };
+    for (const shard of delta.removed) {
+      for (const node of shard.nodes) at(node.file).lost.push(node);
+      if (shard.source !== undefined) at(shard.source.file).edges = [];
     }
-    for (const node of dump.nodes) inputs.get(node.file)?.nodes.push(node);
-    const arrivals = new Map<RawEdge, RawEdge[]>();
-    for (const shard of delta.added)
-      for (const edge of shard.edges)
-        arrivals.set(edge, inputs.get(shard.source!.file)!.edges);
-    if (arrivals.size !== 0)
-      for (const edge of dump.edges) arrivals.get(edge)?.push(edge);
+    for (const shard of delta.added) {
+      for (const node of shard.nodes) at(node.file).gained.push(node);
+      if (shard.source !== undefined)
+        at(shard.source.file).edges = [...shard.edges].sort(
+          TtscGraphOrder.edges,
+        );
+    }
 
-    const components = new Map(previous.components);
+    const components = new Map<string, Component | undefined>();
     const removed: Facts = { nodes: [], edges: [] };
     const added: Facts = { nodes: [], edges: [] };
-    const projected = new Map<RawEdge, Edge>();
-    for (const [file, input] of inputs) {
-      const old = components.get(file);
-      if (old !== undefined) {
-        collect(removed, old);
-        if (!sources.has(file))
-          for (const edge of old.rawEdges) input.edges.push(edge);
-      }
-      if (input.nodes.length === 0) {
-        components.delete(file);
+    for (const [file, { lost, gained, edges }] of touched) {
+      const old = previous.components.get(file);
+      if (old !== undefined) collect(removed, old);
+      const nodes = TtscGraphRows.of(
+        old?.rawNodes ?? [],
+        TtscGraphOrder.nodes,
+      ).advance(lost, gained).all;
+      if (nodes.length === 0) {
+        components.set(file, undefined);
         continue;
       }
-      const next = component(input);
+      const next = component({ nodes, edges: edges ?? old?.rawEdges ?? [] });
       components.set(file, next);
       collect(added, next);
-      for (const [raw, edge] of next.edges) projected.set(raw, edge);
-    }
-    // Retained edges keep their relative order, so one walk pairs them.
-    const edges: Edge[] = [];
-    let position = 0;
-    for (const raw of dump.edges) {
-      const own = projected.get(raw);
-      if (own !== undefined) {
-        edges.push(own);
-        continue;
-      }
-      while (previous.rawEdges[position] !== raw) position++;
-      edges.push(previous.edges[position++]!);
     }
     return {
-      state: state(dump, metadataOf(dump), components, edges),
+      state: Object.freeze({
+        metadata: metadataOf(dump),
+        dump,
+        components: previous.components.advance(components),
+        nodes: previous.nodes.advance(removed.nodes, added.nodes),
+        edges: previous.edges.advance(removed.edges, added.edges),
+      }),
       removed,
       added,
     };
   }
 }
+
+/** The raw id that gives each synthesized file container its place. */
+const containers = new WeakMap<Node, string>();
+
+/** The raw source of each edge that was moved from a module to its file. */
+const anchors = new WeakMap<Edge, string>();
 
 /** Project, build-universe and producer authority of one generation. */
 function metadataOf(dump: TtscGraphReadonly<ITtscGraphDump>): Metadata {
@@ -251,63 +338,44 @@ function sameMetadata(left: Metadata, right: Metadata): boolean {
   );
 }
 
-/** Synthesize one file's facts and index them by the rows they come from. */
-function component(input: { nodes: RawNode[]; edges: RawEdge[] }): Component {
+/** Synthesize one file's facts and record the places only its rows know. */
+function component(input: {
+  nodes: readonly RawNode[];
+  edges: readonly RawEdge[];
+}): Component {
   const projected = TtscGraphProjection.full(input);
-  const count = input.nodes.filter((node) => node.kind !== "module").length;
+  const declared = input.nodes.filter((node) => node.kind !== "module");
+  const file = projected.nodes[declared.length];
+  if (file !== undefined) {
+    const first = declared.find(
+      (node) => !node.external && !isArtifactNodeKind(node.kind),
+    );
+    containers.set(
+      file,
+      first !== undefined
+        ? "0" + first.id
+        : "1" + input.nodes.find((node) => node.kind === "module")!.id,
+    );
+  }
+  const edges = projected.edges.slice(0, input.edges.length);
+  for (const [index, { from }] of input.edges.entries())
+    if (edges[index]!.from !== from) anchors.set(edges[index]!, from);
   return {
     rawNodes: Object.freeze(input.nodes),
     rawEdges: Object.freeze(input.edges),
-    nodes: new Map(
-      projected.nodes.slice(0, count).map((node) => [node.id, node]),
-    ),
-    file: projected.nodes[count],
-    edges: new Map(
-      input.edges.map((edge, index) => [edge, projected.edges[index]!]),
-    ),
-    structural: new Map(
-      projected.edges.slice(input.edges.length).map((edge) => [edge.to, edge]),
-    ),
+    nodes: projected.nodes.slice(0, declared.length),
+    file,
+    edges,
+    structural: projected.edges.slice(input.edges.length),
   };
-}
-
-/** Put every component's facts in generation order. edges is consumed. */
-function state(
-  dump: TtscGraphReadonly<ITtscGraphDump>,
-  metadata: Metadata,
-  components: ReadonlyMap<string, Component>,
-  edges: Edge[],
-): TtscGraphProjection.State {
-  const nodes: Node[] = [];
-  const containers = new Set<string>();
-  for (const node of dump.nodes) {
-    if (node.kind === "module") continue;
-    const owner = components.get(node.file)!;
-    nodes.push(owner.nodes.get(node.id)!);
-    const edge = owner.structural.get(node.id);
-    if (edge !== undefined) edges.push(edge);
-    if (!node.external && !isArtifactNodeKind(node.kind) && node.file !== "")
-      containers.add(node.file);
-  }
-  for (const node of dump.nodes)
-    if (node.kind === "module" && node.file !== "") containers.add(node.file);
-  for (const file of containers) nodes.push(components.get(file)!.file!);
-  return Object.freeze({
-    metadata,
-    rawNodes: dump.nodes,
-    rawEdges: dump.edges,
-    components,
-    nodes: Object.freeze(nodes),
-    edges: Object.freeze(edges),
-  });
 }
 
 /** Append every projected fact of one component. */
 function collect(facts: Facts, component: Component): void {
-  for (const node of component.nodes.values()) facts.nodes.push(node);
+  for (const node of component.nodes) facts.nodes.push(node);
   if (component.file !== undefined) facts.nodes.push(component.file);
-  for (const edge of component.edges.values()) facts.edges.push(edge);
-  for (const edge of component.structural.values()) facts.edges.push(edge);
+  for (const edge of component.edges) facts.edges.push(edge);
+  for (const edge of component.structural) facts.edges.push(edge);
 }
 
 type Node = TtscGraphReadonly<ITtscGraphNode>;
@@ -334,14 +402,24 @@ type RawEdge = TtscGraphReadonly<ITtscGraphDump.IEdge>;
 type SynthesizedNode = Omit<TtscGraphReadonly<ITtscGraphNode>, "kind"> & {
   kind: ITtscGraphNode["kind"];
 };
-/** One file's complete immutable raw dependencies and derived output. */
+/**
+ * One file's complete immutable raw dependencies and derived output, all in
+ * generation order. Edges correspond to the raw ones by position.
+ */
 interface Component {
   readonly rawNodes: readonly RawNode[];
   readonly rawEdges: readonly RawEdge[];
-  readonly nodes: ReadonlyMap<string, TtscGraphReadonly<ITtscGraphNode>>;
-  readonly file: TtscGraphReadonly<ITtscGraphNode> | undefined;
-  readonly edges: ReadonlyMap<RawEdge, TtscGraphReadonly<ITtscGraphEdge>>;
-  readonly structural: ReadonlyMap<string, TtscGraphReadonly<ITtscGraphEdge>>;
+  readonly nodes: readonly Node[];
+  readonly file: Node | undefined;
+  readonly edges: readonly Edge[];
+  readonly structural: readonly Edge[];
+}
+/** How far create has read the facts of one component. */
+interface Cursor {
+  readonly component: Component;
+  node: number;
+  edge: number;
+  owned: number;
 }
 
 /** Reference order is part of synthesis and query result identity. */

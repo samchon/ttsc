@@ -54,12 +54,16 @@ func projectFullGraphShards(session *graphSession) (*serveGraphSnapshot, *serveG
   if err != nil {
     return nil, nil, err
   }
-  return prepared.publish(nil)
+  return prepared.publish(nil, false)
 }
 
 func snapshotGraphShardState(session *graphSession) (*serveGraphSnapshot, string, bool, error) {
+  return snapshotGraphShardStateAs(session, false)
+}
+
+func snapshotGraphShardStateAs(session *graphSession, compact bool) (*serveGraphSnapshot, string, bool, error) {
   session.ignored.git, session.ignored.environment = noGit, nil
-  snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming()
+  snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming(compact)
   return snapshot, mode, changed, err
 }
 

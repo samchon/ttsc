@@ -6,6 +6,8 @@ import { TtscGraphProjection } from "../../../../packages/graph/src/model/TtscGr
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
 import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
 import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
+import { compactTransaction } from "./internal/compactTransaction";
+import type { CompleteTransaction } from "./internal/sessionTransactions";
 
 /**
  * Verifies resident deltas retain unrelated immutable facts and index buckets.
@@ -22,16 +24,19 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  * 4. Advance one model through edits, additions, deletions and metadata changes,
  *    and compare it after each step with a cold store that received only the
  *    result.
- * 5. Count the comparisons and map writes of a one-shard delta while the relations
- *    of the other 200 shards grow (samchon/ttsc#2217).
- * 6. Leave the manifest and a universe the store holds out of each delta, and count
+ * 5. Edit one project many times without a question, and compare every generation
+ *    afterwards, the newest first.
+ * 6. Count the comparisons and map writes of a one-shard delta while the relations
+ *    of the other 200 shards grow (samchon/ttsc#2217), and with them the copied
+ *    rows and the hashed text while the others become 2000 (samchon/ttsc#2694).
+ * 7. Leave the manifest and a universe the store holds out of each delta, and count
  *    how often the projection serializes that universe (samchon/ttsc#2667).
- * 7.Project a large declaration population without expanding its relations into
+ * 8. Project a large declaration population without expanding its relations into
  *    function arguments.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual applyProjection/fromResident retain unrelated node, structural edge and ordered symbol/name/citation/relation bucket identity while changed and shortened buckets update. Public apply returns detached mutable nested records, and a one-shard delta does the same work whatever the other shards relate.
+ * @evidence contracts/testing.md#behavioral-verification Actual applyProjection/fromResident retain unrelated node, structural edge and ordered symbol/name/citation/relation bucket identity while changed and shortened buckets update. Public apply returns detached mutable nested records, and a one-shard delta does the same work whatever the other shards relate and however many they are.
  * @evidence contracts/testing.md#independent-expectations Literal old/new signatures, relations and counts define changes; a cold store that sorts and synthesizes the resulting shards at once defines complete projection equivalence. Identity assertions and operation counts distinguish unnecessary work without wall-clock thresholds.
- * @evidence contracts/testing.md#distinguishing-cases Many unrelated shards, incoming cross-edge change, changed shared-name bucket, empty delta, nested freeze, caller mutation, old-snapshot retention, a file whose facts come from two shards, an emptied and refilled source, a universe-only change, one and eight unrelated relations per declaration, and a large structural/relation/name-index population with exact independent membership assertions.
+ * @evidence contracts/testing.md#distinguishing-cases Many unrelated shards, incoming cross-edge change, changed shared-name bucket, empty delta, nested freeze, caller mutation, old-snapshot retention, a file whose facts come from two shards, an emptied and refilled source, a universe-only change, generations read only after later edits, one and eight unrelated relations per declaration, 200 and 2000 unrelated shards, and a large structural/relation/name-index population with exact independent membership assertions.
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual shard validation and model projection with explicitly authored protocol inputs in-process; no worker, compiler, native host, install or build runs. Computed fixture hashes qualify inputs but do not independently prove digest encoding.
  */
 
@@ -118,9 +123,15 @@ export function test_ttscgraph_resident_projection_reuses_unchanged_shards(): vo
   assert.notEqual(third.source, second.source);
 
   advancesLikeColdConstruction();
+  defersReadingEveryGeneration();
   const sparse = deltaWork(1);
-  assert.deepEqual(deltaWork(8), sparse);
-  assert.ok(sparse.comparisons < 50, JSON.stringify(sparse));
+  assert.deepEqual(deltaWork(8).ordered, sparse.ordered);
+  assert.deepEqual(deltaWork(1, 2000), sparse);
+  assert.ok(sparse.ordered.comparisons < 50, JSON.stringify(sparse));
+  assert.ok(
+    Object.values(sparse.copied).every((count) => count > 0),
+    JSON.stringify(sparse),
+  );
   readsOnlyForeignUniverses();
 
   // This is an input population, not a performance threshold. Structural
@@ -187,15 +198,16 @@ function advancesLikeColdConstruction(): void {
     // The producer leaves out what the store holds; the cold one gets it all.
     const held = sent === roots;
     sent = roots;
-    const delta = build(
-      shards,
-      (previous?.sequence ?? 0) + 1,
-      previous,
-      changed,
-      deletes,
+    const delta = compactTransaction(
+      build(
+        shards,
+        (previous?.sequence ?? 0) + 1,
+        previous,
+        changed,
+        deletes,
+      ),
+      held,
     );
-    delta.manifest = undefined;
-    if (held) delta.universe = undefined;
     model = store.applyProjection(delta, (dump, changes) => {
       assert.deepEqual(dump.provenance.universe, { configs: [], roots });
       assert.equal(
@@ -211,17 +223,8 @@ function advancesLikeColdConstruction(): void {
       new TtscGraphShardStore().apply(build(shards, 1)),
     );
     for (const node of cold.nodes) seen.set(node.id, node);
-    for (const advanced of [model, compared!]) {
-      equivalent(advanced, cold);
-      for (const [id, { name, qualifiedName }] of seen) {
-        const handle = qualifiedName ?? name;
-        assert.deepEqual(advanced.node(id), cold.node(id));
-        assert.deepEqual(advanced.named(name), cold.named(name));
-        assert.deepEqual(advanced.symbols(handle), cold.symbols(handle));
-        assert.deepEqual(advanced.incoming(id), cold.incoming(id));
-        assert.deepEqual(advanced.outgoing(id), cold.outgoing(id));
-      }
-    }
+    for (const advanced of [model, compared!])
+      answersAlike(advanced, cold, seen);
   };
   const calls = (from: Shard, to: Shard): void => {
     from.edges.push({
@@ -324,13 +327,95 @@ function advancesLikeColdConstruction(): void {
 }
 
 /**
- * The work of replacing one shard of 201, with relations edges per declaration
- * between the others.
- *
- * Every sort's comparisons and every map write are counted at the built-ins, so
- * the count holds however the model divides its passes.
+ * Edit, delete and recreate three sources of a small project many times and ask
+ * nothing meanwhile. Every generation, the newest first, must then answer as a
+ * cold store does, though none of its rows was written out at its own edit and
+ * the later edits share what it holds.
  */
-function deltaWork(relations: number): { comparisons: number; writes: number } {
+function defersReadingEveryGeneration(): void {
+  const population = new Map<string, Shard>();
+  for (let index = 0; index < 40; index++) {
+    const name = String(index).padStart(2, "0");
+    const other = shard(`src/other${name}.ts`, `Other${name}`);
+    population.set(other.key, other);
+  }
+  const center = population.get("src/other20.ts")!.nodes[0]!.id;
+  const store = new TtscGraphShardStore();
+  const generations: { model: TtscGraphMemory; shards: Shard[] }[] = [];
+  let previous: ITtscGraphSnapshot.ITransaction | undefined;
+  const advance = (changed: Shard[], deletes: string[] = []): void => {
+    const shards = [...population.values()];
+    previous = compactTransaction(
+      transaction(shards, generations.length + 1, previous, changed, deletes),
+      previous !== undefined,
+    );
+    const model = project(store, previous, generations.at(-1)?.model);
+    generations.push({ model, shards });
+  };
+  advance([...population.values()]);
+  for (let step = 0; step < 40; step++) {
+    const key = `src/other${["00a", "20a", "39a"][step % 3]!}.ts`;
+    if (step % 4 === 3 && population.delete(key)) {
+      advance([], [key]);
+      continue;
+    }
+    // Two names alternate with one that never returns.
+    const edited = shard(key, step % 2 === 0 ? "Right" : `Edit${step}`);
+    edited.edges.push({
+      from: edited.nodes[0]!.id,
+      to: center,
+      kind: step % 5 === 0 ? "calls" : "type_ref",
+    });
+    population.set(key, edited);
+    advance([edited]);
+  }
+
+  const colds = generations.map(({ shards }) =>
+    TtscGraphMemory.from(
+      new TtscGraphShardStore().apply(transaction(shards, 1)),
+    ),
+  );
+  const seen = new Map(
+    colds.flatMap(({ nodes }) => nodes.map((node) => [node.id, node] as const)),
+  );
+  for (const [index, { model }] of [...generations.entries()].reverse())
+    answersAlike(model, colds[index]!, seen);
+}
+
+/** Two models give one answer, also about what only other generations have. */
+function answersAlike(
+  actual: TtscGraphMemory,
+  expected: TtscGraphMemory,
+  seen: ReadonlyMap<string, TtscGraphMemory["nodes"][number]>,
+): void {
+  equivalent(actual, expected);
+  for (const [id, { name, qualifiedName }] of seen) {
+    const handle = qualifiedName ?? name;
+    assert.deepEqual(actual.node(id), expected.node(id));
+    assert.deepEqual(actual.named(name), expected.named(name));
+    assert.deepEqual(actual.symbols(handle), expected.symbols(handle));
+    assert.deepEqual(actual.incoming(id), expected.incoming(id));
+    assert.deepEqual(actual.outgoing(id), expected.outgoing(id));
+  }
+}
+
+/** What one delta made the built-ins do. */
+interface Work {
+  /** Comparisons by a sort, and entries written into maps. */
+  readonly ordered: { comparisons: number; writes: number };
+
+  /** Rows appended to arrays, entries written into sets, and text hashed. */
+  readonly copied: { rows: number; members: number; hashed: number };
+}
+
+/**
+ * The work of replacing one shard among size others, with relations edges per
+ * declaration between the others.
+ *
+ * It is counted at the built-ins, so the count holds however the store and the
+ * model divide their passes. Copying a map or a set writes its entries too.
+ */
+function deltaWork(relations: number, size = 200): Work {
   const kinds = [
     "accesses",
     "calls",
@@ -341,9 +426,13 @@ function deltaWork(relations: number): { comparisons: number; writes: number } {
     "instantiates",
     "type_ref",
   ] as const;
-  const others = Array.from({ length: 200 }, (_, index) =>
-    shard("src/other" + String(index).padStart(3, "0") + ".ts", "Other"),
+  const others = Array.from({ length: size }, (_, index) =>
+    shard("src/other" + String(index).padStart(4, "0") + ".ts", "Other"),
   );
+  const universe: ITtscGraphDump.IUniverse = {
+    configs: [],
+    roots: others.map(({ key }) => ({ config: "tsconfig.json", file: key })),
+  };
   for (const [index, other] of others.entries())
     for (const kind of kinds.slice(0, relations))
       other.edges.push({
@@ -351,25 +440,40 @@ function deltaWork(relations: number): { comparisons: number; writes: number } {
         to: others[(index + 1) % others.length]!.nodes[0]!.id,
         kind,
       });
-  const target = shard("src/other100a.ts", "Target");
+  const target = shard("src/other0100a.ts", "Target");
   target.edges.push({
     from: target.nodes[0]!.id,
     to: others[0]!.nodes[0]!.id,
     kind: "calls",
   });
   const store = new TtscGraphShardStore();
-  const initial = transaction([...others, target], 1);
+  const initial = compactTransaction({
+    ...transaction([...others, target], 1),
+    universe,
+  });
   const model = project(store, initial);
   const changed = structuredClone(target);
   changed.nodes[0]!.signature = "(): number";
-  const delta = transaction([...others, changed], 2, initial, [changed]);
-  delta.manifest = undefined;
-  delta.universe = undefined;
+  const delta = compactTransaction(
+    {
+      ...transaction([...others, changed], 2, initial, [changed]),
+      universe,
+    },
+    true,
+  );
 
-  const sort = Array.prototype.sort;
-  const set = Map.prototype.set;
+  const hash = Object.getPrototypeOf(createHash("sha256")) as {
+    update: (this: unknown, data: string) => unknown;
+  };
+  const { sort, push } = Array.prototype;
+  const { set } = Map.prototype;
+  const { add } = Set.prototype;
+  const { update } = hash;
   let comparisons = 0;
   let writes = 0;
+  let rows = 0;
+  let members = 0;
+  let hashed = 0;
   Array.prototype.sort = function <T>(
     this: T[],
     compare?: (left: T, right: T) => number,
@@ -388,15 +492,33 @@ function deltaWork(relations: number): { comparisons: number; writes: number } {
     writes++;
     return set.call(this, key, value);
   };
+  Array.prototype.push = function (...values) {
+    rows += values.length;
+    return push.apply(this, values);
+  };
+  Set.prototype.add = function (value) {
+    members++;
+    return add.call(this, value);
+  };
+  hash.update = function (data) {
+    hashed += data.length;
+    return update.call(this, data);
+  };
   let next: TtscGraphMemory;
   try {
     next = project(store, delta, model);
   } finally {
     Array.prototype.sort = sort;
     Map.prototype.set = set;
+    Array.prototype.push = push;
+    Set.prototype.add = add;
+    hash.update = update;
   }
   assert.equal(next.node(target.nodes[0]!.id)!.signature, "(): number");
-  return { comparisons, writes };
+  return {
+    ordered: { comparisons, writes },
+    copied: { rows, members, hashed },
+  };
 }
 
 /**
@@ -429,7 +551,10 @@ function readsOnlyForeignUniverses(): void {
       const state =
         previous === undefined || delta === undefined
           ? TtscGraphProjection.create(seen)
-          : TtscGraphProjection.advance(seen, previous, delta)!.state;
+          : TtscGraphProjection.advance(seen, previous, {
+              ...delta,
+              base: previous.dump,
+            })!.state;
       return { seen, state };
     });
   const first = step(initial);
@@ -467,7 +592,7 @@ function transaction(
   previous?: ITtscGraphSnapshot.ITransaction,
   changed = shards,
   deletes: string[] = [],
-): ITtscGraphSnapshot.ITransaction {
+): CompleteTransaction {
   const manifest = shards
     .map((shard) => ({
       key: shard.key,

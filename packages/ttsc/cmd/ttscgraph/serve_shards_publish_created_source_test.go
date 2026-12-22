@@ -58,7 +58,7 @@ func TestServeShardsPublishCreatedSource(t *testing.T) {
   createdFile := filepath.Join(root, "src", "later.ts")
   writeGraphFile(t, createdFile, "export function later(): number { return 7; }\n")
 
-  next, mode, changed, err := snapshotGraphShardState(session)
+  next, mode, changed, err := snapshotGraphShardStateAs(session, true)
   if err != nil {
     t.Fatal(err)
   }
@@ -81,11 +81,11 @@ func TestServeShardsPublishCreatedSource(t *testing.T) {
   if keys := upsertedShardKeys(next); !slices.Equal(keys, []string{initialConsumerKey, createdKey}) || len(next.Deletes) != 0 {
     t.Fatalf("a created source sent %v and deleted %v", keys, next.Deletes)
   }
-  if session.graphStore.sourceKeys[string(consumerKeyFile)] != initialConsumerKey || next.universeHeld {
-    t.Fatal("a created source renamed its consumer's shard or kept the universe")
+  if session.graphStore.sourceKeys[string(consumerKeyFile)] != initialConsumerKey {
+    t.Fatal("a created source renamed its consumer's shard")
   }
-  if next.compact(); next.Universe == nil {
-    t.Fatal("a compact transaction hides a universe its receiver does not have")
+  if next.Universe == nil || next.Manifest != nil {
+    t.Fatal("a compact transaction hides a universe its receiver does not have, or carries a manifest")
   }
 }
 

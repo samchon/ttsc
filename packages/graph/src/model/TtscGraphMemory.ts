@@ -2,8 +2,10 @@ import { ITtscGraphDump } from "../structures/ITtscGraphDump";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphNode } from "../structures/ITtscGraphNode";
 import { TtscGraphEdgeKind } from "../structures/TtscGraphEdgeKind";
+import { TtscGraphLayeredMap } from "./TtscGraphLayeredMap";
 import { TtscGraphProjection } from "./TtscGraphProjection";
 import { type TtscGraphReadonly } from "./TtscGraphReadonly";
+import { TtscGraphRows } from "./TtscGraphRows";
 import type { TtscGraphShardStore } from "./TtscGraphShardStore";
 import { TtscGraphSourceReader } from "./TtscGraphSourceReader";
 
@@ -35,120 +37,115 @@ type SnapshotEdge = TtscGraphReadonly<ITtscGraphEdge>;
  * @evidenceExclude contracts/portability.md#os-neutral-implementation an in-memory index over parsed facts; the source reader it owns is the only file reader.
  */
 export class TtscGraphMemory {
-  private readonly nodeKeys: Map<SnapshotNode, NodeKeys>;
+  private readonly nodeRows: TtscGraphRows<SnapshotNode>;
+  private readonly edgeRows: TtscGraphRows<SnapshotEdge>;
 
-  private readonly byId: Map<string, SnapshotNode>;
-  private readonly outEdges: Map<string, readonly SnapshotEdge[]>;
-  private readonly inEdges: Map<string, readonly SnapshotEdge[]>;
-  private readonly byNameIndex: Map<string, readonly SnapshotNode[]>;
-  private readonly bySymbolIndex: Map<string, readonly SnapshotNode[]>;
-  private readonly byDocTagTarget: Map<string, readonly SnapshotNode[]>;
+  private readonly byId: TtscGraphLayeredMap<string, SnapshotNode>;
+  private readonly outEdges: Index<SnapshotEdge>;
+  private readonly inEdges: Index<SnapshotEdge>;
+  private readonly byNameIndex: Index<SnapshotNode>;
+  private readonly bySymbolIndex: Index<SnapshotNode>;
+  private readonly byDocTagTarget: Index<SnapshotNode>;
 
   /** The absolute project root the dump was built for. */
   readonly project: string;
-
-  /** Every post-fold node, including refined properties and file containers. */
-  readonly nodes: readonly SnapshotNode[];
-
-  /** Every edge, raw plus synthesized containment. */
-  readonly edges: readonly SnapshotEdge[];
 
   /** Provenance-gated source display facts cached for this exact snapshot. */
   readonly source: TtscGraphSourceReader;
 
   private constructor(
     project: string,
-    nodes: readonly SnapshotNode[],
-    edges: readonly SnapshotEdge[],
-    provenance:
-      | ITtscGraphDump.IProvenance
-      | TtscGraphReadonly<ITtscGraphDump.IProvenance>
-      | undefined,
+    nodes: TtscGraphRows<SnapshotNode>,
+    edges: TtscGraphRows<SnapshotEdge>,
+    source: TtscGraphSourceReader,
     private readonly projection?: TtscGraphProjection.State,
     previous?: TtscGraphMemory,
     advance?: ReturnType<typeof TtscGraphProjection.advance>,
   ) {
     this.project = project;
-    this.nodes = nodes;
-    this.edges = edges;
-    // Source adjudication belongs to this generation even when graph facts
-    // remain equivalent. Never transfer cached lines or cached absence.
-    this.source = new TtscGraphSourceReader(
-      project,
-      provenance === undefined
-        ? undefined
-        : {
-            capabilities: [...provenance.capabilities],
-            sources: provenance.sources.map((source) => ({ ...source })),
-          },
-    );
+    this.nodeRows = nodes;
+    this.edgeRows = edges;
+    this.source = source;
     if (previous !== undefined && advance !== undefined) {
       const { removed, added } = advance;
-      this.byId = new Map(previous.byId);
-      this.nodeKeys = new Map(previous.nodeKeys);
-      for (const node of removed.nodes) {
-        this.byId.delete(node.id);
-        this.nodeKeys.delete(node);
-      }
-      for (const node of added.nodes) {
-        this.byId.set(node.id, node);
-        this.nodeKeys.set(node, keysOf(node));
-      }
-      const touchedNodes = [...removed.nodes, ...added.nodes];
-      const touchedEdges = [...removed.edges, ...added.edges];
-      const keys = (node: SnapshotNode): NodeKeys =>
-        this.nodeKeys.get(node) ?? previous.nodeKeys.get(node)!;
-      this.byNameIndex = reindex(
-        previous.byNameIndex,
-        nodes,
-        touchedNodes,
-        (node) => node.name,
+      const identities = new Map<string, SnapshotNode | undefined>();
+      for (const node of removed.nodes) identities.set(node.id, undefined);
+      for (const node of added.nodes) identities.set(node.id, node);
+      this.byId = previous.byId.advance(identities);
+      const nodeIndex = (
+        index: Index<SnapshotNode>,
+        keys: KeysOf<SnapshotNode>,
+      ) =>
+        reindex(
+          index,
+          removed.nodes,
+          added.nodes,
+          keys,
+          TtscGraphProjection.compareNodes,
+        );
+      const edgeIndex = (
+        index: Index<SnapshotEdge>,
+        keys: KeysOf<SnapshotEdge>,
+      ) =>
+        reindex(
+          index,
+          removed.edges,
+          added.edges,
+          keys,
+          TtscGraphProjection.compareEdges,
+        );
+      this.byNameIndex = nodeIndex(previous.byNameIndex, nameOf);
+      this.bySymbolIndex = nodeIndex(previous.bySymbolIndex, symbolsOf);
+      this.byDocTagTarget = nodeIndex(previous.byDocTagTarget, docTagTargetsOf);
+      this.outEdges = edgeIndex(previous.outEdges, fromOf);
+      this.inEdges = edgeIndex(previous.inEdges, toOf);
+    } else {
+      const byId = new Map<string, SnapshotNode>();
+      for (const node of nodes.all) byId.set(node.id, node);
+      this.byId = TtscGraphLayeredMap.of(byId);
+      this.byNameIndex = index(nodes.all, nameOf, previous?.byNameIndex);
+      this.bySymbolIndex = index(nodes.all, symbolsOf, previous?.bySymbolIndex);
+      this.byDocTagTarget = index(
+        nodes.all,
+        docTagTargetsOf,
+        previous?.byDocTagTarget,
       );
-      this.bySymbolIndex = reindex(
-        previous.bySymbolIndex,
-        nodes,
-        touchedNodes,
-        (node) => keys(node).symbols,
-      );
-      this.byDocTagTarget = reindex(
-        previous.byDocTagTarget,
-        nodes,
-        touchedNodes,
-        (node) => keys(node).targets,
-      );
-      this.outEdges = reindex(
-        previous.outEdges,
-        edges,
-        touchedEdges,
-        (edge) => edge.from,
-      );
-      this.inEdges = reindex(
-        previous.inEdges,
-        edges,
-        touchedEdges,
-        (edge) => edge.to,
-      );
-      Object.freeze(this);
-      return;
+      this.outEdges = index(edges.all, fromOf, previous?.outEdges);
+      this.inEdges = index(edges.all, toOf, previous?.inEdges);
     }
-    this.byId = new Map(nodes.map((node) => [node.id, node]));
-    this.nodeKeys = new Map();
-    for (const node of nodes)
-      this.nodeKeys.set(node, previous?.nodeKeys.get(node) ?? keysOf(node));
-    this.byNameIndex = index(nodes, (node) => node.name, previous?.byNameIndex);
-    this.bySymbolIndex = index(
-      nodes,
-      (node) => this.nodeKeys.get(node)!.symbols,
-      previous?.bySymbolIndex,
-    );
-    this.byDocTagTarget = index(
-      nodes,
-      (node) => this.nodeKeys.get(node)!.targets,
-      previous?.byDocTagTarget,
-    );
-    this.outEdges = index(edges, (edge) => edge.from, previous?.outEdges);
-    this.inEdges = index(edges, (edge) => edge.to, previous?.inEdges);
     Object.freeze(this);
+  }
+
+  /**
+   * Every post-fold node, including refined properties and file containers.
+   *
+   * @evidence contracts/common.md#principled-implementation The rows are those of this generation, in the order full construction gives them.
+   * @evidence contracts/common.md#clear-and-simple-design The population is read like a field; its rows decide when it is written out.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The complete frozen population is returned, however few of its nodes an edit moved.
+   * @evidence contracts/common.md#meaningful-documentation The headline states which nodes belong to the population.
+   * @evidence contracts/performance.md#efficient-algorithms The first read after edits passes over the nodes once; a question that never asks for all of them does not pay for it.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every later read returns the same array.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array belongs to this model's rows, which the model releases.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation reads facts in memory.
+   */
+  get nodes(): readonly SnapshotNode[] {
+    return this.nodeRows.all;
+  }
+
+  /**
+   * Every edge, raw plus synthesized containment.
+   *
+   * @evidence contracts/common.md#principled-implementation The rows are those of this generation, in the order full construction gives them.
+   * @evidence contracts/common.md#clear-and-simple-design The population is read like a field; its rows decide when it is written out.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The complete frozen population is returned, however few of its edges an edit moved.
+   * @evidence contracts/common.md#meaningful-documentation The headline states which edges belong to the population.
+   * @evidence contracts/performance.md#efficient-algorithms The first read after edits passes over the edges once; a question that never asks for all of them does not pay for it.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every later read returns the same array.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array belongs to this model's rows, which the model releases.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation reads facts in memory.
+   */
+  get edges(): readonly SnapshotEdge[] {
+    return this.edgeRows.all;
   }
 
   /**
@@ -168,26 +165,33 @@ export class TtscGraphMemory {
    */
   static from(dump: ITtscGraphDump): TtscGraphMemory {
     const { nodes, edges } = TtscGraphProjection.full(dump);
-    return new TtscGraphMemory(dump.project, nodes, edges, dump.provenance);
+    return new TtscGraphMemory(
+      dump.project,
+      TtscGraphRows.of(nodes, TtscGraphProjection.compareNodes),
+      TtscGraphRows.of(edges, TtscGraphProjection.compareEdges),
+      new TtscGraphSourceReader(dump.project, dump.provenance),
+    );
   }
 
   /**
    * Project validated frozen resident facts while retaining equivalent work.
    *
-   * The shard store invokes this before committing its staged generation. Each
-   * model owns new index maps and a new source reader; unchanged facts and
-   * ordered index buckets may be shared with the previous immutable model.
+   * The shard store invokes this before committing its staged generation.
+   * Unchanged facts, ordered index buckets and the layers of the index maps may
+   * be shared with the previous immutable model. Each model owns a new source
+   * reader: adjudication belongs to a generation even when its facts remain
+   * equivalent, so cached lines and cached absence are never transferred.
    *
    * With the store's delta from the generation previous was built from, only
    * the facts of the touched files and the index buckets they belong to are
-   * built. Without one, or with a delta from another generation, every fact is
-   * compared.
+   * built (samchon/ttsc#2694). Without one, or with a delta from another
+   * generation, every fact is compared.
    *
    * @evidence contracts/common.md#principled-implementation Validated frozen fact identity and complete projection dependencies qualify component reuse; construction never mutates the preceding model.
    * @evidence contracts/common.md#clear-and-simple-design The projection owner handles synthesis components and this model owns ordered query indexes and source authority.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts This internal path requires the store's complete validation; public from still detaches caller DTOs and no graph facts or validation are omitted.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the validated-input premise, staged commit and per-generation source-reader boundary.
-   * @evidence contracts/performance.md#efficient-algorithms A delta synthesizes its own files and collects only the buckets their facts belong to, in one pass over the generation per index; the index maps are copied. Without a delta, projection and index scans compare every reference.
+   * @evidence contracts/performance.md#efficient-algorithms A delta synthesizes its own files and advances the rows and the buckets their facts belong to; the rest of the generation is neither visited nor copied. Without a delta, projection and index scans compare every reference.
    * @evidence contracts/performance.md#reuse-equivalent-work Same-file owner/module dependencies qualify immutable components; a bucket no touched fact belongs to is the previous one, and exact ordered reference equality retains the others. New source adjudication is intentionally independent.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each model retains only its current components, facts, indexes and source reader; unchanged values may also belong to retained old models, without a link retaining prior model generations.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Processes only frozen in-memory facts; source IO remains with the per-generation reader.
@@ -203,11 +207,20 @@ export class TtscGraphMemory {
         : undefined;
     const projection =
       advance?.state ?? TtscGraphProjection.create(dump, previous?.projection);
+    const source =
+      (delta !== undefined && advance !== undefined
+        ? previous?.source.advance(
+            dump.provenance.capabilities,
+            delta.removed.flatMap(sourceOf),
+            delta.added.flatMap(sourceOf),
+          )
+        : undefined) ??
+      new TtscGraphSourceReader(dump.project, dump.provenance);
     return new TtscGraphMemory(
       dump.project,
       projection.nodes,
       projection.edges,
-      dump.provenance,
+      source,
       projection,
       previous,
       advance,
@@ -243,7 +256,7 @@ export class TtscGraphMemory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation one Map lookup over in-memory edges.
    */
   outgoing(id: string): readonly SnapshotEdge[] {
-    return this.outEdges.get(id) ?? [];
+    return bucketOf(this.outEdges, id);
   }
 
   /**
@@ -259,7 +272,7 @@ export class TtscGraphMemory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation one Map lookup over in-memory edges.
    */
   incoming(id: string): readonly SnapshotEdge[] {
-    return this.inEdges.get(id) ?? [];
+    return bucketOf(this.inEdges, id);
   }
 
   /**
@@ -275,7 +288,7 @@ export class TtscGraphMemory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation one Map lookup over in-memory facts.
    */
   named(name: string): readonly SnapshotNode[] {
-    return this.byNameIndex.get(name) ?? [];
+    return bucketOf(this.byNameIndex, name);
   }
 
   /**
@@ -294,7 +307,7 @@ export class TtscGraphMemory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation one Map lookup over in-memory facts.
    */
   symbols(handle: string): readonly SnapshotNode[] {
-    return this.bySymbolIndex.get(handle) ?? [];
+    return bucketOf(this.bySymbolIndex, handle);
   }
 
   /**
@@ -342,26 +355,54 @@ export class TtscGraphMemory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation one Map lookup over in-memory facts.
    */
   citing(target: string): readonly SnapshotNode[] {
-    return this.byDocTagTarget.get(target) ?? [];
+    return bucketOf(this.byDocTagTarget, target);
   }
 }
 
-/** The symbol handles and citation addresses one node is found under. */
-interface NodeKeys {
-  readonly symbols: readonly string[];
-  readonly targets: readonly string[];
+/**
+ * The ordered facts found under each key. Full construction writes a bucket
+ * out; one that an edit moved is written out when it is asked for, because a
+ * widely used declaration has a bucket that grows with the project.
+ */
+type Index<T extends object> = TtscGraphLayeredMap<
+  string,
+  readonly T[] | TtscGraphRows<T>
+>;
+
+function bucketOf<T extends object>(index: Index<T>, key: string) {
+  const bucket = index.get(key);
+  return bucket instanceof TtscGraphRows ? bucket.all : (bucket ?? []);
 }
 
-function keysOf(node: SnapshotNode): NodeKeys {
-  return {
-    symbols:
-      node.kind === "file"
-        ? []
-        : node.qualifiedName !== undefined && node.qualifiedName !== node.name
-          ? [node.name, node.qualifiedName]
-          : [node.name],
-    targets: docTagTargetsOf(node),
-  };
+function sourceOf(shard: TtscGraphShardStore.IDelta["added"][number]) {
+  return shard.source === undefined ? [] : [shard.source];
+}
+
+/** The key or keys a fact is found under; most facts have one. */
+type KeysOf<T> = (value: T) => string | readonly string[];
+
+const fromOf: KeysOf<SnapshotEdge> = (edge) => edge.from;
+const toOf: KeysOf<SnapshotEdge> = (edge) => edge.to;
+const nameOf: KeysOf<SnapshotNode> = (node) => node.name;
+
+/** Visit each key of each value without a list for a single key. */
+function eachKey<T>(
+  values: readonly T[],
+  keys: KeysOf<T>,
+  visit: (key: string, value: T) => void,
+): void {
+  for (const value of values) {
+    const selected = keys(value);
+    if (typeof selected === "string") visit(selected, value);
+    else for (const key of selected) visit(key, value);
+  }
+}
+
+function symbolsOf(node: SnapshotNode): string[] {
+  if (node.kind === "file") return [];
+  return node.qualifiedName !== undefined && node.qualifiedName !== node.name
+    ? [node.name, node.qualifiedName]
+    : [node.name];
 }
 
 /**
@@ -457,41 +498,39 @@ export function leadingToken(text: string | undefined): string | undefined {
 }
 
 /**
- * Copy an index, replacing only the buckets the touched values belong to.
+ * Advance an index by the facts its generation lost and gained.
  *
- * Touched values are those the previous generation lost and those the new one
- * gained. Every other bucket holds the same values in the same order, so it is
- * the previous one. A replaced bucket takes its order from values.
+ * Only the buckets those facts belong to are touched, and an empty one leaves.
+ * Every other bucket holds the same values in the same order, so it is the
+ * previous one.
  */
-function reindex<T>(
-  previous: ReadonlyMap<string, readonly T[]>,
-  values: readonly T[],
-  touched: readonly T[],
-  keys: (value: T) => string | readonly string[],
-): Map<string, readonly T[]> {
-  const result = new Map(previous);
-  const buckets = new Map<string, T[]>();
-  for (const value of touched) {
-    const selected = keys(value);
-    if (typeof selected === "string") buckets.set(selected, []);
-    else for (const key of selected) buckets.set(key, []);
+function reindex<T extends object>(
+  previous: Index<T>,
+  removed: readonly T[],
+  added: readonly T[],
+  keys: KeysOf<T>,
+  compare: (left: T, right: T) => number,
+): Index<T> {
+  const moves = new Map<string, { removed: T[]; added: T[] }>();
+  const at = (key: string) => {
+    let move = moves.get(key);
+    if (move === undefined) {
+      move = { removed: [], added: [] };
+      moves.set(key, move);
+    }
+    return move;
+  };
+  eachKey(removed, keys, (key, value) => at(key).removed.push(value));
+  eachKey(added, keys, (key, value) => at(key).added.push(value));
+  const buckets = new Map<string, TtscGraphRows<T> | undefined>();
+  for (const [key, move] of moves) {
+    const old = previous.get(key) ?? [];
+    const rows = (
+      old instanceof TtscGraphRows ? old : TtscGraphRows.of(old, compare)
+    ).advance(move.removed, move.added);
+    buckets.set(key, rows.size === 0 ? undefined : rows);
   }
-  if (buckets.size === 0) return result;
-  for (const value of values) {
-    const selected = keys(value);
-    if (typeof selected === "string") buckets.get(selected)?.push(value);
-    else for (const key of selected) buckets.get(key)?.push(value);
-  }
-  for (const [key, bucket] of buckets) {
-    const old = previous.get(key);
-    if (bucket.length === 0) result.delete(key);
-    else if (
-      old?.length !== bucket.length ||
-      bucket.some((value, position) => value !== old[position])
-    )
-      result.set(key, Object.freeze(bucket));
-  }
-  return result;
+  return previous.advance(buckets);
 }
 
 /**
@@ -503,40 +542,37 @@ function reindex<T>(
  * frozen buckets. Cost is linear in memberships plus changed bucket sizes;
  * current counts/maps are temporary and no historical index is retained.
  */
-function index<T>(
+function index<T extends object>(
   values: readonly T[],
-  keys: (value: T) => string | readonly string[],
-  previous?: ReadonlyMap<string, readonly T[]>,
-): Map<string, readonly T[]> {
+  keys: KeysOf<T>,
+  previous?: Index<T>,
+): Index<T> {
+  const former = (key: string): readonly T[] | undefined => {
+    const bucket = previous?.get(key);
+    return bucket instanceof TtscGraphRows ? bucket.all : bucket;
+  };
   const result = new Map<string, readonly T[]>();
   const counts = new Map<string, number>();
-  const append = (key: string, value: T): void => {
+  eachKey(values, keys, (key, value) => {
     const count = counts.get(key) ?? 0;
     let bucket = result.get(key);
     if (bucket === undefined) {
-      bucket = previous?.get(key) ?? [];
+      bucket = former(key) ?? [];
       result.set(key, bucket);
     }
-    if (bucket === previous?.get(key)) {
+    if (bucket === former(key)) {
       if (bucket[count] !== value) {
         bucket = [...bucket.slice(0, count), value];
         result.set(key, bucket);
       }
     } else (bucket as T[]).push(value);
     counts.set(key, count + 1);
-  };
-  for (const value of values) {
-    const selected = keys(value);
-    if (typeof selected === "string") append(selected, value);
-    else {
-      for (const key of selected) append(key, value);
-    }
-  }
+  });
   for (const [key, bucket] of result) {
     const count = counts.get(key)!;
-    if (bucket === previous?.get(key) && bucket.length !== count)
+    if (bucket === former(key) && bucket.length !== count)
       result.set(key, Object.freeze(bucket.slice(0, count)));
-    else if (bucket !== previous?.get(key)) Object.freeze(bucket);
+    else if (bucket !== former(key)) Object.freeze(bucket);
   }
-  return result;
+  return TtscGraphLayeredMap.of(result);
 }

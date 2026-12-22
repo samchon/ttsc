@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import { ITtscGraphDump } from "../structures/ITtscGraphDump";
 import { ITtscGraphSnapshot } from "../structures/ITtscGraphSnapshot";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
+import { TtscGraphOrder } from "./TtscGraphOrder";
 import { TtscGraphReadonly } from "./TtscGraphReadonly";
+import { TtscGraphRows } from "./TtscGraphRows";
 import { copyGraphRecords } from "./copyGraphRecords";
 import { copyGraphSnapshot } from "./copyGraphSnapshot";
 import { DUMP_SCHEMA_VERSION } from "./loadGraph";
@@ -30,11 +32,32 @@ export class TtscGraphShardStore {
 
   private sequence: number | undefined;
   private generation: string | undefined;
-  private shards = new Map<string, { reference: Reference; shard: Shard }>();
+  private readonly shards = new Map<string, Held>();
 
-  /** The references of the committed shards, sorted by key. */
-  private manifest: readonly Reference[] = [];
+  /** The identity of the shard set, which toggle advances. */
+  private combined: Buffer = Buffer.alloc(32);
+
+  /** The digest of the committed universe, once a compact name needed it. */
+  private universe: string | undefined;
   private dump: TtscGraphReadonly<ITtscGraphDump> | undefined;
+  private rows: Rows = {
+    sources: rowsOf((left, right) =>
+      TtscGraphOrder.text(left.file, right.file),
+    ),
+    diagnostics: rowsOf(
+      (left, right) =>
+        TtscGraphOrder.text(left.file, right.file) ||
+        left.line - right.line ||
+        left.column - right.column ||
+        left.code - right.code,
+    ),
+    nodes: rowsOf(TtscGraphOrder.nodes),
+    edges: rowsOf(TtscGraphOrder.edges),
+  };
+
+  /** The committed sources, and the digest of each committed config. */
+  private readonly sources = new Set<string>();
+  private readonly configs = new Map<string, string>();
 
   /** The shard owning each node id of the committed generation. */
   private readonly owners = new Map<string, string>();
@@ -76,17 +99,22 @@ export class TtscGraphShardStore {
    * were validated when they arrived, and the retained owner and reference
    * indexes answer whether a touched fact contradicts them.
    *
-   * The generation identity covers the manifest and the universe, so a producer
-   * may leave out both: the store hashes its own manifest and, on a delta, the
-   * universe it holds. A sent manifest only names the shard that disagrees.
+   * The generation identity covers every shard and the universe. A transaction
+   * without a manifest names it by the identity of the shard set and the digest
+   * of the universe, both of which the store derives from what it holds, so an
+   * edit costs its own shards (samchon/ttsc#2694). One with a manifest names it
+   * by a digest over the manifest and the universe, as shard protocol v1 did.
    *
-   * @evidence contracts/common.md#principled-implementation Transaction, manifest and ownership validation precedes projection and the synchronous commit; callback failure cannot publish a partial generation. A retained shard is frozen, so a new contradiction needs a touched node or edge, which the indexes reveal.
+   * The dump's rows are written out when they are first read, because a model
+   * that advances by the delta reads none of them.
+   *
+   * @evidence contracts/common.md#principled-implementation Transaction, identity, input and ownership validation precedes projection and the synchronous commit; callback failure cannot publish a partial generation. Every index changes in place only after the callback returned. A retained shard is frozen, so a new contradiction needs a touched input, node or edge, which the indexes reveal.
    * @evidence contracts/common.md#clear-and-simple-design Public mutable apply and resident immutable projection share the same staged validator and commit boundary, and an initial generation is the same transaction over an empty base.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Immutable borrowing does not remove any digest, universe, owner or edge check; apply still returns a detached mutable DTO.
    * @evidence contracts/common.md#meaningful-documentation Native prose states input ownership, callback-failure atomicity and why retained facts need no second validation.
-   * @evidence contracts/performance.md#efficient-algorithms Changed shards are cloned, hashed, validated and sorted once. The rest of a transaction is one pass over the shard manifest and one comparison-free copy of each row array a touched shard contributes to.
+   * @evidence contracts/performance.md#efficient-algorithms Changed shards are cloned, hashed and validated once, and nothing visits the others. A sent manifest and a sent universe each cost one pass over themselves, and reading a row array writes it out once.
    * @evidence contracts/performance.md#reuse-equivalent-work Retained frozen payloads keep their validation, sorted position and identity, qualifying downstream reuse independently of caller-owned transactions.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Commit retains only the current shards, their dump and its two indexes; rejected staging and callback values remain local, with prior state intact.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Commit retains only the current shards, their dump and the indexes over them; rejected staging and callback values remain local, with prior state intact.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Hashes and validates in-memory records without filesystem or process operations.
    */
   applyProjection<T>(
@@ -97,91 +125,115 @@ export class TtscGraphShardStore {
     ) => T,
   ): T {
     this.assertCoordinates(transaction);
-    const next = new Map(this.shards);
-    const touched = new Set<string>();
+    // What each touched key holds in the new generation: nothing once deleted.
+    const staged = new Map<string, Held | undefined>();
+    const combined = Buffer.from(this.combined);
+    let size = this.shards.size;
     const removed: Shard[] = [];
     const added: Shard[] = [];
-    const dropped: Reference[] = [];
-    const gained: Reference[] = [];
     for (const key of transaction.deletes) {
       assertShardKey(key);
-      if (touched.has(key)) {
+      if (staged.has(key)) {
         throw new Error(`@ttsc/graph: native transaction repeats shard ${key}`);
       }
-      touched.add(key);
-      const previous = next.get(key);
+      const previous = this.shards.get(key);
       if (previous === undefined) {
         throw new Error(
           `@ttsc/graph: native transaction deletes unknown shard ${key}`,
         );
       }
-      next.delete(key);
+      staged.set(key, undefined);
+      size--;
       removed.push(previous.shard);
-      dropped.push(previous.reference);
+      toggle(combined, key, previous.digest);
     }
     for (const upsert of transaction.upserts) {
       assertShardKey(upsert.shard.key);
-      if (touched.has(upsert.shard.key)) {
+      if (staged.has(upsert.shard.key)) {
         throw new Error(
           `@ttsc/graph: native transaction touches shard ${upsert.shard.key} more than once`,
         );
       }
-      touched.add(upsert.shard.key);
       const digest = TtscGraphShardStore.shardDigest(upsert.shard);
       if (digest !== upsert.digest) {
         throw new Error(
           `@ttsc/graph: native shard ${upsert.shard.key} digest ${upsert.digest} does not match ${digest}`,
         );
       }
-      const previous = next.get(upsert.shard.key);
-      if (previous !== undefined) {
+      const previous = this.shards.get(upsert.shard.key);
+      if (previous === undefined) size++;
+      else {
         removed.push(previous.shard);
-        dropped.push(previous.reference);
+        toggle(combined, upsert.shard.key, previous.digest);
       }
       const shard = copyGraphSnapshot(upsert.shard);
-      // The generation digest reads these fields in the producer's order.
-      const reference = Object.freeze({ key: shard.key, digest });
       added.push(shard);
-      gained.push(reference);
-      next.set(shard.key, { reference, shard });
+      staged.set(shard.key, { digest, shard });
+      toggle(combined, shard.key, digest);
     }
 
-    const manifest = merge(this.manifest, dropped, gained, (left, right) =>
-      compareText(left.key, right.key),
-    );
     if (transaction.manifest !== undefined)
-      assertManifest(transaction.manifest, next);
-    const universe = transaction.universe ?? this.dump?.provenance.universe;
+      assertManifest(transaction.manifest, size, (key) =>
+        staged.has(key) ? staged.get(key) : this.shards.get(key),
+      );
+    const held = this.dump?.provenance.universe;
+    const universe = transaction.universe ?? held;
     if (universe === undefined) {
       throw new Error(
         "@ttsc/graph: initial native transaction carries no build universe",
       );
     }
-    const generation = digest({
+    let named = universe === held ? this.universe : undefined;
+    const authority = {
       tsconfig: transaction.tsconfig,
       producer: transaction.producer,
       capabilities: transaction.capabilities,
-      universe,
-      manifest: transaction.manifest ?? manifest,
-    });
+    };
+    const generation = digest(
+      transaction.manifest !== undefined
+        ? { ...authority, universe, manifest: transaction.manifest }
+        : {
+            ...authority,
+            universe: (named ??= digest(universe)),
+            shards: combined.toString("hex"),
+          },
+    );
     if (generation !== transaction.generation) {
       throw new Error(
         `@ttsc/graph: native generation ${transaction.generation} does not match ${generation}`,
       );
     }
 
-    assertInputs(universe, next);
+    const inputs = this.stageInputs(removed, added, universe, held);
     const ownership = this.stageOwnership(removed, added);
-    const dump = assemble(transaction, universe, this.dump, removed, added);
+    const rows = advanceRows(this.rows, removed, added);
+    const dump = assemble(
+      transaction,
+      universe === held ? universe : copyGraphSnapshot(universe),
+      rows,
+    );
     const projected = project(
       dump,
       this.dump === undefined ? undefined : { base: this.dump, removed, added },
     );
     this.sequence = transaction.sequence;
     this.generation = transaction.generation;
-    this.shards = next;
-    this.manifest = manifest;
+    this.combined = combined;
+    this.universe = named;
+    this.rows = rows;
     this.dump = dump;
+    for (const [key, shard] of staged) {
+      if (shard === undefined) this.shards.delete(key);
+      else this.shards.set(key, shard);
+    }
+    for (const [file, exists] of inputs.sources) {
+      if (exists) this.sources.add(file);
+      else this.sources.delete(file);
+    }
+    for (const [file, content] of inputs.configs) {
+      if (content === undefined) this.configs.delete(file);
+      else this.configs.set(file, content);
+    }
     for (const [id, owner] of ownership.owners) {
       if (owner === undefined) this.owners.delete(id);
       else this.owners.set(id, owner);
@@ -265,6 +317,75 @@ export class TtscGraphShardStore {
         "@ttsc/graph: native transaction changed its resident project coordinates",
       );
     }
+  }
+
+  /**
+   * Require one shard per source and config, and the universe's exact configs.
+   *
+   * Nothing is committed here. The result tells for each touched source whether
+   * the generation has it, and for each touched config its digest or, once it
+   * is gone, undefined. The committed configs agree with the held universe, so
+   * they are compared again only when one of the two moved.
+   */
+  private stageInputs(
+    removed: readonly Shard[],
+    added: readonly Shard[],
+    universe: Universe,
+    held: Universe | undefined,
+  ): {
+    sources: ReadonlyMap<string, boolean>;
+    configs: ReadonlyMap<string, string | undefined>;
+  } {
+    const sources = new Map<string, boolean>();
+    const configs = new Map<string, string | undefined>();
+    for (const { source, config } of removed) {
+      if (source !== undefined) sources.set(source.file, false);
+      if (config !== undefined) configs.set(config.file, undefined);
+    }
+    for (const { source, config } of added) {
+      if (config !== undefined) {
+        const present = configs.has(config.file)
+          ? configs.get(config.file)
+          : this.configs.get(config.file);
+        if (present !== undefined) {
+          throw new Error(
+            `@ttsc/graph: native config ${config.file} has more than one shard`,
+          );
+        }
+        configs.set(config.file, config.digest);
+      }
+      if (source !== undefined) {
+        if (sources.get(source.file) ?? this.sources.has(source.file)) {
+          throw new Error(
+            `@ttsc/graph: native source ${source.file} has more than one shard`,
+          );
+        }
+        sources.set(source.file, true);
+      }
+    }
+    if (universe === held && configs.size === 0) return { sources, configs };
+
+    const unmatched = new Map<string, string | undefined>(this.configs);
+    for (const [file, content] of configs) {
+      if (content === undefined) unmatched.delete(file);
+      else unmatched.set(file, content);
+    }
+    for (const config of universe.configs) {
+      if (
+        unmatched.get(config.file) !== config.digest ||
+        !unmatched.delete(config.file)
+      ) {
+        throw new Error(
+          `@ttsc/graph: native config shard disagrees with universe input ${config.file}`,
+        );
+      }
+    }
+    if (unmatched.size !== 0) {
+      throw new Error(
+        "@ttsc/graph: native config shards do not cover the build universe",
+      );
+    }
+    return { sources, configs };
   }
 
   /**
@@ -357,28 +478,66 @@ export namespace TtscGraphShardStore {
 }
 
 type Shard = TtscGraphReadonly<ITtscGraphSnapshot.IShard>;
-type Reference = TtscGraphReadonly<ITtscGraphSnapshot.IShardReference>;
 type Universe = TtscGraphReadonly<ITtscGraphDump.IUniverse>;
 
-/** Require a sent manifest to name exactly the shards of the generation. */
+/** A frozen shard and the digest its content was proven by. */
+interface Held {
+  readonly digest: string;
+  readonly shard: Shard;
+}
+
+/** Every row of one generation, in the order its dump promises. */
+interface Rows {
+  readonly sources: TtscGraphRows<
+    TtscGraphReadonly<ITtscGraphDump.ISourceDigest>
+  >;
+  readonly diagnostics: TtscGraphRows<
+    TtscGraphReadonly<ITtscGraphDump.IDiagnostic>
+  >;
+  readonly nodes: TtscGraphRows<TtscGraphReadonly<ITtscGraphDump.INode>>;
+  readonly edges: TtscGraphRows<TtscGraphReadonly<ITtscGraphDump.IEdge>>;
+}
+
+function rowsOf<T extends object>(
+  compare: (left: T, right: T) => number,
+): TtscGraphRows<T> {
+  return TtscGraphRows.of<T>(Object.freeze([]), compare);
+}
+
+/**
+ * Add a shard to the identity of a set of shards, or take one of it out.
+ *
+ * The identity is the exclusive or of one hash for each key and digest, as the
+ * producer combines them. A key is in a set once, so no two terms cancel out.
+ */
+function toggle(set: Buffer, key: string, digest: string): void {
+  const term = createHash("sha256").update(`${key}\0${digest}`).digest();
+  for (const [index, byte] of term.entries())
+    set[index] = set[index]! ^ byte;
+}
+
+/** Require a sent manifest to name exactly the size shards of the generation. */
 function assertManifest(
-  manifest: readonly Reference[],
-  generation: ReadonlyMap<string, { reference: Reference }>,
+  manifest: TtscGraphReadonly<ITtscGraphSnapshot.IShardReference[]>,
+  size: number,
+  shardOf: (key: string) => Held | undefined,
 ): void {
   for (let index = 1; index < manifest.length; index++) {
-    if (compareText(manifest[index - 1]!.key, manifest[index]!.key) >= 0) {
+    if (
+      TtscGraphOrder.text(manifest[index - 1]!.key, manifest[index]!.key) >= 0
+    ) {
       throw new Error(
         "@ttsc/graph: native shard manifest must be strictly key-sorted",
       );
     }
   }
-  if (manifest.length !== generation.size) {
+  if (manifest.length !== size) {
     throw new Error(
       "@ttsc/graph: native shard manifest does not describe the reconstructed generation",
     );
   }
   for (const { key, digest } of manifest) {
-    if (generation.get(key)?.reference.digest !== digest) {
+    if (shardOf(key)?.digest !== digest) {
       throw new Error(`@ttsc/graph: native shard manifest disagrees at ${key}`);
     }
   }
@@ -390,59 +549,32 @@ function absentTarget(id: string): Error {
   );
 }
 
-/** Require one shard per source and config, and the universe's exact configs. */
-function assertInputs(
-  universe: Universe,
-  generation: ReadonlyMap<string, { shard: Shard }>,
-): void {
-  const sourceFiles = new Set<string>();
-  const configInputs = new Map<string, string>();
-  for (const { shard } of generation.values()) {
-    if (shard.config !== undefined) {
-      if (configInputs.has(shard.config.file)) {
-        throw new Error(
-          `@ttsc/graph: native config ${shard.config.file} has more than one shard`,
-        );
-      }
-      configInputs.set(shard.config.file, shard.config.digest);
-    }
-    if (shard.source !== undefined) {
-      if (sourceFiles.has(shard.source.file)) {
-        throw new Error(
-          `@ttsc/graph: native source ${shard.source.file} has more than one shard`,
-        );
-      }
-      sourceFiles.add(shard.source.file);
-    }
-  }
-  const unmatchedConfigs = new Map(configInputs);
-  for (const config of universe.configs) {
-    if (
-      unmatchedConfigs.get(config.file) !== config.digest ||
-      !unmatchedConfigs.delete(config.file)
-    ) {
-      throw new Error(
-        `@ttsc/graph: native config shard disagrees with universe input ${config.file}`,
-      );
-    }
-  }
-  if (unmatchedConfigs.size !== 0) {
-    throw new Error(
-      "@ttsc/graph: native config shards do not cover the build universe",
-    );
-  }
+/** Replace the rows of the touched shards. */
+function advanceRows(
+  rows: Rows,
+  removed: readonly Shard[],
+  added: readonly Shard[],
+): Rows {
+  const advance = <T extends object>(
+    base: TtscGraphRows<T>,
+    of: (shard: Shard) => readonly T[],
+  ) => base.advance(removed.flatMap(of), added.flatMap(of));
+  return {
+    sources: advance(rows.sources, (shard) =>
+      shard.source === undefined ? [] : [shard.source],
+    ),
+    diagnostics: advance(rows.diagnostics, (shard) => shard.diagnostics),
+    nodes: advance(rows.nodes, (shard) => shard.nodes),
+    edges: advance(rows.edges, (shard) => shard.edges),
+  };
 }
 
-/** The base generation's dump with the touched shards' rows replaced. */
+/** The dump of one generation, whose rows are written out when they are read. */
 function assemble(
   transaction: ITtscGraphSnapshot.ITransaction,
   universe: Universe,
-  base: TtscGraphReadonly<ITtscGraphDump> | undefined,
-  removed: readonly Shard[],
-  added: readonly Shard[],
+  { sources, diagnostics, nodes, edges }: Rows,
 ): TtscGraphReadonly<ITtscGraphDump> {
-  const sourceOf = (shard: Shard) =>
-    shard.source === undefined ? [] : [shard.source];
   return Object.freeze({
     project: transaction.project,
     tsconfig: transaction.tsconfig,
@@ -452,82 +584,21 @@ function assemble(
         capabilities: transaction.capabilities,
         producer: transaction.producer,
       }),
-      universe:
-        universe === base?.provenance.universe
-          ? universe
-          : copyGraphSnapshot(universe),
-      sources: merge(
-        base?.provenance.sources ?? [],
-        removed.flatMap(sourceOf),
-        added.flatMap(sourceOf),
-        (left, right) => compareText(left.file, right.file),
-      ),
+      universe,
+      get sources() {
+        return sources.all;
+      },
     }),
-    diagnostics: merge(
-      base?.diagnostics ?? [],
-      removed.flatMap((shard) => shard.diagnostics),
-      added.flatMap((shard) => shard.diagnostics),
-      (left, right) =>
-        compareText(left.file, right.file) ||
-        left.line - right.line ||
-        left.column - right.column ||
-        left.code - right.code,
-    ),
-    nodes: merge(
-      base?.nodes ?? [],
-      removed.flatMap((shard) => shard.nodes),
-      added.flatMap((shard) => shard.nodes),
-      (left, right) => compareText(left.id, right.id),
-    ),
-    edges: merge(
-      base?.edges ?? [],
-      removed.flatMap((shard) => shard.edges),
-      added.flatMap((shard) => shard.edges),
-      (left, right) =>
-        compareText(left.from, right.from) ||
-        compareText(left.to, right.to) ||
-        compareText(left.kind, right.kind),
-    ),
+    get diagnostics() {
+      return diagnostics.all;
+    },
+    get nodes() {
+      return nodes.all;
+    },
+    get edges() {
+      return edges.all;
+    },
   });
-}
-
-/**
- * The sorted rows of previous without the removed ones, and with the added ones
- * at their sorted places.
- *
- * Only the added rows are compared, by their own sort and one binary search
- * each. Rows that keep their place are copied without a comparison.
- */
-function merge<T extends object>(
-  previous: readonly T[],
-  removed: readonly T[],
-  added: T[],
-  compare: (left: T, right: T) => number,
-): readonly T[] {
-  if (removed.length === 0 && added.length === 0 && Object.isFrozen(previous))
-    return previous;
-  const dropped = new Set(removed);
-  const output: T[] = [];
-  let index = 0;
-  const copyUntil = (end: number): void => {
-    for (; index < end; index++) {
-      const row = previous[index]!;
-      if (!dropped.has(row)) output.push(row);
-    }
-  };
-  for (const row of added.sort(compare)) {
-    let low = index;
-    let high = previous.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (compare(previous[middle]!, row) <= 0) low = middle + 1;
-      else high = middle;
-    }
-    copyUntil(low);
-    output.push(row);
-  }
-  copyUntil(previous.length);
-  return Object.freeze(output);
 }
 
 function assertShardContents(key: string, shard: Shard): void {
@@ -600,25 +671,6 @@ function assertShardKey(key: string): void {
   if (key === "" || key.includes("\0")) {
     throw new Error(`@ttsc/graph: native shard key is invalid: ${key}`);
   }
-}
-
-function compareText(left: string, right: string): number {
-  if (left === right) return 0;
-  const min = left.length < right.length ? left.length : right.length;
-  for (let i = 0; i < min; i++) {
-    const a = left.charCodeAt(i);
-    const b = right.charCodeAt(i);
-    if (a !== b) {
-      // UTF-8 byte order matches UTF-16 code unit order below the surrogate
-      // range, and neither code unit can complete a preceding high surrogate.
-      if (a < 0xd800 && b < 0xd800) return a < b ? -1 : 1;
-      return Buffer.compare(
-        Buffer.from(left, "utf8"),
-        Buffer.from(right, "utf8"),
-      );
-    }
-  }
-  return left.length < right.length ? -1 : 1;
 }
 
 function goJSON(value: unknown): string {

@@ -129,8 +129,9 @@ type serveRequest struct {
 
   // Compact asks for a shard transaction without what its receiver derives from
   // the generation it holds: the manifest, and a universe equal to the base's.
-  // Both grow with the project and neither with the edit. A client that does
-  // not name the field receives them.
+  // Both grow with the project and neither with the edit, so such a transaction
+  // names its generation by newServeGraphSnapshot's compact form instead of a
+  // digest over them. A client that does not name the field receives them.
   Compact bool `json:"compact,omitempty"`
 
   // Artifacts is the path to the set a plugin published for this request, which
@@ -429,6 +430,12 @@ type graphChange struct {
 // Projection is deliberately outside this method so the legacy full-dump and
 // incremental shard protocols share exactly one invalidation decision without
 // forcing either representation onto the other.
+//
+// Every request asks the metadata of every config, auxiliary input and source,
+// and lists the included folders. This grows with the project and stays: an
+// answer must be of the disk as it is now, and nothing else tells that. A watch
+// may drop or delay an event without a sign, and a folder's own stamp does not
+// move with the files below it. Content is read only where metadata moved.
 func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   if !s.initialized {
     // The captured compiler state is initialized even when its first dump is
@@ -1499,10 +1506,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     var exportDuration time.Duration
     var err error
     if request.GraphSnapshotVersion == graphSnapshotProtocolVersion {
-      snapshot, mode, changed, semanticDuration, exportDuration, err = session.snapshotShardsWithTiming()
-      if snapshot != nil && request.Compact {
-        snapshot.compact()
-      }
+      snapshot, mode, changed, semanticDuration, exportDuration, err = session.snapshotShardsWithTiming(request.Compact)
     } else {
       dump, mode, changed, err = session.Snapshot()
     }

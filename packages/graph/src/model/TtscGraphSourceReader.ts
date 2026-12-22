@@ -3,8 +3,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { type ITtscGraphDump } from "../structures/ITtscGraphDump";
+import { TtscGraphLayeredMap } from "./TtscGraphLayeredMap";
+import type { TtscGraphReadonly } from "./TtscGraphReadonly";
 
 type ReadFile = (file: string) => Buffer;
+type Provenance = TtscGraphReadonly<
+  Pick<ITtscGraphDump.IProvenance, "capabilities" | "sources">
+>;
+type Digests = TtscGraphLayeredMap<string, Witness>;
+
+/** What the producer hashed of one source. */
+interface Witness {
+  readonly checker: string;
+  readonly disk: string;
+}
 
 /**
  * Immutable, provenance-gated source lines owned by one graph snapshot.
@@ -31,30 +43,62 @@ type ReadFile = (file: string) => Buffer;
  */
 export class TtscGraphSourceReader {
   private readonly project: string;
-  private readonly digests: ReadonlyMap<
-    string,
-    { checker: string; disk: string }
-  >;
+
+  /** The witness of each source, or undefined when the producer has none. */
+  private readonly digests: Digests | undefined;
   private readonly read: ReadFile;
   private readonly cache = new Map<string, readonly string[] | undefined>();
 
   constructor(
     project: string,
-    provenance:
-      | Pick<ITtscGraphDump.IProvenance, "capabilities" | "sources">
-      | undefined,
+    provenance: Provenance | undefined,
     read: ReadFile = (file) => fs.readFileSync(file),
+    digests?: Digests,
   ) {
     this.project = project;
     this.read = read;
-    this.digests = new Map(
-      provenance?.capabilities.includes("sourceDigests") === true &&
-        provenance.capabilities.includes("diskDigests") === true
-        ? provenance.sources.map((source) => [
-            normalize(source.file),
-            { checker: source.checkerDigest, disk: source.diskDigest },
-          ])
-        : [],
+    if (digests !== undefined) this.digests = digests;
+    else if (provenance !== undefined && witnessed(provenance.capabilities)) {
+      const witnesses = new Map<string, Witness>();
+      for (const source of provenance.sources)
+        witnesses.set(normalize(source.file), witnessOf(source));
+      this.digests = TtscGraphLayeredMap.of(witnesses);
+    }
+  }
+
+  /**
+   * The reader of the next generation, which read nothing yet.
+   *
+   * It is undefined when the two generations do not both witness their sources
+   * or both lack witnesses, because the unchanged sources then need another
+   * reading of the whole provenance.
+   *
+   * @evidence contracts/common.md#principled-implementation The sources a delta lost and gained turn one generation's witnesses into the next one's; lines and absences adjudicated for this generation stay with it.
+   * @evidence contracts/common.md#clear-and-simple-design The caller names what moved, and the reader alone knows how it holds the rest.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A change of what the producer witnesses refuses instead of keeping witnesses it no longer vouches for.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states that nothing read is transferred and when there is no answer.
+   * @evidence contracts/performance.md#efficient-algorithms The cost is that of the moved sources.
+   * @evidence contracts/performance.md#reuse-equivalent-work The witnesses of unchanged sources are shared, because a digest pair does not depend on the generation.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The new reader holds no link to this one, so releasing this generation releases its lines.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation derives witnesses in memory; lines reads the files.
+   */
+  advance(
+    capabilities: Provenance["capabilities"],
+    removed: Provenance["sources"],
+    added: Provenance["sources"],
+  ): TtscGraphSourceReader | undefined {
+    if (witnessed(capabilities) !== (this.digests !== undefined))
+      return undefined;
+    const changes = new Map<string, Witness | undefined>();
+    for (const source of removed)
+      changes.set(normalize(source.file), undefined);
+    for (const source of added)
+      changes.set(normalize(source.file), witnessOf(source));
+    return new TtscGraphSourceReader(
+      this.project,
+      undefined,
+      this.read,
+      this.digests?.advance(changes),
     );
   }
 
@@ -78,7 +122,7 @@ export class TtscGraphSourceReader {
     const key = normalize(file);
     if (this.cache.has(key)) return this.cache.get(key);
 
-    const expected = this.digests.get(key);
+    const expected = this.digests?.get(key);
     if (expected === undefined) return undefined;
     if (expected.checker === "" || expected.disk === "") {
       this.cache.set(key, undefined);
@@ -109,6 +153,18 @@ export class TtscGraphSourceReader {
     this.cache.set(key, lines);
     return lines;
   }
+}
+
+/** Whether the producer hashed both what it read and what it compiled. */
+function witnessed(capabilities: Provenance["capabilities"]): boolean {
+  return (
+    capabilities.includes("sourceDigests") &&
+    capabilities.includes("diskDigests")
+  );
+}
+
+function witnessOf(source: Provenance["sources"][number]): Witness {
+  return { checker: source.checkerDigest, disk: source.diskDigest };
 }
 
 function normalize(file: string): string {

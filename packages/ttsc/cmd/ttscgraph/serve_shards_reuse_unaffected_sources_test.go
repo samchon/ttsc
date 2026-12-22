@@ -20,12 +20,12 @@ import (
 //     source, one upsert, no delete, and one moved manifest entry.
 //  3. Create a package.json, which reloads the Program without moving a fact, and
 //     require an empty transaction to the same generation.
-//  4. Require a compact transaction to leave out the manifest always and the
-//     universe only when the base has it.
+//  4. Reload once more and require a compact transaction to leave out the manifest
+//     and the universe the base has.
 //
 // @evidence contracts/testing.md#behavioral-verification The resident session answers real edits on disk; the transaction's upserts, deletes, manifest and extracted files are read. The forced declaration output and general public-type equivalence are not independently observed.
 // @evidence contracts/testing.md#independent-expectations The expectations are literal over value.ts, a dependent consumer.ts and an unrelated peer: one body is edited, so one shard moves under the key it had; a package.json without a field changes no fact, so nothing moves.
-// @evidence contracts/testing.md#distinguishing-cases An edit on the reused Program is contrasted with a reload, and a transaction with a base with the first one, which has none.
+// @evidence contracts/testing.md#distinguishing-cases An edit on the reused Program is contrasted with a reload, and a compact transaction with a complete one.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsReuseUnaffectedSources is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsReuseUnaffectedSources(t *testing.T) {
   root := t.TempDir()
@@ -99,18 +99,22 @@ func TestServeShardsReuseUnaffectedSources(t *testing.T) {
   if err != nil || reloaded == nil || mode != serveModeReload || !changed {
     t.Fatalf("a new package.json: snapshot=%v mode=%q changed=%v error=%v", reloaded != nil, mode, changed, err)
   }
-  if len(reloaded.Upserts) != 0 || len(reloaded.Deletes) != 0 || !reloaded.universeHeld || reloaded.Generation != delta.Generation {
+  if len(reloaded.Upserts) != 0 || len(reloaded.Deletes) != 0 || reloaded.Generation != delta.Generation {
     t.Fatalf("a reload without a moved fact sent %v and deleted %v", upsertedShardKeys(reloaded), reloaded.Deletes)
   }
 
-  // A receiver that asks for it is spared what it can derive.
-  reloaded.compact()
-  if reloaded.Manifest != nil || reloaded.Universe != nil {
-    t.Fatal("a compact transaction carries its base's manifest or universe")
+  // A receiver that asks for it is spared what it can derive. The name of its
+  // generation is another, and the base it advances is the one sent last.
+  writeGraphFile(t, filepath.Join(root, "package.json"), "{ }")
+  compact, _, _, err := snapshotGraphShardStateAs(session, true)
+  if err != nil || compact == nil {
+    t.Fatalf("a compact transaction: %v", err)
   }
-  initial.compact()
-  if initial.Manifest != nil || initial.Universe == nil {
-    t.Fatal("a first compact transaction must carry its universe alone")
+  if compact.Manifest != nil || compact.Universe != nil || len(compact.Upserts) != 0 {
+    t.Fatal("a compact transaction carries its base's manifest, universe or shards")
+  }
+  if compact.BaseGeneration != reloaded.Generation || compact.Generation == reloaded.Generation {
+    t.Fatalf("the compact generation %s advances %s, want %s", compact.Generation, compact.BaseGeneration, reloaded.Generation)
   }
 }
 
