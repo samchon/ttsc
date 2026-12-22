@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { RuntimeFilesystem } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeFilesystem";
 import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputObservationPhase";
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
@@ -26,95 +27,152 @@ const DIRECTORY_HASH = crypto
   .update("ttsc:host-input:directory\0")
   .digest("hex");
 
+/**
+ * Whether the host's guarded read refuses links, which is POSIX, or cannot,
+ * which is Windows. Both hold on every platform once the answer is supplied.
+ */
+const LANES = [
+  { name: "refusing links", refusesLinks: true },
+  { name: "following links", refusesLinks: false },
+] as const;
+
+type Operations = HostInputObservationPhase.FilesystemOperations;
+
 interface SyscallCounts {
+  closedDirectories: number;
+  entries: number;
   lstatPaths: string[];
-  realpathNativePaths: string[];
+  openedDirectories: number;
   realpathPaths: string[];
   statPaths: string[];
 }
 
-function withCountedFs<T>(run: (counts: SyscallCounts) => T): T {
+/** An error the filesystem gives for `code`. */
+function failure(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(code), { code });
+}
+
+/** This host's calls in one lane, where the guarded read refuses links. */
+function laneOperations(refusesLinks: boolean): Operations {
+  return {
+    lstatSync: fs.lstatSync,
+    statSync: fs.statSync,
+    opendirSync: fs.opendirSync,
+    // Windows has no open that refuses a link, so its refusal is made here.
+    readFile: (file, noFollow) => {
+      if (noFollow === true && fs.lstatSync(file).isSymbolicLink())
+        throw failure("ELOOP");
+      return RuntimeFilesystem.readObservedRegularFile(file, noFollow);
+    },
+    realpath: RuntimeFilesystem.realpathWitness,
+    refusesLinks,
+  };
+}
+
+/** The same calls, with the work each one is asked for. */
+function counted(operations: Operations): {
+  counts: SyscallCounts;
+  operations: Operations;
+} {
   const counts: SyscallCounts = {
+    closedDirectories: 0,
+    entries: 0,
     lstatPaths: [],
-    realpathNativePaths: [],
+    openedDirectories: 0,
     realpathPaths: [],
     statPaths: [],
   };
-  const originalLstat = fs.lstatSync;
-  const originalStat = fs.statSync;
-  const originalRealpath = fs.realpathSync;
-  const originalRealpathNative = fs.realpathSync.native;
-
-  const wrappedRealpath = ((file: fs.PathLike, options?: fs.EncodingOption) => {
-    counts.realpathPaths.push(String(file));
-    return originalRealpath(file, options);
-  }) as typeof fs.realpathSync;
-  wrappedRealpath.native = ((
-    file: fs.PathLike,
-    options?: fs.EncodingOption,
-  ) => {
-    counts.realpathNativePaths.push(String(file));
-    return originalRealpathNative(file, options);
-  }) as typeof fs.realpathSync.native;
-
-  fs.lstatSync = ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
-    counts.lstatPaths.push(String(file));
-    return originalLstat(file, options);
-  }) as typeof fs.lstatSync;
-  fs.statSync = ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
-    counts.statPaths.push(String(file));
-    return originalStat(file, options);
-  }) as typeof fs.statSync;
-  fs.realpathSync = wrappedRealpath;
-
-  try {
-    return run(counts);
-  } finally {
-    fs.lstatSync = originalLstat;
-    fs.statSync = originalStat;
-    fs.realpathSync = originalRealpath;
-    fs.realpathSync.native = originalRealpathNative;
-  }
+  return {
+    counts,
+    operations: {
+      ...operations,
+      lstatSync: ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+        counts.lstatPaths.push(String(file));
+        return operations.lstatSync(file, options);
+      }) as typeof fs.lstatSync,
+      statSync: ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+        counts.statPaths.push(String(file));
+        return operations.statSync(file, options);
+      }) as typeof fs.statSync,
+      opendirSync: (file, options) => {
+        const directory = operations.opendirSync(file, options);
+        counts.openedDirectories++;
+        return scanned(directory, {
+          read: (entry) => {
+            counts.entries++;
+            return entry;
+          },
+          closed: () => {
+            counts.closedDirectories++;
+          },
+        });
+      },
+      realpath: (file) => {
+        counts.realpathPaths.push(String(file));
+        return operations.realpath(file);
+      },
+    },
+  };
 }
 
-function atBatchReadBoundary(
+/** A directory scan whose entries and close pass through `observer`. */
+function scanned(
+  directory: fs.Dir,
+  observer: {
+    closed?: () => void;
+    read?: (entry: fs.Dirent | null) => fs.Dirent | null;
+  },
+): fs.Dir {
+  return {
+    readSync: () => {
+      const entry = directory.readSync();
+      return observer.read === undefined ? entry : observer.read(entry);
+    },
+    closeSync: () => {
+      directory.closeSync();
+      observer.closed?.();
+    },
+  } as fs.Dir;
+}
+
+/**
+ * The calls of a lane during which `replace` changes the tree once: after the
+ * directory was listed when links are refused, before the first file is read
+ * when they are not.
+ */
+function replacedAtReadBoundary(
+  refusesLinks: boolean,
   listed: string,
   firstFile: string,
   replace: () => void,
-  run: () => void,
-): void {
-  const open = fs.opendirSync;
-  const read = fs.readFileSync;
+): { operations: Operations; replaced: () => boolean } {
+  const operations = laneOperations(refusesLinks);
   let replaced = false;
-  if (process.platform === "win32") {
-    fs.readFileSync = ((location, options) => {
-      if (location === firstFile && !replaced) {
-        replaced = true;
-        replace();
-      }
-      return read(location, options);
-    }) as typeof fs.readFileSync;
-  } else {
-    fs.opendirSync = ((location, options) => {
-      const directory = open(location, options);
-      if (String(location) === listed && !replaced) {
-        const close = directory.closeSync.bind(directory);
-        directory.closeSync = () => {
-          close();
-          replaced = true;
-          replace();
-        };
-      }
-      return directory;
-    }) as typeof fs.opendirSync;
-  }
-  try {
-    run();
-    assert.equal(replaced, true, "the batch reached its native read boundary");
-  } finally {
-    fs.opendirSync = open;
-    fs.readFileSync = read;
-  }
+  const once = (): void => {
+    if (replaced) return;
+    replaced = true;
+    replace();
+  };
+  return {
+    replaced: () => replaced,
+    operations: refusesLinks
+      ? {
+          ...operations,
+          opendirSync: (file, options) => {
+            const directory = operations.opendirSync(file, options);
+            return String(file) === listed
+              ? scanned(directory, { closed: once })
+              : directory;
+          },
+        }
+      : {
+          ...operations,
+          readFile: (file, noFollow) => {
+            if (file === firstFile) once();
+            return operations.readFile(file, noFollow);
+          },
+        },
+  };
 }
 
 /**
@@ -126,23 +184,28 @@ function atBatchReadBoundary(
  * plus present files in shared directories. Probing every candidate with both
  * statSync and lstatSync, re-statting children under regular files or missing
  * directories, and walking ancestor paths on every file multiplied launch
- * syscalls.
+ * syscalls. Hosts differ only in whether a read can refuse a link, which is
+ * supplied here, so every platform holds both lanes.
  *
  * 1. Persist a descriptor evaluation containing present files, directories,
  *    symlinks, absent extension siblings, absent children under regular files,
- *    and absent children under missing directories, then read it while counting
- *    fs syscalls.
+ *    and absent children under missing directories, then read it in each lane
+ *    through counted filesystem calls.
  * 2. Verify absent candidates pay one lstatSync and zero statSync, descendants of
  *    missing or non-directory parents pay zero syscalls, symlink parents never
  *    short-circuit, and a dense batch shares the directory's native realpath.
- * 3. Compare native spellings for case and Unicode variants. Verify sparse inputs
- *    skip listing, wide directories fall back and fresh phases see newly
- *    created paths.
+ * 3. Replace a parent and a leaf between the listing and the reads and verify the
+ *    recorded answer is refused.
+ * 4. Compare native spellings for case and Unicode variants. Verify sparse inputs
+ *    skip listing, wide directories stop at their budget and refused listings
+ *    fall back.
+ * 5. Withdraw search permission from listed files and create an absent parent, and
+ *    verify both refuse the record.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the descriptor cache and host input helpers with native files, directories, links, absent candidates and Unicode names. Observes direct native probes and whether phases keep a complete listing, skip the listing or discard it as too wide.
+ * @evidence contracts/testing.md#behavioral-verification Calls the descriptor cache and host input helpers with native files, directories, links, absent candidates and Unicode names. Observes the calls asked of the filesystem and whether phases keep a complete listing, skip the listing or discard it as too wide or refused.
  * @evidence contracts/testing.md#independent-expectations Computes SHA-256 from authored bytes and physical paths with direct native realpath; call counters and phase observations distinguish absent, dense, sparse and wide work.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts cold and warm dense batches, equal-byte parent and leaf replacements at the native read boundary, file, directory, symlink and absent ancestry cases, case variants, normalized names, sparse versus wide batches, opposite POSIX permissions, and post-phase creation.
- * @evidence contracts/testing.md#execution-ownership Calls maintained cache and host-input helpers directly over an owned temporary directory removed in finally, restoring every wrapped fs property in finally without starting a compiler, Go tool or subprocess.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts both link lanes over cold and warm dense batches, equal-byte parent and leaf replacements at the read boundary, file, directory, symlink and absent ancestry cases, case variants, normalized names, sparse versus wide batches, granted versus refused permissions, and post-phase creation.
+ * @evidence contracts/testing.md#execution-ownership Calls maintained cache and host-input helpers directly over an owned temporary directory removed in finally. Every authored filesystem answer is a parameter of one phase, and no compiler, Go tool or subprocess starts.
  */
 export function test_host_input_warm_descriptor_load_syscall_budget(): void {
   const root = fs.realpathSync.native(
@@ -150,15 +213,24 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
   );
   const failures: Error[] = [];
   const links: string[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
+  const check = (
+    name: string,
+    operation: (refusesLinks: boolean, home: string) => void,
+  ): void => {
+    for (const [index, lane] of LANES.entries())
+      try {
+        const home = path.join(root, `lane${index}`);
+        fs.mkdirSync(home, { recursive: true });
+        operation(lane.refusesLinks, home);
+      } catch (cause) {
+        failures.push(new Error(`${name} (${lane.name})`, { cause }));
+      }
   };
   const digest = (bytes: string): string =>
     crypto.createHash("sha256").update(bytes).digest("hex");
+  /** A phase observing through one lane of this host's calls. */
+  const lanePhase = (refusesLinks: boolean) =>
+    HostInputObservationPhase.create(laneOperations(refusesLinks));
 
   try {
     const dist = path.join(root, "dist");
@@ -285,7 +357,7 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
 
     check(
       "a fresh dense batch uses the host's qualified observation lane",
-      () => {
+      (refusesLinks) => {
         const missing = independentAbsent[0]!;
         const fallback = [
           missing,
@@ -293,32 +365,24 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
           ...(fileLink === undefined ? [] : [fileLink]),
         ];
         const files = [...presentFiles, ...fallback];
-        const { counts, hashes, realpaths } = withCountedFs((counts) => {
-          const phase = HostInputObservationPhase.create();
-          return {
-            counts,
-            hashes: hashHostInputPaths(files, phase),
-            realpaths: realpathHostInputPaths(files, phase),
-          };
-        });
+        const { counts, operations } = counted(laneOperations(refusesLinks));
+        const cold = HostInputObservationPhase.create(operations);
         assert.deepEqual(
-          hashes,
+          hashHostInputPaths(files, cold),
           Object.fromEntries(files.map((file) => [file, expectedHashes[file]])),
         );
         assert.deepEqual(
-          realpaths,
+          realpathHostInputPaths(files, cold),
           Object.fromEntries(
             files.map((file) => [file, expectedRealpaths[file]]),
           ),
         );
-        assert.deepEqual(counts.lstatPaths, windows ? files : fallback);
+        assert.deepEqual(counts.lstatPaths, refusesLinks ? fallback : files);
         assert.deepEqual(
-          counts.realpathNativePaths.filter((file) =>
-            presentFiles.includes(file),
-          ),
+          counts.realpathPaths.filter((file) => presentFiles.includes(file)),
           [],
         );
-        const phase = HostInputObservationPhase.create();
+        const phase = lanePhase(refusesLinks);
         const first = presentFiles[0]!;
         const priorHash = digest("a prior observation");
         hashHostInputPaths([first], phase, () => priorHash);
@@ -326,48 +390,40 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
       },
     );
 
-    check("warm descriptor cache read meets syscall budget", () => {
-      const { counts, loaded } = withCountedFs((counts) => ({
-        counts,
-        loaded: PluginDescriptorEvaluationCache.read(entry),
-      }));
-      assert.deepEqual(loaded, evaluation);
+    check("warm descriptor cache read meets syscall budget", (refusesLinks) => {
+      const { counts, operations } = counted(laneOperations(refusesLinks));
+      assert.deepEqual(
+        PluginDescriptorEvaluationCache.read(
+          entry,
+          HostInputObservationPhase.create(operations),
+        ),
+        evaluation,
+      );
 
       // (a) Among host inputs only the link targets require statSync.
-      const nonSymlinkStats = counts.statPaths.filter(
-        (file) => !links.includes(file) && file !== entry,
-      );
       assert.deepEqual(
-        nonSymlinkStats,
+        counts.statPaths.filter((file) => !links.includes(file)),
         [],
-        `expected zero statSync calls on absent and non-symlink paths, got ${nonSymlinkStats.length}: ${JSON.stringify(nonSymlinkStats.slice(0, 10))}`,
+        "absent and non-symlink paths need no statSync",
       );
 
       // (a) Every independent absent candidate is observed with exactly one lstatSync.
       const lstatByPath = new Map<string, number>();
-      for (const file of counts.lstatPaths) {
+      for (const file of counts.lstatPaths)
         lstatByPath.set(file, (lstatByPath.get(file) ?? 0) + 1);
-      }
-      for (const candidate of independentAbsent) {
-        assert.equal(
-          lstatByPath.get(candidate) ?? 0,
-          1,
-          `expected 1 lstatSync for independent absent candidate ${candidate}, got ${lstatByPath.get(candidate) ?? 0}`,
-        );
-      }
+      assert.deepEqual(
+        independentAbsent.filter((file) => lstatByPath.get(file) !== 1),
+        [],
+        "one lstatSync proves an independent absent candidate",
+      );
 
       // (b) Descendants of non-directory regular files and missing bases pay 0 syscalls.
-      const skippedDescendants = [
-        ...underRegularFileAbsent,
-        ...underMissingDirAbsent,
-      ];
-      const unexpectedDescendantLstats = skippedDescendants.filter(
-        (candidate) => (lstatByPath.get(candidate) ?? 0) > 0,
-      );
       assert.deepEqual(
-        unexpectedDescendantLstats,
+        [...underRegularFileAbsent, ...underMissingDirAbsent].filter((file) =>
+          lstatByPath.has(file),
+        ),
         [],
-        `expected 0 lstatSync calls for descendants of missing/non-directory parents, got ${unexpectedDescendantLstats.length}: ${JSON.stringify(unexpectedDescendantLstats.slice(0, 10))}`,
+        "descendants of missing or non-directory parents need no lstatSync",
       );
 
       // (b) Symlink parents must never short-circuit their descendants.
@@ -391,95 +447,120 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
       // (c) Non-symlink files in dist/ share the physical parent and listing.
       assert.deepEqual(
         presentFiles.filter((file) => lstatByPath.has(file)),
-        windows ? presentFiles : [],
-        "Windows observes every leaf before grouping realpaths",
-      );
-      const distRealpathCalls = counts.realpathNativePaths.filter(
-        (file) => file === dist,
-      );
-      const leafFileRealpathCalls = counts.realpathNativePaths.filter(
-        (file) => presentFiles.includes(file) || file === mixedCase,
+        refusesLinks ? [] : presentFiles,
+        "a host that follows links observes every leaf before grouping realpaths",
       );
       assert.equal(
-        distRealpathCalls.length,
-        windows ? 1 : 2,
-        "POSIX rechecks its shared parent after no-follow reads",
+        counts.realpathPaths.filter((file) => file === dist).length,
+        refusesLinks ? 2 : 1,
+        "a host that refuses links rechecks its shared parent after the reads",
       );
       assert.deepEqual(
-        leafFileRealpathCalls,
+        counts.realpathPaths.filter(
+          (file) => presentFiles.includes(file) || file === mixedCase,
+        ),
         [],
-        `expected 0 realpathSync.native calls on non-symlink leaf files in dist/, got ${JSON.stringify(leafFileRealpathCalls)}`,
+        "ordinary leaves of a listed directory need no realpath",
       );
+      assert.equal(counts.openedDirectories, 1, "dist/ is listed once");
+      assert.equal(counts.closedDirectories, 1, "the listing is closed");
     });
 
-    check("a retargeted parent cannot supply a stale physical spelling", () => {
-      const oldParent = path.join(root, "old-dense-parent");
-      const newParent = path.join(root, "new-dense-parent");
-      const alias = path.join(root, "dense-parent-alias");
-      const kind = windows ? "junction" : "dir";
-      fs.mkdirSync(oldParent);
-      fs.mkdirSync(newParent);
-      fs.symlinkSync(oldParent, alias, kind);
-      links.push(alias);
-      const names = Array.from({ length: 6 }, (_, index) => `m${index}.js`);
-      for (const name of names) {
-        fs.writeFileSync(path.join(oldParent, name), "same");
-        fs.writeFileSync(path.join(newParent, name), "same");
-      }
-      const files = names.map((name) => path.join(alias, name));
-      const recordedHashes = Object.fromEntries(
-        files.map((file) => [file, digest("same")]),
-      );
-      const recordedPaths = Object.fromEntries(
-        files.map((file) => [file, fs.realpathSync.native(file)]),
-      );
-      const entry = path.join(root, "dense-parent-entry.json");
-      PluginDescriptorEvaluationCache.write(entry, {
-        descriptor: { name: "dense-parent", hostInputHashes: {} },
-        hostInputHashes: recordedHashes,
-        hostInputRealpaths: recordedPaths,
-        inputs: files,
-        observationsComplete: true,
-      });
-      assert.notEqual(PluginDescriptorEvaluationCache.read(entry), null);
-      atBatchReadBoundary(
-        oldParent,
-        files[0]!,
-        () => {
-          fs.unlinkSync(alias);
-          fs.symlinkSync(newParent, alias, kind);
-        },
-        () => assert.equal(PluginDescriptorEvaluationCache.read(entry), null),
-      );
-      assert.deepEqual(hashHostInputPaths(files), recordedHashes);
-      assert.notDeepEqual(realpathHostInputPaths(files), recordedPaths);
-    });
+    check(
+      "a retargeted parent cannot supply a stale physical spelling",
+      (refusesLinks, home) => {
+        const oldParent = path.join(home, "old-dense-parent");
+        const newParent = path.join(home, "new-dense-parent");
+        const alias = path.join(home, "dense-parent-alias");
+        const kind = windows ? "junction" : "dir";
+        fs.mkdirSync(oldParent);
+        fs.mkdirSync(newParent);
+        fs.symlinkSync(oldParent, alias, kind);
+        links.push(alias);
+        const names = Array.from({ length: 6 }, (_, index) => `m${index}.js`);
+        for (const name of names) {
+          fs.writeFileSync(path.join(oldParent, name), "same");
+          fs.writeFileSync(path.join(newParent, name), "same");
+        }
+        const files = names.map((name) => path.join(alias, name));
+        const recordedHashes = Object.fromEntries(
+          files.map((file) => [file, digest("same")]),
+        );
+        const recordedPaths = Object.fromEntries(
+          files.map((file) => [file, fs.realpathSync.native(file)]),
+        );
+        const record = path.join(home, "dense-parent-entry.json");
+        PluginDescriptorEvaluationCache.write(record, {
+          descriptor: { name: "dense-parent", hostInputHashes: {} },
+          hostInputHashes: recordedHashes,
+          hostInputRealpaths: recordedPaths,
+          inputs: files,
+          observationsComplete: true,
+        });
+        assert.notEqual(
+          PluginDescriptorEvaluationCache.read(record, lanePhase(refusesLinks)),
+          null,
+        );
+        const boundary = replacedAtReadBoundary(
+          refusesLinks,
+          oldParent,
+          files[0]!,
+          () => {
+            fs.unlinkSync(alias);
+            fs.symlinkSync(newParent, alias, kind);
+          },
+        );
+        assert.equal(
+          PluginDescriptorEvaluationCache.read(
+            record,
+            HostInputObservationPhase.create(boundary.operations),
+          ),
+          null,
+        );
+        assert.equal(boundary.replaced(), true, "the replacement took place");
+        assert.deepEqual(
+          hashHostInputPaths(files, lanePhase(refusesLinks)),
+          recordedHashes,
+        );
+        assert.notDeepEqual(
+          realpathHostInputPaths(files, lanePhase(refusesLinks)),
+          recordedPaths,
+        );
+      },
+    );
 
     if (fileLink !== undefined)
       check(
         "a replaced leaf cannot reuse the warm descriptor's identity",
-        () => {
-          const directory = path.join(root, "dense-leaves");
-          const target = path.join(root, "dense-leaf-target.js");
+        (refusesLinks, home) => {
+          const directory = path.join(home, "dense-leaves");
+          const target = path.join(home, "dense-leaf-target.js");
           fs.mkdirSync(directory);
           const files = Array.from({ length: 6 }, (_, index) =>
             path.join(directory, `m${index}.js`),
           );
           for (const file of [...files, target]) fs.writeFileSync(file, "same");
           const leaf = files[0]!;
-          const entry = path.join(root, "dense-leaf-entry.json");
-          PluginDescriptorEvaluationCache.write(entry, {
+          const record = path.join(home, "dense-leaf-entry.json");
+          PluginDescriptorEvaluationCache.write(record, {
             descriptor: { name: "dense-leaf", hostInputHashes: {} },
             hostInputHashes: hashHostInputPaths(files),
             hostInputRealpaths: realpathHostInputPaths(files),
             inputs: files,
             observationsComplete: true,
           });
-          assert.notEqual(PluginDescriptorEvaluationCache.read(entry), null);
-          const ordinaryPhase = HostInputObservationPhase.create();
+          assert.notEqual(
+            PluginDescriptorEvaluationCache.read(
+              record,
+              lanePhase(refusesLinks),
+            ),
+            null,
+          );
+          const ordinaryPhase = lanePhase(refusesLinks);
           for (const file of files)
             HostInputObservationPhase.hash(file, ordinaryPhase);
-          atBatchReadBoundary(
+          const boundary = replacedAtReadBoundary(
+            refusesLinks,
             directory,
             leaf,
             () => {
@@ -487,9 +568,15 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
               fs.symlinkSync(target, leaf, "file");
               links.push(leaf);
             },
-            () =>
-              assert.equal(PluginDescriptorEvaluationCache.read(entry), null),
           );
+          assert.equal(
+            PluginDescriptorEvaluationCache.read(
+              record,
+              HostInputObservationPhase.create(boundary.operations),
+            ),
+            null,
+          );
+          assert.equal(boundary.replaced(), true, "the replacement took place");
           assert.equal(
             HostInputObservationPhase.realpath(leaf, ordinaryPhase),
             fs.realpathSync.native(leaf),
@@ -500,25 +587,31 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
 
     check(
       "small batches preserve native casing and Unicode normalization",
-      () => {
-        const unicode = path.join(dist, "\u00c9.js");
-        const kelvin = path.join(dist, "\u212a.js");
-        const unicodeDir = path.join(dist, "\u00c9-dir");
-        fs.writeFileSync(unicode, "");
-        fs.writeFileSync(kelvin, "");
+      (refusesLinks, home) => {
+        const names = path.join(home, "names");
+        fs.mkdirSync(names);
+        const ordinary = Array.from({ length: 6 }, (_, index) =>
+          path.join(names, `mod${index}.js`),
+        );
+        const mixed = path.join(names, "MixedCase.js");
+        const unicode = path.join(names, "\u00c9.js");
+        const kelvin = path.join(names, "\u212a.js");
+        const unicodeDir = path.join(names, "\u00c9-dir");
+        for (const file of [...ordinary, mixed, unicode, kelvin])
+          fs.writeFileSync(file, "");
         fs.mkdirSync(unicodeDir);
         const paths = [
-          ...presentFiles,
-          mixedCase,
-          path.join(dist, "mixedcase.js"),
-          path.join(dist, "MIXEDCASE.JS"),
+          ...ordinary,
+          mixed,
+          path.join(names, "mixedcase.js"),
+          path.join(names, "MIXEDCASE.JS"),
           unicode,
-          path.join(dist, "e\u0301.js"),
-          path.join(dist, "\u00e9.js"),
+          path.join(names, "e\u0301.js"),
+          path.join(names, "\u00e9.js"),
           kelvin,
-          path.join(dist, "k.js"),
+          path.join(names, "k.js"),
           unicodeDir,
-          path.join(dist, "e\u0301-dir"),
+          path.join(names, "e\u0301-dir"),
         ];
         const expected = Object.fromEntries(
           paths.map((file) => {
@@ -530,17 +623,17 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
             }
           }),
         );
-        const phase = HostInputObservationPhase.create();
+        const phase = lanePhase(refusesLinks);
         hashHostInputPaths(paths, phase);
         assert.deepEqual(realpathHostInputPaths(paths, phase), expected);
-        assert.ok(phase.directoryEntries.get(dist), "qualified small listing");
+        assert.ok(phase.directoryEntries.get(names), "qualified small listing");
       },
     );
 
     check(
       "sparse selections and wide directories use native leaf paths",
-      () => {
-        const wide = path.join(root, "wide");
+      (refusesLinks, home) => {
+        const wide = path.join(home, "wide");
         fs.mkdirSync(wide);
         for (let i = 0; i < 256; i++)
           fs.writeFileSync(path.join(wide, `other-${i}`), "");
@@ -548,16 +641,16 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
         const directory = fs.opendirSync(wide);
         try {
           for (
-            let entry = directory.readSync();
-            entry !== null;
-            entry = directory.readSync()
+            let item = directory.readSync();
+            item !== null;
+            item = directory.readSync()
           )
-            nativeOrder.push(path.join(wide, entry.name));
+            nativeOrder.push(path.join(wide, item.name));
         } finally {
           directory.closeSync();
         }
         const files = nativeOrder.slice(-3);
-        const single = HostInputObservationPhase.create();
+        const single = lanePhase(refusesLinks);
         hashHostInputPaths(files.slice(0, 1), single);
         assert.deepEqual(realpathHostInputPaths(files.slice(0, 1), single), {
           [files[0]!]: fs.realpathSync.native(files[0]!),
@@ -565,7 +658,8 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
         assert.equal(single.directoryEntries.size, 0);
         assert.equal(single.directoryRealpaths.size, 0);
 
-        const batch = HostInputObservationPhase.create();
+        const { counts, operations } = counted(laneOperations(refusesLinks));
+        const batch = HostInputObservationPhase.create(operations);
         hashHostInputPaths(files, batch);
         assert.deepEqual(
           realpathHostInputPaths(files, batch),
@@ -574,88 +668,100 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
           ),
         );
         assert.deepEqual([...batch.directoryEntries], [[wide, null]]);
+        assert.deepEqual(
+          {
+            closed: counts.closedDirectories,
+            entries: counts.entries,
+            opened: counts.openedDirectories,
+          },
+          // Four entries for each of three leaves, and one that proves more.
+          { closed: 1, entries: 13, opened: 1 },
+        );
       },
     );
 
-    if (process.platform !== "win32" && process.getuid?.() !== 0)
-      check(
-        "native fallback can traverse a directory without listing it",
-        () => {
-          const privateDirectory = path.join(root, "search-only");
-          fs.mkdirSync(privateDirectory);
-          const files = ["first", "second", "third"].map((name) =>
-            path.join(privateDirectory, name),
-          );
-          for (const file of files) fs.writeFileSync(file, "");
-          const expected = Object.fromEntries(
+    check(
+      "native fallback can traverse a directory without listing it",
+      (refusesLinks, home) => {
+        const searchOnly = path.join(home, "search-only");
+        fs.mkdirSync(searchOnly);
+        const files = Array.from({ length: 6 }, (_, index) =>
+          path.join(searchOnly, `file${index}`),
+        );
+        for (const file of files) fs.writeFileSync(file, "");
+        const phase = HostInputObservationPhase.create({
+          ...laneOperations(refusesLinks),
+          opendirSync: () => {
+            throw failure("EACCES");
+          },
+        });
+        assert.deepEqual(
+          hashHostInputPaths(files, phase),
+          Object.fromEntries(files.map((file) => [file, digest("")])),
+        );
+        assert.deepEqual(
+          realpathHostInputPaths(files, phase),
+          Object.fromEntries(
             files.map((file) => [file, fs.realpathSync.native(file)]),
-          );
-          fs.chmodSync(privateDirectory, 0o111);
-          try {
-            assert.throws(() => fs.opendirSync(privateDirectory).closeSync(), {
-              code: "EACCES",
-            });
-            const phase = HostInputObservationPhase.create();
-            hashHostInputPaths(files, phase);
-            assert.deepEqual(realpathHostInputPaths(files, phase), expected);
-            assert.deepEqual(
-              [...phase.directoryEntries],
-              [[privateDirectory, null]],
-            );
-          } finally {
-            fs.chmodSync(privateDirectory, 0o700);
-          }
-        },
-      );
+          ),
+        );
+        assert.deepEqual([...phase.directoryEntries], [[searchOnly, null]]);
+      },
+    );
 
-    if (process.platform === "linux")
-      check(
-        "decoded dirent names cannot stand in for native replacement characters",
-        () => {
-          const directory = path.join(root, "byte-names");
-          fs.mkdirSync(directory);
-          const ordinary = ["first.cjs", "second.cjs", "third.cjs"].map(
-            (name) => path.join(directory, name),
-          );
-          for (const file of ordinary) fs.writeFileSync(file, "");
-          const rawName = Buffer.concat([
-            Buffer.from(directory + path.sep),
-            Buffer.from([0xff]),
-          ]);
-          fs.writeFileSync(rawName, "");
-          try {
-            const target = path.join(directory, "\ufffd");
-            fs.symlinkSync(ordinary[0]!, target, "file");
-            const inputs = [...ordinary, target];
-            const phase = HostInputObservationPhase.create();
-            HostInputObservationPhase.observeRecordedFiles(
-              Object.fromEntries(inputs.map((input) => [input, input])),
-              Object.fromEntries(inputs.map((input) => [input, digest("")])),
-              phase,
-            );
-            assert.ok(phase.directoryEntries.get(directory));
-            assert.equal(
-              realpathHostInputPaths(inputs, phase)[target],
-              ordinary[0],
-            );
-          } finally {
-            fs.unlinkSync(rawName);
-          }
-        },
-      );
+    check(
+      "decoded dirent names cannot stand in for native replacement characters",
+      (refusesLinks, home) => {
+        // A POSIX name of one invalid byte decodes to the text of a link that
+        // really is named with the replacement character.
+        const directory = path.join(home, "byte-names");
+        fs.mkdirSync(directory);
+        const ordinary = ["first.cjs", "second.cjs", "third.cjs"].map((name) =>
+          path.join(directory, name),
+        );
+        for (const file of ordinary) fs.writeFileSync(file, "");
+        const target = path.join(directory, "\ufffd");
+        fs.symlinkSync(sub, target, windows ? "junction" : "dir");
+        links.push(target);
+        const inputs = [...ordinary, target];
+        const operations = laneOperations(refusesLinks);
+        const phase = HostInputObservationPhase.create({
+          ...operations,
+          opendirSync: (file, options) =>
+            scanned(operations.opendirSync(file, options), {
+              read: (item) =>
+                item?.name === "\ufffd"
+                  ? ({
+                      name: item.name,
+                      isDirectory: () => false,
+                      isFile: () => true,
+                    } as fs.Dirent)
+                  : item,
+            }),
+        });
+        HostInputObservationPhase.observeRecordedFiles(
+          Object.fromEntries(inputs.map((input) => [input, input])),
+          Object.fromEntries(inputs.map((input) => [input, digest("")])),
+          phase,
+        );
+        assert.deepEqual(realpathHostInputPaths(inputs, phase), {
+          ...Object.fromEntries(ordinary.map((file) => [file, file])),
+          [target]: fs.realpathSync.native(sub),
+        });
+        assert.ok(phase.directoryEntries.get(directory));
+      },
+    );
 
-    if (process.platform !== "win32" && process.getuid?.() !== 0)
-      check("enumeration does not prove search permission", () => {
-        const parent = path.join(root, "list-only");
+    check(
+      "enumeration does not prove search permission",
+      (refusesLinks, home) => {
+        const parent = path.join(home, "list-only");
         fs.mkdirSync(parent);
         const files = ["first", "second", "third"].map((name) =>
           path.join(parent, name),
         );
-        for (const file of files) {
-          fs.writeFileSync(file, "unreadable");
-          fs.chmodSync(file, 0);
-        }
-        const record = path.join(root, "permission-record.json");
+        for (const file of files) fs.writeFileSync(file, "unreadable");
+        const record = path.join(home, "permission-record.json");
         PluginDescriptorEvaluationCache.write(record, {
           descriptor: { hostInputHashes: {} },
           hostInputHashes: Object.fromEntries(
@@ -667,40 +773,82 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
           inputs: files,
           observationsComplete: true,
         });
-        assert.notEqual(PluginDescriptorEvaluationCache.read(record), null);
-        fs.chmodSync(parent, 0o400);
-        try {
-          assert.equal(fs.readdirSync(parent).length, files.length);
-          assert.throws(() => fs.realpathSync.native(files[0]!), {
-            code: "EACCES",
-          });
-          assert.equal(PluginDescriptorEvaluationCache.read(record), null);
-        } finally {
-          fs.chmodSync(parent, 0o700);
-        }
-      });
-
-    check("fresh phase observes newly created parent and child", () => {
-      const appearedDir = path.join(dist, "absent0");
-      const appearedChild = path.join(appearedDir, "index.ts");
-      fs.mkdirSync(appearedDir);
-      fs.writeFileSync(appearedChild, "export const x = 1;\n", "utf8");
-      try {
-        assert.equal(
-          PluginDescriptorEvaluationCache.read(entry),
+        const operations = laneOperations(refusesLinks);
+        const denied = (file: unknown): boolean => files.includes(String(file));
+        const unreadable: Operations = {
+          ...operations,
+          readFile: (file, noFollow) => {
+            if (denied(file)) throw failure("EACCES");
+            return operations.readFile(file, noFollow);
+          },
+        };
+        assert.notEqual(
+          PluginDescriptorEvaluationCache.read(
+            record,
+            HostInputObservationPhase.create(unreadable),
+          ),
           null,
-          "creating a previously absent parent and child must invalidate cache in a fresh phase",
         );
-        const freshHashes = hashHostInputPaths([appearedDir, appearedChild]);
-        assert.equal(freshHashes[appearedDir], DIRECTORY_HASH);
+        const unsearchable: Operations = {
+          ...unreadable,
+          lstatSync: ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+            if (denied(file)) throw failure("EACCES");
+            return operations.lstatSync(file, options);
+          }) as typeof fs.lstatSync,
+          statSync: ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+            if (denied(file)) throw failure("EACCES");
+            return operations.statSync(file, options);
+          }) as typeof fs.statSync,
+          realpath: (file) => {
+            if (denied(file)) throw failure("EACCES");
+            return operations.realpath(file);
+          },
+        };
         assert.equal(
-          freshHashes[appearedChild],
-          digest("export const x = 1;\n"),
+          PluginDescriptorEvaluationCache.read(
+            record,
+            HostInputObservationPhase.create(unsearchable),
+          ),
+          null,
         );
-      } finally {
-        fs.rmSync(appearedDir, { recursive: true, force: true });
-      }
-    });
+      },
+    );
+
+    check(
+      "fresh phase observes newly created parent and child",
+      (refusesLinks) => {
+        const appearedDir = path.join(dist, "absent0");
+        const appearedChild = path.join(appearedDir, "index.ts");
+        fs.mkdirSync(appearedDir);
+        fs.writeFileSync(appearedChild, "export const x = 1;\n", "utf8");
+        try {
+          assert.equal(
+            PluginDescriptorEvaluationCache.read(
+              entry,
+              lanePhase(refusesLinks),
+            ),
+            null,
+            "creating a previously absent parent and child must invalidate cache in a fresh phase",
+          );
+          const freshHashes = hashHostInputPaths(
+            [appearedDir, appearedChild],
+            lanePhase(refusesLinks),
+          );
+          assert.equal(freshHashes[appearedDir], DIRECTORY_HASH);
+          assert.equal(
+            freshHashes[appearedChild],
+            digest("export const x = 1;\n"),
+          );
+        } finally {
+          fs.rmSync(appearedDir, { recursive: true, force: true });
+        }
+        assert.notEqual(
+          PluginDescriptorEvaluationCache.read(entry, lanePhase(refusesLinks)),
+          null,
+          "the record holds again once the created paths are gone",
+        );
+      },
+    );
   } catch (cause) {
     failures.push(new Error("fixture setup", { cause }));
   } finally {
