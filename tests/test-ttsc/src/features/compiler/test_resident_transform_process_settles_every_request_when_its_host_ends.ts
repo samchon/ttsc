@@ -15,15 +15,16 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 1. Read what the client starts and writes, and answer concurrent requests in
  *    order, across split and joined lines.
  * 2. Refuse malformed and mismatched replies.
- * 3. End or break the host while two requests wait, and require the cause in both
- *    errors and in the error of a later request.
+ * 3. End or break the host while two requests wait, with its output ending before
+ *    and after its cause is known, and require the cause in both errors and in
+ *    the error of a later request.
  * 4. Cancel before and after a request is written.
  * 5. Stop hosts that obey, ignore a cooperative signal or already ended.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, written lines, results, signals and listeners are observed.
  * @evidence contracts/testing.md#independent-expectations Literal request files, reply lines, standard error texts and exit codes define every result.
  * @evidence contracts/testing.md#distinguishing-cases A mismatched shape consumes one slot while a malformed line retires the host; each end of a host, a cancellation before the write and one after it, and an obeying and an ignoring host are separate rows.
- * @evidence contracts/testing.md#execution-ownership The case starts no process and waits only for one shortened grace period.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process and waits only for shortened grace periods.
  */
 export async function test_resident_transform_process_settles_every_request_when_its_host_ends(): Promise<void> {
   const open = (program: AuthoredHostProcess.IProgram, grace?: number) => {
@@ -123,7 +124,10 @@ export async function test_resident_transform_process_settles_every_request_when
   await refuses(corrupt, /malformed reply/);
 
   // 3. Every end of a host, with the cause the user needs.
-  const ends: [RegExp, (host: AuthoredHostProcess) => void][] = [
+  // Node may read the end of stdout before the panic text and the exit code
+  // (samchon/ttsc#2735). Rows with a grace period are hosts whose close never
+  // comes by itself.
+  const ends: [RegExp, (host: AuthoredHostProcess) => void, number?][] = [
     [
       /^Error: panic: boom$/,
       (host) => {
@@ -137,12 +141,50 @@ export async function test_resident_transform_process_settles_every_request_when
     [/exited \(code null, signal SIGSEGV\)$/, (host) => host.exit("SIGSEGV")],
     [/ENOENT/, (host) => host.emit("error", new Error("spawn ENOENT"))],
     [/EPIPE/, (host) => host.stdin.destroy(new Error("write EPIPE"))],
-    [/ECONNRESET/, (host) => host.stdout.destroy(new Error("ECONNRESET"))],
+    [/ECONNRESET/, (host) => host.stdout.destroy(new Error("ECONNRESET")), 5],
+    [
+      /exited \(code 8\)$/,
+      (host) => {
+        host.stdout.end();
+        void turn()
+          .then(turn)
+          .then(() => host.exit(8));
+      },
+    ],
+    [
+      /^Error: panic: late$/,
+      (host) => {
+        host.stdout.end();
+        void turn()
+          .then(turn)
+          .then(() => {
+            host.stderr.write("panic: late\n");
+            host.exit(2);
+          });
+      },
+    ],
+    [
+      /exited \(code 9\)$/,
+      (host) => {
+        host.stdin.destroy(new Error("write EPIPE"));
+        host.exit(9);
+      },
+    ],
+    [
+      // Another process still holds the standard error of the dead host.
+      /exited \(code 4\)$/,
+      (host) => {
+        host.stdout.end();
+        host.exitCode = 4;
+      },
+      5,
+    ],
+    [/closed its output$/, (host) => void host.stdout.end(), 5],
   ];
   const ledger = new TestFailureLedger();
-  for (const [cause, end] of ends)
+  for (const [cause, end, grace] of ends)
     await ledger.rowAsync(String(cause), () =>
-      refuses(open({ line: (_, host) => end(host) }), cause),
+      refuses(open({ line: (_, host) => end(host) }, grace), cause),
     );
   ledger.throwIfFailed("an end of the host lost its cause or a request");
   const verbose = open({
@@ -153,6 +195,25 @@ export async function test_resident_transform_process_settles_every_request_when
     },
   });
   await refuses(verbose, /^Error: x+$/);
+  // A request made after the output ended waits for the same cause, and a stop
+  // does not wait for it.
+  for (const stopped of [false, true]) {
+    const { client, host } = open({});
+    const before = ask(client, "a.ts");
+    host.stdout.end();
+    await turn();
+    await turn();
+    const owed = Promise.allSettled([before, ask(client, "b.ts")]);
+    if (stopped) client.dispose();
+    else host.exit(5);
+    for (const outcome of await owed) {
+      assert.ok(outcome.status === "rejected");
+      assert.match(
+        String(outcome.reason),
+        stopped ? /host disposed$/ : /exited \(code 5\)$/,
+      );
+    }
+  }
 
   // 4. Cancellation. Before the write it concerns one caller only.
   const listening = new AbortController();
