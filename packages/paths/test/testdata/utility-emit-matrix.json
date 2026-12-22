@@ -11,7 +11,7 @@
     "src/modules/view.jsx": "export const view = \"jsx\";\n",
     "src/pkg/index.ts": "export const index = \"index\" as const;\n",
     "src/types/native.d.ts": "declare module \"@lib/native\" { export const native: string; }\n",
-    "tsconfig.json": "{\"compilerOptions\":{\"target\":\"ES2022\",\"module\":\"ES2022\",\"moduleResolution\":\"Bundler\",\"allowJs\":true,\"checkJs\":false,\"jsx\":\"preserve\",\"declaration\":true,\"strict\":true,\"paths\":{\"@pkg\":[\"./src/pkg\"],\"@lib/exact\":[\"./src/modules/exact.ts\"],\"@lib/plain\":[\"./src/modules/plain\"],\"@lib/native\":[\"./src/modules/native\"],\"@lib/legacy\":[\"./src/modules/legacy\"],\"@lib/view\":[\"./src/modules/view\"],\"@lib/*\":[\"./src/missing/*\",\"./src/modules/*\"]},\"outDir\":\"dist\",\"rootDir\":\"src\",\"plugins\":[{\"transform\":\"@ttsc/paths\"}]},\"include\":[\"src\"]}\n"
+    "tsconfig.json": "{\"compilerOptions\":{\"target\":\"ES2022\",\"lib\":[\"ES5\",\"ES2015.Promise\"],\"skipLibCheck\":true,\"module\":\"ES2022\",\"moduleResolution\":\"Bundler\",\"allowJs\":true,\"checkJs\":false,\"jsx\":\"preserve\",\"declaration\":true,\"strict\":true,\"paths\":{\"@pkg\":[\"./src/pkg\"],\"@lib/exact\":[\"./src/modules/exact.ts\"],\"@lib/plain\":[\"./src/modules/plain\"],\"@lib/native\":[\"./src/modules/native\"],\"@lib/legacy\":[\"./src/modules/legacy\"],\"@lib/view\":[\"./src/modules/view\"],\"@lib/*\":[\"./src/missing/*\",\"./src/modules/*\"]},\"outDir\":\"dist\",\"rootDir\":\"src\",\"plugins\":[{\"transform\":\"@ttsc/paths\"}]},\"include\":[\"src\"]}\n"
   },
   "nodenext": {
     "src/data.json": "{\n  \"answer\": 42\n}\n",
@@ -20,6 +20,6 @@
     "src/modules/constant.cts": "export const constant = \"cjs\" as const;\n",
     "src/modules/message.mts": "export interface Message { value: string }\nexport const message = \"esm\" as const;\n",
     "src/require-consumer.cts": "declare const require: (id: string) =\u003e unknown;\nexport const loaded = require(\"@lib/constant\");\n",
-    "tsconfig.json": "{\"compilerOptions\":{\"target\":\"ES2022\",\"module\":\"NodeNext\",\"moduleResolution\":\"NodeNext\",\"declaration\":true,\"resolveJsonModule\":true,\"strict\":true,\"paths\":{\"@data\":[\"./src/data.json\"],\"@lib/constant\":[\"./src/modules/constant.cts\"],\"@lib/message\":[\"./src/modules/message.mts\"]},\"outDir\":\"dist\",\"rootDir\":\"src\",\"plugins\":[{\"transform\":\"@ttsc/paths\"}]},\"include\":[\"src\"]}\n"
+    "tsconfig.json": "{\"compilerOptions\":{\"target\":\"ES2022\",\"lib\":[\"ES5\"],\"skipLibCheck\":true,\"module\":\"NodeNext\",\"moduleResolution\":\"NodeNext\",\"declaration\":true,\"resolveJsonModule\":true,\"strict\":true,\"paths\":{\"@data\":[\"./src/data.json\"],\"@lib/constant\":[\"./src/modules/constant.cts\"],\"@lib/message\":[\"./src/modules/message.mts\"]},\"outDir\":\"dist\",\"rootDir\":\"src\",\"plugins\":[{\"transform\":\"@ttsc/paths\"}]},\"include\":[\"src\"]}\n"
   }
 }

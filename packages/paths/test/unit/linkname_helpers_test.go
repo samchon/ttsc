@@ -5,6 +5,7 @@
 package paths_test
 
 import (
+  "path/filepath"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -25,6 +26,7 @@ type pathsRewriter struct {
   sourceFiles       map[string]string
   resolvedSpecs     map[string]pathsResolvedSpec
   resolvedOutputs   map[string]string
+  resolveModule     func(importer *shimast.SourceFile, specifier string) string
 }
 
 type pathsResolvedSpec struct {
@@ -49,11 +51,26 @@ func pathsVisitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.C
 //go:linkname pathsIsModuleSpecifierCall github.com/samchon/ttsc/packages/paths/driver.isModuleSpecifierCall
 func pathsIsModuleSpecifierCall(checker *shimchecker.Checker, call *shimast.CallExpression) bool
 
-//go:linkname pathsRewrite github.com/samchon/ttsc/packages/paths/driver.(*rewriter).rewrite
-func pathsRewrite(r *pathsRewriter, fromSource string, specifier string) (string, bool)
+//go:linkname pathsRewriteFromDir github.com/samchon/ttsc/packages/paths/driver.(*rewriter).rewriteFromDir
+func pathsRewriteFromDir(r *pathsRewriter, fromDir string, specifier string, importer *shimast.SourceFile) (string, bool)
 
-//go:linkname pathsResolveSource github.com/samchon/ttsc/packages/paths/driver.(*rewriter).resolveSource
-func pathsResolveSource(r *pathsRewriter, specifier string) (string, bool)
+// pathsRewrite rewrites specifier as the driver does for a file at fromSource,
+// which it leaves alone when that file has no output.
+func pathsRewrite(r *pathsRewriter, fromSource string, specifier string) (string, bool) {
+  fromOut := pathsOutputPathForSource(r, fromSource)
+  if fromOut == "" {
+    return specifier, false
+  }
+  return pathsRewriteFromDir(r, filepath.Dir(fromOut), specifier, nil)
+}
+
+//go:linkname pathsResolveSourceFrom github.com/samchon/ttsc/packages/paths/driver.(*rewriter).resolveSource
+func pathsResolveSourceFrom(r *pathsRewriter, specifier string, importer *shimast.SourceFile) (string, bool)
+
+// pathsResolveSource resolves specifier in a rewriter built without a Program.
+func pathsResolveSource(r *pathsRewriter, specifier string) (string, bool) {
+  return pathsResolveSourceFrom(r, specifier, nil)
+}
 
 //go:linkname pathsLookupSource github.com/samchon/ttsc/packages/paths/driver.(*rewriter).lookupSource
 func pathsLookupSource(r *pathsRewriter, candidate string) (string, bool)

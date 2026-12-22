@@ -54,7 +54,7 @@ func TestCommandCheckCompletesOnCrossVolumeFilesList(t *testing.T) {
   writeFile(t, externalFile, `export const external = "ok";`+"\n")
 
   root := shared.SeedProject(t, map[string]string{
-    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]}},"files":["src/main.ts","src/lib/message.ts",` + mustJSON(t, externalFile) + `]}`,
+    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]}},"files":["src/main.ts","src/lib/message.ts",` + mustJSON(t, externalFile) + `]}`,
     "src/lib/message.ts": `export const message = "ok";` + "\n",
     "src/main.ts":        `import { message } from "@lib/message";` + "\n" + `export const value = message;` + "\n",
   })

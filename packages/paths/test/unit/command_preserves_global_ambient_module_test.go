@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The named entry is in test/unit and calls utility.RunCommandWithIO, the dispatch the standalone main delegates to, in this Go process with the paths plugin linked by the driver import and a t-owned fixture project; no built binary or child process is started.
 func TestCommandPreservesGlobalAmbientModule(t *testing.T) {
   root := shared.SeedProject(t, map[string]string{
-    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
+    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
     "src/global.ts":      `declare module "@lib/ambient" { export const value: "global"; }` + "\n",
     "src/lib/ambient.ts": `export const value = "global";` + "\n",
   })

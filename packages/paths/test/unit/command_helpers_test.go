@@ -73,11 +73,12 @@ func pathsManifest(t *testing.T) string {
 }
 
 // seedPathsProject creates the common alias-rewrite fixture. Each test owns a
-// fresh directory so command runs cannot share output state.
+// fresh directory so command runs cannot share output state. The sources need
+// only the ES5 library.
 func seedPathsProject(t *testing.T) string {
   t.Helper()
   return shared.SeedProject(t, map[string]string{
-    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
+    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
     "src/lib/message.ts": `export const message = "ok";` + "\n",
     "src/main.ts":        `import { message } from "@lib/message";` + "\n" + `export const value = message;` + "\n",
   })
