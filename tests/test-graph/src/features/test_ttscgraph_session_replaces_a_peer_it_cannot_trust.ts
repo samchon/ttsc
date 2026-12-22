@@ -20,7 +20,7 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  * one, so nothing the old peer committed may remain. A sidecar-reported error
  * is a valid answer to one request, so it fails that request only.
  *
- * 1. For each failure, admit a request on a fresh session and break it: seven
+ * 1. For each failure, admit a request on a fresh session and break it: eight
  *    contradicting envelopes, three refused transactions, a refused delta on a
  *    committed generation, a line that is not JSON, and an abort.
  * 2. Require the failure's own message and the port retired (reader detached, then
@@ -32,7 +32,7 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphSessionState must reject graph() with each row's literal message, retire that port as close(false) then close(true) with live false, open a second port for the next graph() and resolve it from a sequence-one transaction to a model with no nodes. A mode "error" envelope carrying an error and no body must reject graph() with "@ttsc/graph: boom" while the port stays live with no retirement and answers the next graph().
  * @evidence contracts/testing.md#independent-expectations The envelopes, corrupted fields, the non-JSON line and the reason whose toString throws are authored from the serve response grammar; messages, the retirement sequence [false, true], the empty node list and the port counts are literals. Digests and generations of the transactions are pinned literals in sessionTransactions, so no product hasher decides which check fires.
- * @evidence contracts/testing.md#distinguishing-cases Each transaction row corrupts one field and leaves every earlier check valid: the generation, one upsert digest, a config the universe lists twice, and a manifest key a delta repeats. That delta follows a committed generation, so its successor's sequence one is accepted only by a reset store. The changed response in unchanged mode also has no body, so that row does not isolate the mode check. The abort lands after the write, where a queued one would not retire the peer; the unprintable reason must not stop the cleanup. A wrong body schema, an unknown request id, a queued abort and an exited child belong to siblings.
+ * @evidence contracts/testing.md#distinguishing-cases Each transaction row corrupts one field and leaves every earlier check valid: the generation, one upsert digest, a config the universe lists twice, and a manifest key a delta repeats. That delta follows a committed generation, so its successor's sequence one is accepted only by a reset store. The changed response in unchanged mode and the error beside a snapshot are valid in every other member, so each isolates one check. The abort lands after the write, where a queued one would not retire the peer; the unprintable reason must not stop the cleanup. A wrong body schema, an unknown request id, a queued abort and an exited child belong to siblings.
  * @evidence contracts/testing.md#execution-ownership This exported src/features entry runs the owning session state and shard store with recorded line ports in the test process, without a native child, installation or product serializer. Only the non-JSON line passes TtscGraphProtocol.decode, which it fails at JSON.parse; the other rows deliver typed envelopes to receive.
  */
 export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): Promise<void> {
@@ -54,6 +54,16 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
       answers({ mode: "error", changed: true, error: "boom" }),
     ],
     [
+      "error beside a snapshot",
+      /an error response carried snapshot state/,
+      answers(() => ({
+        mode: "error",
+        changed: false,
+        error: "boom",
+        snapshot: sessionTransaction(),
+      })),
+    ],
+    [
       "error mode without an error",
       /an error-mode response omitted its error/,
       answers({ mode: "error", changed: false }),
@@ -61,7 +71,11 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
     [
       "changed response in unchanged mode",
       /a changed response did not carry exactly one snapshot body/,
-      answers({ mode: "unchanged", changed: true }),
+      answers(() => ({
+        mode: "unchanged",
+        changed: true,
+        snapshot: sessionTransaction(),
+      })),
     ],
     [
       "changed response with no body",
