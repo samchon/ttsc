@@ -190,8 +190,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/no-page-pause"?: TtscLintRuleSetting;
 
   /**
-   * Reject `test.skip`, `test.describe.skip`, and the conditional `test.skip()`
-   * annotation.
+   * Reject `test.skip`, `test.describe.skip`, `test.step.skip`, and the
+   * conditional `test.skip()` annotation.
    *
    * Skipped tests appear green in CI but quietly drop coverage for the feature
    * they were meant to pin.
@@ -267,7 +267,7 @@ export interface ITtscLintPlaywrightRules {
 
   /**
    * Prefer `expect(locator).toHaveCount(n)` over asserting on `await
-   * locator.count()`.
+   * locator.count()` or on the length of `await locator.all()`.
    *
    * The web-first matcher retries until the count stabilizes, while the awaited
    * value is a one-shot snapshot that races against ongoing renders.
@@ -277,9 +277,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/prefer-to-have-count"?: TtscLintRuleSetting;
 
   /**
-   * Prefer toHaveLength for the native-recognized shape `expect(await
-   * value.length()).toBe(n)`. Ordinary `.length` property reads are not
-   * recognized by this implementation.
+   * Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with
+   * `toBe`, `toEqual` or `toStrictEqual`.
    *
    * The dedicated matcher reports the actual length on failure instead of a
    * bare number mismatch.
@@ -290,7 +289,8 @@ export interface ITtscLintPlaywrightRules {
 
   /**
    * Prefer Playwright web-first assertions (`expect(locator).toBeVisible()`,
-   * `.toHaveText(...)`) over composed manual waits.
+   * `.toHaveText(...)`) over asserting on a value that the locator returned
+   * once, such as `await locator.isVisible()`.
    *
    * Web-first matchers retry until the predicate holds, which is how Playwright
    * keeps tests stable under animation and network jitter.

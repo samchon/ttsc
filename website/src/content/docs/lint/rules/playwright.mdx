@@ -388,7 +388,7 @@ test("debugs page", async ({ page }) => {
 
 ### `playwright/no-skipped-test`
 
-Reject `test.skip`, `test.describe.skip`, and the conditional `test.skip()` annotation.
+Reject `test.skip`, `test.describe.skip`, `test.step.skip`, and the conditional `test.skip()` annotation.
 
 Skipped tests appear green in CI but quietly drop coverage for the feature they were meant to pin.
 
@@ -517,7 +517,7 @@ test("clicks selector", async ({ page }) => {
 
 ### `playwright/prefer-to-have-count`
 
-Prefer `expect(locator).toHaveCount(n)` over asserting on `await locator.count()`.
+Prefer `expect(locator).toHaveCount(n)` over asserting on `await locator.count()` or on the length of `await locator.all()`.
 
 The web-first matcher retries until the count stabilizes, while the awaited value is a one-shot snapshot that races against ongoing renders.
 
@@ -546,9 +546,9 @@ Example:
 import { expect, test } from "@playwright/test";
 
 test("checks length", async ({ page }) => {
-  const collection = page.locator("li");
+  const texts = await page.locator("li").allTextContents();
   // reports: playwright/prefer-to-have-length (error)
-  expect(await collection.length()).toBe(2);
+  expect(texts.length).toBe(2);
 });
 ```
 
@@ -556,9 +556,11 @@ test("checks length", async ({ page }) => {
 
 ### `playwright/prefer-web-first-assertions`
 
-Prefer Playwright web-first assertions (`expect(locator).toBeVisible()`, `.toHaveText(...)`) over composed manual waits.
+Prefer Playwright web-first assertions (`expect(locator).toBeVisible()`, `.toHaveText(...)`) over asserting on a value that the locator returned once.
 
 Web-first matchers retry until the predicate holds, which is how Playwright keeps tests stable under animation and network jitter.
+
+The rule covers `toBe`, `toEqual`, `toBeTruthy` and `toBeFalsy` on the awaited result of `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `textContent`, `innerText`, `inputValue`, `getAttribute`, `allTextContents` and `allInnerTexts`. It also reports the `is` methods without `await`, since the assertion then compares a Promise.
 
 Example:
 

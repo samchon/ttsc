@@ -179,7 +179,8 @@ func runPlaywrightFocusedTest(ctx *Context, root *shimast.Node) {
 
 func runPlaywrightSkippedTest(ctx *Context, root *shimast.Node) {
   forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    if len(chain) > 1 && chain[len(chain)-1] == "skip" && (isPlaywrightTestCall(chain) || isPlaywrightDescribeCall(chain)) {
+    if len(chain) > 1 && chain[len(chain)-1] == "skip" &&
+      (isPlaywrightTestCall(chain) || isPlaywrightDescribeCall(chain) || playwrightChainText(chain) == "test.step.skip") {
       ctx.Report(node, "Unexpected skipped Playwright test.")
     }
   })
@@ -448,47 +449,72 @@ func runPlaywrightPreferWebFirstAssertions(ctx *Context, root *shimast.Node) {
     if len(chain) == 0 {
       return
     }
-    matcher := chain[len(chain)-1]
-    if matcher != "toBe" && matcher != "toEqual" {
+    switch chain[len(chain)-1] {
+    case "toBe", "toEqual", "toBeTruthy", "toBeFalsy":
+    default:
       return
     }
-    expectCall := matchedExpectCall(call.Expression, isExpectCallNode)
-    if expectCall == nil {
+    method, _, awaited := playwrightAssertedMethod(call)
+    switch method {
+    case "isVisible", "isHidden", "isEnabled", "isDisabled", "isEditable", "isChecked":
+      // Without `await` the assertion compares a promise, so it is wrong too.
+    case "allInnerTexts", "allTextContents", "getAttribute", "innerText", "inputValue", "textContent":
+      if !awaited {
+        // Elements of the DOM have members of these names.
+        return
+      }
+    default:
       return
     }
-    arg := callArgument(expectCall, 0)
-    if arg == nil || arg.Kind != shimast.KindAwaitExpression {
-      return
-    }
-    awaited := arg.AsAwaitExpression()
-    if awaited == nil {
-      return
-    }
-    awaitedExpr := stripParens(awaited.Expression)
-    if awaitedExpr == nil || awaitedExpr.Kind != shimast.KindCallExpression {
-      return
-    }
-    awaitedCall := awaitedExpr.AsCallExpression()
-    if awaitedCall == nil {
-      return
-    }
-    awaitedChain := callChain(awaitedCall.Expression)
-    if len(awaitedChain) == 0 {
-      return
-    }
-    switch awaitedChain[len(awaitedChain)-1] {
-    case "isVisible", "isHidden", "isEnabled", "isDisabled", "isChecked", "textContent", "innerText":
-      ctx.Report(node, "Prefer Playwright web-first assertions.")
-    }
+    ctx.Report(node, "Prefer Playwright web-first assertions.")
   })
 }
 
+// playwrightAssertedMethod reads the value of an assertion that is the result of
+// a method, as `expect(await locator.count()).toBe(1)`: the name of the method,
+// its call and whether the assertion awaits it.
+func playwrightAssertedMethod(matcher *shimast.CallExpression) (string, *shimast.CallExpression, bool) {
+  expectCall := matchedExpectCall(matcher.Expression, isExpectCallNode)
+  if expectCall == nil {
+    return "", nil, false
+  }
+  value := callArgument(expectCall, 0)
+  awaited := value != nil && value.Kind == shimast.KindAwaitExpression
+  if awaited {
+    value = stripParens(value.AsAwaitExpression().Expression)
+  }
+  if value == nil || value.Kind != shimast.KindCallExpression {
+    return "", nil, false
+  }
+  call := value.AsCallExpression()
+  callee := stripParens(call.Expression)
+  if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
+    return "", nil, false
+  }
+  return identifierText(callee.Name()), call, awaited
+}
+
 func runPlaywrightPreferToHaveCount(ctx *Context, root *shimast.Node) {
-  runExpectAwaitedMethodMatcher(ctx, root, "count", "toBe", "Prefer toHaveCount().")
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    if len(chain) == 0 {
+      return false
+    }
+    expected := ""
+    switch chain[len(chain)-1] {
+    case "toBe", "toEqual", "toStrictEqual":
+      expected = "count"
+    case "toHaveLength":
+      expected = "all"
+    default:
+      return false
+    }
+    method, asserted, awaited := playwrightAssertedMethod(call)
+    // `Promise.all` takes an argument, `locator.all` none.
+    return awaited && method == expected && callArgument(asserted, 0) == nil
+  }, "Prefer toHaveCount().")
 }
 
 func runPlaywrightPreferToHaveLength(ctx *Context, root *shimast.Node) {
-  runExpectAwaitedMethodMatcher(ctx, root, "length", "toBe", "Prefer toHaveLength().")
   reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
     if len(chain) == 0 {
       return false
@@ -500,38 +526,6 @@ func runPlaywrightPreferToHaveLength(ctx *Context, root *shimast.Node) {
     }
     return false
   }, "Prefer toHaveLength().")
-}
-
-func runExpectAwaitedMethodMatcher(ctx *Context, root *shimast.Node, method, matcher, message string) {
-  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    if len(chain) == 0 || chain[len(chain)-1] != matcher {
-      return
-    }
-    expectCall := matchedExpectCall(call.Expression, isExpectCallNode)
-    if expectCall == nil {
-      return
-    }
-    arg := callArgument(expectCall, 0)
-    if arg == nil || arg.Kind != shimast.KindAwaitExpression {
-      return
-    }
-    awaited := arg.AsAwaitExpression()
-    if awaited == nil {
-      return
-    }
-    awaitedExpr := stripParens(awaited.Expression)
-    if awaitedExpr == nil || awaitedExpr.Kind != shimast.KindCallExpression {
-      return
-    }
-    awaitedCall := awaitedExpr.AsCallExpression()
-    if awaitedCall == nil {
-      return
-    }
-    awaitedChain := callChain(awaitedCall.Expression)
-    if len(awaitedChain) > 0 && awaitedChain[len(awaitedChain)-1] == method {
-      ctx.Report(node, message)
-    }
-  })
 }
 
 func runPlaywrightValidExpect(ctx *Context, root *shimast.Node) {
@@ -598,11 +592,15 @@ func runPlaywrightRequireToThrowMessage(ctx *Context, root *shimast.Node) {
 
 func runPlaywrightRequireToPassTimeout(ctx *Context, root *shimast.Node) {
   reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    if len(chain) == 0 || chain[len(chain)-1] != "toPass" {
+    if len(chain) == 0 || chain[len(chain)-1] != "toPass" || matchedExpectCall(call.Expression, isExpectCallNode) == nil {
       return false
     }
     options := callArgument(call, 0)
-    return objectPropertyValue(ctx.File, options, "timeout") == nil
+    if options != nil && options.Kind != shimast.KindObjectLiteralExpression {
+      // The options may hold a timeout that this call does not spell.
+      return false
+    }
+    return objectPropertyNode(ctx.File, options, "timeout") == nil
   }, "Add a timeout option to toPass().")
 }
 
