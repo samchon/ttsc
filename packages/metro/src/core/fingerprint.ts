@@ -83,6 +83,7 @@
  */
 import {
   ProcessOwner,
+  TsconfigReadTransaction,
   captureWatchInputBaseline,
   captureWatchInputFileBaseline,
   collectProjectInputHashSnapshot,
@@ -94,6 +95,7 @@ import {
   mergeMembershipPolicyOverlay,
   readProjectMembershipPolicy,
   readProjectSelectionEntry,
+  readTsconfigReferences,
   readTsconfigSourceSnapshot,
   searchedReferencedProjects,
   selectReferencedProject,
@@ -456,6 +458,9 @@ export function resolveProjectView(props: {
 
   /** Reads one searched config; omission reads it from the disk. */
   readConfig?: typeof readProjectSelectionEntry;
+
+  /** Config readings of the caller's observation; omission reads afresh. */
+  configs?: TsconfigReadTransaction;
 }): TtscMetroProjectView {
   const base = resolveFingerprintBase(props.projectRoot);
   const explicitProject = normalizedExplicitProject(props.explicitProject);
@@ -529,7 +534,9 @@ export function resolveProjectView(props: {
     compilerOptions: props.compilerOptions,
     discoveryInputs,
     explicitProject,
-    policy: policies.get(tsconfig),
+    policy:
+      policies.get(tsconfig) ??
+      readProjectMembershipPolicy(tsconfig, props.configs),
     tsconfig,
   });
 }
@@ -541,14 +548,19 @@ function createProjectView(props: {
   discoveryInputs?: readonly TtscWatchInput[];
   explicitProject: string | undefined;
 
-  /** The config's policy when the selection already read it. */
-  policy?: ReturnType<typeof readProjectMembershipPolicy>;
+  /**
+   * The config's policy, read from source. A long-lived worker cannot validate
+   * config contents from mtime and size, because a same-stamp rewrite is legal
+   * on coarse or restored filesystems.
+   */
+  policy: ReturnType<typeof readProjectMembershipPolicy>;
   tsconfig: string;
 }): TtscMetroProjectView {
-  const policy = membershipPolicy(
-    props.tsconfig,
-    props.compilerOptions,
+  // The caller overlay wins here exactly as it does for the compile.
+  const policy = mergeMembershipPolicyOverlay(
     props.policy,
+    props.compilerOptions ?? {},
+    path.dirname(path.resolve(props.tsconfig)),
   );
   return {
     base: props.base,
@@ -583,24 +595,6 @@ function captureProjectDiscoveryInput(
     },
     file,
   };
-}
-
-/** Resolve one project policy from source rather than trusting metadata alone. */
-function membershipPolicy(
-  tsconfig: string,
-  compilerOptions?: Record<string, unknown>,
-  read = readProjectMembershipPolicy(tsconfig),
-): ReturnType<typeof readProjectMembershipPolicy> {
-  // The caller overlay wins here exactly as it does for the compile. Re-reading
-  // source is deliberate: a long-lived worker cannot validate config contents
-  // from mtime and size, because a same-stamp rewrite is legal on coarse or
-  // restored filesystems. `resolveProjectView` runs once per delivered module,
-  // and its result is shared by the batched recorder.
-  return mergeMembershipPolicyOverlay(
-    read,
-    compilerOptions ?? {},
-    path.dirname(path.resolve(tsconfig)),
-  );
 }
 
 /**
@@ -640,22 +634,26 @@ function normalizedExplicitProject(
  *
  * One pass, because it proves nothing alone. The candidates, their existence,
  * the config texts and the selected projects all enter the observation, and
- * {@link computeProjectFingerprint} requires two equal ones.
+ * {@link computeProjectFingerprint} requires two equal ones. Policies,
+ * references and config texts come from one reading of each config
+ * (samchon/ttsc#2558).
  */
 function fingerprintProjectViews(props: {
   compilerOptions?: Record<string, unknown>;
   explicitProject?: string;
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
+  readConfigText?: (file: string) => string;
 
   /** Delivered project configs an earlier static key did not walk. */
   recordedProjects: readonly string[];
 }): TtscMetroFingerprintProjectMap {
-  const primary = resolveProjectView(props);
+  const configs = new TsconfigReadTransaction(undefined, props.readConfigText);
+  const primary = resolveProjectView({ ...props, configs });
   if (primary.explicitProject !== undefined) {
     return {
       discoveryInputs: [primary.tsconfig],
-      projects: [withConfigSources(primary)],
+      projects: [withConfigSources(primary, configs)],
     };
   }
   const map = findProjectTsconfigs(
@@ -673,10 +671,12 @@ function fingerprintProjectViews(props: {
         base: primary.base,
         compilerOptions: props.compilerOptions,
         explicitProject: undefined,
+        policy: readProjectMembershipPolicy(tsconfig, configs),
         tsconfig,
       }),
+      configs,
     );
-  const projects = [withConfigSources(primary)];
+  const projects = [withConfigSources(primary, configs)];
   const seenProjects = new Set<string>([snapshotPathKey(primary.tsconfig)]);
   for (const tsconfig of map.files) {
     const resolved = path.resolve(tsconfig);
@@ -692,6 +692,7 @@ function fingerprintProjectViews(props: {
   // key the cache as well. The solution's own snapshot covers its list.
   for (const referenced of searchedReferencedProjects(
     projects.map((project) => project.tsconfig),
+    (config) => ({ references: readTsconfigReferences(config, configs) }),
   )) {
     const key = snapshotPathKey(referenced);
     if (!fs.existsSync(referenced) || seenProjects.has(key)) {
@@ -764,8 +765,9 @@ function fingerprintProjectViews(props: {
 /** Attach the complete config graph behind one project's policy. */
 function withConfigSources(
   project: TtscMetroProjectView,
+  configs: TsconfigReadTransaction,
 ): TtscMetroFingerprintProjectView {
-  const configSources = readTsconfigSourceSnapshot(project.tsconfig);
+  const configSources = readTsconfigSourceSnapshot(project.tsconfig, configs);
   if (configSources.some((entry) => entry.contents === null)) {
     throw new Error("Unable to read a TypeScript project config graph.");
   }
@@ -829,7 +831,8 @@ function pathIsWithin(child: string, parent: string): boolean {
  *   observations also read project files and recorded inputs, with time driven
  *   by their bytes; exact content is necessary there because timestamps do not
  *   prove state. Overlapping lexical project walks are excluded by routed
- *   roots; maps deduplicate config sources.
+ *   roots. An observation reads each config once, whatever the number of
+ *   projects that extend or reference it.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The full fingerprint shares transforms only for equal options, config
@@ -880,6 +883,9 @@ export function computeProjectFingerprint(props: {
 
   projectRoot?: string;
   inputFilesystem?: TtscTransformFilesystemOperations;
+
+  /** Reads one config's UTF-8 text, or throws; the disk when omitted. */
+  readConfigText?: (file: string) => string;
 
   /** Private identity transported from `withTtsc` to this Metro run. */
   runId?: string;
@@ -936,6 +942,7 @@ function observeProjectFingerprint(props: {
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
   inputFilesystem?: TtscTransformFilesystemOperations;
+  readConfigText?: (file: string) => string;
   staticKey?: boolean;
 }): ProjectFingerprintObservation {
   const base = resolveFingerprintBase(props.projectRoot);
@@ -1016,10 +1023,8 @@ function observeProjectFingerprint(props: {
   }
   for (const project of projectMap.projects) {
     for (const source of project.configSources) {
-      const existing = configSources.get(source.path);
-      if (existing !== undefined && existing.contents !== source.contents) {
-        throw new Error("A TypeScript config changed during fingerprinting.");
-      }
+      // Projects that share a config also share its one reading.
+      if (configSources.has(source.path)) continue;
       const baseline = staticKey
         ? addFilePredicateInput(
             inputs,

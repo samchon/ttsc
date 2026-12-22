@@ -53,7 +53,9 @@ export type { ITtscProjectMembershipPolicy } from "./tsconfig/ITtscProjectMember
 export { mergeMembershipPolicyOverlay } from "./tsconfig/mergeMembershipPolicyOverlay";
 export { readProjectMembershipPolicy } from "./tsconfig/readProjectMembershipPolicy";
 export { readProjectSelectionEntry } from "./tsconfig/readProjectSelectionEntry";
+export { readTsconfigReferences } from "./tsconfig/readTsconfigReferences";
 export { readTsconfigSourceSnapshot } from "./tsconfig/readTsconfigSourceSnapshot";
 export { searchedReferencedProjects } from "./tsconfig/searchedReferencedProjects";
 export { selectReferencedProject } from "./tsconfig/selectReferencedProject";
+export { TsconfigReadTransaction } from "./tsconfig/TsconfigReadTransaction";
 export { unplugin, unplugin as default } from "./unplugin";

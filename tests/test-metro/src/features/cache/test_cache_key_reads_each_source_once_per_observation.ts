@@ -21,7 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Record an input outside the project, compute the static key and require no
  *    read. Require the same key after both files change.
- * 2. Require one project map per observation. Add a member, a nested project and
+ * 2. Require one project map per observation, and one read of each config,
+ *    including the one both projects extend. Add a member, a nested project and
  *    an edit of its config between the two observations and require a nonce,
  *    then compare each settled state and its restoration.
  * 3. In the full key, count two reads of a source reached through two roots and of
@@ -39,9 +40,11 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
   );
   const projectRoot = path.join(workspace, "app");
   TestProject.writeFiles(workspace, {
-    "app/tsconfig.json": '{"include":["src"],"references":[{"path":"../ui"}]}',
+    "base.json": '{"compilerOptions":{"composite":true}}',
+    "app/tsconfig.json":
+      '{"extends":"../base.json","include":["src"],"references":[{"path":"../ui"}]}',
     "ui/tsconfig.json":
-      '{"compilerOptions":{"composite":true},"include":["src","../app/src"]}',
+      '{"extends":"../base.json","include":["src","../app/src"]}',
     "ui/src/button.ts": "export const b=1;",
     "app/src/a.ts": "export const a=1;",
     "recorded.d.ts": "declare const recorded: 1;",
@@ -57,6 +60,7 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
   prepareSnapshot(projectRoot);
 
   const reads = new Map<string, number>();
+  const configs = new Map<string, number>();
   let listings = 0;
   let maps = 0;
   const key = (
@@ -68,10 +72,16 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
     } = {},
   ) => {
     reads.clear();
+    configs.clear();
     listings = 0;
     maps = 0;
     return computeProjectFingerprint({
       projectRoot,
+      readConfigText(file) {
+        const name = path.relative(workspace, file).replaceAll("\\", "/");
+        configs.set(name, (configs.get(name) ?? 0) + 1);
+        return fs.readFileSync(file, "utf8");
+      },
       staticKey,
       projectDiscoveryFilesystem: {
         readdir(directory) {
@@ -116,6 +126,15 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
   const observation = listings / 2;
   assert.ok(Number.isInteger(observation) && observation > 0);
   assert.equal(maps, 2, "each observation maps the projects once");
+  assert.deepEqual(
+    [...configs].sort(),
+    [
+      ["app/tsconfig.json", 2],
+      ["base.json", 2],
+      ["ui/tsconfig.json", 2],
+    ],
+    "each observation reads a config once",
+  );
   fs.writeFileSync(source, "export const a=2;");
   fs.writeFileSync(recorded, "declare const recorded: 2;");
   assert.equal(key(true), initial, "no content enters it");
