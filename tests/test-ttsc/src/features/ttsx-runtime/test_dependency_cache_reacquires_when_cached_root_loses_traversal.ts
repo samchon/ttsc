@@ -20,14 +20,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Remove the directory: a new one is acquired.
  * 3. On POSIX, close the directory, then its parent: a new one is acquired, in the
  *    second case below the next temporary directory.
- * 4. Acquire inside a project's private installation directory, and refuse a
- *    project's own tree.
+ * 4. Acquire inside a project's private installation directory, refuse a
+ *    project's own tree without a trace, and remove a directory whose owner record
+ *    failed.
  * 5. Take the process's own directory: one exit listener appears, and running it
  *    removes the directory.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production acquisition over real directories and permissions, and reads the returned path and the directory listing.
  * @evidence contracts/testing.md#independent-expectations The authored order of temporary directories, owner records and modes names every expected parent and every directory that stays; ESRCH establishes the ended owner.
- * @evidence contracts/testing.md#distinguishing-cases A usable, a removed and a closed directory, a closed parent, an ended and a running owner in the former record format, an unrelated sibling, and a private and an ordinary project directory take different branches. A mode that the system does not enforce, as for root, skips its step.
+ * @evidence contracts/testing.md#distinguishing-cases A usable, a removed and a closed directory, a closed parent, an ended and a running owner in the former record format, an unrelated sibling with an ended owner, and a private and an ordinary project directory take different branches. A mode that the system does not enforce, as for root, skips its step.
  * @evidence contracts/testing.md#execution-ownership The test owns one temporary tree, restores its modes, starts no process, and takes back the exit listener it caused.
  */
 export function test_dependency_cache_reacquires_when_cached_root_loses_traversal(): void {
@@ -70,9 +71,23 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   const ended = owned(absent);
   const running = owned(process.pid);
   const unrelated = directory("primary", "ttsx-dep", "notes");
+  fs.copyFileSync(
+    path.join(ended, "owner.json"),
+    path.join(unrelated, "owner.json"),
+  );
   const first = acquire(undefined);
   assert.equal(path.dirname(first), path.join(primary, "ttsx-dep"));
   assert.ok(path.basename(first).startsWith(`process-${process.pid}-`), first);
+  // Without its record nobody could tell later that this process ended.
+  assert.deepEqual(
+    fs
+      .readdirSync(first)
+      .map(
+        (name) =>
+          JSON.parse(fs.readFileSync(path.join(first, name), "utf8")).pid,
+      ),
+    [process.pid],
+  );
   assert.deepEqual(
     [ended, running, unrelated, first].map((entry) => fs.existsSync(entry)),
     [false, true, true, true],
@@ -131,6 +146,24 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
     () => acquire(undefined, [project]),
     /no private dependency cache outside/,
   );
+
+  assert.equal(fs.existsSync(path.join(project, "ttsx-dep")), false);
+
+  // A directory whose owner could not be recorded would stay for ever.
+  const refusal = Object.assign(new Error("authored refusal"), {
+    code: "EACCES",
+  });
+  const claimed: string[] = [];
+  assert.throws(
+    () =>
+      dependencyCacheRoot.claimUnderTemporary(alternate, [project], (created) => {
+        claimed.push(created);
+        throw refusal;
+      }),
+    (error) => error === refusal,
+  );
+  assert.equal(claimed.length, 1);
+  assert.equal(fs.existsSync(claimed[0]!), false);
 
   // 5. A process removes its own directory when it ends.
   const listeners = process.listeners("exit");

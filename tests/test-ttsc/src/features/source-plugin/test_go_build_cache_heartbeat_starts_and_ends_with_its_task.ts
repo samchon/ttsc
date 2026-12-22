@@ -134,9 +134,16 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
     fs.readdirSync(root).filter((name) => name.includes(".heartbeat-"));
 
   const thread = new Thread();
+  let control: Int32Array | undefined;
   for (const [name, worker] of [
     ["denied worker", denied],
-    ["silent worker", () => thread as unknown as Worker],
+    [
+      "silent worker",
+      (_script: string, data: object) => {
+        control = new Int32Array((data as { control: SharedArrayBuffer }).control);
+        return thread as unknown as Worker;
+      },
+    ],
   ] as const) {
     const child = new Child(7);
     const started = start(file, 20, {
@@ -151,6 +158,8 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
     assert.deepEqual(await rejected(started.retirements), [], name);
   }
   assert.equal(thread.terminated, 1, "a silent worker is stopped");
+  // The cell ends a worker that wakes up before its termination arrives.
+  assert.equal(control?.[0], 2);
   const [command, args, options] = requests[0]!;
   assert.equal(command, process.execPath);
   assert.equal(args.length, 6);

@@ -198,10 +198,16 @@ export namespace dependencyCacheRoot {
    * A project-owned or linked parent is ineligible. A failed owner write
    * removes the acquired directory before its permission error can request a
    * new candidate.
+   *
+   * @param admit Writes the owner record of the new directory.
    */
   export function claimUnderTemporary(
     temporary: string,
     projectRoots: readonly string[],
+    admit: (
+      directory: string,
+      pid: number,
+    ) => void = ProcessOwnedDirectory.admit,
   ): string | undefined {
     const parent = path.join(temporary, "ttsx-dep");
     if (!systemTempOutsideProject.allowsChild(parent, projectRoots))
@@ -229,7 +235,7 @@ export namespace dependencyCacheRoot {
       parent,
     );
     try {
-      ProcessOwnedDirectory.admit(directory, process.pid);
+      admit(directory, process.pid);
     } catch (error) {
       try {
         fs.rmSync(directory, { recursive: true });
