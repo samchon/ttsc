@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { parseJsonc } from "../../../../../packages/ttsc/src/compiler/internal/project/parseJsonc";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies `parseJsonc` accepts and rejects the config text TypeScript-Go
@@ -71,8 +72,11 @@ export function test_parsejsonc_reads_the_config_grammar_typescript_go_reads(): 
       { a: 1 },
     ]),
   ];
+  const ledger = new TestFailureLedger();
   for (const [text, expected] of accepted)
-    assert.deepEqual(parseJsonc(text), expected, JSON.stringify(text));
+    ledger.row(JSON.stringify(text), () =>
+      assert.deepEqual(parseJsonc(text), expected),
+    );
   assert.deepEqual(
     Object.keys(parseJsonc('{"__proto__": {"x": 1}}') as object),
     ["__proto__"],
@@ -122,13 +126,15 @@ export function test_parsejsonc_reads_the_config_grammar_typescript_go_reads(): 
     ]),
   ];
   for (const [text, diagnostic] of rejected)
-    assert.throws(
-      () => parseJsonc(text),
-      (error: unknown) =>
-        error instanceof SyntaxError &&
-        /\(line \d+ column \d+\)$/.test(error.message),
-      `${JSON.stringify(text)} (${diagnostic})`,
+    ledger.row(`${JSON.stringify(text)} (${diagnostic})`, () =>
+      assert.throws(
+        () => parseJsonc(text),
+        (error: unknown) =>
+          error instanceof SyntaxError &&
+          /\(line \d+ column \d+\)$/.test(error.message),
+      ),
     );
+  ledger.throwIfFailed("parseJsonc read a text unlike the compiler");
   assert.throws(
     () => parseJsonc('{\r\n// crlf\r\n\r\n  "a": ]'),
     /line 4 column 8/,

@@ -6,6 +6,7 @@ import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/inte
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -81,33 +82,26 @@ export function test_capabilityresolutioncache_holds_across_manifest_members_dis
   const projection = (value: ReturnType<typeof load>) =>
     value.discoveryManifestProjections?.[manifestFile];
 
+  const ledger = new TestFailureLedger();
   for (const change of [
     { description: "edited" },
     { scripts: { build: "ttsc --watch" } },
-  ]) {
-    write(change);
-    const label = Object.keys(change)[0]!;
-    assert.notEqual(
-      readCapabilityResolution(key),
-      null,
-      `discovery never reads ${label}`,
-    );
-    assert.equal(projection(load()), projection(loaded), label);
-  }
+  ])
+    ledger.row(`discovery never reads ${Object.keys(change)[0]}`, () => {
+      write(change);
+      assert.notEqual(readCapabilityResolution(key), null);
+      assert.equal(projection(load()), projection(loaded));
+    });
   for (const change of [
     { devDependencies: { "@ttsc/lint": "1.0.0" } },
     { exports: "./lib/index.js" },
-  ]) {
-    write(change);
-    const label = Object.keys(change)[0]!;
-    assert.equal(
-      readCapabilityResolution(key),
-      null,
-      `discovery reads ${label}`,
-    );
-    const moved = projection(load());
-    assert.ok(moved !== undefined && moved !== projection(loaded), label);
-  }
+  ])
+    ledger.row(`discovery reads ${Object.keys(change)[0]}`, () => {
+      write(change);
+      assert.equal(readCapabilityResolution(key), null);
+      const moved = projection(load());
+      assert.ok(moved !== undefined && moved !== projection(loaded));
+    });
 
   // A package lookup passes through the manifest around the config and reads
   // only members of discovery's set; a chain that extends the manifest itself
@@ -118,12 +112,14 @@ export function test_capabilityresolutioncache_holds_across_manifest_members_dis
   for (const [base, held] of [
     ["preset/tsconfig.json", true],
     ["./package.json", false],
-  ] as const) {
-    fs.writeFileSync(tsconfig, JSON.stringify({ extends: base }));
-    write();
-    const before = projection(load());
-    assert.equal(before !== undefined, held, base);
-    write({ scripts: { build: "ttsc --watch" } });
-    assert.equal(projection(load()), before, base);
-  }
+  ] as const)
+    ledger.row(`extends ${base}`, () => {
+      fs.writeFileSync(tsconfig, JSON.stringify({ extends: base }));
+      write();
+      const before = projection(load());
+      assert.equal(before !== undefined, held);
+      write({ scripts: { build: "ttsc --watch" } });
+      assert.equal(projection(load()), before);
+    });
+  ledger.throwIfFailed("a manifest edit was judged wrong");
 }

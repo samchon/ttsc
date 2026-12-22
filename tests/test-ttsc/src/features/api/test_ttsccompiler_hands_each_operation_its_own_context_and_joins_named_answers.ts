@@ -5,6 +5,7 @@ import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
 import type { ITtscCompilerContext } from "../../../../../packages/ttsc/src/structures/ITtscCompilerContext";
 import type { ITtscCompilerTransformReuse } from "../../../../../packages/ttsc/src/structures/ITtscCompilerTransformReuse";
 import type { ITtscCompilerTransformation } from "../../../../../packages/ttsc/src/structures/ITtscCompilerTransformation";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 type Lanes = NonNullable<ConstructorParameters<typeof TtscCompiler>[1]>;
@@ -89,6 +90,7 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
   };
 
   // 1. Where the project, its config and its cache are.
+  const ledger = new TestFailureLedger();
   for (const [name, options, project, cache, loaded] of [
     [
       "only a folder",
@@ -147,41 +149,37 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
     [string, string],
     string | undefined,
     string | undefined,
-  ][]) {
-    const place = (file: string | undefined): string | undefined =>
-      file === undefined ? undefined : at(file);
-    const received = await run(new TtscCompiler(options, lanes));
-    assert.deepEqual(
-      [
-        received.load.cwd,
-        received.load.projectRoot,
-        received.load.tsconfig,
-        received.load.cacheDir,
-        received.load.pluginConfigDir,
-        received.load.entries,
-      ],
-      [
-        at("app"),
-        at(project[0]),
-        at(project[1]),
-        place(loaded),
-        undefined,
-        undefined,
-      ],
-      name,
-    );
-    for (const context of received.contexts)
+  ][])
+    await ledger.rowAsync(name, async () => {
+      const place = (file: string | undefined): string | undefined =>
+        file === undefined ? undefined : at(file);
+      const received = await run(new TtscCompiler(options, lanes));
       assert.deepEqual(
-        context,
-        {
+        [
+          received.load.cwd,
+          received.load.projectRoot,
+          received.load.tsconfig,
+          received.load.cacheDir,
+          received.load.pluginConfigDir,
+          received.load.entries,
+        ],
+        [
+          at("app"),
+          at(project[0]),
+          at(project[1]),
+          place(loaded),
+          undefined,
+          undefined,
+        ],
+      );
+      for (const context of received.contexts)
+        assert.deepEqual(context, {
           env: undefined,
           plugins: undefined,
           ...options,
           cacheDir: place(cache),
-        },
-        name,
-      );
-  }
+        });
+    });
   new TtscCompiler({ cacheDir: "cache" }, lanes).compile();
   assert.equal(
     contexts.at(-1)!.cacheDir,
@@ -255,21 +253,23 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
     ['ttsc: plugin "probe" has no source', "plugin"],
     ["ttsc: failed to spawn native compiler host", "host"],
     ["out of memory", "unknown"],
-  ] as const) {
-    const compiler = failing(() => {
-      throw new Error(message);
+  ] as const)
+    await ledger.rowAsync(message, async () => {
+      const compiler = failing(() => {
+        throw new Error(message);
+      });
+      assert.throws(() => compiler.prepare(), { message });
+      for (const result of [
+        compiler.compile(),
+        compiler.transform(),
+        await compiler.transformAsync(),
+      ]) {
+        assert.ok(result.type === "exception");
+        assert.equal(result.kind, kind);
+        assert.equal((result.error as Error).message, message);
+      }
     });
-    assert.throws(() => compiler.prepare(), { message });
-    for (const result of [
-      compiler.compile(),
-      compiler.transform(),
-      await compiler.transformAsync(),
-    ]) {
-      assert.ok(result.type === "exception", message);
-      assert.equal(result.kind, kind);
-      assert.equal((result.error as Error).message, message);
-    }
-  }
+  ledger.throwIfFailed("an operation had the wrong context or end");
   assert.throws(
     () =>
       new TtscCompiler(

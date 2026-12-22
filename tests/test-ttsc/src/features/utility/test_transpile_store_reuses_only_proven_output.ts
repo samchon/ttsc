@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -104,17 +105,19 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
     fs.readFileSync(file, "utf8").endsWith(":other"),
   );
   assert.ok(foreign);
+  const ledger = new TestFailureLedger();
   for (const [label, damaged] of [
     ["empty entry", ""],
     ["truncated entry", intact.slice(0, -1)],
     ["altered entry", intact.replace(/two$/, "six")],
     ["foreign entry", fs.readFileSync(foreign, "utf8")],
-  ] as const) {
-    assert.notEqual(damaged, intact, label);
-    fs.writeFileSync(entry, damaged);
-    expect(label, source, "1.0.0:esm:two", 1);
-    assert.equal(fs.readFileSync(entry, "utf8"), intact, label);
-  }
+  ] as const)
+    ledger.row(label, () => {
+      assert.notEqual(damaged, intact);
+      fs.writeFileSync(entry, damaged);
+      expect(label, source, "1.0.0:esm:two", 1);
+      assert.equal(fs.readFileSync(entry, "utf8"), intact);
+    });
 
   expect("other compiler", source, "2.0.0:esm:two", 1, { version: "2.0.0" });
   assert.equal(entries().length, 1, "a new compiler retires the old entries");
@@ -124,13 +127,15 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
     ["dependency", path.join(checkout, "node_modules", "dep", "index.ts")],
     ["fixture", path.join(checkout, ".cache", "fixture-Ab12", "main.ts")],
     ["outside", path.join(outside, "main.ts")],
-  ] as const) {
-    TestProject.writeFiles(path.dirname(file), {
-      [path.basename(file)]: label,
+  ] as const)
+    ledger.row(label, () => {
+      TestProject.writeFiles(path.dirname(file), {
+        [path.basename(file)]: label,
+      });
+      expect(label, file, `2.0.0:esm:${label}`, 1, { version: "2.0.0" });
+      expect(label, file, `2.0.0:esm:${label}`, 1, { version: "2.0.0" });
     });
-    expect(label, file, `2.0.0:esm:${label}`, 1, { version: "2.0.0" });
-    expect(label, file, `2.0.0:esm:${label}`, 1, { version: "2.0.0" });
-  }
+  ledger.throwIfFailed("the store kept or served the wrong output");
   assert.equal(entries().length, 1, "temporary sources leave no entry");
   expect("unwritable store", source, "1.0.0:esm:two", 1, {
     directory: source,

@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createUnitRefusals } from "../../../../utils/src/internal/createUnitRefusals";
 import { guardUnitConnections } from "../../../../utils/src/internal/guardUnitConnections";
 import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites";
@@ -82,11 +83,14 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
   // 1.
   let refusals = enter("test_writes");
   const error = { message: `A unit case must not write ${inside}: test_writes` };
-  for (const [name, args] of names) {
-    assert.throws(() => target[name]!(...args), error, name);
-    assert.throws(() => target[`${name}Sync`]!(...args), error, name);
-    await assert.rejects(async () => promises[name]!(...args), error, name);
-  }
+  const ledger = new TestFailureLedger();
+  for (const [name, args] of names)
+    await ledger.rowAsync(name, async () => {
+      assert.throws(() => target[name]!(...args), error);
+      assert.throws(() => target[`${name}Sync`]!(...args), error);
+      await assert.rejects(async () => promises[name]!(...args), error);
+    });
+  ledger.throwIfFailed("a function wrote into the protected folder");
   assert.deepEqual(refusals(), Array(names.length * 3).fill(`write ${inside}`));
   assert.throws(() => target.renameSync!(inside, outside), error);
 
@@ -98,9 +102,14 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     Buffer.from(inside),
     inside.toUpperCase(),
   ])
-    assert.throws(() => target.rmSync!(location), /must not write/);
+    ledger.row(`remove ${location}`, () =>
+      assert.throws(() => target.rmSync!(location), /must not write/),
+    );
   for (const flags of ["a", "r+", "wx", fs.constants.O_RDWR])
-    assert.throws(() => target.openSync!(inside, flags), error);
+    ledger.row(`open with ${flags}`, () =>
+      assert.throws(() => target.openSync!(inside, flags), error),
+    );
+  ledger.throwIfFailed("a name or a flag passed the guard");
   assert.deepEqual(reached, []);
   refusals = enter("test_allowed");
   for (const location of [
@@ -134,10 +143,13 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
   const socket = new Socket();
   const remote = { host: "registry.npmjs.org", port: 443 };
   for (const args of [[remote], [443, remote.host], [[remote, null]]])
-    assert.throws(() => socket.connect(...args), {
-      message:
-        "A unit case must not connect to registry.npmjs.org:443: test_allowed",
-    });
+    ledger.row(`connect to ${JSON.stringify(args)}`, () =>
+      assert.throws(() => socket.connect(...args), {
+        message:
+          "A unit case must not connect to registry.npmjs.org:443: test_allowed",
+      }),
+    );
+  ledger.throwIfFailed("a form of the address passed the guard");
   assert.deepEqual(connected, []);
   const local = [
     [{ host: "127.0.0.1", port: 80 }],

@@ -1,4 +1,5 @@
 import { RenewedClaim } from "../../../../../packages/ttsc/src/internal/RenewedClaim";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { assert, fs, path } from "../../internal/script-unit";
 
@@ -37,6 +38,7 @@ export function test_renewedclaim_ends_only_after_an_unanswered_suspicion(): voi
   };
 
   // 1. The age at the first look, the wait and the second answer.
+  const ledger = new TestFailureLedger();
   for (const [name, written, wait, ended] of [
     ["recent", now - 29 * day, 0.5 * day, false],
     ["unanswered", now - 31 * day, 2.1 * day, true],
@@ -44,12 +46,14 @@ export function test_renewedclaim_ends_only_after_an_unanswered_suspicion(): voi
     ["ancient", 0, 2.1 * day, true],
     ["ancient, soon", 0, 1.9 * day, false],
     ["future", now + 400 * day, 2.1 * day, false],
-  ] as const) {
-    const file = write(name, written);
-    assert.equal(RenewedClaim.abandoned(file, now), false, name);
-    assert.equal(RenewedClaim.abandoned(file, now + wait), ended, name);
-    assert.equal(fs.readFileSync(file, "utf8"), name);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      const file = write(name, written);
+      assert.equal(RenewedClaim.abandoned(file, now), false);
+      assert.equal(RenewedClaim.abandoned(file, now + wait), ended);
+      assert.equal(fs.readFileSync(file, "utf8"), name);
+    });
+  ledger.throwIfFailed("a claim ended at the wrong age");
   assert.equal(RenewedClaim.abandoned(path.join(root, "none"), now), false);
 
   // 2. An owner that woke after the suspicion.

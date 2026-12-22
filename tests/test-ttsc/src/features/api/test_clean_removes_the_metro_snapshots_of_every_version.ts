@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -59,6 +60,7 @@ export function test_clean_removes_the_metro_snapshots_of_every_version(): void 
   TestProject.writeFiles(project, { "package.json": '{"private":true}' });
   assert.deepEqual(clean(), [], "a project that never ran Metro");
 
+  const ledger = new TestFailureLedger();
   for (const [name, cacheDir, env] of [
     ["by default", undefined, {}],
     [
@@ -67,15 +69,19 @@ export function test_clean_removes_the_metro_snapshots_of_every_version(): void 
       { TTSC_CACHE_DIR: path.join(project, "selected") },
     ],
     ["with an explicit directory", "explicit", {}],
-  ] as const) {
-    TestProject.writeFiles(
-      project,
-      Object.fromEntries([...snapshots, ...kept].map((file) => [file, "{}"])),
-    );
-    assert.deepEqual(clean(cacheDir, env), [...removed].sort(), name);
-    for (const file of snapshots)
-      assert.equal(fs.existsSync(path.join(project, file)), false, file);
-    for (const file of kept)
-      assert.equal(fs.existsSync(path.join(project, file)), true, file);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      TestProject.writeFiles(
+        project,
+        Object.fromEntries([...snapshots, ...kept].map((file) => [file, "{}"])),
+      );
+      assert.deepEqual(clean(cacheDir, env), [...removed].sort());
+      assert.deepEqual(
+        [...snapshots, ...kept].filter((file) =>
+          fs.existsSync(path.join(project, file)),
+        ),
+        kept,
+      );
+    });
+  ledger.throwIfFailed("clean removed the wrong Metro files");
 }

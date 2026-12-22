@@ -6,6 +6,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { answerDirectoryCaseQuery } from "../../../../utils/src/internal/answerDirectoryCaseQuery";
 import { createUnitRefusals } from "../../../../utils/src/internal/createUnitRefusals";
 import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProcesses";
@@ -100,21 +101,27 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     })()`;
   const file = path.join(TestProject.tmpdir("ttsc-unit-guard-"), "thread.cjs");
   fs.writeFileSync(file, source);
-  for (const start of [
-    () => new Worker(source, { eval: true }),
-    () => new Worker(file),
-    () => new Worker(file, { execArgv: [] }),
-  ]) {
-    const thread = start();
-    assert.deepEqual(
-      await new Promise((resolve, reject) => {
-        thread.once("message", resolve);
-        thread.once("error", reject);
-      }),
-      Array(14).fill(true),
-    );
-    await thread.terminate();
-  }
+  const ledger = new TestFailureLedger();
+  for (const [name, start] of [
+    ["evaluated source", () => new Worker(source, { eval: true })],
+    ["a file", () => new Worker(file)],
+    ["flags of its own", () => new Worker(file, { execArgv: [] })],
+  ] as const)
+    await ledger.rowAsync(name, async () => {
+      const thread = start();
+      try {
+        assert.deepEqual(
+          await new Promise((resolve, reject) => {
+            thread.once("message", resolve);
+            thread.once("error", reject);
+          }),
+          Array(14).fill(true),
+        );
+      } finally {
+        await thread.terminate();
+      }
+    });
+  ledger.throwIfFailed("a thread started a process");
 
   const observe = createCaseSensitivityObservations({
     platform: "win32",
@@ -133,7 +140,13 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     ["fsutil.exe", [...query, "enable"]],
   ];
   for (const [file, args] of others)
-    assert.throws(() => target.spawnSync(file, args), /start fsutil.*: test_third$/);
+    ledger.row([file, ...args].join(" "), () =>
+      assert.throws(
+        () => target.spawnSync(file, args),
+        /start fsutil.*: test_third$/,
+      ),
+    );
+  ledger.throwIfFailed("another query passed as the case policy one");
   assert.deepEqual(
     third(),
     others.map(([file, args]) => ["start", file, ...args].join(" ")),
