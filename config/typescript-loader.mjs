@@ -21,6 +21,9 @@ import { openTranspileStore } from "./transpile-store.mjs";
 
 const extensions = [".ts", ".js", ".mjs", ".cjs"];
 
+// Unit cases replace `fs` functions; the loader keeps the original ones.
+const { readFileSync, statSync } = fs;
+
 /** The transpile store of this process, shared with the unit loader. */
 export const store = openTranspileStore();
 
@@ -73,29 +76,42 @@ export function load(url, context, nextLoad) {
   };
 }
 
+/**
+ * Resolve an extensionless relative specifier to its source file.
+ *
+ * An ESM import never resolves such a specifier by itself, and Node's refusal is
+ * expensive: it builds an error, repeats the lookup as CommonJS for a hint and
+ * rewrites the stack. These sources have one such import per declaration, so
+ * the file is looked up first. A `require()` finds extensions by itself, so its
+ * answer comes first.
+ */
 export function resolve(specifier, context, nextResolve) {
+  const base = isExtensionlessFileSpecifier(specifier)
+    ? resolveBasePath(specifier, context.parentURL)
+    : undefined;
   // `require()` resolves filesystem paths and refuses a `file:` URL, while an
   // ESM import needs a URL for a Windows drive path.
-  const requiring = hasCondition(context, "require");
-  const nextSpecifier =
-    !requiring && isWindowsAbsoluteFileSpecifier(specifier)
-      ? pathToFileURL(specifier).href
-      : specifier;
-  try {
-    return nextResolve(nextSpecifier, context);
-  } catch (error) {
-    if (isExtensionlessFileSpecifier(specifier) === false) throw error;
-
-    const base = resolveBasePath(specifier, context.parentURL);
-    for (const candidate of candidates(base)) {
-      if (isFile(candidate))
-        return nextResolve(
-          requiring ? candidate : pathToFileURL(candidate).href,
-          context,
-        );
+  if (hasCondition(context, "require"))
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      const source =
+        base === undefined ? undefined : candidates(base).find(isFile);
+      if (source === undefined) throw error;
+      return nextResolve(source, context);
     }
-    throw error;
-  }
+  const source =
+    base === undefined || isFile(base)
+      ? undefined
+      : candidates(base).find(isFile);
+  if (source !== undefined)
+    return nextResolve(pathToFileURL(source).href, context);
+  return nextResolve(
+    isWindowsAbsoluteFileSpecifier(specifier)
+      ? pathToFileURL(specifier).href
+      : specifier,
+    context,
+  );
 }
 
 /** Whether a hook context carries `condition`, given as an array or a set. */
@@ -127,20 +143,43 @@ function typescriptFormat(filename) {
   return store.isModule(filename) ? "module" : "commonjs";
 }
 
-/** The `"type"` of the nearest `package.json` at or above `directory`. */
-function packageType(directory) {
-  for (let current = directory; ; current = path.dirname(current)) {
-    const manifest = path.join(current, "package.json");
-    if (isFile(manifest)) {
-      try {
-        return JSON.parse(fs.readFileSync(manifest, "utf8")).type;
-      } catch {
-        return undefined;
-      }
-    }
-    if (path.dirname(current) === current) return undefined;
-  }
+/**
+ * Create the lookup of the `"type"` in the nearest `package.json` at or above a
+ * folder.
+ *
+ * @param isLasting Whether a folder's answer holds for the whole process. A
+ *   fixture can gain a manifest later, so its answer is read every time.
+ * @param read The manifest of exactly this folder, or `undefined` without one.
+ */
+export function createPackageTypes(isLasting, read) {
+  const known = new Map();
+  return function typeOf(directory) {
+    if (known.has(directory)) return known.get(directory);
+    const manifest = read(directory);
+    const parent = path.dirname(directory);
+    let type;
+    if (manifest !== undefined) type = manifest.type;
+    else if (parent !== directory) type = typeOf(parent);
+    if (isLasting(directory)) known.set(directory, type);
+    return type;
+  };
 }
+
+const checkout = fileURLToPath(new URL("../", import.meta.url));
+const AUTHORED =
+  /^(?:benchmarks|packages|tests)[\\/][^\\/]+[\\/]src(?:[\\/]|$)/;
+const packageType = createPackageTypes(
+  (directory) => AUTHORED.test(path.relative(checkout, directory)),
+  (directory) => {
+    const manifest = path.join(directory, "package.json");
+    if (!isFile(manifest)) return undefined;
+    try {
+      return JSON.parse(readFileSync(manifest, "utf8")) ?? {};
+    } catch {
+      return {};
+    }
+  },
+);
 
 function isWindowsAbsoluteFileSpecifier(specifier) {
   return process.platform === "win32" && /^[a-zA-Z]:[\\/]/.test(specifier);
@@ -179,7 +218,8 @@ function candidates(base) {
 
 function isFile(file) {
   try {
-    return fs.statSync(file).isFile();
+    // A missing candidate is the common answer, so it must not cost an error.
+    return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
   } catch {
     return false;
   }
