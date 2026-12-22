@@ -1,72 +1,103 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 
+import { resolvePhysicalProjectPath } from "../../../../../packages/ttsc/src/compiler/internal/project/resolvePhysicalProjectPath";
 import { createWorkspaceProjectChecks } from "../../../../../packages/ttsc/src/launcher/internal/createWorkspaceProjectChecks";
-import { TestProject } from "../../../../utils/src/TestProject";
+import { RuntimeFilesystem } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeFilesystem";
 
 /**
- * Verifies a refused config affects only its own workspace check.
+ * Verifies a config whose physical path no string can hold is refused, and that
+ * the refusal affects only its own workspace check.
  *
- * 1. Create a workspace alias to a directory with a non-UTF-8 native name.
- * 2. Queue the alias twice before an ordinary config.
- * 3. Require one refusal and a check of the ordinary config in both lanes.
- * 4. Use the alias as a cycle boundary and then as the selected config.
+ * Linux admits any bytes in a file name. A lossy spelling of such a path names
+ * another file, so reading it would check the wrong project.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the real sync and async queue with a native directory link and observes which config reaches the check callback.
- * @evidence contracts/testing.md#independent-expectations A POSIX byte path ending in 0xff cannot fit the UTF-8 config protocol. The later ordinary config has no such restriction.
- * @evidence contracts/testing.md#distinguishing-cases A refused delegated alias reports one error. The same alias as the default config preserves cycle suppression. Selecting it as the consumer aborts the queue before any delegated check.
- * @evidence contracts/testing.md#execution-ownership The named test creates actual paths on Linux and removes the link before removing its byte-path fixture. No compiler or child process starts. Windows and macOS volumes cannot hold the byte path, so the case reports its skip there.
+ * 1. Turn the bytes of physical paths into a string or a witness, and require only
+ *    the witness to be refused.
+ * 2. Queue a refused config twice before an ordinary one, in both lanes.
+ * 3. Use the refused config as a cycle boundary and then as the selected config.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production encoder, path resolver and both queues run with the native lookup passed in; the returned paths, reports and checked configs are observed.
+ * @evidence contracts/testing.md#independent-expectations A byte path with 0xff, a cut sequence or an overlong one is not UTF-8 by its definition. U+FFFD itself is, although decoding the others yields it.
+ * @evidence contracts/testing.md#distinguishing-cases An absent path keeps its spelling while a byte path is refused. A refused delegated config reports one error, as the default config it only ends a cycle, and as the consumer it aborts the queue.
+ * @evidence contracts/testing.md#execution-ownership The case touches no file and starts no process, so every system runs all of it.
  */
-export async function test_workspace_project_checks_keep_checking_after_an_unrepresentable_config(): Promise<void | false> {
-  // Windows names are UTF-16, and APFS stores only UTF-8 names.
-  if (process.platform !== "linux") return false;
-  const root = TestProject.physicalPath(
-    TestProject.tmpdir("ttsc-workspace-opaque-config-"),
-  );
-  const opaque = Buffer.concat([
-    Buffer.from(path.join(root, "opaque-")),
-    Buffer.from([0xff]),
-  ]);
-  const opaqueConfig = Buffer.concat([opaque, Buffer.from("/tsconfig.json")]);
-  const alias = path.join(root, "alias");
-  const refused = path.join(alias, "tsconfig.json");
-  const consumer = path.join(root, "tsconfig.json");
-  const ordinary = path.join(root, "ordinary.json");
-  fs.mkdirSync(opaque);
-  try {
-    fs.writeFileSync(opaqueConfig, "{}");
-    fs.symlinkSync(opaque, alias);
-    fs.writeFileSync(consumer, "{}");
-    fs.writeFileSync(ordinary, "{}");
-    for (const startCycle of [
-      () => createWorkspaceProjectChecks({}, check),
-      () => createWorkspaceProjectChecks.async(async (config) => check(config)),
-    ]) {
-      const result = await startCycle()(consumer, [refused, refused, ordinary]);
-      assert.equal(result.status, 2);
-      assert.equal(result.stdout, `ttsc: ${ordinary}\nordinary ok\n`);
-      assert.equal(result.stderr.split(`ttsc: ${refused}: `).length, 2);
-      assert.equal(result.diagnostics.length, 0);
-
-      const owner = await startCycle()(consumer, [refused, ordinary], refused);
-      assert.equal(owner.status, 0);
-      assert.equal(owner.stdout, result.stdout);
-      assert.equal(owner.stderr, "");
-
-      await assert.rejects(
-        async () => startCycle()(refused, [ordinary]),
-        /selected config has no UTF-8 physical path/,
-      );
-    }
-  } finally {
-    if (fs.existsSync(alias)) fs.unlinkSync(alias);
-    if (fs.existsSync(opaqueConfig)) fs.unlinkSync(opaqueConfig);
-    fs.rmdirSync(opaque);
+export async function test_workspace_project_checks_keep_checking_after_an_unrepresentable_config(): Promise<void> {
+  // 1. Which paths a string can hold.
+  const bytes = (...parts: (number | string)[]) =>
+    Buffer.concat(
+      parts.map((part) =>
+        typeof part === "string" ? Buffer.from(part) : Buffer.from([part]),
+      ),
+    );
+  const location = path.resolve("alias.json");
+  const resolve = (physical: Buffer) =>
+    resolvePhysicalProjectPath(location, "extended config", () =>
+      RuntimeFilesystem.nativePathWitness(physical),
+    );
+  for (const spelling of ["/a/tsconfig.json", "/a/é-\ufffd-😀.json"])
+    assert.equal(resolve(bytes(spelling)), spelling);
+  const witnesses = new Set<string>();
+  for (const physical of [
+    bytes("/a/", 0xff, ".json"),
+    bytes("/a/", 0xfe, ".json"),
+    bytes("/a/", 0xc3),
+    bytes("/a/", 0xc0, 0xaf),
+  ]) {
+    witnesses.add(RuntimeFilesystem.nativePathWitness(physical));
+    assert.throws(() => resolve(physical), {
+      code: "TTSC_UNREPRESENTABLE_PROJECT_PATH",
+      message: `ttsc: extended config has no UTF-8 physical path: ${location}`,
+    });
   }
+  assert.equal(witnesses.size, 4, "two byte paths never look the same");
+  assert.equal(
+    resolvePhysicalProjectPath(location, "extended config", () => {
+      throw Object.assign(new Error("absent"), { code: "ENOENT" });
+    }),
+    location,
+  );
 
-  function check(config: string) {
+  // 2 and 3. The queue around such a config.
+  const refused = path.resolve("alias", "tsconfig.json");
+  const consumer = path.resolve("tsconfig.json");
+  const ordinary = path.resolve("ordinary.json");
+  const physicalPath = (config: string) =>
+    resolvePhysicalProjectPath(config, "selected config", () =>
+      config === refused
+        ? RuntimeFilesystem.nativePathWitness(bytes("/opaque-", 0xff))
+        : config,
+    );
+  const check = (config: string) => {
     assert.equal(config, ordinary);
     return { diagnostics: [], status: 0, stderr: "", stdout: "ordinary ok\n" };
+  };
+  for (const startCycle of [
+    () => createWorkspaceProjectChecks({}, check, physicalPath),
+    () =>
+      createWorkspaceProjectChecks.async(
+        async (config) => check(config),
+        undefined,
+        physicalPath,
+      ),
+  ]) {
+    const result = await startCycle()(consumer, [refused, refused, ordinary]);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, `ttsc: ${ordinary}\nordinary ok\n`);
+    assert.equal(
+      result.stderr,
+      `ttsc: ${refused}: ttsc: selected config has no UTF-8 physical path: ${refused}\n`,
+    );
+    assert.equal(result.diagnostics.length, 0);
+
+    const owner = await startCycle()(consumer, [refused, ordinary], refused);
+    assert.equal(owner.status, 0);
+    assert.equal(owner.stdout, result.stdout);
+    assert.equal(owner.stderr, "");
+
+    await assert.rejects(
+      async () => startCycle()(refused, [ordinary]),
+      /selected config has no UTF-8 physical path/,
+    );
   }
 }
