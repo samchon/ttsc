@@ -1,0 +1,27 @@
+{
+  "read": [
+    "name",
+    "version",
+    "type",
+    "tsconfig",
+    "main",
+    "types",
+    "typings",
+    "typesVersions",
+    "imports",
+    "exports",
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+    "typescript"
+  ],
+  "nested": [
+    "extensions",
+    "exec",
+    "compilerOptions",
+    "dynamicConfig",
+    "outputExtensions",
+    "contentMapper"
+  ]
+}

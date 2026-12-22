@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { packageManifestProjection } from "../../../../../packages/ttsc/src/internal/compilerInput";
+import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies that a manifest's projection changes with every member the compiler
@@ -22,9 +25,9 @@ import { packageManifestProjection } from "../../../../../packages/ttsc/src/inte
  *    surrogate or nests past the compiler decoder's limit.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained projection runs on authored manifest bytes.
- * @evidence contracts/testing.md#independent-expectations The fields that must matter are the top-level members the pinned TypeScript-Go decoders read, written out literally per line; every other member is expected not to matter.
+ * @evidence contracts/testing.md#independent-expectations The fields that must matter are the top-level members the pinned TypeScript-Go decoders read, recorded in `package-manifest-members.json`, to which the Go unit `TestPackageManifestMembersMatchTheDecoder` holds the linked compiler; every other member is expected not to matter.
  * @evidence contracts/testing.md#distinguishing-cases Unread members, each read member, a member only one line reads, duplicate, case and escape spellings, and every fallback shape separate a per-line syntactic projection from a union, semantic or whole-text one.
- * @evidence contracts/testing.md#execution-ownership A pure source unit with no filesystem, compiler or process.
+ * @evidence contracts/testing.md#execution-ownership A source unit that reads one recorded list and starts nothing.
  */
 export function test_package_manifest_projection_keeps_only_the_members_the_compiler_reads(): void {
   const project = (text: string | Buffer, line: "7.1" = "7.1") =>
@@ -84,23 +87,23 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
     "typescript edited under 7.1",
   );
 
-  // Members the compiler reads.
-  const fields = [
-    "name",
-    "version",
-    "type",
-    "tsconfig",
-    "main",
-    "types",
-    "typings",
-    "typesVersions",
-    "imports",
-    "exports",
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies",
-  ];
+  // Members the compiler reads, and those it reads only inside another.
+  const { nested, read: fields } = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        TestProject.WORKSPACE_ROOT,
+        "packages/ttsc/test/fixtures/unit/package-manifest-members.json",
+      ),
+      "utf8",
+    ),
+  ) as { nested: string[]; read: string[] };
+  assert.ok(fields.includes("exports") && nested.length !== 0);
+  for (const field of nested)
+    assert.equal(
+      project(JSON.stringify({ ...base, [field]: { changed: field } }, null, 2)),
+      original,
+      field,
+    );
   const seen = new Set([original]);
   for (const field of fields) {
     const edited = project(
