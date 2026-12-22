@@ -45,7 +45,8 @@ import { writeProjectRecordFile } from "./writeProjectRecordFile";
  * delivered module, a new root file included, still runs one of them, because
  * only a new generation shows whether the file reaches more modules than it
  * did: a global declaration reaches all. That run waits a second for a build
- * the host starts by itself, whose generation answers as well. A file that
+ * the host starts by itself, whose generation answers as well. If the host does
+ * not hold the module any more, another one takes the run over. A file that
  * vanished needs none, since the last generation knows what it reached.
  *
  * A new generation is also compared with the one before it
@@ -268,18 +269,31 @@ export function openHostWatchBridge(
           forget(project, key);
         else if (project.probe?.module === key) {
           answered = recordedInputs(record, project.probe.files);
-          if (answered === undefined) continue;
-          project.owed.delete(key);
-          project.probe = undefined;
+          if (answered !== undefined) {
+            project.owed.delete(key);
+            project.probe = undefined;
+          } else if (!project.probe.asked) {
+            project.probe.asked = true;
+            project.modules.get(key)!.state = nextState();
+          }
         } else if (host.pooled === true && projectSignals.acknowledged(signal))
           project.owed.delete(key);
       }
       move(record, project, [...project.owed.keys()]);
       schedule(record, project, Math.min(delay * 4, MAX_TIMER_DELAY_MS));
+      handProbeOn(record, project);
       // Last, because it can report a change at once, which owes runs anew.
       if (answered !== undefined) reobserve(record, project, answered);
     }, delay);
     project.timer = timer;
+  };
+
+  /** Let another module probe once the host has let go of the one that did. */
+  const handProbeOn = (record: string, project: BridgeProject): void => {
+    const { probe } = project;
+    if (probe === undefined || project.owed.has(probe.module)) return;
+    project.probe = undefined;
+    if (project.watched) raise(record, probe.files);
   };
 
   /**
@@ -397,11 +411,17 @@ export function openHostWatchBridge(
       !observeWithout(record, project, files)
         ? [...project.modules.keys()].find((key) => fs.existsSync(key))
         : undefined;
-    // It waits as a changed module does: its host may be about to build.
-    if (probe !== undefined) changed.push(probe);
-    if (modules.length + changed.length + restored.length !== 0)
+    if (probe !== undefined) {
+      // It waits as a changed module does: its host may be about to build. Its
+      // output is no older than the others, so it is served until it is asked.
+      project.owed.set(probe, pass);
+      project.probe = { asked: false, files, module: probe };
+    }
+    if (
+      probe !== undefined ||
+      modules.length + changed.length + restored.length !== 0
+    )
       owe(record, project, modules, changed, restored);
-    if (probe !== undefined) project.probe = { files, module: probe };
   };
 
   /**
@@ -516,8 +536,15 @@ export function openHostWatchBridge(
             if (!depends(module.signal)) forget(project, key);
           if (!project.watched) project.owed.clear();
         } else if (completed)
-          for (const [key, owedIn] of project.owed)
-            if (owedIn !== pass) project.owed.delete(key);
+          for (const [key, owedIn] of project.owed) {
+            const probe =
+              project.probe?.module === key ? project.probe : undefined;
+            if (owedIn === pass || probe?.asked === false) continue;
+            project.owed.delete(key);
+            // The host was asked to run it and did not, so it holds it no more.
+            if (probe !== undefined) forget(project, key);
+          }
+        handProbeOn(record, project);
         // A build that failed is not repeated for what it already knew.
         if (completed || [...project.owed.values()].includes(pass))
           schedule(record, project, FIRST_SIGNAL_DELAY_MS);
@@ -729,9 +756,12 @@ interface BridgeProject {
   /**
    * An owed module that only carries the next compile, and the files it is to
    * read, none for the project's membership. Whichever compiler or worker
-   * records their current state first has answered it.
+   * records their current state first has answered it. It is `asked` once its
+   * signal moved, and from then on no cache may serve it.
    */
-  probe?: { files: ReadonlySet<string>; module: string } | undefined;
+  probe?:
+    | { asked: boolean; files: ReadonlySet<string>; module: string }
+    | undefined;
 
   /** Every known module signal, with the module it runs. */
   signals: Map<string, string | undefined>;
