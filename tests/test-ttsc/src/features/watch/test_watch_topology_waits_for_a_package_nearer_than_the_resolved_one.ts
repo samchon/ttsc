@@ -23,7 +23,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *
  * 1. Watch a project whose two packages, one of them scoped, lie in the
  *    `node_modules` of the workspace. A package that appears beside them is asked
- *    about, since an installed declaration may have looked for it.
+ *    about, since an installed declaration may have looked for it. A build that
+ *    began after it stood ends the watch inside it, one that began before does
+ *    not, and its removal and return are asked about again. One that an installed
+ *    declaration names stays watched (samchon/ttsc#2595).
  * 2. Create a nearer `node_modules` with a cache and an unrelated package: nothing
  *    starts.
  * 3. Create the first package empty, put another empty directory in its place,
@@ -78,7 +81,11 @@ async function wait(
   const tsconfig = path.join(root, "tsconfig.json");
   const main = create(root, "src", "main.ts");
   const source = create(importer, "src", "source.ts");
-  create(base, "node_modules", "dep", "index.d.ts");
+  fs.writeFileSync(
+    create(base, "node_modules", "dep", "index.d.ts"),
+    'export * from "wanted/sub";\n',
+    "utf8",
+  );
   create(base, "node_modules", "@scope", "scoped", "index.d.ts");
   fs.writeFileSync(tsconfig, JSON.stringify({ include: ["src"] }), "utf8");
   await waitPastFileTimeSlack(base);
@@ -160,6 +167,19 @@ async function wait(
     return {
       asked,
       builds,
+      /** Report the same members from a build that began then. */
+      report: async (startedAt: number): Promise<void> => {
+        const readSince = Date.now() + 5_000;
+        topology.refresh(true, program, undefined, readSince, startedAt);
+        await topology.whenIdle();
+        assert.deepEqual(changes, [], named("the same members are reported"));
+      },
+      /** Whether a watcher is open at or below a directory. */
+      watches: (directory: string): boolean =>
+        recorder.watchers.some(
+          ({ active, location }) =>
+            active && `${location}${path.sep}`.startsWith(directory + path.sep),
+        ),
       event: (location: string): Promise<boolean> => {
         deliverWatchEvent(recorder.watchers, location, "rename");
         return builds();
@@ -190,6 +210,28 @@ async function wait(
       watch.asked.includes(peer),
       host !== "none",
       named("the host is asked about it"),
+    );
+    const installed = path.dirname(peer);
+    const wanted = path.dirname(
+      create(base, "node_modules", "wanted", "package.json"),
+    );
+    await expect(false, wanted, "a part of a package a declaration names");
+    await watch.report(1);
+    if (host !== "none")
+      assert.ok(watch.watches(installed), named("it may still be written"));
+    await watch.report(Date.now() + 5_000);
+    assert.ok(!watch.watches(installed), named("nothing names it"));
+    if (host !== "none")
+      assert.ok(watch.watches(wanted), named("a declaration names it"));
+    fs.rmSync(installed, { recursive: true });
+    await expect(false, installed, "its removal");
+    watch.asked.length = 0;
+    create(peer);
+    await expect(false, installed, "its return");
+    assert.equal(
+      watch.asked.includes(peer),
+      host !== "none",
+      named("the host is asked about it again"),
     );
 
     // 2.
@@ -239,6 +281,14 @@ async function wait(
       path.join(nested, "@scope"),
       "a package nested inside another one",
     );
+    // The copy that named the wanted one is no member any longer.
+    for (const unnamed of [
+      installed,
+      wanted,
+      path.join(nearer, "other"),
+      path.join(nested, "other"),
+    ])
+      assert.ok(!watch.watches(unnamed), named(`${unnamed} is left`));
   } finally {
     watch.topology.close();
   }

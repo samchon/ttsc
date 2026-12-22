@@ -37,6 +37,8 @@ export class IncludedDirectories {
    * missing, or an `include` that names one file.
    */
   public readonly named: readonly string[];
+  /** The directories the compiler takes every package of (`types: ["*"]`). */
+  public readonly typeRoots: readonly string[];
   /** Whether `found` was returned already. */
   private answered = false;
   private found: Found[] = [];
@@ -56,6 +58,7 @@ export class IncludedDirectories {
   ) {
     const bases = new Set<string>();
     const named = new Set<string>();
+    const typeRoots = new Set<string>();
     for (const project of projects) {
       const declared = compilerIncludeDirectories(
         project.configPaths,
@@ -64,6 +67,7 @@ export class IncludedDirectories {
       );
       if (declared === undefined) continue;
       for (const file of declared.files) named.add(file);
+      for (const root of declared.typeRoots) typeRoots.add(root);
       const recursive = new Map<string, boolean>();
       for (const include of declared.includes)
         recursive.set(
@@ -85,6 +89,7 @@ export class IncludedDirectories {
     }
     this.bases = [...bases];
     this.named = [...named];
+    this.typeRoots = [...typeRoots];
   }
 
   /**

@@ -339,11 +339,12 @@ export class MemberLinkWatch {
   /**
    * Those of the given directories that lie in a package this watch waits at
    * no place of, by the innermost package around each. No member was found
-   * through it, none could be found there instead, and no installed member
-   * names it. A directory of packages belongs to the package that holds it.
+   * through it, none could be found there instead, and no installed member's
+   * manifest names it. A directory of packages belongs to the package that
+   * holds it.
    *
    * @param directories The keys and paths of the directories.
-   * @returns The keys, by the path of the package.
+   * @returns Each package, as an import names it, with the keys in it.
    * @evidence contracts/common.md#principled-implementation The places are what resolution can still ask of an installed package.
    * @evidence contracts/common.md#clear-and-simple-design The topology decides what follows; this owner only knows the places.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A package is judged by its places, never by its size or age.
@@ -355,22 +356,26 @@ export class MemberLinkWatch {
    */
   public unnamed(
     directories: ReadonlyMap<string, string>,
-  ): Map<string, string[]> {
+  ): { keys: string[]; location: string; name: string }[] {
     const places = new Set(this.places.places.map(({ path: place }) => place));
-    const packages = new Map<string, string[]>();
+    const packages = new Map<string, { keys: string[]; name: string }>();
     for (const [key, directory] of directories) {
-      let owner = directory;
-      while (
-        packageNameOf(owner) === undefined &&
-        path.dirname(owner) !== owner
-      )
-        owner = path.dirname(owner);
-      if (packageNameOf(owner) === undefined || places.has(owner)) continue;
-      const keys = packages.get(owner);
-      if (keys === undefined) packages.set(owner, [key]);
-      else keys.push(key);
+      let location = directory;
+      let name = packageNameOf(location);
+      while (name === undefined && path.dirname(location) !== location) {
+        location = path.dirname(location);
+        name = packageNameOf(location);
+      }
+      if (name === undefined || places.has(location)) continue;
+      const known = packages.get(location);
+      if (known !== undefined) known.keys.push(key);
+      else
+        packages.set(location, {
+          keys: [key],
+          name: name.split(path.sep).join("/"),
+        });
     }
-    return packages;
+    return [...packages].map(([location, found]) => ({ location, ...found }));
   }
 
   /**

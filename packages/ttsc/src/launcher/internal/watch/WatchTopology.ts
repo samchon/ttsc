@@ -31,6 +31,7 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
 import { IncludedDirectories } from "./IncludedDirectories";
+import { InstalledNames } from "./InstalledNames";
 import { MemberLinkWatch } from "./MemberLinkWatch";
 import { PlaceWatch } from "./PlaceWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
@@ -457,6 +458,9 @@ export class WatchTopology {
 
   /** The imports without declarations that no diagnostic names. */
   private readonly silentImports = new SilentImportScan();
+
+  /** The packages the installed members can look for. */
+  private readonly installedNames = new InstalledNames();
 
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
@@ -1023,6 +1027,59 @@ export class WatchTopology {
     this.includedDirectories = kept;
   }
 
+  /**
+   * Close the watches inside packages that arrived and that nothing can look
+   * for (samchon/ttsc#2595): an install brings many a source never imports, and
+   * each of their directories would be watched, and looked at with every build,
+   * until the session ends. One an installed declaration names stays, since the
+   * rest of its files can still follow.
+   *
+   * One that changed after the build began waits for the next report. An import
+   * written later finds a package in the build that reads it, or gets places of
+   * its own (`UnresolvedImportWatch`).
+   *
+   * @param startedAt When the build that reported the members began.
+   */
+  private releaseUnnamedPackages(startedAt: number): void {
+    if (this.observedDirectories.size === 0)
+      return this.installedNames.forget();
+    const ancestors = this.memberAncestors();
+    const typeRoots = this.included?.roots.typeRoots ?? [];
+    const packages = this.memberLinks
+      .unnamed(this.observedDirectories)
+      .filter(
+        ({ keys, location }) =>
+          !ancestors.has(this.pathKey(location)) &&
+          !typeRoots.some((root) =>
+            WatchPaths.isPathWithin(root, location, this.lexicalIdentities),
+          ) &&
+          keys.every((key) =>
+            changedBeforeRead(
+              WatchFileSnapshot.changedAt(
+                WatchFileSnapshot.stat(this.observedDirectories.get(key)!),
+              ),
+              startedAt,
+            ),
+          ),
+      );
+    if (packages.length === 0) return this.installedNames.forget();
+    const named = this.installedNames.among(
+      new Set(packages.map(({ name }) => name)),
+      this.files,
+      (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
+    );
+    let released = false;
+    for (const { keys, name } of packages) {
+      if (named.has(name)) continue;
+      for (const key of keys) this.observedDirectories.delete(key);
+      released = true;
+    }
+    if (!released) return;
+    this.syncDirectoryWatchers();
+    // A place one of those watches heard needs its own now.
+    this.memberLinks.hear();
+  }
+
   private forgetUnlistedDirectories(): void {
     for (const key of this.unlistedDirectories ?? [])
       this.observedDirectories.delete(key);
@@ -1407,11 +1464,11 @@ export class WatchTopology {
       memberWatcherRegistered || included.size !== 0;
     this.syncExtraWatchers();
     // The members a first report has yet to name lead to no link.
-    if (!rootPending)
-      this.memberLinks.follow(
-        this.files,
-        built ? (report.startedAt ?? reportSince) : undefined,
-      );
+    if (!rootPending) {
+      const startedAt = built ? (report.startedAt ?? reportSince) : undefined;
+      this.memberLinks.follow(this.files, startedAt);
+      if (startedAt !== undefined) this.releaseUnnamedPackages(startedAt);
+    }
     // Only a matching Program report can reuse the resolved topology.
     // Publications and admitted project events reconcile their own roots.
     // A failed registration or backend error still needs the next retry.
