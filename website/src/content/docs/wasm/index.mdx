@@ -236,6 +236,8 @@ The method should forward to the same command dispatcher your native sidecar use
 
 For utility-backed plugins, call `utility.RunBuildWithIO(invocation.Args, invocation.Stdout, invocation.Stderr)` (or the matching check/transform function). Use `invocation.Go` when a child goroutine contributes to the result. The host accepts registrations only while `Run` is active, waits for every registered child, then closes the streams. An unregistered goroutine that writes after completion receives `io.ErrClosedPipe` and cannot contaminate another request.
 
+You can test the plugin without a wasm build. `host.NewAPI(config)` builds on every target, and its `Call("plugin", options)` runs the same dispatch as `api.plugin` in an ordinary Go test.
+
 For a real reference, read the playground wasm sources:
 
 - [`website/compiler/cmd/playground/main_wasm.go`](https://github.com/samchon/ttsc/blob/master/website/compiler/cmd/playground/main_wasm.go)
