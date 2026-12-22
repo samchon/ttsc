@@ -211,7 +211,12 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       );
       assert.equal(output?.code, fixture.code);
       assert.equal(shared.cache.get(fixture.key), generation);
-      const recordFile = projectRecordFile(hostToolDirectory(root), config);
+      // A host without a configured root runs in the current directory, which
+      // macOS spells without the link its temporary directory lies behind.
+      const recordFile = projectRecordFile(
+        hostToolDirectory(process.cwd()),
+        config,
+      );
       const signals = [
         projectSignals.ofProject(recordFile),
         projectSignals.ofModule(recordFile, fixture.file),
