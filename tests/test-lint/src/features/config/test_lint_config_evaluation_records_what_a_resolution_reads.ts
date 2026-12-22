@@ -19,8 +19,9 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * 1. Evaluate one authored tree per kind of resolution in this process.
  * 2. Supply the result to the factory, which keeps it while its records hold.
- * 3. Change one entry at a time and undo it. Require another evaluation for each
- *    entry a resolver reads or probes, and none for any other.
+ * 3. Change every entry that no resolver reads. Require no other evaluation.
+ * 4. Change one entry at a time that a resolver reads or probes, and undo it.
+ *    Require another evaluation for each.
  *
  * @evidence contracts/testing.md#behavioral-verification The evaluation the loader processes run evaluates real modules, and the factory's own freshness check judges its records after each file system change.
  * @evidence contracts/testing.md#independent-expectations Node's PACKAGE_IMPORTS_RESOLVE, PACKAGE_SELF_RESOLVE, PACKAGE_EXPORTS_RESOLVE and LOAD_AS_DIRECTORY define which entries decide each authored request.
@@ -485,7 +486,11 @@ interface IChange {
   undo: () => void;
 }
 
-/** Evaluates a config once, then asks after each change whether it stands. */
+/**
+ * Evaluates a config once, then asks after each change whether it stands. One
+ * change is enough to refuse a result, so those nobody reads are judged
+ * together.
+ */
 async function judge(
   config: string,
   entries: LintConfigCase.Result["entries"],
@@ -493,34 +498,45 @@ async function judge(
 ): Promise<LintConfigCase.Result> {
   const result = await LintConfigCase.evaluate(config);
   assert.deepEqual(result.entries, entries);
-  const evaluations = (): number => {
-    let count = 0;
-    const { contributors } = describeLintPlugin(
-      LintConfigCase.context(config),
-      { cached: true, evaluate: () => (++count, result) },
-    );
+  const describe = (evaluate: () => LintConfigCase.Result): void =>
     assert.deepEqual(
-      contributors,
+      describeLintPlugin(LintConfigCase.context(config), {
+        cached: true,
+        evaluate,
+      }).contributors,
       entries!.map((entry) => ({
         name: (entry as { namespace: string }).namespace,
         source: (entry as { source: string }).source,
       })),
     );
-    return count;
+  const refused = new Error("the kept result was refused");
+  const stands = (): boolean => {
+    try {
+      describe(() => {
+        throw refused;
+      });
+      return true;
+    } catch (error) {
+      if (error !== refused) throw error;
+      return false;
+    }
   };
-  assert.equal(evaluations(), 1, `${config} does not stand by its own records`);
-  assert.equal(evaluations(), 0, `${config} was evaluated again unchanged`);
-  for (const change of changes.unread) {
-    change.apply();
-    assert.equal(evaluations(), 0, `an input nobody reads: ${change.name}`);
-    change.undo();
-    assert.equal(evaluations(), 0, `an input nobody reads: ${change.name}`);
-  }
+  let evaluations = 0;
+  describe(() => (++evaluations, result));
+  assert.equal(evaluations, 1, `${config} does not stand by its own records`);
+  assert.ok(stands(), `${config} was evaluated again unchanged`);
+  for (const change of changes.unread) change.apply();
+  assert.ok(
+    stands(),
+    `an input nobody reads: ${changes.unread.map((change) => change.name).join(", ")}`,
+  );
+  for (const change of changes.unread.reverse()) change.undo();
+  assert.ok(stands(), "undoing what nobody reads left a change");
   for (const change of changes.read) {
     change.apply();
-    assert.notEqual(evaluations(), 0, `no input: ${change.name}`);
+    assert.ok(!stands(), `no input: ${change.name}`);
     change.undo();
-    assert.equal(evaluations(), 0, `undoing ${change.name} left a change`);
+    assert.ok(stands(), `undoing ${change.name} left a change`);
   }
   return result;
 }

@@ -344,20 +344,20 @@ function resolveConfigFileContributors(
   const hostInputRealpaths = { ...discovery.hostInputRealpaths };
   const unstableRealpaths = new Set<string>();
   const unprovenInputs = new Set<string>();
-  const missingOptionalDigest = createHash("sha256")
-    .update("missing\0")
-    .digest("hex");
   for (const dependency of evaluation.dependencies.flatMap(
     dependencyObservations,
   )) {
     const input = path.resolve(dependency.path);
     dependencyInputs.push(input);
     // An entry record proves the path's kind and link, and an absent file may
-    // since be a directory, so both take the state this path has now.
+    // since be a directory, so both take the state this path has now. A missing
+    // entry has nothing to observe, and its digest below proves it.
     const observed =
-      dependency.kind === "entry" || dependency.digest === missingOptionalDigest
-        ? observeConfigCandidate(input)
-        : undefined;
+      dependency.digest === MISSING_DIGEST && dependency.kind === "entry"
+        ? ABSENT_CANDIDATE
+        : dependency.digest === MISSING_DIGEST || dependency.kind === "entry"
+          ? observeConfigCandidate(input)
+          : undefined;
     const realpath = observed?.realpath ?? dependency.realpath;
     if (
       !dependency.identityStable ||
@@ -442,6 +442,11 @@ const DIRECTORY_INPUT_HASH = createHash("sha256")
   .update("ttsc:host-input:directory\0")
   .digest("hex");
 
+/** The digest of an entry or an optional file that is not there. */
+const MISSING_DIGEST = createHash("sha256").update("missing\0").digest("hex");
+
+const ABSENT_CANDIDATE = { existsAsFile: false, hash: null, realpath: null };
+
 function hostInputRealpath(file: string): string | null {
   try {
     return fs.realpathSync.native(file);
@@ -460,12 +465,14 @@ function observeConfigCandidate(file: string): {
   hash: string | null;
   realpath: string | null;
 } {
-  let stat: fs.Stats;
+  let stat: fs.Stats | undefined;
   try {
-    stat = fs.statSync(file);
+    // Most candidates do not exist, and an exception costs more than the read.
+    stat = fs.statSync(file, { throwIfNoEntry: false });
   } catch {
-    return { existsAsFile: false, hash: null, realpath: null };
+    // An unreadable candidate counts as absent.
   }
+  if (stat === undefined) return ABSENT_CANDIDATE;
   const realpath = hostInputRealpath(file);
   if (stat.isDirectory()) {
     return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
@@ -1492,7 +1499,7 @@ function configDirectoryDigestRecord(
 /** The digests below reproduce the ones the loader script writes. */
 function configOptionalFileDigest(location: string): string {
   try {
-    if (fs.statSync(location).isFile()) {
+    if (fs.statSync(location, { throwIfNoEntry: false })?.isFile()) {
       return createHash("sha256")
         .update(
           Buffer.concat([Buffer.from("file\0"), fs.readFileSync(location)]),
@@ -1502,17 +1509,18 @@ function configOptionalFileDigest(location: string): string {
   } catch {
     // Missing and unreadable candidates share the absent state.
   }
-  return createHash("sha256").update("missing\0").digest("hex");
+  return MISSING_DIGEST;
 }
 
 /** One path's own existence, kind and link target. */
 function configEntryDigest(location: string): string {
-  let entry: fs.Stats;
+  let entry: fs.Stats | undefined;
   try {
-    entry = fs.lstatSync(location);
+    entry = fs.lstatSync(location, { throwIfNoEntry: false });
   } catch {
-    return createHash("sha256").update("missing\0").digest("hex");
+    // An unreadable entry counts as missing.
   }
+  if (entry === undefined) return MISSING_DIGEST;
   if (entry.isSymbolicLink()) {
     let target: Buffer;
     try {

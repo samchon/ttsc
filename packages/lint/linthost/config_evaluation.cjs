@@ -1233,8 +1233,10 @@ function directoryModuleNames(location) {
 function entryDigest(location) {
   let entry;
   try {
-    entry = fs.lstatSync(location);
+    entry = fs.lstatSync(location, { throwIfNoEntry: false });
   } catch {
+  }
+  if (entry === undefined) {
     return createHash("sha256").update("missing\0").digest("hex");
   }
   if (entry.isSymbolicLink()) {
