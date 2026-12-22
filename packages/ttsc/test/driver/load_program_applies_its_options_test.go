@@ -27,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram resolves the options of every row and EmitAllRaw writes through the default writer into a directory that did not exist.
 // @evidence contracts/testing.md#independent-expectations The config names bin, types and a build information file; the options of a row name what has to replace them.
-// @evidence contracts/testing.md#distinguishing-cases A pool against one thread, no emit alone against no emit beside a forced one, another output directory, and a null reset against the same flags without it.
+// @evidence contracts/testing.md#distinguishing-cases A pool against one thread, no emit alone against no emit beside a forced one, another output directory, and a null reset against the same flags without it, one of them by its short name.
 // @evidence contracts/testing.md#execution-ownership The driver unit loads each Program over its own temporary project in this process and closes it.
 func TestLoadProgramAppliesItsOptions(t *testing.T) {
   for _, row := range []struct {
@@ -57,18 +57,19 @@ func TestLoadProgramAppliesItsOptions(t *testing.T) {
       name:   "null clears what the config names",
       config: "declared.json",
       options: driver.LoadProgramOptions{TsgoArgs: []string{
-        "--declaration", "false", "--declarationDir", "null", "--tsBuildInfoFile", "null",
+        "--declaration", "false", "--declarationDir", "null", "--tsBuildInfoFile", "null", "--target", "null",
       }},
       check: func(options *shimcore.CompilerOptions) bool {
-        return options.Declaration.IsFalse() && options.DeclarationDir == "" && options.TsBuildInfoFile == "" && options.OutDir != ""
+        return options.Declaration.IsFalse() && options.DeclarationDir == "" && options.TsBuildInfoFile == "" && options.Target == 0 && options.OutDir != ""
       },
     },
     {
       name:    "a flag beside it clears nothing",
       config:  "declared.json",
-      options: driver.LoadProgramOptions{TsgoArgs: []string{"--declaration", "false"}},
+      options: driver.LoadProgramOptions{TsgoArgs: []string{"--declaration", "false", "-t", "es2019"}},
       check: func(options *shimcore.CompilerOptions) bool {
-        return options.Declaration.IsFalse() && options.DeclarationDir != "" && options.TsBuildInfoFile != ""
+        // TypeScript publishes 6 as ScriptTarget.ES2019.
+        return options.Declaration.IsFalse() && options.DeclarationDir != "" && options.TsBuildInfoFile != "" && options.Target == 6
       },
     },
   } {

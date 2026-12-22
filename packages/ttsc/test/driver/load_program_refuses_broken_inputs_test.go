@@ -24,9 +24,9 @@ func (linkedPreambleErrorPlugin) SourcePreamble(driver.PluginContext) (string, e
 // reads itself is an error. A linked entry without its package is checked again
 // when the hooks run, since a transform dropped in silence would still emit.
 //
-//  1. Load with an absent, unclosed and invalid config, a broken payload in each
-//     environment variable, a linked entry without a package and a preamble that
-//     fails.
+//  1. Load with an absent, unclosed and invalid config, an invalid argument, a
+//     broken payload in each environment variable, a linked entry without a
+//     package and a preamble that fails.
 //  2. Require no Program and the answer of that input.
 //  3. Load with a package, take it away and require the apply to refuse.
 //
@@ -56,6 +56,7 @@ func TestLoadProgramRefusesBrokenInputs(t *testing.T) {
     {name: "absent config", config: "absent.json", want: "tsconfig not found"},
     {name: "unclosed config", config: "unclosed.json"},
     {name: "invalid option", config: "invalid.json"},
+    {name: "invalid argument", args: `["--target","invalid"]`},
     {name: "broken arguments", args: "{not json", want: driver.TsgoArgsEnv},
     {name: "broken manifest", manifest: "{", want: driver.LinkedPluginsEnv},
     {name: "entry without a package", manifest: entry, want: "no linked plugin registered"},

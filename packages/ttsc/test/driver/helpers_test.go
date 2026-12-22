@@ -89,7 +89,7 @@ func emitOnBothLanes(t *testing.T, root string) (plain, plugin map[string]emitte
   if _, emitDiags, err := prog.EmitAllRaw(recordTo(plain)); err != nil || len(emitDiags) != 0 {
     t.Fatalf("plain emit: diagnostics=%#v err=%v", emitDiags, err)
   }
-  if emitDiags, err := prog.EmitWithPluginTransformer(keptSource,recordTo(plugin)); err != nil || len(emitDiags) != 0 {
+  if emitDiags, err := prog.EmitWithPluginTransformer(keptSource, recordTo(plugin)); err != nil || len(emitDiags) != 0 {
     t.Fatalf("plugin emit: diagnostics=%#v err=%v", emitDiags, err)
   }
   return plain, plugin

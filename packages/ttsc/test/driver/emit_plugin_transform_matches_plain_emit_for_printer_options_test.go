@@ -45,7 +45,8 @@ export class Widget {
   public size: number = 7;
 }
 `
-  sourceMappingURLComment = "//# sourceMappingURL="
+  printerOptionJsx        = "declare const h: any, F: any;\nexport const view = <><b>x</b></>;\n"
+  sourceMappingURLComment ="//# sourceMappingURL="
 )
 
 // TestEmitPluginTransformMatchesPlainEmitForPrinterOptions Verifies the lane
@@ -64,7 +65,7 @@ export class Widget {
 //
 // @evidence contracts/testing.md#behavioral-verification EmitAllRaw and EmitWithPluginTransformer write one loaded Program, and every text, artifact name and WriteFileData of both lanes is checked.
 // @evidence contracts/testing.md#independent-expectations The witnesses are literals written from the options' documented meaning; the trailer's offset is measured in the written text. The compiler's emitter judges the remaining bytes.
-// @evidence contracts/testing.md#distinguishing-cases Options stand beside their absence: comments, helpers, line ends, marks, no map, an external and an inline one. ES2020 and ES2021 meet the numeric separator's threshold, a nested member lies under each source and map root, and a JSON member gets no map.
+// @evidence contracts/testing.md#distinguishing-cases Options stand beside their absence: comments, helpers, both decorator protocols, two JSX modes, line ends, marks, no map, an external and an inline one. ES2020 and ES2021 meet the numeric separator's threshold, a nested member lies under each source and map root, and a JSON member gets no map.
 // @evidence contracts/testing.md#execution-ownership This Go unit loads one small Program per option set in process and captures the writes in memory.
 func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
   runBesideOthers(t)
@@ -108,6 +109,34 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
       options: `"target": "es2020", "experimentalDecorators": true`,
       source:  printerOptionDecorator,
       files:   map[string]artifactWitness{"index.js": {want: []string{"var __decorate"}}},
+    },
+    {
+      name:    "a standard decorator",
+      options: `"target": "es2020"`,
+      source:  printerOptionDecorator,
+      files: map[string]artifactWitness{
+        "index.js": {want: []string{"var __esDecorate", "var __runInitializers"}, deny: []string{"__decorate("}},
+      },
+    },
+    {
+      name:    "JSX with its own factory",
+      options: `"target": "es2020", "jsx": "react", "jsxFactory": "h", "jsxFragmentFactory": "F"`,
+      member:  "view.tsx",
+      source:  printerOptionJsx,
+      files: map[string]artifactWitness{
+        "view.js": {want: []string{"h(F, null", `h("b", null, "x")`}, deny: []string{"jsx-", "createElement"}},
+      },
+    },
+    {
+      // The development runtime is imported by the compiler and is told the name
+      // of the source.
+      name:    "JSX for the development runtime",
+      options: `"target": "es2020", "jsx": "react-jsxdev", "jsxImportSource": "kit"`,
+      member:  "view.tsx",
+      source:  printerOptionJsx,
+      files: map[string]artifactWitness{
+        "view.js": {want: []string{`require("kit/jsx-dev-runtime")`, `.jsxDEV)("b"`, `view.tsx"`}, deny: []string{"h(", "createElement"}},
+      },
     },
     {
       name:    "separators and carriage returns",
