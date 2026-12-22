@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ReloadDirectoryEntries } from "../../../compiler/internal/build/ReloadDirectoryEntries";
+import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
@@ -32,6 +33,7 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
 import { MemberLinkWatch } from "./MemberLinkWatch";
+import { PlaceWatch } from "./PlaceWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { SilentImportScan } from "./SilentImportScan";
@@ -281,6 +283,11 @@ export class WatchTopology {
    * members of the root project, once that happened.
    */
   private unlistedDirectories: Set<string> | undefined;
+  /**
+   * The roots a config declares by name, each with what it last held, while no
+   * listing names the members of the root project.
+   */
+  private readonly pendingRoots: PlaceWatch<{ path: string; state: string }>;
 
   /** The listings of the refresh in progress, by question, when run ahead. */
   private backgroundListings:
@@ -497,6 +504,37 @@ export class WatchTopology {
       },
       openDirectoryWatch: this.openDirectoryWatch,
     });
+    this.pendingRoots = new PlaceWatch({
+      hears: () => {
+        this.beginLexicalTransaction();
+        return this.heardBy(this.directoryWatchers);
+      },
+      moved: ({ path: location, state }) =>
+        this.pendingState(location) !== state,
+      onError: (error) =>
+        this.callbacks.onError(
+          this.options.tsconfig ?? this.options.cwd,
+          error,
+        ),
+      onMoved: (places) => {
+        const moved = places.filter((place) =>
+          this.movesPendingRoot(place.path),
+        );
+        // A directory that appeared is walked once the next build fails too.
+        this.forgetUnlistedDirectories();
+        if (moved.length !== 0)
+          if (this.reportExpected) this.heardWhilePending = true;
+          else
+            this.requestPendingReport(
+              moved.length === 1 ? moved[0]!.path : undefined,
+            );
+        return places.map((place) => ({
+          path: place.path,
+          state: this.pendingState(place.path),
+        }));
+      },
+      openDirectoryWatch: this.openDirectoryWatch,
+    });
     this.unresolvedImports = new UnresolvedImportWatch({
       hears: () => {
         this.beginLexicalTransaction();
@@ -659,20 +697,55 @@ export class WatchTopology {
    * root. The directories the compiler's own wildcards pass over, hidden ones
    * and `node_modules`, stay unwatched. A file changed since the first build
    * was asked for was announced to nothing and counts as heard.
+   *
+   * No backend hears the sources a config declares outside the project, or in a
+   * directory the walk passes over (samchon/ttsc#2454). Their directories are
+   * walked too, and an entry of `files` or a directory that does not exist yet
+   * is waited for.
    */
   private observeUnlistedProject(): void {
     if (this.unlistedDirectories !== undefined) return;
     this.unlistedDirectories = new Set();
-    if (this.backend.platform === "win32") return;
     this.beginLexicalTransaction();
     const since = this.compilerListings.values().next().value?.pendingSince;
-    const root = this.resolved?.members.projects[0]?.project.root;
-    if (root === undefined) return;
+    const project = this.resolved?.members.projects[0]?.project;
+    if (project === undefined) return;
     const extensions = this.trackedFilesIndex().extensions;
     const mapped = this.resolved?.mapped ?? [];
     const ownWrites = this.ownWriteDirectories();
-    let level = [root];
+    const hears = this.heardBy(this.directoryWatchers);
+    const declared = compilerIncludeDirectories(project.configPaths, []);
+    const awaited = [...(declared?.files ?? [])];
+    const flat = new Set<string>();
+    let level = this.backend.platform === "win32" ? [] : [project.root];
+    for (const { base, recursive } of declared?.includes ?? []) {
+      if (hears(base)) continue;
+      if (WatchPaths.isDirectory(base)) {
+        level.push(base);
+        if (!recursive) flat.add(base);
+      } else awaited.push(base);
+    }
+    this.pendingRoots.expect(
+      awaited.map((location) => {
+        const state = this.pendingState(location);
+        const changedAt = compilerEntryChangedAt(location);
+        if (
+          since !== undefined &&
+          changedAt !== undefined &&
+          !changedBeforeRead(changedAt, since) &&
+          this.movesPendingRoot(location)
+        )
+          this.heardWhilePending = true;
+        return { path: location, state };
+      }),
+    );
+    const walked = new Set<string>();
     while (level.length !== 0) {
+      level = level.filter((directory) => {
+        const known = walked.has(directory);
+        walked.add(directory);
+        return !known;
+      });
       // Watched before it is read, so an entry is either read or announced.
       for (const directory of level) {
         const key = this.pathKey(directory);
@@ -695,6 +768,7 @@ export class WatchTopology {
           const location = path.join(directory, entry.name);
           if (entry.isDirectory()) {
             if (
+              !flat.has(directory) &&
               !entry.name.startsWith(".") &&
               entry.name !== "node_modules" &&
               !this.isCompilerOutputDirectory(location) &&
@@ -727,6 +801,8 @@ export class WatchTopology {
       }
       level = next;
     }
+    // The directories walked above hear some of these places already.
+    this.pendingRoots.settle();
   }
 
   /**
@@ -736,18 +812,30 @@ export class WatchTopology {
   private movesPendingRoot(changed: string | undefined): boolean {
     if (changed === undefined) return true;
     const key = this.pathKey(changed);
-    const state = WatchPaths.isDirectory(changed)
-      ? "directory"
-      : this.snapshots.read(changed).fingerprint;
+    const state = this.pendingState(changed);
     if (this.pendingStates.get(key) === state) return false;
     this.pendingStates.set(key, state);
     return true;
+  }
+
+  /** What a path holds, as far as a pending root project can tell. */
+  private pendingState(location: string): string {
+    return WatchPaths.isDirectory(location)
+      ? "directory"
+      : this.snapshots.read(location).fingerprint;
   }
 
   /** Forget what was kept only while nothing named the root's members. */
   private releasePendingRoot(): void {
     this.heardWhilePending = false;
     this.pendingStates.clear();
+    this.forgetUnlistedDirectories();
+    if (this.pendingRoots.places.length === 0) return;
+    this.pendingRoots.expect([]);
+    this.pendingRoots.settle();
+  }
+
+  private forgetUnlistedDirectories(): void {
     for (const key of this.unlistedDirectories ?? [])
       this.observedDirectories.delete(key);
     this.unlistedDirectories = undefined;
@@ -802,6 +890,7 @@ export class WatchTopology {
         this.membershipSettlement !== undefined ||
         this.unresolvedImports.pending !== undefined ||
         this.memberLinks.pending ||
+        this.pendingRoots.pending ||
         this.pluginNotificationsScheduled ||
         this.pluginAliasRetry !== undefined ||
         this.compilerPostRegistrationReconciliationScheduled ||
@@ -1679,6 +1768,7 @@ export class WatchTopology {
     closeWatchers(this.projectInputEntryWatchers);
     this.unresolvedImports.close();
     this.memberLinks.close();
+    this.pendingRoots.close();
     this.beginLexicalTransaction();
   }
 
