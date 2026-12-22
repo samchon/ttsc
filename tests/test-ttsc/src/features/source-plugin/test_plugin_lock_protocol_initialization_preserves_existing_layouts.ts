@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { cacheEntryExists } from "../../../../../packages/ttsc/src/internal/cacheEntryExists";
+import { isContendedCandidateRename } from "../../../../../packages/ttsc/src/internal/isContendedCandidateRename";
 import { retireLockDirectory } from "../../../../../packages/ttsc/src/internal/retireLockDirectory";
 import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
@@ -124,6 +125,15 @@ export function test_plugin_lock_protocol_initialization_preserves_existing_layo
     ),
     [true, true, false, false],
   );
+  // A refused publication is contention only for the codes of an occupied name.
+  assert.deepEqual(
+    [
+      ...["EEXIST", "ENOTEMPTY", "EACCES", "EPERM"],
+      ...["EIO", "ENOENT", "ENOSPC", "EBUSY", "", undefined],
+    ].filter((code) => isContendedCandidateRename({ code })),
+    ["EEXIST", "ENOTEMPTY", "EACCES", "EPERM"],
+  );
+  assert.equal(isContendedCandidateRename(new Error("unclassified")), false);
   const below = path.join(foreign, "sentinel", "current");
   assert.equal(cacheEntryExists(path.dirname(below)), true);
   assert.equal(cacheEntryExists(below), false);

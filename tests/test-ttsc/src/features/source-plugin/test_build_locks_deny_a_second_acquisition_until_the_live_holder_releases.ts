@@ -18,8 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies lock admission: a live generation denies a second acquisition until
  * its real owner releases. Portable errno classification is covered directly in
- * the source unit
- * test_contended_candidate_rename_classifies_only_protocol_collision_errors.
+ * test_plugin_lock_protocol_initialization_preserves_existing_layouts.
  *
  * 1. Acquire each protocol's lease and assert a second acquisition is denied.
  * 2. Release each holder in finally.

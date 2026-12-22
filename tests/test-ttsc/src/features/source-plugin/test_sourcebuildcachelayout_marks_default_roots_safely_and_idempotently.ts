@@ -1,11 +1,10 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
 import { TestProject } from "../../../../utils/src/TestProject";
-import {
-  SourceBuildCacheLayout,
-  assert,
-  fs,
-  path,
-} from "../../internal/source-build-unit";
 
 /**
  * Verifies SourceBuildCacheLayout: marks default roots safely and idempotently.

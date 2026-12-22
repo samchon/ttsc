@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped questions run over real reader directories; the answers and the remaining records are compared.
  * @evidence contracts/testing.md#independent-expectations This process is the living reader and a pid the case finds absent is the ended one.
- * @evidence contracts/testing.md#distinguishing-cases The ended reader is asked for alone and beside a living one, so a kept binary does not keep its record. Readers of other process tables and readers without a record belong to test_pruneplugincacheroot_preserves_owned_entries.
+ * @evidence contracts/testing.md#distinguishing-cases The ended reader is asked for alone and beside a living one, so a kept binary does not keep its record. Readers of other process tables and readers without a record belong to test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use.
  * @evidence contracts/testing.md#execution-ownership The case passes its own reservations in, writes only below its directory and starts nothing.
  */
 export function test_pluginbinaryuse_keeps_a_binary_for_every_unproven_reader(): void {

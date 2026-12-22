@@ -17,17 +17,24 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Old entries: a lock of the previous protocol keeps its binary while its owner
  *    lives or its generation cannot be read, and not after its owner ended. The
  *    same holds for a lock of the oldest protocol, which goes a month after it
- *    was moved aside. A build whose lock was taken from it keeps the binary until it reports its
- *    end. A lock whose holder ended keeps nothing.
+ *    was moved aside. A lock without an owner record keeps it, and so does a
+ *    held one, which stays with its holder. A build whose lock was taken from it
+ *    keeps the binary until it reports its end. A lock whose holder ended, or
+ *    whose living holder released it, keeps nothing.
  * 2. A retired generation whose record names another generation, or that is a link,
- *    proves nothing: it stays, and so does the binary.
+ *    proves nothing: it stays, and so does the binary. The entry the caller is
+ *    about to use stays. A reader of another process table keeps a binary for a
+ *    month, and one that left no record keeps none (samchon/ttsc#2245).
  * 3. A retired generation of an ended holder goes with its holder file, unless one
  *    of its observers lives, left a malformed record, or cannot be listed in
- *    the generation itself.
+ *    the generation itself. That of a living holder stays, that of a holder of
+ *    another process table for a month. One whose record a machine crash
+ *    emptied goes (samchon/ttsc#2297). Unpublished candidates and rename probes
+ *    go after a month.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped lock operations write the generations and the shipped collector runs over them; the surviving directories are compared.
  * @evidence contracts/testing.md#independent-expectations This process is the living owner, and a pid the case itself finds absent is the ended one. The expected survivors follow from those two facts.
- * @evidence contracts/testing.md#distinguishing-cases Every kept row has a removed twin that differs in one fact: the owner's pid, the reported end, the record's generation or the observer's state.
+ * @evidence contracts/testing.md#distinguishing-cases Every kept row has a removed twin that differs in one fact: the owner's pid, the reported end, the record's generation, its age around a month or the observer's state.
  * @evidence contracts/testing.md#execution-ownership The case owns its cache directory, ends every lease it takes and starts no process.
  */
 export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use(): void {
@@ -65,7 +72,17 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
       }),
     );
   };
-  const prune = (): void => prunePluginCacheRoot(root, { force: true, now });
+  const age = (file: string, days: number): void => {
+    const time = new Date(now - days * 24 * 60 * 60 * 1000);
+    fs.utimesSync(file, time, time);
+  };
+  const returned = seed("returned", 31);
+  const prune = (): void =>
+    prunePluginCacheRoot(root, {
+      force: true,
+      now,
+      protectedEntries: [returned],
+    });
   const present = (locations: Record<string, string>): string[] =>
     Object.keys(locations).filter((name) => fs.existsSync(locations[name]!));
 
@@ -96,8 +113,18 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   };
   const aside = path.join(root, `past.lock.retired-${"3".repeat(32)}`);
   fs.mkdirSync(aside);
-  const month = new Date(now - 31 * 24 * 60 * 60 * 1000);
-  fs.utimesSync(aside, month, month);
+  age(aside, 31);
+  const ownerless = seed("ownerless", 31);
+  fs.mkdirSync(`${ownerless}.lock`);
+
+  // A build that runs, and one that ended in a process that lives on.
+  const held = seed("held", 31);
+  const holding = acquire(held);
+  const completed = seed("completed", 31);
+  assert.equal(
+    releasePluginBuildLock(`${completed}.lock`, acquire(completed)),
+    true,
+  );
 
   // A build whose lock another process took, such as after a stop.
   const robbed = seed("robbed", 31);
@@ -135,6 +162,25 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const previousRefusing = seed("previous-refusing", 31);
   fs.writeFileSync(`${previousRefusing}.lock.v2`, "");
 
+  // A reader of another process table, such as another container.
+  const read = (name: string, days: number): string => {
+    const entry = seed(name, 31);
+    const token = path.join(entry, ".binary-users", "a".repeat(64));
+    fs.mkdirSync(token, { recursive: true });
+    const file = path.join(token, "owner.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ hostname: "any", pid: process.pid, scope: "elsewhere" }),
+    );
+    age(file, days);
+    return entry;
+  };
+  // A reader killed between creating its token and writing its record.
+  const readUnrecorded = seed("read-unrecorded", 31);
+  fs.mkdirSync(path.join(readUnrecorded, ".binary-users", "b".repeat(64)), {
+    recursive: true,
+  });
+
   const entries = {
     previousLiving: previous("previous-living", living, "1".repeat(32)),
     previousUnreadable: previous("previous-unreadable", ended, "unreadable"),
@@ -142,7 +188,11 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     oldestLiving: oldest("oldest-living", living),
     oldestEnded: oldest("oldest-ended", ended),
     aside,
+    ownerless,
     free,
+    held,
+    completed,
+    completedLock: `${completed}.lock.v3`,
     robbed,
     abandoned,
     mismatched,
@@ -150,6 +200,10 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     linked,
     link,
     previousRefusing,
+    returned,
+    readLately: read("read-lately", 29),
+    readLongAgo: read("read-long-ago", 31),
+    readUnrecorded,
   };
 
   // 3. The history of an entry that stays.
@@ -165,7 +219,38 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     fs.mkdirSync(claim, { recursive: true });
     fs.writeFileSync(path.join(claim, "owner.json"), text);
   };
+  const lasting = retire(fresh);
+  // Nobody here can ask a process of a removed container.
+  const elsewhere = (days: number): string => {
+    const location = retire(fresh);
+    record(location, { scope: "elsewhere" });
+    age(path.join(location, "owner.json"), days);
+    return location;
+  };
+  // A machine that crashed after a release can lose the record's contents.
+  const emptied = retire(fresh);
+  fs.writeFileSync(path.join(emptied, "generation"), "\0\0");
+  // What a process killed during an acquisition or a tried rename leaves.
+  const stranded = (prefix: string, digit: string, days: number): string => {
+    const location = `${prefix}-${digit.repeat(32)}`;
+    fs.mkdirSync(location);
+    fs.writeFileSync(path.join(location, "generation"), "unpublished\n");
+    age(location, days);
+    return location;
+  };
+  const candidate = path.join(`${fresh}.lock.v3`, "candidate");
+  const probe = path.join(`${fresh}.lock.v3`, "current.probe");
   const history = {
+    living: lasting,
+    elsewhereOld: elsewhere(31),
+    elsewhereRecent: elsewhere(29),
+    emptied,
+    candidateOld: stranded(candidate, "a", 31),
+    candidateRecent: stranded(candidate, "b", 29),
+    layoutOld: stranded(`${fresh}.lock.v3.candidate`, "a", 31),
+    probeOld: stranded(probe, "a", 31),
+    probeRecent: stranded(probe, "b", 29),
+    probeMoved: stranded(`${lasting}.probe`, "a", 31),
     unobserved: tombstone(),
     observerLiving: tombstone(observer(JSON.stringify(living))),
     observerEnded: tombstone(observer(JSON.stringify(ended))),
@@ -194,14 +279,26 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     "previousLiving",
     "previousUnreadable",
     "oldestLiving",
+    "ownerless",
+    "held",
+    "completedLock",
     "robbed",
     "mismatched",
     "foreign",
     "linked",
     "link",
     ...(process.platform === "win32" ? [] : ["previousRefusing"]),
+    "returned",
+    "readLately",
   ]);
+  // The release finds the generation only while the holder still has its lock.
+  assert.equal(releasePluginBuildLock(`${held}.lock`, holding), true);
+  assert.equal(fs.existsSync(fresh), true);
   assert.deepEqual(present(history), [
+    "living",
+    "elsewhereRecent",
+    "candidateRecent",
+    "probeRecent",
     "observerLiving",
     "observerMalformed",
     "observerNoDirectory",

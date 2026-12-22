@@ -1,10 +1,9 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { computeCacheKey } from "../../../../../packages/ttsc/src/plugin/internal/source/computeCacheKey";
 import { TestProject } from "../../../../utils/src/TestProject";
-import {
-  assert,
-  computeCacheKey,
-  fs,
-  path,
-} from "../../internal/source-build-unit";
 
 /**
  * Verifies the injected Go settings partition native plugin cache keys.
