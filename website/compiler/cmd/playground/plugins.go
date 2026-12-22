@@ -98,6 +98,6 @@ var playgroundLintRules = map[string]any{
   "no-self-compare":             "error",
   "no-template-curly-in-string": "warn",
   "no-throw-literal":            "warn",
-  "prefer-as-const":             "error",
   "no-useless-escape":           "error",
+  "typescript/prefer-as-const":  "error",
 }
