@@ -59,6 +59,10 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *   absent targets record their missing predicate; an incomplete referenced
  *   chain returns undefined so caching stays conservative.
  *
+ * Physical paths are witnessed after the compile too, so a link that moved
+ * after the clock reference leaves nothing recorded: the compile may have read
+ * another target (samchon/ttsc#2807).
+ *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
@@ -310,6 +314,8 @@ export namespace CompilerTraceObservations {
       if (root !== undefined)
         at(configPaths[configPaths.length - 1]!).sourceRoot = root;
     }
+    // After every read, so no link moved between two of them either.
+    props.contents.settleLinks();
     return observations;
   }
 

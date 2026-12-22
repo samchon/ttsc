@@ -99,6 +99,31 @@ export namespace RuntimeInputContents {
     settleDirectory(directory: string): void;
 
     /**
+     * In a settled session, require every link on the way to a witnessed input
+     * or a settled directory to have last moved before the clock reference. The
+     * other checks read a link's target, so a link pointed at older files after
+     * the compile would pass them, and the compile's output would be recorded
+     * under bytes it never read (samchon/ttsc#2807). It throws
+     * {@link UnsettledInput} as a file's witness does.
+     *
+     * Call it once, after the last batch: a link that has not moved by then did
+     * not move during the compile or between two batches either.
+     *
+     * A link on a device without a reference, such as macOS's sealed `/var`, is
+     * ordered before the earliest reference of the session.
+     *
+     * @evidence contracts/common.md#principled-implementation Pointing a link elsewhere replaces its entry and so its stamps; every link of each spelling and of each link's target is ordered, so the spelling named the same files throughout.
+     * @evidence contracts/common.md#clear-and-simple-design One walk after the last read orders every link; no batch needs its own check.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A link that moved is refused even when its target's bytes are unchanged, because its earlier target is unknown.
+     * @evidence contracts/common.md#meaningful-documentation The prose states what the other checks miss, the call order, the refusal and the device exception.
+     * @evidence contracts/portability.md#os-neutral-implementation Native lstat, readlink and realpath cover symbolic links and Windows junctions; a spelling that differs only by case or short name is walked and holds no link.
+     * @evidence contracts/performance.md#efficient-algorithms Only a spelling whose physical path differs is walked, with one metadata request per distinct path component.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check grants no reuse; the recorded witnesses do.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources The walked paths live for the call and the linked spellings for the session.
+     */
+    settleLinks(): void;
+
+    /**
      * Publish the record when a row changed, and report the capture's content
      * reads. Call once, after the last batch. `complete` states that the
      * session witnessed its whole population, which then replaces the record;
@@ -136,10 +161,11 @@ export namespace RuntimeInputContents {
    * @param stamped Require every existing input's stamps to end before the
    *   store's clock reference, throwing {@link UnsettledInput} otherwise. A
    *   caller that witnesses, after a compile, the files that compile read opens
-   *   its store before the compile and sets this, so every hash it gets is of
-   *   the bytes the compiler read. A map supplies the clock references of a
-   *   store opened before an earlier compile instead, for a compile whose
-   *   witnesses are taken by a later process.
+   *   its store before the compile, sets this, and ends with
+   *   {@link Session.settleLinks}, so every hash it gets is of the bytes the
+   *   compiler read. A map supplies the clock references of a store opened
+   *   before an earlier compile instead, for a compile whose witnesses are
+   *   taken by a later process.
    * @param shared Physical directory whose files every project of the store
    *   selects, such as the compiler's own library. Their rows lie in one record
    *   per store under the same proof rules, so the next project reads none of
@@ -186,13 +212,21 @@ export namespace RuntimeInputContents {
     let common: Ledger | undefined;
     const directories = new Map<string, string>();
     const observed = new Map<string, Row>();
+    /** Spellings whose physical path differs, for `settleLinks` to walk. */
+    const linked = new Set<string>();
     let contentReads = 0;
 
+    /** The clock references a stamped session orders its inputs against. */
+    const clock = (): ReadonlyMap<bigint, bigint> =>
+      typeof stamped === "boolean"
+        ? (store?.references ?? NO_REFERENCES)
+        : stamped;
     const directory = (location: string): string => {
       let physical = directories.get(location);
       if (physical === undefined) {
         physical = fs.realpathSync.native(location);
         directories.set(location, physical);
+        if (physical !== location) linked.add(location);
       }
       return physical;
     };
@@ -202,11 +236,13 @@ export namespace RuntimeInputContents {
     ): { physical: string; stats: fs.BigIntStats } | null => {
       try {
         const entry = fs.lstatSync(file, { bigint: true });
-        if (entry.isSymbolicLink())
+        if (entry.isSymbolicLink()) {
+          linked.add(file);
           return {
             physical: fs.realpathSync.native(file),
             stats: fs.statSync(file, { bigint: true }),
           };
+        }
         return {
           physical: path.join(
             directory(path.dirname(file)),
@@ -224,8 +260,7 @@ export namespace RuntimeInputContents {
       if (before === null) return [file, null, null];
       const state = signature(before.stats, store);
       if (stamped !== false) {
-        const references =
-          stamped === true ? (store?.references ?? NO_REFERENCES) : stamped;
+        const references = clock();
         if (!references.has(before.stats.dev))
           throw new UnsettledInput(
             `No clock reference for the device of ${file}`,
@@ -277,12 +312,12 @@ export namespace RuntimeInputContents {
         let stats: fs.BigIntStats;
         try {
           stats = fs.statSync(location, { bigint: true });
+          directory(location);
         } catch (error) {
           if (missing(error)) return;
           throw error;
         }
-        const references =
-          stamped === true ? (store?.references ?? NO_REFERENCES) : stamped;
+        const references = clock();
         if (!references.has(stats.dev))
           throw new UnsettledInput(
             `No clock reference for the device of ${location}`,
@@ -293,6 +328,35 @@ export namespace RuntimeInputContents {
             `Directory moved after the reference: ${location}`,
             false,
           );
+      },
+      settleLinks: () => {
+        if (stamped === false || linked.size === 0) return;
+        const references = clock();
+        const walked = new Set<string>();
+        const walk = (location: string): void => {
+          const parent = path.dirname(location);
+          if (parent === location || walked.has(location)) return;
+          walked.add(location);
+          walk(parent);
+          const entry = fs.lstatSync(location, { bigint: true });
+          if (!entry.isSymbolicLink()) return;
+          const minted =
+            references.get(entry.dev) ??
+            [...references.values()].reduce((a, b) => (a < b ? a : b));
+          if (entry.mtimeNs >= minted || entry.ctimeNs >= minted)
+            throw new UnsettledInput(
+              `Link moved after the reference: ${location}`,
+              false,
+            );
+          // A relative target starts at the physical folder of its link.
+          walk(
+            path.resolve(
+              fs.realpathSync.native(parent),
+              fs.readlinkSync(location),
+            ),
+          );
+        };
+        for (const location of linked) walk(location);
       },
       observe: (inputs) =>
         inputs.map((file) => {

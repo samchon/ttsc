@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a stamped content session hashes only inputs whose stamps end before
@@ -20,10 +21,13 @@ import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/
  * 2. Witness it against a later reference, an earlier one, and none for its
  *    device.
  * 3. Order the listing of its directory against the same three.
+ * 4. Reach old files through links older and newer than the reference: pointing
+ *    a link elsewhere leaves its target's stamps old, so only the link's own
+ *    show that the compile read another file (samchon/ttsc#2807).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session stats and reads a real file; the returned hash and the thrown refusal and its reason are observed directly.
  * @evidence contracts/testing.md#independent-expectations The references are derived from the file's own device and modification stamp, so each expectation follows from ordering alone.
- * @evidence contracts/testing.md#distinguishing-cases A reference after the stamps, one before them, a map without the file's device, an unstamped session and an absent input separate admission from each refusal.
+ * @evidence contracts/testing.md#distinguishing-cases A reference after the stamps, one before them, a map without the file's device, an unstamped session and an absent input separate admission from each refusal; each link place is admitted before it moves and refused after, beside an unlinked input that stays admitted.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; the test owns its temporary file and removes it in finally.
  */
 export function test_runtimeinputcontents_refuses_inputs_the_clock_cannot_order(): void {
@@ -106,7 +110,97 @@ export function test_runtimeinputcontents_refuses_inputs_the_clock_cannot_order(
       ],
       ["ordered", false, true, "ordered", "ordered"],
     );
+    ordersEveryLink(root);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Every place a link can stand on the way to an input: ordered while it is
+ * older than the reference, refused once it moved, whether the session reads
+ * the input before the move or after it.
+ */
+function ordersEveryLink(temporary: string): void {
+  const root = fs.realpathSync.native(temporary);
+  const at = (...names: string[]): string => path.join(root, ...names);
+  for (const file of ["old/main.ts", "old/peer/main.ts", "new/main.ts"]) {
+    fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+    fs.writeFileSync(at(file), `export const file = "${file}";\n`);
+  }
+  fs.mkdirSync(at("old/sub"));
+  fs.mkdirSync(at("holder"));
+  const link = (name: string, target: string): void =>
+    fs.symlinkSync(target, at(name), "junction");
+  const unlink = (name: string): void =>
+    process.platform === "win32"
+      ? fs.rmdirSync(at(name))
+      : fs.unlinkSync(at(name));
+  link("folder", at("old"));
+  link("inner", at("old"));
+  link("outer", at("inner"));
+  link("holder/deep", at("old"));
+  link("above", at("holder"));
+  link("listed", at("old"));
+
+  const places: [
+    place: string,
+    moved: string | undefined,
+    read: string,
+    listed?: boolean,
+  ][] = [
+    ["a folder link above the input", "folder", at("folder/main.ts")],
+    ["the second link of a chain", "inner", at("outer/main.ts")],
+    ["the first link of a chain", "outer", at("outer/main.ts")],
+    ["a link below another link", "holder/deep", at("above/deep/main.ts")],
+    ["a listed folder", "listed", at("listed"), true],
+    ["no link at all", undefined, at("old/main.ts")],
+    // The temporary folder's own spelling, which macOS reaches through a link
+    // on another device.
+    ["the system's own link", undefined, path.join(temporary, "old/main.ts")],
+  ];
+  // Creating these links needs a privilege on Windows.
+  if (process.platform !== "win32") {
+    link("file.ts", at("old/main.ts"));
+    link("near", at("old/sub"));
+    link("old/sub/relative", "../peer");
+    places.push(
+      ["the input itself", "file.ts", at("file.ts")],
+      ["a relative link", "old/sub/relative", at("near/relative/main.ts")],
+    );
+  }
+
+  const device = fs.statSync(root, { bigint: true }).dev;
+  for (const [place, moved, read, listed] of places) {
+    const stamped = new Map([[device, nextFilesystemTick()]]);
+    const settle = (between?: () => void): string => {
+      const session = RuntimeInputContents.open(
+        at("tsconfig.json"),
+        undefined,
+        undefined,
+        stamped,
+      );
+      if (listed === true) session.settleDirectory(read);
+      else assert.notEqual(session.observe([read])[0]![2], null, place);
+      between?.();
+      try {
+        session.settleLinks();
+      } catch (error) {
+        assert.ok(error instanceof RuntimeInputContents.UnsettledInput, place);
+        return error.unreferenced ? "unreferenced" : "moved";
+      }
+      return "ordered";
+    };
+    const move = (): void => {
+      if (moved === undefined) return;
+      unlink(moved);
+      link(moved, moved === "file.ts" ? at("new/main.ts") : at("new"));
+    };
+    const expected = moved === undefined ? "ordered" : "moved";
+    assert.deepEqual(
+      [settle(), settle(move), settle()],
+      ["ordered", expected, expected],
+      place,
+    );
   }
 }
