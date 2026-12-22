@@ -18,7 +18,10 @@ import (
 // upstream finds the old file, the old text and the old message.
 //
 //  1. Answer a project once and write its build information.
-//  2. Change the disk or the information as each row says.
+//  2. Change the disk or the information as each row says. Where a row asks for
+//     it, answer once more while a file has a syntax error, which ends the
+//     report before anything is compared, and require that the information
+//     stays as it was.
 //  3. Restore a new Program from it and require a cold load's report and how many
 //     files were checked.
 //  4. Write and restore again without a change, and require that nothing is
@@ -33,6 +36,7 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
   const (
     whole = -1
     value = "export const value = 1;\n"
+    other = "export const other: number = \"other\";\n"
   )
   rename := func(root string) {
     memoryDisk(root).remove(root + "/src/value.ts")
@@ -49,9 +53,13 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
     disk    func(root string)
     stored  func(information []byte) []byte
     refused bool
+    // broken runs one more process after disk, while a file has a syntax error.
+    broken  bool
     checked int
   }{
     {name: "folding, renamed", folds: true, disk: rename, checked: whole},
+    {name: "folding, renamed beside a syntax error", folds: true, disk: rename, broken: true, checked: whole},
+    {name: "folding, untouched beside a syntax error", folds: true, broken: true, checked: 0},
     {name: "folding, untouched", folds: true, checked: 0},
     {name: "folding, added", folds: true, disk: add, checked: 1},
     {name: "folding, no record", folds: true, stored: upstream, checked: whole},
@@ -65,6 +73,7 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
       return append(upstream(information), "\nAAAA"...)
     }, refused: true, checked: whole},
     {name: "exact, renamed", disk: rename, checked: 2},
+    {name: "exact, renamed beside a syntax error", disk: rename, broken: true, checked: 2},
     {name: "exact, untouched", checked: 0},
     {name: "exact, added", disk: add, checked: 1},
   } {
@@ -76,7 +85,7 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
       write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"forceConsistentCasingInFileNames":false,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"include":["src"]}`)
       write("src/value.ts", value)
       write("src/reader.ts", "import * as value from \"./value\";\nexport const read: number = value;\n")
-      write("src/other.ts", "export const other: number = \"other\";\n")
+      write("src/other.ts", other)
       anchor := root + "/state.tsbuildinfo"
 
       // answer runs one process: it restores information, if any, and returns
@@ -120,6 +129,13 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
       }
       if c.disk != nil {
         c.disk(root)
+      }
+      if c.broken {
+        write("src/other.ts", "export const other: number = ;\n")
+        if left := answer("broken", information, false, 0); !bytes.Equal(left, information) {
+          t.Fatal("a process that compared nothing replaced the build information")
+        }
+        write("src/other.ts", other)
       }
       if c.stored != nil {
         information = c.stored(information)
