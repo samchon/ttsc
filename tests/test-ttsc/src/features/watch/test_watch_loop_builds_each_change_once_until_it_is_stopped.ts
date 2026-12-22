@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Worker } from "node:worker_threads";
 
+import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
 import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
 import { AsyncWatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology";
@@ -653,6 +654,7 @@ function open(argv: string[] = [], checkOnly = false) {
       return () => void signals.delete(signal);
     },
     host: host as unknown as Edges["host"],
+    pool: () => new ResidentCheckProcessPool(),
     session: () => ({
       close: async () => {
         closed.push("session");

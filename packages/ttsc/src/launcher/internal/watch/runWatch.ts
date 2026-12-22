@@ -103,7 +103,7 @@ export function runWatch(
   // The root project and every delegated project share the resident processes
   // of hosts that serve several projects, so a source they all import is
   // parsed once (#2087).
-  const residentCheckProcesses = new ResidentCheckProcessPool();
+  const residentCheckProcesses = edges.pool();
   const resident =
     invocation.files.length === 0
       ? edges.session(residentCheckProcesses)
@@ -701,6 +701,9 @@ type WatchEdges = {
     stdout: OutputStream;
   };
 
+  /** Own the resident processes every project of the watch shares. */
+  pool: () => ResidentCheckProcessPool;
+
   /** Own the builds of a project watch. */
   session: (
     pool: ResidentCheckProcessPool,
@@ -726,6 +729,7 @@ type OutputStream = {
 const NATIVE_EDGES: WatchEdges = {
   hold: HeldTerminationSignals.hold,
   host: process,
+  pool: () => new ResidentCheckProcessPool(),
   session: (pool) => new ResidentCheckWatchSession(pool),
   topology: (...request) => new AsyncWatchTopology(...request),
   workspace: (...request) => new WorkspaceProjectWatch(...request),

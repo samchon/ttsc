@@ -1,0 +1,827 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+
+import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
+import { runWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/runWatch";
+import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
+type Hearing = Parameters<Edges["topology"]>[1];
+type Delegation = Parameters<Edges["workspace"]>[1];
+type Request = Pick<RunBuildOptions, "onProjectInputs" | "onWatchInputs">;
+type Build = (
+  request: Request,
+) => Partial<TtscBuildResult> | Promise<Partial<TtscBuildResult>>;
+type Watch = ReturnType<typeof open>;
+
+/**
+ * Verifies what the watch hands from one of its parts to another, and what it
+ * does when a part refuses.
+ *
+ * The topology, the session, the workspace watch, the process pool's process
+ * and the parent are supplied here, so each call and each refusal is visible.
+ * The neighbour `test_watch_loop_builds_each_change_once_until_it_is_stopped`
+ * runs the real topology and decides which changes start a build.
+ *
+ * Every row has a watch of its own, and all rows run even if one fails.
+ *
+ * 1. One transcript per kind of cycle holds the calls, their arguments and the
+ *    printed lines in order.
+ * 2. A build's request carries the publications, the delegated checks and the
+ *    memory of its Program; their arguments and promises pass unchanged.
+ * 3. A part that may have missed a change is reported, and no later batch claims
+ *    to be complete.
+ * 4. Each failure ends the watch with its message, and keeps the status of a
+ *    build that had failed already.
+ * 5. Shutdown closes the shared process after everything that leases it.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real runWatch runs; the calls it makes on its parts, what it prints, its replies and its exit code are compared.
+ * @evidence contracts/testing.md#independent-expectations Transcripts, messages and statuses are authored literals, and each argument is compared with the object the row handed in.
+ * @evidence contracts/testing.md#distinguishing-cases Each refusal meets a clean and a failed build, each loss of coverage stands beside a watch that lost nothing, and a watch of one file beside one of a project.
+ * @evidence contracts/testing.md#execution-ownership The unit owns one temporary project and supplies every part, so no process, thread or native watcher starts.
+ */
+export async function test_watch_loop_answers_for_every_part_it_joins(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-parts-"),
+  );
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(path.join(root, "src", "main.ts"), "export {};\n");
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    JSON.stringify({ include: ["src"] }),
+  );
+
+  const failures: Error[] = [];
+  for (const [name, row] of [
+    ...cycles(root),
+    ...requests(root),
+    ...certainty(root),
+    ...ends(root),
+  ]) {
+    let deadline: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        row(),
+        new Promise<never>((_, reject) => {
+          deadline = setTimeout(
+            () => reject(new Error("the watch never answered")),
+            10_000,
+          );
+        }),
+      ]);
+    } catch (cause) {
+      failures.push(new Error(name, { cause }));
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+  if (failures.length !== 0)
+    throw new AggregateError(
+      failures,
+      failures
+        .map(({ cause, message }) => `${message}: ${String(cause)}`)
+        .join("\n"),
+    );
+}
+
+type Rows = [name: string, row: () => Promise<void>][];
+
+/** 1. */
+function cycles(root: string): Rows {
+  const beginning = [
+    'refresh [false,null,null,"reportFollows"]',
+    "[ttsc] watching .",
+    "begin",
+    "[ttsc] rebuilding",
+    "build {}",
+  ];
+  return (
+    [
+      [
+        "a build that ends",
+        () => ({}),
+        [
+          "end",
+          'refresh [true,["main.ts"],7]',
+          "follow 0",
+          "settle true",
+          "[ttsc] watch build complete",
+        ],
+      ],
+      [
+        "a build that fails",
+        () => ({
+          diagnostics: [
+            { category: "error", code: 2307, file: null, messageText: "none" },
+          ],
+          status: 1,
+        }),
+        [
+          "end",
+          'refresh [true,["main.ts"],7]',
+          "follow 1",
+          "settle true",
+          "[ttsc] watch build failed",
+        ],
+      ],
+      [
+        "a build without a list of its files",
+        () => ({ programFiles: undefined }),
+        [
+          "end",
+          "refresh [true,null,7]",
+          "follow 0",
+          "settle true",
+          "[ttsc] watch build complete",
+        ],
+      ],
+      [
+        // Its registration waits for the report that never came.
+        "a first build that throws",
+        () => {
+          throw new Error("no plugin");
+        },
+        [
+          "no plugin",
+          "end",
+          'refresh [true,null,7,"reportFailed"]',
+          "settle false",
+          "[ttsc] watch build failed",
+        ],
+      ],
+    ] as [string, Build, string[]][]
+  )
+    .map(([name, build, rest]): Rows[number] => [
+      name,
+      async () => {
+        const watch = open(root, { build });
+        await watch.settle();
+        assert.deepEqual(watch.log, [...beginning, ...rest]);
+        await watch.stop();
+      },
+    ])
+    .concat([
+      [
+        "a build whose membership moved meanwhile",
+        async () => {
+          const watch: Watch = open(root, {
+            build: () => {
+              watch.move();
+              return {};
+            },
+          });
+          await watch.settle();
+          assert.deepEqual(watch.log.slice(beginning.length), [
+            "end",
+            "settle true",
+            "[ttsc] watch build complete",
+          ]);
+          await watch.stop();
+        },
+      ],
+    ]);
+}
+
+/** 2. */
+function requests(root: string): Rows {
+  const publishes = async (argv: string[]): Promise<void> => {
+    const inputs = [
+      ["plugin"],
+      { name: "identities" },
+      { "package.json": "digest" },
+      ["anchor"],
+    ];
+    const snapshot = { files: ["rules.md"], globs: [], root };
+    const answers: unknown[] = [];
+    const watch = open(root, {
+      argv,
+      build: ({ onProjectInputs, onWatchInputs }) => {
+        const publish = onWatchInputs as unknown as (
+          ...given: unknown[]
+        ) => unknown;
+        answers.push(publish(...inputs), onProjectInputs!(snapshot));
+        return {};
+      },
+    });
+    await watch.settle();
+    assert.deepEqual(watch.published, [inputs, [snapshot]]);
+    // The build waits for the baseline through this very promise.
+    assert.ok(answers.every((answer) => answer === watch.receipt));
+    await watch.stop();
+  };
+  return [
+    ["what a project build publishes", () => publishes([])],
+    ["what a file build publishes", () => publishes(["src/main.ts"])],
+    [
+      "what a project build is asked",
+      async () => {
+        const watch = open(root);
+        await watch.settle();
+        const [request] = watch.projects;
+        assert.equal(request!.reportProgramFiles, true);
+        assert.equal(request!.quiet, true);
+        assert.equal(request!.checkWorkspaceProjects, watch.checks);
+        assert.equal(request!.checkWorkspaceProjectsAsync, watch.checksAsync);
+        // An input that had moved before it was watched.
+        request!.onStaleWatchInputs!();
+        assert.equal(await watch.settle(), 2);
+        assert.deepEqual(watch.builds, [{}, {}]);
+        await watch.stop();
+      },
+    ],
+    [
+      "what every build of one file remembers",
+      async () => {
+        const watch = open(root, { argv: ["src/main.ts"] });
+        await watch.settle();
+        watch.edit();
+        assert.equal(await watch.settle(), 2);
+        const [first, second] = watch.files.map(
+          ({ lastProgramFile }) => lastProgramFile,
+        );
+        assert.ok(first !== undefined && first === second);
+        await watch.stop();
+      },
+    ],
+    [
+      "who shares the resident processes",
+      async () => {
+        const watch = open(root);
+        await watch.settle();
+        assert.equal(watch.pools.length, 2);
+        assert.ok(watch.pools.every((pool) => pool === watch.pool));
+        await watch.stop();
+      },
+    ],
+    [
+      "who answers for the membership",
+      async () => {
+        const project = open(root);
+        await project.settle();
+        assert.equal(
+          await project.hearing.onMembershipCandidates!(["a.ts"]),
+          "same",
+        );
+        assert.deepEqual(project.asked, [["a.ts"]]);
+        await project.stop();
+        const file = open(root, { argv: ["src/main.ts"] });
+        await file.settle();
+        assert.equal(
+          await file.hearing.onMembershipCandidates!(["a.ts"]),
+          "unknown",
+        );
+        await file.stop();
+      },
+    ],
+    [
+      "a delegated change still on its way",
+      async () => {
+        const watch = open(root);
+        await watch.settle();
+        watch.beforeIdle(() => watch.delegation.onChange());
+        assert.equal(await watch.settle(), 2);
+        await watch.stop();
+      },
+    ],
+    [
+      "what is told only on request",
+      async () => {
+        const place = path.join(root, "src");
+        for (const env of [{ TTSC_WATCH_DEBUG_INPUTS: "1" }, {}]) {
+          const watch = open(root, { env });
+          await watch.settle();
+          watch.hearing.onInputChange({ kind: "compiler", path: place });
+          watch.hearing.onInputChange({ invalidate: true, kind: "compiler" });
+          await watch.hearing.onMembershipCandidates!([place]);
+          watch.hearing.onProjectInputWatchRoots!([place]);
+          await watch.settle();
+          assert.deepEqual(
+            watch.log.filter((line) => line.startsWith("[ttsc:debug]")),
+            "TTSC_WATCH_DEBUG_INPUTS" in env
+              ? [
+                  "cycle {}",
+                  "change compiler src",
+                  "change compiler invalidate (unnamed)",
+                  'membership same ["src"]',
+                  'roots ["src"]',
+                  `cycle ${JSON.stringify({ invalidate: true, changed: [place] })}`,
+                ].map((line) => `[ttsc:debug] ${line}`)
+              : [],
+          );
+          await watch.stop();
+        }
+      },
+    ],
+  ];
+}
+
+/** 3. */
+function certainty(root: string): Rows {
+  const place = path.join(root, "src");
+  const refused = "[ttsc] watch error on .: refused\n";
+  const unobserved =
+    "[ttsc] project-input watch unavailable on src; changes under this root are not being observed\n";
+  const throws: Build = () => {
+    throw new Error("no plugin");
+  };
+  return (
+    [
+      ["nothing was lost", {}, () => {}, "", true],
+      [
+        "a report the topology refused",
+        { refusals: ["refresh report"] },
+        () => {},
+        refused,
+        false,
+      ],
+      [
+        "imports the topology refused",
+        { refusals: ["follow"] },
+        () => {},
+        refused,
+        false,
+      ],
+      [
+        "a listing refused after a build that threw",
+        { build: throws, refusals: ["refresh reportFailed"] },
+        () => {},
+        refused,
+        false,
+      ],
+      [
+        "a listing after a build that threw",
+        { build: throws },
+        () => {},
+        "",
+        true,
+      ],
+      [
+        "a watcher that ended",
+        {},
+        ({ hearing }) => hearing.onError(place, new Error("ended")),
+        "[ttsc] watch error on src: ended\n",
+        false,
+      ],
+      [
+        "an input nobody can watch",
+        {},
+        ({ hearing }) => hearing.onProjectInputWatchUnavailable!([place]),
+        unobserved,
+        false,
+      ],
+      // These concern another project, whose own watch keeps its account.
+      [
+        "a delegated watcher that ended",
+        {},
+        ({ delegation }) => delegation.onError(place, new Error("ended")),
+        "[ttsc] watch error on src: ended\n",
+        true,
+      ],
+      [
+        "a delegated input nobody can watch",
+        {},
+        ({ delegation }) => delegation.onProjectInputWatchUnavailable!([place]),
+        unobserved,
+        true,
+      ],
+    ] as [string, Parts, (watch: Watch) => void, string, boolean][]
+  ).map(([name, parts, act, told, complete]) => [
+    name,
+    async () => {
+      const watch = open(root, parts);
+      await watch.settle();
+      act(watch);
+      // The first batch after a throw selects everything again.
+      for (const count of [2, 3]) {
+        watch.edit();
+        assert.equal(await watch.settle(), count);
+      }
+      assert.equal(watch.errors.join(""), told);
+      assert.deepEqual(watch.builds.at(-1), {
+        changed: [watch.main],
+        ...(complete ? { complete: true } : {}),
+      });
+      await watch.stop();
+    },
+  ]);
+}
+
+/** 4 and 5. */
+function ends(root: string): Rows {
+  const refused = /^refused\n$/;
+  const shutdown = /^ttsc: watch shutdown failed: refused\n$/;
+  const interrupt = (watch: Watch): void => watch.signal("SIGINT");
+  const ask =
+    (type: string) =>
+    ({ host }: Watch): void =>
+      void host.emit("message", { id: "last", type });
+  const ways: [string, string[], (watch: Watch) => void, RegExp][] = [
+    [
+      "a lost topology",
+      [],
+      ({ hearing }) => hearing.onFailure(new Error("refused")),
+      refused,
+    ],
+    [
+      "a lost delegated watch",
+      [],
+      ({ delegation }) => delegation.onFailure(new Error("refused")),
+      refused,
+    ],
+    [
+      "output nobody can write",
+      [],
+      ({ host }) => host.stdout.emit("error", new Error("refused")),
+      refused,
+    ],
+    ["an idle query", ["idle"], ask("ttsc.watch.settle"), refused],
+    ["a settle reply", ["send"], ask("ttsc.watch.settle"), refused],
+    ["a stop reply", ["send"], ask("ttsc.watch.stop"), refused],
+    ["the parent's channel", ["disconnect"], interrupt, refused],
+    ["the topology's end", ["topology closed"], interrupt, shutdown],
+    ["the session's end", ["session closed"], interrupt, shutdown],
+    ["the workspace's end", ["workspace closed"], interrupt, shutdown],
+    ["the process's end", ["process closed"], interrupt, /pool shutdown/],
+  ];
+  return [
+    ...ways.flatMap(([name, refusals, act, told]) =>
+      [0, 3].map((status): Rows[number] => [
+        `${name} after a build that ended with ${status}`,
+        async () => {
+          const watch = open(root, { build: () => ({ status }) });
+          assert.equal(await watch.settle(), 1);
+          watch.refuse(refusals);
+          act(watch);
+          await watch.ended;
+          assert.equal(watch.host.exitCode, status === 0 ? 2 : status);
+          assert.match(watch.errors.join(""), told);
+          assert.deepEqual(watch.closed(), CLOSED);
+        },
+      ]),
+    ),
+    ...[0, 3].map((status): Rows[number] => [
+      `a delegated step that rejects after a build that ended with ${status}`,
+      async () => {
+        const watch = open(root, {
+          build: () => ({ status }),
+          refusals: ["settle"],
+        });
+        await watch.ended;
+        assert.equal(watch.host.exitCode, status === 0 ? 2 : status);
+        assert.match(watch.errors.join(""), /^refused\n/);
+        assert.deepEqual(watch.closed(), CLOSED);
+      },
+    ]),
+    [
+      "a build that throws after one that ended with 3",
+      async () => {
+        let status = 3;
+        const watch = open(root, {
+          build: () => {
+            if (status === 0) throw new Error("no plugin");
+            const answer = { status };
+            status = 0;
+            return answer;
+          },
+          once: false,
+        });
+        await watch.settle();
+        watch.edit();
+        assert.equal(await watch.settle(), 2);
+        await watch.stop();
+        assert.equal(watch.host.exitCode, 3);
+      },
+    ],
+    [
+      "a first registration that is refused",
+      async () => {
+        const watch = open(root, { refusals: ["refresh reportFollows"] });
+        await watch.ended;
+        assert.deepEqual(
+          [watch.returned, watch.host.exitCode, watch.builds.length],
+          [0, 2, 0],
+        );
+        assert.equal(watch.errors.join(""), "refused\n");
+        assert.deepEqual(watch.closed(), CLOSED);
+        assert.deepEqual(watch.held(), []);
+      },
+    ],
+    [
+      "a signal nobody can hold",
+      async () => {
+        const watch = open(root, { refusals: ["SIGTERM"] });
+        await watch.ended;
+        assert.deepEqual([watch.returned, watch.host.exitCode], [2, 2]);
+        assert.equal(watch.errors.join(""), "refused\n");
+        assert.deepEqual(watch.closed(), CLOSED);
+        assert.deepEqual([watch.held(), watch.builds], [[], []]);
+      },
+    ],
+    ...(
+      [
+        [255, 255],
+        [256, 1],
+        [-1, 1],
+        [1.5, 1],
+      ] as const
+    ).map(([status, code]): Rows[number] => [
+      `a build that ended with ${status}`,
+      async () => {
+        const watch = open(root, { build: () => ({ status }) });
+        await watch.settle();
+        await watch.stop();
+        assert.equal(watch.host.exitCode, code);
+      },
+    ]),
+    [
+      "a parent without a channel",
+      async () => {
+        const watch = open(root, { connected: false });
+        assert.deepEqual(
+          ["message", "disconnect"].map((name) =>
+            watch.host.listenerCount(name),
+          ),
+          [0, 0],
+        );
+        await watch.stop();
+        assert.deepEqual(
+          [watch.host.exitCode, watch.sent, watch.disconnects(), watch.errors],
+          [0, [], 0, []],
+        );
+      },
+    ],
+    [
+      "the order of the shutdown",
+      async () => {
+        const watch = open(root);
+        await watch.settle();
+        await watch.stop();
+        assert.deepEqual(watch.closed(), CLOSED);
+        assert.equal(watch.log.at(-1), "process closed");
+      },
+    ],
+  ];
+}
+
+const CLOSED = [
+  "process closed",
+  "session closed",
+  "topology closed",
+  "workspace closed",
+];
+
+interface Parts {
+  argv?: string[];
+  build?: Build;
+  connected?: boolean;
+  env?: Record<string, string>;
+  /** Whether only the first build is the authored one. */
+  once?: boolean;
+  /** Calls that fail once with "refused". */
+  refusals?: string[];
+}
+
+const turn = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
+/** Start one watch whose every part is the test's. */
+function open(root: string, parts: Parts = {}) {
+  const main = path.join(root, "src", "main.ts");
+  const log: string[] = [];
+  const errors: string[] = [];
+  const refusals = new Set(parts.refusals);
+  /** Whether this call is one to refuse. */
+  const refuses = (name: string): boolean => refusals.delete(name);
+  const answer = async (name: string, shown?: string): Promise<void> => {
+    if (shown !== undefined) log.push(shown);
+    await turn();
+    if (refuses(name)) throw new Error("refused");
+  };
+  const close = async (name: string, turns: number): Promise<void> => {
+    for (let count = 0; count < turns; ++count) await turn();
+    log.push(name);
+    if (refuses(name)) throw new Error("refused");
+  };
+
+  // The parent and the signals.
+  let disconnects = 0;
+  let left = parts.connected === false;
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => (end = resolve));
+  const signals = new Map<string, () => void>();
+  const leave = (): void => {
+    if (left && signals.size === 0) setImmediate(end);
+  };
+  const sent: unknown[] = [];
+  const replies = new EventEmitter();
+  const stream = (write: (text: string) => void) =>
+    Object.assign(new EventEmitter(), { write });
+  const host = Object.assign(new EventEmitter(), {
+    connected: parts.connected !== false,
+    disconnect: (): void => {
+      ++disconnects;
+      left = true;
+      host.connected = false;
+      leave();
+      if (refuses("disconnect")) throw new Error("refused");
+    },
+    env: parts.env ?? {},
+    exitCode: undefined as number | undefined,
+    send: (
+      message: { builds?: number; id: string },
+      done: (error: Error | null) => void,
+    ): void => {
+      if (refuses("send")) return done(new Error("refused"));
+      sent.push(message);
+      done(null);
+      replies.emit(message.id, message.builds);
+    },
+    stderr: stream((text) => errors.push(text)),
+    stdout: stream((text) =>
+      log.push(text.trimEnd().replace(/(rebuilding) at .*/, "$1")),
+    ),
+  });
+
+  // The builds.
+  const builds: ResidentCheckWatchChange[] = [];
+  const projects: RunBuildOptions[] = [];
+  const files: Parameters<Parameters<typeof runWatch>[2]>[0][] = [];
+  let authored = parts.build;
+  const build = async (
+    request: Request,
+    change: ResidentCheckWatchChange,
+  ): Promise<TtscBuildResult> => {
+    builds.push(change);
+    log.push(`build ${JSON.stringify(change)}`);
+    const plan = authored;
+    if (parts.once !== false) authored = undefined;
+    return {
+      diagnostics: [],
+      programFiles: ["main.ts"],
+      status: 0,
+      stderr: "",
+      stdout: "",
+      ...(await plan?.(request)),
+    };
+  };
+
+  // The topology.
+  const published: unknown[][] = [];
+  const receipt = Promise.resolve();
+  const publish = (...given: unknown[]): Promise<void> => {
+    published.push(given);
+    return receipt;
+  };
+  let hearing!: Hearing;
+  const topology = {
+    beginBuild: (): number => {
+      log.push("begin");
+      return topology.membershipRevision;
+    },
+    close: () => close("topology closed", 1),
+    endBuild: () => void log.push("end"),
+    followUnresolvedImports: (diagnostics: readonly unknown[]) =>
+      answer("follow", `follow ${diagnostics.length}`),
+    membershipRevision: 7,
+    refresh: (...given: unknown[]) =>
+      answer(
+        `refresh ${String(given[3] ?? "report")}`,
+        `refresh ${JSON.stringify(given)}`,
+      ),
+    setExtraInputs: publish,
+    setProjectInputs: publish,
+    whenIdle: () => answer("idle"),
+  };
+
+  // The delegated projects.
+  const checks = () => assert.fail("no delegated check runs here");
+  const checksAsync = async () => checks();
+  let delegation!: Delegation;
+  let beforeIdle: (() => void) | undefined;
+  const workspace = {
+    checks: () => checks,
+    checksAsync: () => checksAsync,
+    close: () => close("workspace closed", 3),
+    settle: (complete: unknown) =>
+      answer("settle", `settle ${String(complete)}`),
+    whenIdle: async (): Promise<void> => {
+      await turn();
+      beforeIdle?.();
+      beforeIdle = undefined;
+    },
+  };
+
+  const asked: (readonly string[])[] = [];
+  const pool = new ResidentCheckProcessPool(
+    () =>
+      ({
+        close: () => close("process closed", 0),
+      }) as unknown as ResidentCheckProcessPool.Process,
+  );
+  const pools: unknown[] = [];
+  const returned = runWatch(
+    parseTtscBuildArgs([
+      "--cwd",
+      root,
+      "--watch",
+      "--preserveWatchOutput",
+      ...(parts.argv ?? []),
+    ]),
+    false,
+    async (request) => {
+      files.push(request);
+      const result = await build(request, {});
+      request.onProgramFiles?.(result.programFiles!, result.diagnostics);
+      return result.status;
+    },
+    {
+      hold: (signal, listener) => {
+        if (refuses(signal)) throw new Error("refused");
+        signals.set(signal, listener);
+        return () => {
+          signals.delete(signal);
+          leave();
+        };
+      },
+      host: host as unknown as Edges["host"],
+      pool: () => pool,
+      session: (given) => {
+        pools.push(given);
+        given.acquire("host", {} as never, ["project"]);
+        return {
+          close: () => close("session closed", 2),
+          membership: async (paths) => {
+            asked.push(paths);
+            return "same";
+          },
+          run: async (request, change = {}) => {
+            projects.push(request);
+            return build(request, change);
+          },
+        };
+      },
+      topology: (_, callbacks) => {
+        hearing = callbacks;
+        return topology as unknown as ReturnType<Edges["topology"]>;
+      },
+      workspace: (options, callbacks) => {
+        pools.push(options.residentCheckProcesses);
+        delegation = callbacks;
+        return workspace as unknown as ReturnType<Edges["workspace"]>;
+      },
+    },
+  );
+
+  let questions = 0;
+  return {
+    asked,
+    /** Do this before the delegated projects next say they are idle. */
+    beforeIdle: (action: () => void) => void (beforeIdle = action),
+    builds,
+    checks,
+    checksAsync,
+    /** What was closed, by name. */
+    closed: () => log.filter((line) => line.endsWith(" closed")).sort(),
+    delegation,
+    disconnects: () => disconnects,
+    /** Announce an edit of the one source. */
+    edit: () => hearing.onInputChange({ kind: "compiler", path: main }),
+    ended,
+    errors,
+    files,
+    hearing,
+    held: () => [...signals.keys()],
+    host,
+    log,
+    main,
+    /** Move the membership as a delivered notification does. */
+    move: () => void ++topology.membershipRevision,
+    pool,
+    pools,
+    projects,
+    published,
+    receipt,
+    refuse: (names: readonly string[]) =>
+      names.forEach((name) => refusals.add(name)),
+    returned,
+    sent,
+    /** Wait until nothing is left to do; answers the builds so far. */
+    settle: (): Promise<number> => {
+      const id = `settle-${++questions}`;
+      const reply = new Promise<number>((resolve) => replies.once(id, resolve));
+      host.emit("message", { id, type: "ttsc.watch.settle" });
+      return reply;
+    },
+    signal: (name: string) => signals.get(name)?.(),
+    stop: async (): Promise<void> => {
+      signals.get("SIGINT")?.();
+      await ended;
+    },
+  };
+}
