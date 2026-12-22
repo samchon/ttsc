@@ -46,7 +46,8 @@ export const unitPopulation: {
   },
   slow: {
     test_load_project_plugins_links_check_contributors_and_executable_host: 97,
-    test_runtime_dependency_check_incremental_and_rejection_reuse: 52,
+    // Low on purpose: beside the first case, it would compile the same objects.
+    test_runtime_dependency_check_incremental_and_rejection_reuse: 15,
     test_descriptor_and_capability_caches_accept_only_trusted_builtin_preloads: 46,
     test_plugin_build_environment_follows_toolchain_selection_files: 33,
     test_native_source_classification_uses_go_build_context: 30,
