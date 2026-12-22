@@ -201,7 +201,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     reads, and edit a config the project extends.
 //  3. Delete an output: it stays away until its source changes. Refuse the
 //     outputs of a source once (samchon/ttsc#2764): the next compile writes them,
-//     whether nothing, another source, the host or that source changed.
+//     whether nothing, another source, the host or that source changed. Refused
+//     build information is written by the next compile too.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
 //     Move a parameter that a caller's report points at, and delete the target
@@ -318,6 +319,14 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         project.compile(options+", settled after "+next.name, ResidentChange{Complete: true})
       }
     }
+  })
+  t.Run("refused build information", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    project.compile("first", ResidentChange{})
+    project.disk.refused = []string{project.buildInformation()}
+    project.compile("refused", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 2)}})
+    project.disk.refused = nil
+    project.compile("allowed", ResidentChange{Complete: true})
   })
   t.Run("letter case", func(t *testing.T) {
     project := open(t, nil, `"strict":true,"incremental":true`)
