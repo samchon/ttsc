@@ -6,6 +6,7 @@ import type { resolveTsgo } from "../../../compiler/internal/resolveTsgo";
 import type { spawnNative } from "../../../compiler/internal/spawnNative";
 import type { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
+import type { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
 
 /**
  * Where a language-server launch leaves this process: the programs it finds and
@@ -42,6 +43,9 @@ export interface LSPLaunchEdges {
 
   /** Let the server's file be executed. */
   readonly prepare: typeof ensureExecutable;
+
+  /** Whether a plugin's sources keep their state, which asks the Go tool. */
+  readonly sourceHolds: typeof pluginSourceStateHolds;
 
   /** Ask a plugin sidecar one question. */
   readonly spawn: typeof spawnNative;

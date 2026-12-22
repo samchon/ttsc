@@ -19,6 +19,7 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
+import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscProjectIdentity";
@@ -227,8 +228,8 @@ function resolveTtscserverEnv(
   );
   const selectionInputs =
     context.selectionInputs !== undefined &&
+    // A raw descriptor path always travels beside the input that led to it.
     (Object.keys(context.selectionInputs.descriptorFiles).length !== 0 ||
-      context.selectionInputs.rawDescriptorFiles !== undefined ||
       context.selectionInputs.workspaceFiles !== undefined ||
       Object.keys(context.selectionInputs.sourceFiles).length !== 0)
       ? context.selectionInputs
@@ -339,7 +340,8 @@ function resolveLspExecutionContext(
   }
   const stable = selectStableLSPPlugins({
     attempts: LSP_SELECTION_STABILITY_ATTEMPTS,
-    capture: ({ loaded }) => captureLSPPluginSelectionInputs(loaded),
+    capture: ({ loaded }) =>
+      captureLSPPluginSelectionInputs(loaded, edges.sourceHolds),
     confirms: (first, second) =>
       lspSelectionSignature(
         first.loaded.project,
@@ -666,6 +668,7 @@ const NATIVE_EDGES: LSPLaunchEdges = {
   node: resolveNodeBinary,
   plugins: loadProjectPlugins,
   prepare: ensureExecutable,
+  sourceHolds: pluginSourceStateHolds,
   spawn: spawnNative,
   start: spawnSync,
   stderr: process.stderr,

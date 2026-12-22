@@ -137,6 +137,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
         } as unknown as ReturnType<LSPLaunchEdges["plugins"]>;
       },
       prepare: (binary) => assert.equal(binary, "server"),
+      sourceHolds: () => assert.fail("no plugin has sources"),
       spawn: (...request) => {
         asked.push(request);
         return ended({ stdout: JSON.stringify(inputs), ...answers.sidecar });

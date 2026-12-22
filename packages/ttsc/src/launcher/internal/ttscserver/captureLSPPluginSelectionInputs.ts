@@ -48,6 +48,8 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  *
  * @param loaded The plugin load of the session, with the project whose plugin
  *   cache proves its plugin sources from records.
+ * @param sourceHolds Whether a plugin source directory still has the state the
+ *   load reported, which asks the Go tool.
  * @returns The inputs, or `undefined` when the load no longer describes the
  *   filesystem and the selection has to be loaded again.
  * @evidence contracts/common.md#principled-implementation The manifest groups ordinary candidate and source-file digests by directory and carries POSIX byte paths separately. Workspace metadata is projected separately and published only while the original witness holds. Recorded content and physical-target proofs and all plugin-source states are compared again before return; a manifest the load recorded a discovery projection for holds by that projection, the load's own rule, and travels with the discovery member set.
@@ -60,18 +62,21 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This capture validates a particular completed load against current filesystem state; retained plugin/binary reuse belongs to that load's owner, and cached post-load readings would miss drift.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned maps transfer to the session builder. Supported readers and source-state helpers own their native acquisition/release boundaries; this mapper stores no cross-call capture or running task, and local output has no independent population or byte ceiling.
  */
-export function captureLSPPluginSelectionInputs(loaded: {
-  deferredHostInputs: readonly string[];
-  discoveryManifestProjections?: Readonly<Record<string, string>>;
-  hostInputHashes: Readonly<Record<string, string | null>>;
-  hostInputRealpaths: Readonly<Record<string, string | null>>;
-  hostInputs: readonly string[];
-  pluginSources: Readonly<Record<string, string>>;
-  workspaceInputs?: ReturnType<
-    typeof PluginBuildEnvironmentWitness.watchInputs
-  >;
-  project?: { root: string };
-}): ILSPPluginSelectionInputs | undefined {
+export function captureLSPPluginSelectionInputs(
+  loaded: {
+    deferredHostInputs: readonly string[];
+    discoveryManifestProjections?: Readonly<Record<string, string>>;
+    hostInputHashes: Readonly<Record<string, string | null>>;
+    hostInputRealpaths: Readonly<Record<string, string | null>>;
+    hostInputs: readonly string[];
+    pluginSources: Readonly<Record<string, string>>;
+    workspaceInputs?: ReturnType<
+      typeof PluginBuildEnvironmentWitness.watchInputs
+    >;
+    project?: { root: string };
+  },
+  sourceHolds: typeof pluginSourceStateHolds = pluginSourceStateHolds,
+): ILSPPluginSelectionInputs | undefined {
   const excluded = new Set(
     loaded.deferredHostInputs.map((file) => path.resolve(file)),
   );
@@ -165,7 +170,6 @@ export function captureLSPPluginSelectionInputs(loaded: {
       (file) =>
         current[file] !== loaded.hostInputHashes[file] &&
         !(
-          typeof current[file] === "string" &&
           Object.prototype.hasOwnProperty.call(projections, file) &&
           projectionHolds(file)
         ),
@@ -188,11 +192,7 @@ export function captureLSPPluginSelectionInputs(loaded: {
   // The load's project names the plugin cache whose records prove the sources
   // and the SDK, so a session start does not read them again (#1725).
   for (const [directory, state] of Object.entries(loaded.pluginSources))
-    if (
-      !pluginSourceStateHolds(directory, state, {
-        projectRoot: loaded.project?.root,
-      })
-    )
+    if (!sourceHolds(directory, state, { projectRoot: loaded.project?.root }))
       return undefined;
   const workspaceFiles = captureWorkspaceFiles(loaded.workspaceInputs);
   if (workspaceFiles === undefined) return undefined;
