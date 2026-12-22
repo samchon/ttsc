@@ -42,7 +42,7 @@ export class CapabilityPluginResolver {
 
   /**
    * @param edge What the owner takes from its process: the environment of each
-   *   request and the start of a native command.
+   *   request, the start of a native command and the thread that answers.
    */
   public constructor(
     private readonly edge: ICapabilityEdge = {
@@ -407,7 +407,9 @@ export class CapabilityPluginResolver {
             env: { ...this.edge.env() },
           });
         } catch (error) {
-          failed(error instanceof Error ? error : new Error(String(error)));
+          // Nothing reached the thread, which lives on for the next request.
+          clear();
+          reject(error);
         }
       });
     } finally {
@@ -420,15 +422,7 @@ export class CapabilityPluginResolver {
 
   /** Keep idle worker failures observed and prevent reuse of a retired thread. */
   private createWorker(): Worker {
-    const worker = new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          "internal",
-          `capabilityPluginWorker${path.extname(__filename)}`,
-        ),
-      ),
-    );
+    const worker = (this.edge.start ?? startWorker)();
     const retire = () => {
       if (this.worker === worker) this.worker = undefined;
     };
@@ -534,6 +528,21 @@ interface ICapabilityEdge {
 
   /** Runs one command and reports how its native boundary ended. */
   execute: typeof OwnedNativeProcess.run;
+
+  /** Starts the thread that answers the requests; the resolver's by default. */
+  start?: () => Worker;
+}
+
+function startWorker(): Worker {
+  return new Worker(
+    workerModuleUrl(
+      path.join(
+        __dirname,
+        "internal",
+        `capabilityPluginWorker${path.extname(__filename)}`,
+      ),
+    ),
+  );
 }
 
 interface WorkerReply {

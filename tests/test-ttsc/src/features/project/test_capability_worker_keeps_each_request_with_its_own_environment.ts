@@ -25,8 +25,9 @@ type Execute = NonNullable<
  * 1. Resolve two configurations under two runtimes through one worker.
  * 2. Change, break and restore the environment; the kept proof follows it.
  * 3. Cancel a request while its command runs, then resolve again.
- * 4. Lose the proof of a command's end; the owner refuses all later work and
- *    reports it when it closes.
+ * 4. Fail to start a command, which fails its request alone, then lose the proof
+ *    of a command's end; the owner refuses all later work and reports it when it
+ *    closes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production resolver, its worker thread, the message relay and the capability store run on a real project.
  * @evidence contracts/testing.md#independent-expectations The runtime each command names, and the validity of each proof, follow from the authored environments alone.
@@ -158,11 +159,25 @@ export async function test_capability_worker_keeps_each_request_with_its_own_env
   // 4. A command whose end is unknown.
   const lost = create();
   const unknown = new Error("native retirement is unknown");
+  const options = { capability: "lsp", cwd, tsconfig: "second.json" };
+  // One that never started ended for certain: its request fails, no other.
+  const unstarted = new Error("the helper did not start");
+  fs.writeFileSync(tool("late"), "authored unstarted node");
+  execute = async () => {
+    throw unstarted;
+  };
+  await assert.rejects(lost.resolve(options), (error: AggregateError) => {
+    assert.ok(
+      error.errors.some(({ message }) => message === unstarted.message),
+    );
+    return true;
+  });
+  execute = plain;
+  assert.equal((await lost.resolve(options)).status, "resolved");
   execute = async (_binary, _args, _options, _signal, observe) => {
     observe?.("unknown");
     throw unknown;
   };
-  const options = { capability: "lsp", cwd, tsconfig: "second.json" };
   fs.writeFileSync(tool("late"), "authored lost node");
   const [active, queued] = await Promise.allSettled([
     lost.resolve(options),
