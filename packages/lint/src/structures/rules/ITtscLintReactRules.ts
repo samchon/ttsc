@@ -74,7 +74,9 @@ export interface ITtscLintReactRules {
   /**
    * Report assignment and increment/decrement writes through member accesses
    * rooted in source-recognized props or state bindings inside a component or
-   * Hook. Other Hook return values and mutator calls are not inferred.
+   * Hook, destructured ones included. Other Hook return values and mutator
+   * calls are not inferred, and `.current` of a value named as a ref is
+   * writable.
    *
    * React treats these as read-only; mutating a memoized value can desync
    * renders from the dependencies React tracked it under.
@@ -244,7 +246,8 @@ export interface ITtscLintReactRules {
    *
    * Refs persist mutably across renders without re-rendering, so touching them
    * in render breaks the pure-render contract and produces inconsistent output
-   * between render passes.
+   * between render passes. The first write under `if (ref.current === null)`
+   * initializes the ref and is accepted.
    *
    * @reference https://react.dev/reference/rules/components-and-hooks-must-be-pure
    */
@@ -272,7 +275,7 @@ export interface ITtscLintReactRules {
    *
    * Render must stay pure; queuing an update from the render body schedules
    * another render that queues another update, producing an infinite render
-   * loop unless guarded by an explicit equality check.
+   * loop. A call that a condition or an earlier `return` can skip is accepted.
    *
    * @reference https://react.dev/reference/rules/components-and-hooks-must-be-pure
    */

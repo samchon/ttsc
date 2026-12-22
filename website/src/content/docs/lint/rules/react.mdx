@@ -37,7 +37,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/exhaustive-deps`](#rule-react-exhaustive-deps): Detect high-confidence missing identifiers in React Hook dependency arrays.
 - [`react/component-hook-factories`](#rule-react-component-hook-factories): Reject declaring a component or custom Hook inside another component or Hook body.
 - [`react/iframe-missing-sandbox`](#rule-react-iframe-missing-sandbox): Require JSX `<iframe>` elements to declare a `sandbox` attribute.
-- [`react/immutability`](#rule-react-immutability): Reject mutating props, state, or Hook return values inside a component or Hook.
+- [`react/immutability`](#rule-react-immutability): Reject mutating props or state inside a component or Hook.
 - [`react/jsx-key`](#rule-react-jsx-key): Require `key` props on JSX elements produced from arrays or `.map(...)` calls.
 - [`react/jsx-no-duplicate-props`](#rule-react-jsx-no-duplicate-props): Reject duplicate JSX prop names on the same element, later occurrences silently overwrite earlier ones.
 - [`react/jsx-no-script-url`](#rule-react-jsx-no-script-url): Reject `javascript:` URLs in JSX URL-like props.
@@ -47,7 +47,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/only-export-components`](#rule-react-only-export-components): Keep React Fast Refresh component modules from exporting non-component values.
 - [`react/refs`](#rule-react-refs): Reject reading or writing `ref.current` during render.
 - [`react/rules-of-hooks`](#rule-react-rules-of-hooks): Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook.
-- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject unconditional `setState` calls in `useEffect` bodies.
+- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject synchronous `setState` calls in `useEffect` bodies.
 - [`react/set-state-in-render`](#rule-react-set-state-in-render): Reject calling `setState` during render.
 - [`react/style-prop-object`](#rule-react-style-prop-object): Reject string-form `style` values such.
 - [`react/use-memo`](#rule-react-use-memo): Reject `useMemo` calculation callbacks.
@@ -149,9 +149,11 @@ const a = <iframe src={url} />;
 
 ### `react/immutability`
 
-Reject mutating props, state, or Hook return values inside a component or Hook.
+Reject assignments, `++` and `--` on a member of props or state inside a component or Hook. Destructured props count too.
 
 React treats these as read-only; mutating a memoized value can desync renders from the dependencies React tracked it under.
+
+A write to `.current` of a value named `ref` or `…Ref` is accepted. The rule does not follow other Hook return values or calls such as `push`.
 
 Example:
 
@@ -476,6 +478,8 @@ Reject reading or writing `ref.current` during render.
 
 Refs persist mutably across renders without re-rendering, so touching them in render breaks the pure-render contract and produces inconsistent output between render passes.
 
+The first write under `if (ref.current === null)` is accepted, because it initializes the ref once.
+
 Example:
 
 ```tsx
@@ -526,7 +530,7 @@ function Component({ enabled }: { enabled: boolean }) {
 
 ### `react/set-state-in-effect`
 
-Reject unconditional `setState` calls in `useEffect` bodies.
+Reject `setState` calls that a `useEffect` body makes itself, also under a condition. A call in a nested callback is accepted.
 
 The state update schedules another render and re-runs the effect, which usually loops forever; the value almost always belongs in `useMemo` or derived state instead.
 
@@ -552,7 +556,7 @@ function Component() {
 
 Reject calling `setState` during render.
 
-Render must stay pure; queuing an update from the render body schedules another render that queues another update, producing an infinite render loop unless guarded by an explicit equality check.
+Render must stay pure; queuing an update from the render body schedules another render that queues another update, producing an infinite render loop. A call that a condition or an earlier `return` can skip is accepted.
 
 Example:
 
