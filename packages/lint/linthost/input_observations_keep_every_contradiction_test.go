@@ -193,12 +193,13 @@ func TestInputObservationsShareAReadWithItsAlias(t *testing.T) {
 //
 //  1. Ask a missing path, a file, a directory and links with every call that
 //     reads no text. Compare what the ledger holds with the authored tree.
-//  2. Replace a file by a directory and ask for its link target again.
+//  2. Read a file and list a directory through a directory link.
+//  3. Replace a file by a directory and ask for its link target again.
 //
 // @evidence contracts/testing.md#behavioral-verification Each call runs on real paths, and its record is what the check publishes.
 // @evidence contracts/testing.md#independent-expectations The authored tree fixes every kind and physical path. The entry digests are computed here from the published encoding.
 // @evidence contracts/testing.md#distinguishing-cases A link differs from its target, a missing path from a failed answer, and an entry that changed from one that stayed.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls. The rows with a file link are left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls. The directory link is a junction on Windows. The rows with a file link are left out where the system does not permit one.
 func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
   // The physical spelling of a temporary directory can differ from its name.
   named := t.TempDir()
@@ -211,6 +212,8 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
   if err := os.Mkdir(at("directory"), 0o755); err != nil {
     t.Fatal(err)
   }
+  writeFile(t, at("directory/inner"), "text")
+  linkWorkspaceDirectory(t, at("alias"), at("directory"))
   linked := true
   if err := os.Symlink(at("file"), at("link")); err != nil {
     t.Logf("file links are not permitted here: %v", err)
@@ -237,6 +240,11 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
     {call: "Stat", name: "file", stat: "file", physical: "file"},
     {call: "Stat", name: "directory", stat: "directory", physical: "directory"},
     {call: "Stat", name: "link", stat: "file", physical: "file"},
+    {call: "Stat", name: "alias", stat: "directory", physical: "directory"},
+    {call: "Stat", name: "alias/inner", stat: "file", physical: "directory/inner"},
+    {call: "Lstat", name: "alias/inner", stat: "file", physical: "directory/inner"},
+    {call: "EvalSymlinks", name: "alias", physical: "directory"},
+    {call: "Readlink", name: "alias", physical: "directory", entry: "symlink\x00" + at("directory")},
     {call: "Lstat", name: "missing", stat: "missing"},
     {call: "Lstat", name: "file", stat: "file", physical: "file"},
     {call: "Lstat", name: "directory", stat: "directory", physical: "directory"},
@@ -294,6 +302,18 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
   }
 
   reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  content, readErr := reader.ReadFile(at("alias/inner"))
+  entries, listErr := reader.ReadDir(at("alias"))
+  if readErr != nil || listErr != nil || string(content) != "text" || len(entries) != 1 || reader.incomplete {
+    t.Errorf("reads through a link answered %q (%v) and %v (%v), withdrawn = %t", content, readErr, entries, listErr, reader.incomplete)
+  }
+  if got := reader.realpaths[at("alias/inner")]; got == nil || *got != filepath.Join(root, "directory", "inner") {
+    t.Errorf("a file read through a link has the physical path %v", got)
+  }
+  if got := reader.directoryInputs[at("alias")].Realpath; got == nil || *got != filepath.Join(root, "directory") {
+    t.Errorf("a directory listed through a link has the physical path %v", got)
+  }
+
   ask := func() {
     if _, err := reader.Readlink(at("file")); err == nil {
       t.Error("a plain entry has a link target")

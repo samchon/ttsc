@@ -5,8 +5,11 @@ import (
   "io/fs"
   "os"
   "path/filepath"
+  "runtime"
   "testing"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // authoredEntry is one entry of the authored reader.
@@ -90,7 +93,7 @@ func (r *authoredInputs) Unavailable() { r.dropped++ }
 // @evidence contracts/testing.md#behavioral-verification Reads pass through the public trace and Stands or Touches answers for them.
 // @evidence contracts/testing.md#independent-expectations Each row changes one authored property that the read returned or did not return.
 // @evidence contracts/testing.md#distinguishing-cases Bytes, target and entry modes, entry names and kinds, link texts, resolved paths and failures count; sizes, times and the answers of other reads do not.
-// @evidence contracts/testing.md#execution-ownership The reader is authored in memory. Two directories on disk give Touches real spellings.
+// @evidence contracts/testing.md#execution-ownership The reader is authored in memory. Two directories on disk and a link, a junction on Windows, give Touches real spellings.
 func TestProjectInputTraceStandsWhileItsReadsAnswerTheSame(t *testing.T) {
   reads := map[string]func(ProjectInputReader){
     "ReadFile":     func(r ProjectInputReader) { _, _ = r.ReadFile("input") },
@@ -196,7 +199,24 @@ func TestProjectInputTraceStandsWhileItsReadsAnswerTheSame(t *testing.T) {
   }
   // The rule and the change may spell one directory differently.
   alias := filepath.Join(root, "alias")
-  if err := os.Symlink(listed, alias); err == nil && !native.Touches(filepath.Join(alias, "one.ts")) {
+  linkFolder := os.Symlink
+  if runtime.GOOS == "windows" {
+    linkFolder = func(target, link string) error { return windowsjunction.Create(link, target) }
+  }
+  if err := linkFolder(listed, alias); err != nil {
+    t.Fatal(err)
+  }
+  if !native.Touches(filepath.Join(alias, "one.ts")) {
     t.Error("a listing lost the file that another spelling names")
+  }
+  if err := os.WriteFile(inside, []byte("one"), 0o644); err != nil {
+    t.Fatal(err)
+  }
+  through := NewProjectInputTrace(nil)
+  if _, err := through.ReadFile(filepath.Join(alias, "one.ts")); err != nil {
+    t.Fatal(err)
+  }
+  if !through.Touches(inside) || through.Touches(filepath.Join(listed, "two.ts")) {
+    t.Error("a file read through a link must touch its physical path alone")
   }
 }

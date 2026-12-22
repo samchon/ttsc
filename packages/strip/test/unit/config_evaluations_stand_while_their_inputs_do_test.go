@@ -21,7 +21,7 @@ import (
 // process, so its value is kept until something it was made from changes, and a
 // value nothing proves is never kept.
 //
-//  1. Load both formats twice, and require one process, the same value and the same reports.
+//  1. Load both formats twice with a module in a linked package, and require one process, the same value and the same reports.
 //  2. Change one input or one part of the request at a time, and require exactly one more process.
 //  3. Answer without a complete proof or with a failure, and require a process for every load.
 //  4. Require the driver's own edge to keep values, for every hook alike.
@@ -64,6 +64,9 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       }
     }
     linkDirectory(t, filepath.Join(root, "first"), f.link)
+    // pnpm links a workspace package, so its modules lie below the link.
+    linked, physical := filepath.Join(f.link, "index.js"), filepath.Join(root, "first", "index.js")
+    shared.WriteFile(t, physical, "linked")
     // A resolution also looks below a file, where nothing can be.
     below := filepath.Join(f.module, "package.json")
     f.edge = stripNativeConfigLoaderEdge()
@@ -76,7 +79,7 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       out := answer{
         Value:     map[string]any{"calls": []string{fmt.Sprintf("run%d", f.runs)}},
         Complete:  true,
-        Inputs:    []string{f.absent, f.config, f.link, f.module, below},
+        Inputs:    []string{f.absent, f.config, f.link, linked, f.module, below},
         Hashes:    map[string]*string{f.absent: nil, below: nil},
         Realpaths: map[string]*string{f.absent: nil, below: nil},
       }
@@ -90,6 +93,8 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       }
       digest, target := directoryDigest, filepath.Join(root, "first")
       out.Hashes[f.link], out.Realpaths[f.link] = &digest, &target
+      content := fmt.Sprintf("%x", sha256.Sum256([]byte("linked")))
+      out.Hashes[linked], out.Realpaths[linked] = &content, &physical
       if f.alter != nil {
         f.alter(&out)
       }
@@ -131,7 +136,7 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
     f := prepare(extension)
     first := expect(extension, f, f.root, "run1", 1)
     second := expect(extension+" again", f, f.root, "run1", 1)
-    if len(first) != 15 || !reflect.DeepEqual(first, second) {
+    if len(first) != 18 || !reflect.DeepEqual(first, second) {
       t.Errorf("%s: the kept value reports %v, the evaluation %v", extension, second, first)
     }
   }
@@ -153,6 +158,9 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       if err := errors.Join(os.Remove(f.module), os.Mkdir(f.module, 0o755)); err != nil {
         t.Fatal(err)
       }
+    }, ""},
+    {"an edited module of a linked package", func(f *fixture) {
+      shared.WriteFile(t, filepath.Join(f.root, "first", "index.js"), "edited")
     }, ""},
     {"a file that appeared", func(f *fixture) { shared.WriteFile(t, f.absent, "") }, ""},
     {"a link without a target that appeared", func(f *fixture) {

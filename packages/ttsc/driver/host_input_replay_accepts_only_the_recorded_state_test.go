@@ -5,9 +5,11 @@ import (
   "encoding/hex"
   "os"
   "path/filepath"
+  "runtime"
   "testing"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestHostInputReplayAcceptsOnlyTheRecordedState verifies a resident Program is
@@ -25,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Asks the replay about real files and asserts keep or load for each recorded state.
 // @evidence contracts/testing.md#independent-expectations The digest is hashed from the authored text and the physical path comes from the native resolver.
-// @evidence contracts/testing.md#distinguishing-cases Unrecorded, changed, appeared, disappeared, unreadable and physically moved inputs each differ from an accepted record in one fact.
+// @evidence contracts/testing.md#distinguishing-cases Unrecorded, changed, appeared, disappeared, unreadable and physically moved inputs each differ from an accepted record in one fact. A directory link, a junction on Windows, stands before a file and at the end of a path.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over one temporary directory; it starts no process.
 func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
   root := t.TempDir()
@@ -44,6 +46,15 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
   }
   physicalRoot, directory := filepath.Dir(physical), observedDirectoryDigest
   elsewhere := filepath.Join(physicalRoot, "other.txt")
+  link := filepath.Join(t.TempDir(), "link")
+  linkFolder := os.Symlink
+  if runtime.GOOS == "windows" {
+    linkFolder = func(target, link string) error { return windowsjunction.Create(link, target) }
+  }
+  if err := linkFolder(root, link); err != nil {
+    t.Fatal(err)
+  }
+  linked := filepath.Join(link, "input.txt")
   type record = map[string]*string
   for _, input := range []struct {
     name      string
@@ -61,6 +72,9 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
     {"disappeared", missing, record{missing: digest("input")}, record{missing: &elsewhere}, false},
     {"unreadable, recorded as missing", root, record{root: nil}, record{root: nil}, false},
     {"still a directory", root, record{root: &directory}, record{root: &physicalRoot}, true},
+    {"unchanged below a link", linked, record{linked: digest("input")}, record{linked: &physical}, true},
+    {"below a link that led elsewhere", linked, record{linked: digest("input")}, record{linked: &elsewhere}, false},
+    {"still a link to a directory", link, record{link: &directory}, record{link: &physicalRoot}, true},
     {"a directory moved", root, record{root: &directory}, record{root: &elsewhere}, false},
     {"a directory became a file", file, record{file: &directory}, record{file: &physical}, false},
     {"a file became a directory", root, record{root: digest("input")}, record{root: &physicalRoot}, false},

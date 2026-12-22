@@ -13,6 +13,7 @@ import (
   "sync"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // projectInputReader records only contributor operations actually performed in
@@ -117,14 +118,14 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
   }
   before, beforeErr := file.Stat()
   selectedBefore, selectedBeforeErr := os.Stat(name)
-  physicalBefore, physicalBeforeErr := filepath.EvalSymlinks(absoluteInputName(name))
+  physicalBefore := configevaluations.PhysicalPath(name)
   content, readErr := io.ReadAll(file)
   after, afterErr := file.Stat()
   closeErr := file.Close()
   selected, selectedErr := os.Stat(name)
-  physical, physicalErr := filepath.EvalSymlinks(absoluteInputName(name))
+  physical := configevaluations.PhysicalPath(name)
   stable := beforeErr == nil && afterErr == nil && selectedBeforeErr == nil && selectedErr == nil &&
-    physicalBeforeErr == nil && physicalErr == nil && physicalBefore == physical &&
+    physical != nil && equalObservedString(physicalBefore, physical) &&
     os.SameFile(before, selectedBefore) && os.SameFile(before, after) && os.SameFile(after, selected) &&
     before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
   if readErr != nil || closeErr != nil || !stable {
@@ -133,7 +134,7 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
   }
   hash := sha256.Sum256(content)
   digest := hex.EncodeToString(hash[:])
-  r.record(name, &digest, &physical)
+  r.record(name, &digest, physical)
   return content, readErr
 }
 
@@ -155,13 +156,20 @@ func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
   } else if !info.Mode().IsRegular() {
     r.Unavailable()
   }
-  physical, physicalErr := filepath.EvalSymlinks(absoluteInputName(name))
-  if physicalErr != nil {
-    r.Unavailable()
-    return info, err
-  }
-  r.observe(name, observedInput{proof: transformInputObservation{Stat: &kind, Realpath: &transformInputRealpathObservation{OK: true, Path: filepath.Clean(physical)}}})
+  r.observeEntry(name, &kind)
   return info, err
+}
+
+// observeEntry records the kind of an existing input, when the call asked for
+// it, with the physical path Node and the compiler name. filepath.EvalSymlinks
+// does not follow Windows junctions, so its answer could not be compared.
+func (r *projectInputReader) observeEntry(name string, kind *string) {
+  physical := configevaluations.PhysicalPath(name)
+  if physical == nil {
+    r.Unavailable()
+    return
+  }
+  r.observe(name, observedInput{proof: transformInputObservation{Stat: kind, Realpath: &transformInputRealpathObservation{OK: true, Path: *physical}}})
 }
 
 // Lstat preserves entry metadata; a link entry cannot be represented by the
@@ -188,12 +196,7 @@ func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
   } else if !info.Mode().IsRegular() {
     r.Unavailable()
   }
-  physical, physicalErr := filepath.EvalSymlinks(absoluteInputName(name))
-  if physicalErr != nil {
-    r.Unavailable()
-    return info, err
-  }
-  r.observe(name, observedInput{proof: transformInputObservation{Stat: &kind, Realpath: &transformInputRealpathObservation{OK: true, Path: filepath.Clean(physical)}}})
+  r.observeEntry(name, &kind)
   return info, err
 }
 
@@ -209,14 +212,14 @@ func stringPointer(value string) *string { return &value }
 // No child content is read and no I/O occurs while the record lock is held.
 func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
   before, beforeErr := os.Stat(name)
-  physicalBefore, physicalBeforeErr := filepath.EvalSymlinks(absoluteInputName(name))
+  physicalBefore := configevaluations.PhysicalPath(name)
   entries, err := os.ReadDir(name)
   if err != nil {
     r.Unavailable()
     return entries, err
   }
   records := make([][]byte, 0, len(entries))
-  complete := beforeErr == nil && physicalBeforeErr == nil
+  complete := beforeErr == nil && physicalBefore != nil
   for _, entry := range entries {
     info, infoErr := entry.Info()
     if infoErr != nil {
@@ -239,10 +242,10 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
     records = append(records, []byte(entry.Name()+"\x00"+kind+"\x00"+target))
   }
   after, afterErr := os.Stat(name)
-  physicalAfter, physicalAfterErr := filepath.EvalSymlinks(absoluteInputName(name))
-  complete = complete && afterErr == nil && physicalAfterErr == nil
+  physical := configevaluations.PhysicalPath(name)
+  complete = complete && afterErr == nil && equalObservedString(physicalBefore, physical)
   if complete {
-    complete = os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime()) && filepath.Clean(physicalBefore) == filepath.Clean(physicalAfter)
+    complete = os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
   }
   if !complete {
     r.Unavailable()
@@ -250,8 +253,7 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
   }
   sort.Slice(records, func(i, j int) bool { return bytes.Compare(records[i], records[j]) < 0 })
   sum := sha256.Sum256(bytes.Join(records, []byte{0}))
-  physical := filepath.Clean(physicalAfter)
-  predicate := nativeInputPredicate{Version: 1, Kind: "directory", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: &physical, Scope: "cache"}
+  predicate := nativeInputPredicate{Version: 1, Kind: "directory", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}
   key := filepath.Clean(absoluteInputName(name))
   r.mu.Lock()
   if prior, exists := r.directoryInputs[key]; exists && (prior.Digest != predicate.Digest || !equalObservedString(prior.Realpath, predicate.Realpath)) {
@@ -268,7 +270,7 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
   before, beforeErr := os.Lstat(name)
   target, err := os.Readlink(name)
   after, afterErr := os.Lstat(name)
-  physical, physicalErr := filepath.EvalSymlinks(absoluteInputName(name))
+  physical := configevaluations.PhysicalPath(name)
   stable := beforeErr == nil && afterErr == nil && os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
   encoded := ""
   if stable {
@@ -289,18 +291,18 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
     stable = true
     encoded = "missing\x00"
   }
-  var realpath *string
-  if physicalErr == nil {
-    realpath = &physical
-  } else if !os.IsNotExist(physicalErr) {
-    stable = false
+  if physical == nil {
+    // A dangling link has no physical path; any other failure is unexplained.
+    if _, targetErr := os.Stat(name); !os.IsNotExist(targetErr) {
+      stable = false
+    }
   }
   if !stable {
     r.Unavailable()
     return target, err
   }
   sum := sha256.Sum256([]byte(encoded))
-  predicate := nativeInputPredicate{Version: 1, Kind: "entry", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: realpath, Scope: "cache"}
+  predicate := nativeInputPredicate{Version: 1, Kind: "entry", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}
   r.mu.Lock()
   key := filepath.Clean(absoluteInputName(name))
   if !filepath.IsAbs(key) {
@@ -314,15 +316,15 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
   return target, err
 }
 
-// EvalSymlinks returns the caller's native result spelling while recording an
-// absolute coordinate; an unresolved native path never becomes a proof.
+// EvalSymlinks returns the caller's native result spelling while recording the
+// physical path; an unresolved native path never becomes a proof.
 func (r *projectInputReader) EvalSymlinks(name string) (string, error) {
   physical, err := filepath.EvalSymlinks(name)
   if err != nil {
     r.Unavailable()
     return physical, err
   }
-  r.observe(name, observedInput{proof: transformInputObservation{Realpath: &transformInputRealpathObservation{OK: true, Path: filepath.Clean(absoluteInputName(physical))}}})
+  r.observeEntry(name, nil)
   return physical, err
 }
 

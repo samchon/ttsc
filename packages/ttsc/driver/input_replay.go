@@ -10,6 +10,7 @@ import (
 
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // InputsAreCurrent reports whether everything this Program was built from still
@@ -210,6 +211,6 @@ func hostInputIsCurrent(input string, hashes, realpaths map[string]*string) bool
   if !proven || realpath == nil {
     return false
   }
-  resolved, err := filepath.EvalSymlinks(input)
-  return err == nil && filepath.Clean(resolved) == filepath.Clean(*realpath)
+  resolved := configevaluations.PhysicalPath(input)
+  return resolved != nil && *resolved == filepath.Clean(*realpath)
 }
