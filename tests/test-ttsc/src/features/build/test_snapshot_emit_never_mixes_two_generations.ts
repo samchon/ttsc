@@ -21,7 +21,7 @@ import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
  * without proof runs a program made of two versions of its sources.
  *
  * 1. Send the request after a whole check, after an unproved one, and without
- *    plugins under a private configuration.
+ *    plugins under a private configuration. Send none after a failed check.
  * 2. Fail the host in each way: errors in the project, no start, no answer.
  * 3. Seed an earlier build, and let the host prove, leave unproved, drop or refuse
  *    what it did not write again.
@@ -81,6 +81,7 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
     }),
     plugins: ITtscLoadedNativePlugin[] = [lint],
     receipt = false,
+    check: IAnswer = {},
   ) => {
     requests = [];
     checks = [];
@@ -107,7 +108,7 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
           assert.equal(program, at("node_modules/hosts/ttsc"));
           requests.push(request);
         }
-        const answer = checking ? {} : host(requests.length);
+        const answer = checking ? check : host(requests.length);
         const { outputs = {}, program: listed = ["a", "b"] } =
           answer as IAnswer;
         const {
@@ -232,6 +233,25 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
       assert.equal(env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, "0");
       assert.equal(checks[0]!.env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, undefined);
       assert.equal(fs.existsSync(path.dirname(view)), false);
+    });
+
+  // A rule that rejects the project ends the build, also of a dependency whose
+  // type errors nobody asks for.
+  for (const receipt of [true, false])
+    ledger.row(`a rejecting check, whole: ${receipt}`, () => {
+      const result = build(
+        { skipDiagnosticsCheck: true },
+        undefined,
+        [lint],
+        receipt,
+        { status: 1, stderr: "dependency rejected\n" },
+      );
+      assert.equal(result.status, 1);
+      assert.equal(result.checkFailed, true);
+      assert.match(result.stderr, /^dependency rejected$/m);
+      assert.equal(checks.length, 1);
+      assert.equal(requests.length, 0);
+      assert.deepEqual(files(), {});
     });
 
   // 2. Every way the host fails.

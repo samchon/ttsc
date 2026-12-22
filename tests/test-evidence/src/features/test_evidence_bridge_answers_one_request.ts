@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import vm from "node:vm";
 
 import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loadPrismaModels";
 import { loadSwaggerOperations } from "../../../../packages/evidence/src/internal/loadSwaggerOperations";
@@ -36,9 +37,22 @@ interface IHost {
  * @evidence contracts/testing.md#execution-ownership The matching src/features function calls the program in the source-unit process over a temporary directory that is removed in finally. Nothing is started.
  */
 export async function test_evidence_bridge_answers_one_request(): Promise<void> {
-  const { runEvidenceBridge } = createRequire(import.meta.url)(
-    "../../../../packages/evidence/native/bridge.cjs",
-  ) as { runEvidenceBridge(host: IHost): Promise<void> };
+  // The graph sends the text around `module` and `require` alone, so another
+  // name of a CommonJS file must not be used.
+  const module: { exports: unknown } = { exports: {} };
+  vm.compileFunction(
+    fs.readFileSync(
+      new URL(
+        "../../../../packages/evidence/native/bridge.cjs",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+    ["module", "require"],
+  )(module, createRequire(import.meta.url));
+  const { runEvidenceBridge } = module.exports as {
+    runEvidenceBridge(host: IHost): Promise<void>;
+  };
   // A recorder that hooks nothing and reports the order of its calls.
   const recorder = `"use strict";
 const calls = [];

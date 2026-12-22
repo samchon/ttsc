@@ -3,6 +3,7 @@ import fs from "node:fs";
 import Module, { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import vm from "node:vm";
 
 import { RESOLUTION_INPUT_RECORDER_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
 import type { createResolutionInputRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
@@ -15,9 +16,7 @@ interface Host {
   registerHooks?: (hooks: Hooks) => { deregister: () => void };
 }
 
-const recording = createRequire(import.meta.url)(
-  RESOLUTION_INPUT_RECORDER_PATH,
-) as {
+interface Recording {
   createResolutionInputRecorder(options: {
     extensions: string[];
   }): createResolutionInputRecorder.Recorder;
@@ -31,7 +30,16 @@ const recording = createRequire(import.meta.url)(
     host?: Host,
   ): void;
   requireResolveConsultsHooks(host?: Host): boolean;
-};
+}
+
+// A Go plugin sends the recorder's text around these two names, so a third one
+// of a CommonJS file must not be used.
+const program: { exports: unknown } = { exports: {} };
+vm.compileFunction(fs.readFileSync(RESOLUTION_INPUT_RECORDER_PATH, "utf8"), [
+  "module",
+  "require",
+])(program, createRequire(import.meta.url));
+const recording = program.exports as Recording;
 
 interface Row {
   /** The importer, `entry.cjs` by default. */
@@ -316,9 +324,15 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       recorder.beginResolution("./a.cjs", path.join(link, "app", "entry.cjs")),
       path.join(link, "app", "a.cjs"),
     );
-    const { inputs, realpaths } = recorder.finish();
+    const { hashes, inputs, realpaths } = recorder.finish();
     assert.ok(inputs.includes(link), "another target is another file");
     assert.equal(realpaths[link], path.join(directory, "real"));
+    // The Go plugins compare a directory with this digest, which the strip case
+    // TestConfigEvaluationsStandWhileTheirInputsDo holds as well.
+    assert.equal(
+      hashes[link],
+      "fd0fa85627c31fbf7205edf2a65a517a63bc9e66d7907804e0c613cf5b691cb1",
+    );
   });
 
   // 2. Requests that name no file.
@@ -455,8 +469,34 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     assert.equal(typeof hashes[file], "string");
     assert.equal(hashes[path.join(directory, "b.cjs")], null);
 
-    // The running Node decides for itself, and keeps no probe.
-    recording.requireResolveConsultsHooks();
+    // The running Node decides for itself, as a hook of this case finds out, and
+    // keeps no probe. Only a runtime that asks leaves a complete record.
+    let asked = false;
+    const own = Module.registerHooks({
+      resolve: (specifier, context, next) => {
+        if (specifier !== "./asked.cjs") return next(specifier, context);
+        asked = true;
+        return answer;
+      },
+    });
+    try {
+      createRequire(file).resolve("./asked.cjs");
+    } catch {
+      assert.equal(asked, false);
+    } finally {
+      own.deregister();
+    }
+    assert.equal(recording.requireResolveConsultsHooks(), asked);
+    const observed = open();
+    let registered = 0;
+    recording.observeResolutions(observed, {
+      registerHooks: (hooks) =>
+        registered++ === 0
+          ? Module.registerHooks(hooks)
+          : { deregister: () => assert.fail("the observer stays") },
+    });
+    assert.equal(registered, 2);
+    assert.equal(observed.finish().complete, asked);
     assert.throws(() =>
       createRequire(file).resolve(
         `./.ttsc-require-resolve-probe-${process.pid}`,

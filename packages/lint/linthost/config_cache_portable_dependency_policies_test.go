@@ -25,7 +25,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Direct loadCachedConfigEvaluation preserves generation1 disk reuse, returns generation2/beta after a helper edit, and retries unstable results three times on each load. Direct fingerprint operations check directory digests, optional absent-present-absent transitions, equal-byte identity retargeting, eighteen malformed envelopes, exact duplicate preservation and unstable soft misses. Direct root-bound cache loads preserve equivalent cleaned roots, separate different roots and restore the first root generation without any Node or ttsx child.
 // @evidence contracts/testing.md#independent-expectations Literal generations/call counts and beta selection are authored; directory names are independently raw-byte sorted and NUL-encoded before SHA256, optional deletion must restore its missing digest, and physically retargeted equal bytes cannot authorize the old identity.
-// @evidence contracts/testing.md#distinguishing-cases Retains empty/single/UTF-8/nested directories, capability-dependent link/raw names, optional lifecycle, native junction-or-symlink retargeting, eighteen separate invalid-envelope rows, valid duplicate fields and an unstable empty-digest sentinel. Actual two-loader parity and registerHooks A-B-A remain separate E2E responsibilities.
+// @evidence contracts/testing.md#distinguishing-cases Retains empty/single/UTF-8/nested directories, capability-dependent link/raw names, optional lifecycle, native junction-or-symlink retargeting, eighteen separate invalid-envelope rows, valid duplicate fields and an unstable empty-digest sentinel. A probed file, directory, link and missing name each have the literal encoding the evaluation in Node writes.
 // @evidence contracts/testing.md#execution-ownership This Go entry invokes native cache/digest/normalization operations with a callback and temporary filesystem. It restores the exact prior memory-cache map and environment, removes only its two content keys and two root-bound keys, and owns inline phase/envelope failure identities. Windows identity creation uses the owning junction operation; no config-loader child or installed consumer runs.
 func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -246,9 +246,25 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   if err != nil {
     t.Fatalf("present optional-file digest: %v", err)
   }
-  if presentDigest == absentDigest {
-    t.Fatal("optional-file creation did not change its exact-path digest")
+  // The evaluation in Node writes these digests, so their encoding is a protocol
+  // that test_lint_config_evaluation_records_what_a_resolution_reads holds too.
+  encoded := func(text string) string {
+    sum := sha256.Sum256([]byte(text))
+    return hex.EncodeToString(sum[:])
   }
+  if absentDigest != encoded("missing\x00") || presentDigest != encoded("file\x00"+`{"type":"commonjs"}`) {
+    t.Fatalf("optional-file digests are %s without the file and %s with it", absentDigest, presentDigest)
+  }
+  requireEntry := func(location, text string) {
+    t.Helper()
+    digest, err := configDependencyDigest(configDependencyFingerprint{Path: location, Kind: configDependencyEntry})
+    if err != nil || digest != encoded(text) {
+      t.Fatalf("entry digest of %s = %s (%v), want the encoding of %q", location, digest, err, text)
+    }
+  }
+  requireEntry(helper, "file\x00")
+  requireEntry(root, "directory\x00")
+  requireEntry(filepath.Join(root, "absent"), "missing\x00")
   if err := os.Remove(optionalManifest); err != nil {
     t.Fatal(err)
   }
@@ -280,6 +296,11 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   } else if err := os.Symlink(oldIdentity, identityLink); err != nil {
     t.Fatal(err)
   }
+  identityTarget, err := os.Readlink(identityLink)
+  if err != nil {
+    t.Fatal(err)
+  }
+  requireEntry(identityLink, "symlink\x00"+identityTarget)
   identityInput := filepath.Join(identityLink, "selection.cjs")
   identityBody, err := os.ReadFile(identityInput)
   if err != nil {

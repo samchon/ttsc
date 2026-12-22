@@ -127,7 +127,7 @@ func TestConfigLoaderProcess(t *testing.T) {
       wantArgs := []string{node, "--input-type=commonjs", "-", config}
       wantStdin := "process.argv.splice(1, 1);\n(function (module) {\n" + evaluation +
         "\nreturn module.exports;\n})({ exports: {} }).runBannerScriptConfigLoader(\n" +
-        resolutioninputs.CommonJSExpression() + ",\nprocess);\n"
+        "(function (module) {\n" + resolutioninputs.Recorder + "\nreturn module.exports;\n})({ exports: {} }),\nprocess);\n"
       if strings.HasSuffix(extension, "ts") {
         loader := filepath.Join(directory, "loader.mts")
         tsconfig := filepath.Join(directory, "tsconfig.json")

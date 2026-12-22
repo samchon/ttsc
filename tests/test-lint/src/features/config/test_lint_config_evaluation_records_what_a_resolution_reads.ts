@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
 import { LintConfigCase } from "../internal/LintConfigCase";
@@ -171,8 +172,14 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
           dependency.path === volume ||
           dependency.path === path.join(volume, "ttsc-absent"),
       )
-      .map((dependency) => [dependency.kind, dependency.path]),
-    [["entry", path.join(volume, "ttsc-absent")]],
+      .map(({ digest, kind, path }) => ({ digest, kind, path })),
+    [
+      {
+        digest: LintConfigCase.sha256("missing\0"),
+        kind: "entry",
+        path: path.join(volume, "ttsc-absent"),
+      },
+    ],
   );
 
   // A nearer package without an entry is passed over until it gets one. A
@@ -477,6 +484,65 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       entries: undefined,
       identityStable: false,
     },
+  );
+
+  // The native host compares each record with a digest of its own, so their
+  // encoding is a protocol, which TestConfigCachePortableDependencyPolicies
+  // holds as well. A directory is its entries, and a probed name its kind.
+  const encoded = LintConfigCase.tree({
+    "project/lint.config.cjs": "",
+    "project/node_modules/dep/index.js": "",
+    "project/node_modules/notes.txt": "",
+    "store/index.js": "",
+  });
+  const asker = path.join(encoded, "project/lint.config.cjs");
+  const modules = path.join(encoded, "project/node_modules");
+  const alias = path.join(modules, "linked");
+  fs.symlinkSync(path.join(encoded, "store"), alias, "junction");
+  const target = `symlink\0${fs.readlinkSync(alias)}`;
+  const graph = LintConfigCase.graph(asker);
+  for (const [request, file] of [
+    ["dep", path.join(modules, "dep/index.js")],
+    ["linked", path.join(encoded, "store/index.js")],
+  ] as const)
+    graph.resolve(
+      request,
+      {
+        conditions: ["node", "require"],
+        parentURL: pathToFileURL(asker).href,
+      },
+      () => ({ url: pathToFileURL(file).href }),
+    );
+  const written = graph.finalizeDependencies();
+  const record = (kind: string, file: string) => {
+    const found = written.find(
+      (dependency) => dependency.kind === kind && dependency.path === file,
+    );
+    return { digest: found?.digest, entries: found?.entries };
+  };
+  const missing = LintConfigCase.sha256("missing\0");
+  assert.deepEqual(record("directory", modules), {
+    digest: LintConfigCase.sha256(
+      ["dep\0directory\0", `linked\0${target}`, "notes.txt\0file\0"].join("\0"),
+    ),
+    entries: {
+      dep: LintConfigCase.sha256("directory\0"),
+      "dep.js": missing,
+      "dep.json": missing,
+      "dep.node": missing,
+      linked: LintConfigCase.sha256(target),
+      "linked.js": missing,
+      "linked.json": missing,
+      "linked.node": missing,
+    },
+  });
+  assert.equal(
+    record("directory", path.join(modules, "dep")).entries?.["index.js"],
+    LintConfigCase.sha256("file\0"),
+  );
+  assert.deepEqual(
+    record("optional-file", path.join(encoded, "project/package.json")),
+    { digest: missing, entries: undefined },
   );
 }
 

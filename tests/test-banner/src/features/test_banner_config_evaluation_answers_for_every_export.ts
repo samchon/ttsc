@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 
 interface IHost {
   argv: string[];
@@ -48,9 +49,21 @@ interface IProgram {
  * @evidence contracts/testing.md#execution-ownership The matching src/features function calls the program in the source-unit process. One small config file is imported from a temporary directory that is removed in finally, and nothing is started.
  */
 export async function test_banner_config_evaluation_answers_for_every_export(): Promise<void> {
-  const program = createRequire(import.meta.url)(
-    "../../../../packages/banner/driver/config_evaluation.cjs",
-  ) as IProgram;
+  // The driver sends the text around `module` and `require` alone, so another
+  // name of a CommonJS file must not be used.
+  const module: { exports: unknown } = { exports: {} };
+  vm.compileFunction(
+    fs.readFileSync(
+      new URL(
+        "../../../../packages/banner/driver/config_evaluation.cjs",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+    ["module", "require"],
+    { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
+  )(module, createRequire(import.meta.url));
+  const program = module.exports as IProgram;
   const observations = {
     complete: true,
     hashes: { input: "digest" },
