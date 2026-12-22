@@ -303,10 +303,12 @@ export namespace RuntimeBuildCache {
         props.replay === undefined ? undefined : props.identity?.();
       if (identity !== undefined) {
         const replay = props.replay!;
+        const current = (): boolean => props.identity!() === identity;
         proof = {
           text: "replay\0" + identity,
           field: "identity",
           value: identity,
+          current,
           restores: (result, emitDir) => {
             if (!props.admit(result, emitDir))
               return "unproved runtime cache document";
@@ -319,7 +321,7 @@ export namespace RuntimeBuildCache {
           publishes: function* (result, emitDir) {
             if (result.compilerObservations === undefined)
               return ["compiler-observations-unavailable"];
-            if (props.identity!() !== identity)
+            if (!current())
               return ["inputs-changed", "build identity changed"];
             if (!props.admit(result, emitDir))
               return ["producer-proof-refused"];
@@ -338,18 +340,20 @@ export namespace RuntimeBuildCache {
         };
       } else {
         const snapshot = props.capture();
+        const current = (): boolean => props.capture() === snapshot;
         if (snapshot !== undefined)
           proof = {
             text: snapshot,
             field: "snapshot",
             value: snapshot,
+            current,
             restores: (result, emitDir) =>
               props.admit(result, emitDir)
                 ? undefined
                 : "unproved runtime cache document",
             publishes: (result, emitDir) =>
               lift(
-                props.capture() !== snapshot
+                !current()
                   ? (["inputs-changed", "input snapshot changed"] as const)
                   : props.admit(result, emitDir)
                     ? undefined
@@ -959,7 +963,7 @@ export namespace RuntimeBuildCache {
             finish(result, steps);
             return undefined;
           }
-          return plan(true);
+          return belongs() ? plan(true) : undefined;
         },
         park() {
           if (publishing) {
@@ -985,6 +989,31 @@ export namespace RuntimeBuildCache {
           }
         },
       };
+      /**
+       * Whether a fresh build may be parked under its request. The replay that
+       * proves it later reads sources and configs, not what the request's name
+       * holds, so parking asks for the name as publication does. The request
+       * that adopted a carried build has proven it.
+       */
+      function belongs(): boolean {
+        if (carried !== undefined) return true;
+        let current = false;
+        try {
+          current = proof!.current();
+        } catch {
+          /* A request that cannot be named again owns no build. */
+        }
+        if (!current)
+          report(
+            "not-recorded",
+            "inputs-changed",
+            keyOf(readNames(result)),
+            undefined,
+            undefined,
+            "build request changed",
+          );
+        return current;
+      }
       /** What parking this build moves, as it stands now. */
       function plan(parking: boolean): ParkRequest {
         // Parked under the values of the variables it read and registered
@@ -1036,7 +1065,7 @@ export namespace RuntimeBuildCache {
         // store forgets it, and a system store keeps an adopted directory as
         // the fallback a torn record needs.
         let receipt = carried?.receipt;
-        if (carried === undefined)
+        if (carried === undefined && belongs())
           try {
             receipt = saveParkRequest(
               props.parkIn,
@@ -1086,10 +1115,10 @@ export namespace RuntimeBuildCache {
         }
         try {
           const request = pending.request();
+          if (request === undefined) return false;
           if (
-            request !== undefined &&
             saveParkRequest(props.parkIn, request, props.canChange) !==
-              undefined
+            undefined
           ) {
             props.onParkRequest?.();
             return true;
@@ -2311,6 +2340,12 @@ export namespace RuntimeBuildCache {
 
     /** The identity or snapshot the document was stored under. */
     value: string;
+
+    /**
+     * Whether the request still has `value`. What changed since may have
+     * reached the compiler, and the outputs then belong to another request.
+     */
+    current(): boolean;
 
     /** Why a stored result may not be restored now, or undefined. */
     restores(result: TtscBuildResult, emitDir: string): string | undefined;
