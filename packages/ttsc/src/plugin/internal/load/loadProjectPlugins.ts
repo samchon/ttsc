@@ -30,7 +30,6 @@ import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
 import { NativeSourcePackages } from "../source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../source/PluginContentIdentities";
-import { SourceBuildCacheLayout } from "../source/SourceBuildCacheLayout";
 import { SourcePluginWorkspace } from "../source/SourcePluginWorkspace";
 import { buildSourcePlugin } from "../source/buildSourcePlugin";
 import { isPathWithin } from "../source/isPathWithin";
@@ -49,6 +48,7 @@ import { PluginDescriptorAdmission } from "./PluginDescriptorAdmission";
 import { PluginDescriptorEvaluationCache } from "./PluginDescriptorEvaluationCache";
 import { PluginPackageResolution } from "./PluginPackageResolution";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
+import { allocateEvaluationDirectory } from "./allocateEvaluationDirectory";
 import { collectProjectHostInputs } from "./collectProjectHostInputs";
 import { composeNativeHosts } from "./composeNativeHosts";
 import { composePluginSources } from "./composePluginSources";
@@ -2947,65 +2947,34 @@ function descriptorConsumerRoots(
 }
 
 /**
- * Prefer system temporary storage for the typed evaluator. A same-volume
- * identities directory can keep the generated TypeScript entry on the
- * descriptor's volume when same-volume system temp is unavailable. A parent
- * that refuses allocation leaves the remaining qualified parents eligible.
+ * Allocate scratch the typed evaluator can reach the descriptor from, outside
+ * every consumer root (`allocateEvaluationDirectory`).
  */
 function createTypedEvaluationTempDir(
   cache: DescriptorCacheOptions,
   context: ITtscPluginFactoryContext,
   additionalProjectRoots: readonly string[],
 ): string {
-  const prefix = "ttsc-plugin-descriptor-";
-  const source = path.dirname(context.filename);
-  const sameVolume = (directory: string): boolean =>
-    !path.isAbsolute(path.relative(source, directory));
   const roots = [
     ...additionalProjectRoots,
     ...systemTempOutsideProject.invocationRoot(process.cwd()),
   ];
-  const candidates = systemTempOutsideProject.candidates(
-    cache.projectRoot,
-    roots,
-  );
-  let refusal: unknown;
-  const allocate = (directory: string): string | undefined => {
-    try {
-      return OwnedTempDirectory.create(prefix, directory);
-    } catch (error) {
-      if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
-      refusal ??= error;
-      return undefined;
-    }
-  };
-  const otherVolumes = new Set<string>();
-  for (const { directory } of candidates) {
-    if (!sameVolume(directory)) {
-      otherVolumes.add(directory);
-      continue;
-    }
-    const allocated = allocate(directory);
-    if (allocated !== undefined) return allocated;
-  }
-  const parent = selectedRecordIdentityTempParent(cache.identities?.root, [
-    cache.projectRoot,
-    ...roots,
-  ]);
-  if (parent !== undefined && sameVolume(parent)) {
-    const allocated = allocate(parent);
-    if (allocated !== undefined) return allocated;
-  }
-  for (const directory of otherVolumes) {
-    const allocated = allocate(directory);
-    if (allocated !== undefined) return allocated;
-  }
-  throw (
-    refusal ??
-    new Error(
+  const directory = allocateEvaluationDirectory({
+    source: path.dirname(context.filename),
+    candidates: systemTempOutsideProject.candidates(cache.projectRoot, roots),
+    recordParent: () =>
+      selectedRecordIdentityTempParent(cache.identities?.root, [
+        cache.projectRoot,
+        ...roots,
+      ]),
+    allocate: (parent) =>
+      OwnedTempDirectory.create("ttsc-plugin-descriptor-", parent),
+  });
+  if (directory === undefined)
+    throw new Error(
       `ttsc: no existing system temporary directory outside ${cache.projectRoot}`,
-    )
-  );
+    );
+  return directory;
 }
 
 /**
